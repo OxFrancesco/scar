@@ -38,7 +38,7 @@ fn Web.vouch(w: Web, mut f: Frame, src: str) needs { Native } {
 }
 
 /// `custom` for a drawing that is a page and nothing else: `src` and `depends` say all there is to it, besides the files that `src` names.
-pub fn Frame.page_custom(mut f: Frame, mut w: Web, src: str, depends: [f64]) -> bool needs { Native } { w.vouch(mut f, src); f.noted(1, depends) }
+pub fn Frame.page_custom(mut f: Frame, w: Web, src: str, depends: [f64]) -> bool needs { Native } { w.vouch(mut f, src); f.noted(1, depends) }
 
 /// The effects that come with Blotion. Their notes hold every setting.
 const EFFECTS: [str; 93] = [
@@ -145,7 +145,7 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
 /// of the frame, so what comes in or goes out before it doesn't move it.
 fn Job.cut(mut j: Job, f: Frame, from: u64, to: u64) needs { Native } {
     let fps = j.video.fps.to_f64() / j.cli.every.to_f64()
-    let (short, long) = if j.cli.keep == "" { (2.0f64, 6.0f64) } else { (0.8f64, 2.5f64) }
+    let (short, long) = if j.cli.keep == "" { (2.0f64, 6.0f64) } else { (0.5f64, 1.5f64) }
     let least = std.num.max(1, (short * fps + 0.5).to_u64())
     let most = std.num.max(least + 1, (long * fps + 0.5).to_u64())
     let near = std.num.max(1, (0.4 * fps + 0.5).to_u64())
