@@ -127,7 +127,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     let begun = blotion.Native.clock()
     let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 })?
-    let words: Vec<str> = ["render".clone(), out.clone()]
+    let words: Vec<str> = ["render", out.clone()]
     for x in usual_options(dir) { words.push(x.clone()) }
     if draft { for x in DRAFT { words.push(x.clone()) } }
     for x in options { words.push(x.clone()) }
@@ -155,7 +155,7 @@ fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let v = read_json(a[0])?
     let (s, warnings) = staged(v, folder(a[0]), 1.0)?
     let n = s.t.frame_at(at)?
-    let words: Vec<str> = ["still".clone(), "$n", a[2].clone()]
+    let words: Vec<str> = ["still", "$n", a[2].clone()]
     for x in a.slice(3, a.len()) { words.push(x.clone()) }
     run_job(words, mut s, [], [], false)?
     Reply { say: "${a[2]}: ${shown(n.to_f64() / s.t.fps.to_f64())} s, frame $n", json: "\"out\":${quote(a[2])},\"at\":${shown(n.to_f64() / s.t.fps.to_f64())},\"frame\":$n", warnings }
@@ -220,7 +220,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let dir = "$base/blotion-sheet-${std.sys.Process.pid()}"
     let at: Vec<u64> = [p.n for p in all]
-    let done: Option<Stop> = try { run_job(["sequence".clone(), dir.clone(), "--image-format".clone(), "png".clone()], mut s, [], at, false)?; s.compose(all, dir, a[1], columns)?; .None } catch { e => .Some(e) }
+    let done: Option<Stop> = try { run_job(["sequence", dir.clone(), "--image-format", "png"], mut s, [], at, false)?; s.compose(all, dir, a[1], columns)?; .None } catch { e => .Some(e) }
     std.sys.Fs.remove_tree(dir) catch { _ => () }
     if done is .Some(e) { fail e }
     let list = ""
@@ -304,7 +304,7 @@ fn do_probe(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     let list = ""
     let bad: Vec<Problem> = []
     for name in a {
-        let f = File.open(name, name)
+        let f = File.open(name, name, true)
         if f.why != "" { bad.push(Problem { path: name.clone(), message: f.why.clone() }); continue }
         if list != "" { list.push(","); say.push("\n") }
         let kind = if f.picture { "picture" } else if f.video { "video" } else { "sound" }
@@ -343,7 +343,7 @@ fn do_silences(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.
     let least = amount(mut a, "--least", 0.5)?
     let pad = amount(mut a, "--pad", 0.12)?
     plain(a, "silences", 1, 1, ["--db", "--least", "--pad", "--json"])?
-    let f = File.open(a[0], a[0])
+    let f = File.open(a[0], a[0], false)
     if f.why != "" { fail stop(f.why) }
     if !f.sound { fail stop("${a[0]} has no sound") }
     let (keep, quiet, used) = kept(a[0], f.sound_seconds, limit, least, pad)?
@@ -391,14 +391,13 @@ fn begun(a: Vec<str>, dir: str, tight: bool, size: Option<str>, fps: Option<str>
     let clips: Vec<std.json.Value> = []
     let bad: Vec<Problem> = []
     let first = ""
-    let several = false
     for s in a {
         let (name, part) = part_of(s)
-        let f = File.open(name, name)
+        let f = File.open(name, name, false)
         if f.why != "" { bad.push(Problem { path: s.clone(), message: f.why.clone() }); continue }
         if !f.video { bad.push(Problem { path: s.clone(), message: "$name is sound without pictures. Use --music for it" }); continue }
         let src = from_there(dir, name)
-        if first == "" { first = src.clone() } else if first != src { several = true }
+        if first == "" { first = src.clone() }
         let ends: Vec<(f64, f64)> = if part is .Some(p) { [p] } else { [(0.0, std.f64.floor(f.seconds * 1000.0) / 1000.0)] }
         if tight && f.sound && !f.picture {
             let (keep, _, _) = kept(name, f.sound_seconds, .None, 0.5, 0.12)?

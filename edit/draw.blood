@@ -186,13 +186,12 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
     for p in pages {
         // Groups said mostly under a headline go, and the others wait for it, so none flashes up.
         let q = p.clone()
-        let keep = true
-        for h in a.quiet {
+        let keep = for h in a.quiet {
             let (x, y) = (std.num.max(q.start, h.0), std.num.min(q.start + q.len, h.1))
             if y <= x { continue }
-            if (y - x) * 2.0 > q.len || q.len - (y - x) < 400.0 { keep = false; break }
+            if (y - x) * 2.0 > q.len || q.len - (y - x) < 400.0 { break false }
             if x <= q.start { q.len = q.start + q.len - y; q.start = y } else { q.len = x - q.start }
-        }
+        } else { true }
         if keep { shown_pages.push(move q) }
     }
     let step = l.type.size * l.type.line
@@ -209,9 +208,9 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
 fn times(p: blotion.Place, kx: f64, ky: f64) -> blotion.Place { blotion.Place { x: p.x * kx, y: p.y * ky, w: p.w * kx, h: p.h * ky } }
 
 /// The part of the picture that shows for a key, in the file's pixels. It never reaches past the edge of what's used.
-fn Shot.window(s: Shot, q: blotion.Place, k: Key) -> blotion.Place {
+fn Shot.window(s: Shot, q: blotion.Place, k: Key, contain: bool) -> blotion.Place {
     let (ax, ay) = (s.box.w / q.w, s.box.h / q.h)
-    let z = (if (ax > ay) != s.contain { ax } else { ay }) * k.scale
+    let z = (if (ax > ay) != contain { ax } else { ay }) * k.scale
     let (w, h) = (s.box.w / z, s.box.h / z)
     // Without a zoom, `focus` says what stays. With one, the key does.
     let (px, py) = if k.scale > 1.0001 { (k.x, k.y) } else { (s.fx, s.fy) }
@@ -222,13 +221,13 @@ fn Shot.window(s: Shot, q: blotion.Place, k: Key) -> blotion.Place {
 /// The same at `t` seconds, on its way from one key to the next. Windows inside the picture have only such windows between them.
 fn Shot.seen(s: Shot, q: blotion.Place, t: f64) -> blotion.Place {
     let n = s.keys.len()
-    if n == 0 { return s.window(q, Key { t: 0.0, scale: 1.0, x: s.fx, y: s.fy, ease: blotion.linear() }) }
+    if n == 0 { return s.window(q, Key { t: 0.0, scale: 1.0, x: s.fx, y: s.fy, ease: blotion.linear() }, s.contain) }
     let i: u64 = 0
     while i < n && s.keys[i].t <= t { i += 1 }
-    if i == 0 { return s.window(q, s.keys[0]) }
-    if i == n { return s.window(q, s.keys[n - 1]) }
-    let a = s.window(q, s.keys[i - 1])
-    let b = s.window(q, s.keys[i])
+    if i == 0 { return s.window(q, s.keys[0], s.contain) }
+    if i == n { return s.window(q, s.keys[n - 1], s.contain) }
+    let a = s.window(q, s.keys[i - 1], s.contain)
+    let b = s.window(q, s.keys[i], s.contain)
     let p = s.keys[i].ease.at((t - s.keys[i - 1].t) / (s.keys[i].t - s.keys[i - 1].t))
     blotion.Place { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p, h: a.h + (b.h - a.h) * p }
 }
@@ -239,10 +238,9 @@ fn Stage.lay(s: Stage, mut f: blotion.Frame, file: u64, pic: Option<u64>, shot: 
     let q = shot.source(i)
     let b = times(box, s.kx, s.ky)
     if shot.blurred {
-        let back = Shot { contain: false, blurred: false, keys: [], ..shot.clone() }
         let g = f.open_solid()
         g.clear(blotion.ink(0))
-        s.lay_window(mut g, file, pic, back.window(q, Key { t: 0.0, scale: 1.0, x: 0.5, y: 0.5, ease: blotion.linear() }), q, at, b, blotion.Look {})?
+        s.lay_window(mut g, file, pic, shot.window(q, Key { t: 0.0, scale: 1.0, x: 0.5, y: 0.5, ease: blotion.linear() }, false), q, at, b, blotion.Look {})?
         g.blur(b.h / 40.0)
         g.tone(blotion.Tone {}.brightness(0.6), .None)
         f.close(move g, blotion.Look { inside: .Some(b), radius: shot.radius * s.ky, opacity })
@@ -353,7 +351,9 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
     if s.t.layers[i].kind == "html" {
         let o = s.t.layers[i].shot.box
         s.web.time = .Some(t)
-        let words = s.t.layers[i].words.clone()
+        // Taken out and put back, so no copy of the page is made for every frame.
+        let words = std.mem.take(mut s.t.layers[i].words)
+        defer s.t.layers[i].words = words
         if whole && s.kx == 1.0 && s.ky == 1.0 { f.html_in(mut s.web, words, o)?; return }
         let g = f.open()
         g.html_in(mut s.web, if s.kx == 1.0 { words } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale(${s.kx},${s.ky})\">$words</div>" }, times(o, s.kx, s.ky))?

@@ -24,8 +24,8 @@ fn kind_of(v: std.json.Value) -> str { match v { .Null => "null", .Bool { .. } =
 // ---- the walk through the schema
 
 /// The parts of JSON Schema that `SCHEMA` uses.
-fn Desk.walk(mut d: Desk, v: std.json.Value, s: std.json.Value, root: std.json.Value, path: str) {
-    let s = resolved(s, root)
+fn Desk.walk(mut d: Desk, v: std.json.Value, rule: std.json.Value, root: std.json.Value, path: str) {
+    let s = resolved(rule, root)
     let me = if path == "" { "the timeline" } else { path.clone() }
     if s.get_view("anyOf") is .Some(any) {
         if any is .List { items } {

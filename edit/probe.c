@@ -26,16 +26,35 @@ static int is_picture(const AVFormatContext *f) { const char *n = f->iformat->na
 static int64_t micro(int64_t t, AVRational b) { return av_rescale_q(t, b, (AVRational){1, 1000000}); }
 static int quarter(const int32_t *m) { double d = av_display_rotation_get(m); return isnan(d) ? 0 : ((int)lround(-d / 90.0) % 4 + 4) % 4; }
 
+// Whether the head of the file says all that a timeline needs. Asking ffmpeg for the rest decodes a picture, which takes forty times as long.
+static int says_enough(AVFormatContext *f) {
+  if (strncmp(f->iformat->name, "mov,", 4)) return 0;
+  int64_t first = INT64_MAX;
+  for (unsigned i = 0; i < f->nb_streams; i++) {
+    const AVStream *s = f->streams[i]; const AVCodecParameters *c = s->codecpar;
+    if (c->codec_type != AVMEDIA_TYPE_VIDEO && c->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+    if (s->start_time == AV_NOPTS_VALUE || s->duration == AV_NOPTS_VALUE) return 0;
+    // These never carry transparency that Blotion could show.
+    if (c->codec_type == AVMEDIA_TYPE_VIDEO && ((c->codec_id != AV_CODEC_ID_H264 && c->codec_id != AV_CODEC_ID_HEVC && c->codec_id != AV_CODEC_ID_AV1) || c->width <= 0 || !s->avg_frame_rate.num || !s->avg_frame_rate.den)) return 0;
+    if (c->codec_type == AVMEDIA_TYPE_AUDIO && (c->sample_rate <= 0 || c->ch_layout.nb_channels <= 0)) return 0;
+    int64_t t = micro(s->start_time, s->time_base); if (t < first) first = t;
+  }
+  if (first == INT64_MAX) return 0;
+  if (f->start_time == AV_NOPTS_VALUE) f->start_time = first;
+  return 1;
+}
+
 // Width and height as shown, quarter turns, whether it has pictures, sound and transparency, whether it's a still picture, HDR,
 // length of the pictures and of the sound, frames per second times 1000 on average and at the finest, how much later the pictures start
-// than Blotion counts the sound from, channels and sample rate. Times are in microseconds. `names` gets the codecs, one a line.
-int32_t edit_probe(const uint8_t *path, size_t pn, int64_t *out, size_t n, uint8_t *names, size_t room) {
+// than Blotion counts the sound from, channels and sample rate. Times are in microseconds. `names` gets the codecs, one a line. `all`
+// asks for everything. Without it HDR and the finest frame rate can be missing.
+int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, size_t n, uint8_t *names, size_t room) {
   if (n < 15) FAIL("no room for the answer");
   memset(out, 0, n * sizeof *out);
   char *p = text_of(path, pn);
   AVFormatContext *f = NULL;
   int e = blot_open_media(&f, p);
-  if (e >= 0) e = avformat_find_stream_info(f, NULL);
+  if (e >= 0 && (all || !says_enough(f))) e = avformat_find_stream_info(f, NULL);
   if (e < 0) { snprintf(why, sizeof why, "%s", av_err2str(e)); avformat_close_input(&f); free(p); return -1; }
   int v = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0), a = av_find_best_stream(f, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
   // The cover of a song isn't footage.

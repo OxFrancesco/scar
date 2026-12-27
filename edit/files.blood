@@ -3,7 +3,7 @@ namespace edit
 /// ffmpeg's answers that Blotion has no question for, through `probe.c`.
 pub extern service Probe {
     fn why(mut out: [u8]) -> u64 = "edit_why"
-    fn probe(path: [u8], mut out: [i64], mut names: [u8]) -> i32 = "edit_probe"
+    fn probe(path: [u8], all: i32, mut out: [i64], mut names: [u8]) -> i32 = "edit_probe"
     fn photo(path: [u8], w: i32, h: i32, mut size: [i32]) -> i64 = "edit_photo"
     fn photo_take(h: i64, mut out: [u8]) = "edit_photo_take"
 }
@@ -14,10 +14,10 @@ struct File { name: str, path: str, why: str = "", w: u64 = 0, h: u64 = 0, turn:
 
 fn wrong() -> str needs { Probe } { let b: Vec<u8> = Vec.filled<u8>(512, 0u8); let n = Probe.why(mut b.items.slice_mut(0, 512)); std.text.from_utf8_lossy(b.view_of()[0..n]) }
 
-/// Looks into a file. `why` says what's wrong when it can't be read.
-fn File.open(name: str, path: str) -> File needs { Probe, std.sys.Fs } {
+/// Looks into a file, closely when somebody wants to know everything. `why` says what's wrong when it can't be read.
+fn File.open(name: str, path: str, closely: bool) -> File needs { Probe, std.sys.Fs } {
     let f = File { name: name.clone(), path: path.clone() }
-    if !(std.sys.Fs.exists(path) catch { _ => false }) { f.why = "there's no file at $path"; return f }
+    if !(std.sys.Fs.exists(path) catch { _ => false }) { f.why = "there's no file at $path${like_it(path)}"; return f }
     if path.ends_with(".svg") {
         let doc = std.sys.Fs.read_text(path) catch { _ => { f.why = "$name can't be read"; return f } }
         let p = blotion.Pic.svg(doc, 0, 0) catch { _ => { f.why = "$name isn't an SVG that Blotion can read"; return f } }
@@ -27,7 +27,7 @@ fn File.open(name: str, path: str) -> File needs { Probe, std.sys.Fs } {
     let b = std.bytes.of_str(path)
     let n: [i64; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let names: [u8; 160] = [0u8; 160]
-    let k = Probe.probe(b.view_of(), mut n, mut names)
+    let k = Probe.probe(b.view_of(), if closely { 1 } else { 0 }, mut n, mut names)
     if k < 0 { f.why = "$name can't be read as video, sound or a picture: ${wrong()}"; return f }
     let two = std.text.from_utf8_lossy(names[0..k.to_u64()]).split("\n")
     f.w = n[0].to_u64(); f.h = n[1].to_u64(); f.turn = n[2].to_u64() * 90
@@ -40,6 +40,14 @@ fn File.open(name: str, path: str) -> File needs { Probe, std.sys.Fs } {
     if !f.video && !f.sound { f.why = "$name has neither pictures nor sound" }
     f
 }
+/// The file in the same folder with nearly the same name.
+fn like_it(path: str) -> str needs { std.sys.Fs } {
+    let at = std.path.parent(path) catch { _ => "." }
+    let there = std.sys.Fs.list(if at == "" { "." } else { at }) catch { _ => [] }
+    let parts = path.split("/")
+    let s = instead(parts[parts.len() - 1], [e.name.clone() for e in there])
+    if s.starts_with(". Did") { s } else { "" }
+}
 /// The longest of its pictures and its sound.
 fn File.length(f: File) -> f64 { if f.video && !f.picture { f.seconds } else { f.sound_seconds } }
 
@@ -48,7 +56,7 @@ fn full_path(dir: str, name: str) -> str { if name.starts_with("/") || dir == ""
 /// The file a timeline names at `at`, looked into once. `.None` when it can't be used, which is then a problem.
 fn Desk.file(mut d: Desk, name: str, at: str) -> Option<u64> needs { Probe, std.sys.Fs } {
     for i in 0..d.files.len() { if d.files[i].name == name { let why = d.files[i].why.clone(); if why != "" { d.bad(at, "$at: $why"); return .None }; return .Some(i) } }
-    let f = File.open(name, full_path(d.dir, name))
+    let f = File.open(name, full_path(d.dir, name), false)
     let why = f.why.clone()
     d.files.push(move f)
     if why != "" { d.bad(at, "$at: $why"); return .None }
@@ -99,8 +107,8 @@ fn Desk.font(mut d: Desk, fonts: std.json.Value, name: str, weight: f64, at: str
         let found = ""
         if x is .Object { keys, .. } { for i in 0..keys.len() {
             let far = std.f64.abs((std.num.parse_f64(keys.get(i)) catch { _ => 400.0 }) - weight)
-            let name = text(x, keys.get(i))
-            if name != "" && far < best { best = far; found = full_path(d.dir, name) }
+            let file = text(x, keys.get(i))
+            if file != "" && far < best { best = far; found = full_path(d.dir, file) }
         } }
         return found
     }
@@ -110,7 +118,7 @@ fn Desk.font(mut d: Desk, fonts: std.json.Value, name: str, weight: f64, at: str
         return p
     }
     let c = std.sys.command("fc-match")
-    c.args.push("-f".clone()); c.args.push("%{family}\n%{file}".clone()); c.args.push("${name.replace("-", "\\-")}:weight=${shown(fc_weight(weight))}")
+    c.args.push("-f"); c.args.push("%{family}\n%{file}"); c.args.push("${name.replace("-", "\\-")}:weight=${shown(fc_weight(weight))}")
     let o = std.sys.Process.run_status(c) catch { _ => { d.bad(at, "$at: \"$name\" can't be looked up without fontconfig. Name a .ttf file"); return "" } }
     let l = o.stdout.split("\n")
     if l.len() < 2 || !lower(l[0]).contains(lower(name)) { d.bad(at, "$at: there's no font called \"$name\" here. Get it with: blotion font \"$name\" ${shown(weight)} FILE.ttf, then write that file"); return "" }
