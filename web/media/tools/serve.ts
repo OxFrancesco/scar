@@ -1,5 +1,5 @@
 // Hands out dist/. The two headers let the page measure its own memory in Chrome.
-const root = new URL("../dist/", import.meta.url).pathname
+const root = process.env["ROOT"] ?? new URL("../dist/", import.meta.url).pathname
 const server = Bun.serve({
   port: Number(process.env["PORT"] ?? 8787),
   async fetch(request) {
