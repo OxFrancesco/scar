@@ -136,6 +136,11 @@ typedef struct {
   int st, turn, alpha, have_cur, have_next, eof, pic;
   int64_t start;
   double tb;
+  // What nobody will see needn't be decoded: `goal` is the moment asked for, `due` the latest picture sent that's on screen by then,
+  // `step` how far apart the last moments were, `each` how long a picture lasts and `gone` the ones left out because no step lands on them.
+  // `thrifty` is 0 where everything is decoded.
+  double goal, due, step, each, gone[64];
+  int thrifty, steady, left;
   AVFilterGraph *tone;  // HDR footage goes through here
   AVFilterContext *in, *out;
   struct Anim *anim;    // an animated WebP, which ffmpeg doesn't read
@@ -205,6 +210,8 @@ static void video_free(Video *v) {
   free(v);
 }
 
+static int only_reader(void);
+// `threads` is the most it may use, for large footage that one reader decodes for everybody.
 int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   char *p = checked_text(path, n, 0); if (!p) return -1;
   Video *v = calloc(1, sizeof *v);
@@ -233,6 +240,8 @@ int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   for (unsigned i = 0; i < v->f->nb_streams; i++) if ((int)i != v->st) v->f->streams[i]->discard = AVDISCARD_ALL;
   v->c = avcodec_alloc_context3(dec);
   avcodec_parameters_to_context(v->c, s->codecpar);
+  // Each thread costs about three pictures of memory. Up to Full HD two keep up with the encoders.
+  if (threads > 2 && (!only_reader() || (int64_t)s->codecpar->width * s->codecpar->height <= 1920 * 1088)) threads = 2;
   v->c->thread_count = threads > 0 ? threads : 1;
   v->c->pkt_timebase = s->time_base;
   if ((e = avcodec_open2(v->c, dec, NULL)) < 0) {
@@ -248,6 +257,13 @@ int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   enum AVPixelFormat pf = (enum AVPixelFormat)s->codecpar->format;
   const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(a && a->value[0] == '1' ? AV_PIX_FMT_YUVA420P : pf);
   v->alpha = d && (d->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
+  AVRational every = av_guess_frame_rate(v->f, s, NULL);
+  v->each = every.num > 0 && every.den > 0 ? av_q2d(av_inv_q(every)) : 0;
+  // 2 also leaves out what the pace of the moments says nobody will ask for. If that turns out wrong it has to go back, which only MP4 and MOV
+  // files do exactly: their index lists every picture.
+  int mov = !strncmp(v->f->iformat->name, "mov,", 4), mkv = !strncmp(v->f->iformat->name, "matroska,", 9);
+  if ((s->codecpar->codec_id == AV_CODEC_ID_H264 || s->codecpar->codec_id == AV_CODEC_ID_HEVC) && (s->codecpar->field_order == AV_FIELD_UNKNOWN || s->codecpar->field_order == AV_FIELD_PROGRESSIVE)) v->thrifty = mov ? 2 : mkv;
+  v->goal = v->due = -INFINITY;
   v->pkt = av_packet_alloc(); v->cur = av_frame_alloc(); v->next = av_frame_alloc(); v->conv = av_frame_alloc();
   return H(v);
 }
@@ -274,6 +290,25 @@ static double when(Video *v, AVFrame *f) {
   return (t - v->start) * v->tb;
 }
 
+// Whether the packet about to be decoded can be left out if no other picture needs it.
+static enum AVDiscard unseen(Video *v) {
+  const AVPacket *p = v->pkt;
+  if (p->pts == AV_NOPTS_VALUE) v->thrifty = 0;
+  if (!v->thrifty || (p->flags & AV_PKT_FLAG_DISCARD)) return AVDISCARD_DEFAULT;
+  double at = (p->pts - v->start) * v->tb;
+  int late = at < v->due;
+  if (at <= v->goal && !late) v->due = at;
+  // After a jump a decoder may need any picture until it gives its first one.
+  if (!v->have_cur) return AVDISCARD_DEFAULT;
+  if (late) return AVDISCARD_NONREF;  // a later one is on screen by then
+  if (at <= v->goal) return AVDISCARD_DEFAULT;
+  // Decoders work ahead. When moments come at an even pace, the next ones are known: 60 pictures a second in a video of 30 show every other one.
+  if (v->thrifty < 2 || v->steady < 3 || v->each <= 0 || v->step <= v->each || v->left >= 64) return AVDISCARD_DEFAULT;
+  if (v->goal + ceil((at - v->goal) / v->step) * v->step < at + v->each) return AVDISCARD_DEFAULT;
+  v->gone[v->left++] = at;
+  return AVDISCARD_NONREF;
+}
+
 // The next picture out of the decoder, in the order they're shown.
 static int pull(Video *v, AVFrame *f) {
   for (;;) {
@@ -283,7 +318,7 @@ static int pull(Video *v, AVFrame *f) {
     for (;;) {
       e = av_read_frame(v->f, v->pkt);
       if (e < 0) { avcodec_send_packet(v->c, NULL); break; }
-      if (v->pkt->stream_index == v->st) { avcodec_send_packet(v->c, v->pkt); av_packet_unref(v->pkt); break; }
+      if (v->pkt->stream_index == v->st) { v->c->skip_frame = unseen(v); avcodec_send_packet(v->c, v->pkt); av_packet_unref(v->pkt); break; }
       av_packet_unref(v->pkt);
     }
   }
@@ -303,8 +338,15 @@ double blot_video_key(int64_t h, double t) {
 static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn) {
   if (turn == 0) { for (int y = 0; y < h; y++) memcpy(d + (size_t)y * w, s + (ptrdiff_t)y * stride, w); return; }
   if (turn == 2) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) d[(size_t)(h - 1 - y) * w + w - 1 - x] = s[(ptrdiff_t)y * stride + x]; return; }
-  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)  // turned pictures are h wide
-    d[turn == 1 ? (size_t)x * h + (h - 1 - y) : (size_t)(w - 1 - x) * h + y] = s[(ptrdiff_t)y * stride + x];
+  // Turned pictures are h wide. In small squares, so that few rows of either side are in use at once.
+  for (int top = 0; top < h; top += 16) for (int left = 0; left < w; left += 16) {
+    int end = top + 16 < h ? top + 16 : h, side = left + 16 < w ? left + 16 : w;
+    for (int x = left; x < side; x++) {
+      const uint8_t *from = s + (ptrdiff_t)top * stride + x;
+      if (turn == 1) { uint8_t *to = d + (size_t)x * h + (h - 1 - top); for (int y = top; y < end; y++, from += stride) *to-- = *from; }
+      else { uint8_t *to = d + (size_t)(w - 1 - x) * h + top; for (int y = top; y < end; y++, from += stride) *to++ = *from; }
+    }
+  }
 }
 
 // HDR colours squeezed into what BT.709 can show.
@@ -361,6 +403,9 @@ static int32_t anim_frame(Video *v, double t, uint8_t *px, size_t n, uint8_t *al
 static int video_reach(Video *v, double t) {
   const double slack = 1e-4;
   int fresh = 0;
+  double step = t + slack - v->goal;
+  if (step != 0) { v->steady = fabs(step - v->step) < 1e-6 ? v->steady + 1 : 0; v->step = step; v->goal = t + slack; }
+again:
   if (v->have_cur && t + slack < when(v, v->cur)) v->have_cur = v->have_next = 0, fresh = 2;
   else if (v->have_next && t > when(v, v->next) + 1.0) {
     double k = blot_video_key(H(v), t);
@@ -369,7 +414,7 @@ static int video_reach(Video *v, double t) {
   if (fresh == 2) {
     if (av_seek_frame(v->f, v->st, (int64_t)(t / v->tb) + v->start, AVSEEK_FLAG_BACKWARD) < 0) av_seek_frame(v->f, v->st, 0, AVSEEK_FLAG_BACKWARD);
     avcodec_flush_buffers(v->c);
-    v->eof = 0;
+    v->eof = 0; v->due = -INFINITY; v->left = 0;
   }
   if (!v->have_cur) {
     if (!pull(v, v->cur)) FAIL("no picture at %.3f s", t);
@@ -381,6 +426,14 @@ static int video_reach(Video *v, double t) {
     AVFrame *x = v->cur; v->cur = v->next; v->next = x;
     av_frame_unref(v->next); v->have_next = 0; fresh = 1;
   }
+  // The pace changed and this moment shows a picture that was left out: back to where it can be decoded, and no more guessing.
+  double now = when(v, v->cur);
+  int kept = 0;
+  for (int i = 0; i < v->left; i++) {
+    if (v->gone[i] > now && v->gone[i] <= v->goal) { v->have_cur = v->have_next = 0; v->thrifty = 1; fresh = 2; goto again; }
+    if (v->gone[i] > now) v->gone[kept++] = v->gone[i];
+  }
+  v->left = kept;
   return fresh != 0;
 }
 
@@ -1255,6 +1308,9 @@ typedef struct {
   Lane lane[LANES];
 } Line;
 static Line *line;
+static pid_t first; __attribute__((constructor)) static void note_first(void) { first = getpid(); }
+// Whether this process decodes for everybody: the line's reader, or a program that never split up.
+static int only_reader(void) { return line || getpid() == first; }
 static int lane_now = -1; static int64_t n_now = -1;
 static size_t page_up(size_t n) { return (n + 4095) & ~(size_t)4095; }
 static uint8_t *line_same(void) { return (uint8_t *)line + page_up(sizeof(Line)); }

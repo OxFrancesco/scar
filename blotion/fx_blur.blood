@@ -32,9 +32,10 @@ fn bell(r: f64) -> Vec<Tap> {
     o
 }
 
+@overflow(wrap)
 fn add_bytes(mut t: [f32], s: [u8], k: f32) requires s.len == t.len { for i in 0..t.len { t[i] += s[i].to_f32() * k } }
 fn add_floats(mut t: [f32], s: [f32], k: f32) requires s.len == t.len { for i in 0..t.len { t[i] += s[i] * k } }
-fn give_bytes(t: [f32], mut d: [u8]) requires d.len == t.len { for i in 0..t.len { d[i] = (std.num.clamp(t[i], 0.0f32, 255.0f32) + 0.5).to_u8() } }
+fn give_bytes(t: [f32], mut d: [u8]) requires d.len == t.len { for i in 0..t.len { let v = t[i]; d[i] = floor32((if v < 0.0 { 0.0 } else if v > 255.0 { 255.0 } else { v }) + 0.5).0.to_u8() } }
 fn wipe_floats(mut t: [f32]) { for i in 0..t.len { t[i] = 0.0 } }
 
 /// The same blur all over, across, down or both. Edges go on for ever.
@@ -42,30 +43,40 @@ fn Sheet.smear(mut s: Sheet, r: f64, across: bool, down: bool) {
     if r <= 0.0 || s.w == 0 || s.h == 0 { return }
     let taps = bell(r)
     let row = s.w * 4
-    let sum: Vec<f32> = Vec.filled<f32>(row, 0.0f32)
+    let sum: Vec<f32> = Vec.filled<f32>(SPELL, 0.0f32)
     if across { s.smear_across(taps, std.f64.ceil(r).to_u64() + 1, mut sum) }
     if down {
         let from = s.px.clone()
         let last = s.h.to_i64() - 1
         for y in 0..s.h {
-            wipe_floats(mut sum.items.slice_mut(0, row))
-            for t in taps { let q = std.num.clamp(y.to_i64() + t.off, 0, last).to_u64(); add_bytes(mut sum.items.slice_mut(0, row), from.view_of()[q * row..q * row + row], t.k) }
-            give_bytes(sum.view_of(), mut s.px.items.slice_mut(y * row, y * row + row))
+            let a: u64 = 0
+            while a < row {
+                let n = std.num.min(SPELL, row - a)
+                wipe_floats(mut sum.items.slice_mut(0, n))
+                for t in taps { let q = std.num.clamp(y.to_i64() + t.off, 0, last).to_u64() * row + a; add_bytes(mut sum.items.slice_mut(0, n), from.view_of()[q..q + n], t.k) }
+                give_bytes(sum.view_of()[0..n], mut s.px.items.slice_mut(y * row + a, y * row + a + n))
+                a += n
+            }
         }
     }
 }
+/// How many numbers of a row add up at a time: few enough to stay in the processor's nearest memory.
+const SPELL: u64 = 1024
 /// `m` is the room a row needs on either side.
 fn Sheet.smear_across(mut s: Sheet, taps: Vec<Tap>, m: u64, mut sum: Vec<f32>) {
     let row = s.w * 4
     let line: Vec<u8> = Vec.filled<u8>((s.w + 2 * m) * 4, 0u8)
     for y in 0..s.h {
-        for x in 0..s.w + 2 * m {
-            let q = if x < m { 0 } else { std.num.min(x - m, s.w - 1) }
-            for c in 0..4u64 { line[x * 4 + c] = s.px[y * row + q * 4 + c] }
+        copy(mut line.items.slice_mut(m * 4, m * 4 + row), s.px.view_of()[y * row..y * row + row])
+        for x in 0..m * 4 { line[x] = s.px[y * row + x % 4]; line[m * 4 + row + x] = s.px[y * row + row - 4 + x % 4] }
+        let a: u64 = 0
+        while a < row {
+            let n = std.num.min(SPELL, row - a)
+            wipe_floats(mut sum.items.slice_mut(0, n))
+            for t in taps { let q = (m.to_i64() + t.off).to_u64() * 4 + a; add_bytes(mut sum.items.slice_mut(0, n), line.view_of()[q..q + n], t.k) }
+            give_bytes(sum.view_of()[0..n], mut s.px.items.slice_mut(y * row + a, y * row + a + n))
+            a += n
         }
-        wipe_floats(mut sum.items.slice_mut(0, row))
-        for t in taps { let a = (m.to_i64() + t.off).to_u64() * 4; add_bytes(mut sum.items.slice_mut(0, row), line.view_of()[a..a + row], t.k) }
-        give_bytes(sum.view_of(), mut s.px.items.slice_mut(y * row, y * row + row))
     }
 }
 
@@ -101,7 +112,10 @@ fn Sheet.beside(s: Sheet, x: i64, y: i64, d: i64, down: bool, last: i64) -> Px {
 
 fn Sheet.copy_of(s: Sheet) -> Sheet { Sheet { w: s.w, h: s.h, px: s.px.clone(), plan: false, mark: 0 } }
 /// No colour brighter than its own transparency, which a browser can't hold either.
-fn Px.held(p: Px) -> Px { let a = sat(p.a); Px { r: std.num.clamp(p.r, 0.0, a), g: std.num.clamp(p.g, 0.0, a), b: std.num.clamp(p.b, 0.0, a), a } }
+@inline(always)
+fn Px.held(p: Px) -> Px { let a = sat(p.a); Px { r: between_0(p.r, a), g: between_0(p.g, a), b: between_0(p.b, a), a } }
+@inline(always)
+fn between_0(x: f32, a: f32) -> f32 { if x < 0.0 { 0.0 } else if x > a { a } else { x } }
 
 /// `blur`: `radius` in pixels, along one axis or both.
 pub struct Blur { pub radius: f64 = 0.0, pub horizontal: bool = true, pub vertical: bool = true }

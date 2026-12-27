@@ -128,3 +128,19 @@ test "a picture keeps its colour and its holes" {
     assert std.i32.abs(f.px[5 * 16 + 3].to_i32() - ink(0xff0000).y.to_i32()) <= 1
     assert f.px[5 * 16 + 12] == 16
 }
+
+fn draw_some(mut f: Frame, src: [u8], s: Stamp, x: f64) {
+    show(mut f, src, 64, 64, Place { x: x - 20.0, y: -8.3, w: 90.0, h: 90.0 }, Look { opacity: 0.9, radius: 6.0 })
+    f.stamp(s, x, 20.4, ink(0xffffff), Look {})
+    f.rect(Place { x, y: 40.0, w: 20.5, h: 9.0 }, ink(0xdc1f3a), Look { opacity: 0.5, radius: 3.0 })
+}
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn draw_again(mut f: Frame, src: [u8], s: Stamp, x: f64) { draw_some(mut f, src, s, x) }
+test "once warm, footage, words and boxes are drawn without asking for memory" {
+    let f = grey(64, 64)
+    let src: Vec<u8> = [(i * 7 % 251).to_u8() for i in 0..bytes_of(64, 64)]
+    let s = Stamp.of(24, 12, [(i * 5 % 256).to_u8() for i in 0..24 * 12u64])
+    draw_some(mut f, src.view_of(), s, 9.5)
+    draw_again(mut f, src.view_of(), s, 3.25)
+    draw_again(mut f, src.view_of(), s, 17.5)
+}

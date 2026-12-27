@@ -25,46 +25,136 @@ fn Frame.blend_layer(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8],
     let (u0, v0) = (f.at_u(), f.at_v())
     let (ox, oy) = (x0.to_u64(), y0.to_u64())
     let glass = f.alpha.len() > 0
-    let mode = look.blend
-    let light = mode is .PlusLighter
+    let m = cx1 - cx0
+    // Two rows of pixels share one row of colour. Each channel has a row of its own, so many pixels are worked out at once.
+    let r2 = m * 2
+    let k = Mixed.new(m)
     for by in cy0..cy1 {
-        for bx in cx0..cx1 {
-            let s0 = by * 2 * w + bx * 2
-            // Nothing here on the layer: nothing changes.
-            if al.len > 0 && al[s0] == 0 && al[s0 + 1] == 0 && al[s0 + w] == 0 && al[s0 + w + 1] == 0 { continue }
-            let c = by * (w / 2) + bx
-            let ha: f32 = if ah.len > 0 { ah[c].to_f32() / 255.0 } else { 1.0 }
-            let uh: f32 = if ha > 0.0 { 1.0 / ha } else { 0.0 }
-            let su = 128.0 + (px[n + c].to_f32() - 128.0) * uh
-            let sv = 128.0 + (px[n * 5 / 4 + c].to_f32() - 128.0) * uh
-            let d = (by + oy / 2) * (f.w / 2) + bx + ox / 2
-            let du = f.px[u0 + d].to_f32()
-            let dv = f.px[v0 + d].to_f32()
-            let (tu, tv) = (0.0f32, 0.0f32)
-            for q in 0..4u64 {
-                let i = s0 + (q & 1) + (q >> 1) * w
-                let at = (by * 2 + oy + (q >> 1)) * f.w + bx * 2 + ox + (q & 1)
-                let sa: f32 = if al.len > 0 { al[i].to_f32() / 255.0 } else { 1.0 }
-                let a = sa * op
-                let ab: f32 = if glass { f.alpha[at].to_f32() / 255.0 } else { 1.0 }
-                let un: f32 = if ab > 0.0 { 1.0 / ab } else { 0.0 }
-                let b = rgb_of(16.0 + (f.px[at].to_f32() - 16.0) * un, 128.0 + (du - 128.0) * un, 128.0 + (dv - 128.0) * un)
-                let us: f32 = if sa > 0.0 { 1.0 / sa } else { 0.0 }
-                let s = rgb_of(16.0 + (px[i].to_f32() - 16.0) * us, su, sv)
-                let o = if light { Rgb { r: std.num.min(1.0, b.r * ab + s.r * a), g: std.num.min(1.0, b.g * ab + s.g * a), b: std.num.min(1.0, b.b * ab + s.b * a) } } else {
-                    let x = blend(mode, b, s)
-                    let (i1, i2, i3) = (a * (1.0 - ab), ab * (1.0 - a), a * ab)
-                    Rgb { r: s.r * i1 + b.r * i2 + x.r * i3, g: s.g * i1 + b.g * i2 + x.g * i3, b: s.b * i1 + b.b * i2 + x.b * i3 }
-                }
-                let l = 0.2126 * o.r + 0.7152 * o.g + 0.0722 * o.b
-                f.px[at] = byte(16.0 + 219.0 * l)
-                tu += o.b - l
-                tv += o.r - l
-                if glass { f.alpha[at] = byte((ab * (1.0 - a) + a) * 255.0) }
-            }
-            f.px[u0 + d] = byte(128.0 + 224.0 * (tu / 4.0) / 1.8556)
-            f.px[v0 + d] = byte(128.0 + 224.0 * (tv / 4.0) / 1.5748)
+        let from = by * 2 * w + cx0 * 2
+        // Nothing here on the layer: nothing changes.
+        if al.len > 0 && !in_blocks(al[from..from + r2], al[from + w..from + w + r2], mut k.seen.items.slice_mut(0, m)) { continue }
+        let c = by * (w / 2) + cx0
+        let d = (by + oy / 2) * (f.w / 2) + cx0 + ox / 2
+        if ah.len > 0 { to_unit(ah[c..c + m], mut k.half.items.slice_mut(0, m)) }
+        whole_colour(px[n + c..n + c + m], k.half.view_of(), mut k.su.items.slice_mut(0, m))
+        whole_colour(px[n * 5 / 4 + c..n * 5 / 4 + c + m], k.half.view_of(), mut k.sv.items.slice_mut(0, m))
+        to_floats(f.px.view_of()[u0 + d..u0 + d + m], mut k.bu.items.slice_mut(0, m))
+        to_floats(f.px.view_of()[v0 + d..v0 + d + m], mut k.bv.items.slice_mut(0, m))
+        wipe_floats(mut k.tu.items.slice_mut(0, m))
+        wipe_floats(mut k.tv.items.slice_mut(0, m))
+        for q in 0..2u64 {
+            let i = from + q * w
+            let at = (by * 2 + oy + q) * f.w + cx0 * 2 + ox
+            if al.len > 0 { to_unit(al[i..i + r2], mut k.sa.items.slice_mut(0, r2)) }
+            if glass { to_unit(f.alpha.view_of()[at..at + r2], mut k.ab.items.slice_mut(0, r2)) }
+            behind_row(f.px.view_of()[at..at + r2], k.bu.view_of(), k.bv.view_of(), k.ab.view_of(), mut k.br.items.slice_mut(0, r2), mut k.bg.items.slice_mut(0, r2), mut k.bb.items.slice_mut(0, r2))
+            layer_row(px[i..i + r2], k.su.view_of(), k.sv.view_of(), k.sa.view_of(), mut k.sr.items.slice_mut(0, r2), mut k.sg.items.slice_mut(0, r2), mut k.sb.items.slice_mut(0, r2))
+            k.blend_row(look.blend, op, r2)
+            light_row(k.or.view_of(), k.og.view_of(), k.ob.view_of(), mut k.l.items.slice_mut(0, r2))
+            put_light(k.l.view_of(), k.seen.view_of(), mut f.px.items.slice_mut(at, at + r2))
+            sum_pairs(k.ob.view_of(), k.l.view_of(), mut k.tu.items.slice_mut(0, m))
+            sum_pairs(k.or.view_of(), k.l.view_of(), mut k.tv.items.slice_mut(0, m))
+            if glass { put_solid(k.ab.view_of(), k.sa.view_of(), op, k.seen.view_of(), mut f.alpha.items.slice_mut(at, at + r2)) }
         }
+        put_colour(k.tu.view_of(), 1.8556, k.seen.view_of(), mut f.px.items.slice_mut(u0 + d, u0 + d + m))
+        put_colour(k.tv.view_of(), 1.5748, k.seen.view_of(), mut f.px.items.slice_mut(v0 + d, v0 + d + m))
     }
     true
 }
+
+/// Rows to work on: what's behind (`b`), the layer (`s`) and both together (`o`) as red, green and blue, how solid the first two are,
+/// their colour planes, how light the result is, the sums its own colour planes are made from, and which blocks change at all.
+struct Mixed { br: Vec<f32>, bg: Vec<f32>, bb: Vec<f32>, sr: Vec<f32>, sg: Vec<f32>, sb: Vec<f32>, or: Vec<f32>, og: Vec<f32>, ob: Vec<f32>, ab: Vec<f32>, sa: Vec<f32>, l: Vec<f32>, bu: Vec<f32>, bv: Vec<f32>, su: Vec<f32>, sv: Vec<f32>, half: Vec<f32>, tu: Vec<f32>, tv: Vec<f32>, seen: Vec<u8> }
+
+/// For `m` blocks of two by two.
+fn Mixed.new(m: u64) -> Mixed {
+    let z: Vec<f32> = Vec.filled<f32>(m * 2, 0.0f32)
+    let h: Vec<f32> = Vec.filled<f32>(m, 0.0f32)
+    let one: Vec<f32> = Vec.filled<f32>(m * 2, 1.0f32)
+    Mixed { br: z.clone(), bg: z.clone(), bb: z.clone(), sr: z.clone(), sg: z.clone(), sb: z.clone(), or: z.clone(), og: z.clone(), ob: z.clone(), ab: one.clone(), sa: move one, l: move z, bu: h.clone(), bv: h.clone(), su: h.clone(), sv: h.clone(), half: Vec.filled<f32>(m, 1.0f32), tu: h.clone(), tv: move h, seen: Vec.filled<u8>(m, 255u8) }
+}
+
+fn Mixed.blend_row(mut k: Mixed, mode: Blend, op: f32, n: u64) {
+    if mode is .Hue || mode is .Saturation || mode is .Color || mode is .Luminosity { k.blend_whole(mode, op); return }
+    let (a, s) = (k.ab.view_of()[0..n], k.sa.view_of()[0..n])
+    blend_one(mode, k.br.view_of(), k.sr.view_of(), a, s, op, mut k.or.items.slice_mut(0, n))
+    blend_one(mode, k.bg.view_of(), k.sg.view_of(), a, s, op, mut k.og.items.slice_mut(0, n))
+    blend_one(mode, k.bb.view_of(), k.sb.view_of(), a, s, op, mut k.ob.items.slice_mut(0, n))
+}
+
+/// The modes that look at all three channels together.
+fn Mixed.blend_whole(mut k: Mixed, mode: Blend, op: f32) {
+    for i in 0..k.l.len() {
+        let b = Rgb { r: k.br[i], g: k.bg[i], b: k.bb[i] }
+        let s = Rgb { r: k.sr[i], g: k.sg[i], b: k.sb[i] }
+        let x = blend(mode, b, s)
+        let a = k.sa[i] * op
+        let ab = k.ab[i]
+        let (i1, i2, i3) = (a * (1.0 - ab), ab * (1.0 - a), a * ab)
+        k.or[i] = s.r * i1 + b.r * i2 + x.r * i3
+        k.og[i] = s.g * i1 + b.g * i2 + x.g * i3
+        k.ob[i] = s.b * i1 + b.b * i2 + x.b * i3
+    }
+}
+
+/// One channel. The mode is settled before the row starts.
+fn blend_one(mode: Blend, b: [f32], s: [f32], ab: [f32], sa: [f32], op: f32, mut o: [f32]) requires b.len == o.len && s.len == o.len && ab.len == o.len && sa.len == o.len {
+    match mode {
+        .Multiply => blend_as(.Multiply, b, s, ab, sa, op, mut o),
+        .Screen => blend_as(.Screen, b, s, ab, sa, op, mut o),
+        .Overlay => blend_as(.Overlay, b, s, ab, sa, op, mut o),
+        .Darken => blend_as(.Darken, b, s, ab, sa, op, mut o),
+        .Lighten => blend_as(.Lighten, b, s, ab, sa, op, mut o),
+        .ColorDodge => blend_as(.ColorDodge, b, s, ab, sa, op, mut o),
+        .ColorBurn => blend_as(.ColorBurn, b, s, ab, sa, op, mut o),
+        .HardLight => blend_as(.HardLight, b, s, ab, sa, op, mut o),
+        .SoftLight => blend_as(.SoftLight, b, s, ab, sa, op, mut o),
+        .Difference => blend_as(.Difference, b, s, ab, sa, op, mut o),
+        .Exclusion => blend_as(.Exclusion, b, s, ab, sa, op, mut o),
+        .PlusLighter => { for i in 0..o.len { o[i] = least(1.0, b[i] * ab[i] + s[i] * (sa[i] * op)) } }
+        _ => blend_as(.Normal, b, s, ab, sa, op, mut o),
+    }
+}
+@inline(always)
+fn blend_as(mode: Blend, b: [f32], s: [f32], ab: [f32], sa: [f32], op: f32, mut o: [f32]) requires b.len == o.len && s.len == o.len && ab.len == o.len && sa.len == o.len {
+    for i in 0..o.len {
+        let a = sa[i] * op
+        o[i] = s[i] * (a * (1.0 - ab[i])) + b[i] * (ab[i] * (1.0 - a)) + one(mode, b[i], s[i]) * (a * ab[i])
+    }
+}
+
+/// Which blocks of two by two hold anything. False when none does.
+fn in_blocks(a: [u8], b: [u8], mut o: [u8]) -> bool requires a.len == o.len * 2 && b.len == a.len {
+    let any: u8 = 0
+    for i in 0..o.len { let v = a[i * 2] | a[i * 2 + 1] | b[i * 2] | b[i * 2 + 1]; o[i] = v; any = any | v }
+    any != 0
+}
+fn to_unit(s: [u8], mut o: [f32]) requires s.len == o.len { for i in 0..o.len { o[i] = s[i].to_f32() / 255.0 } }
+fn to_floats(s: [u8], mut o: [f32]) requires s.len == o.len { for i in 0..o.len { o[i] = s[i].to_f32() } }
+/// How often a colour multiplied by `a` holds itself.
+@inline(always)
+fn undo(a: f32) -> f32 { if a > 0.0 { 1.0 / a } else { 0.0 } }
+/// A colour plane without the transparency in it.
+fn whole_colour(s: [u8], a: [f32], mut o: [f32]) requires s.len == o.len && a.len == o.len { for i in 0..o.len { o[i] = 128.0 + (s[i].to_f32() - 128.0) * undo(a[i]) } }
+/// Red, green and blue of a row whose colour planes are still multiplied.
+fn behind_row(y: [u8], u: [f32], v: [f32], a: [f32], mut r: [f32], mut g: [f32], mut b: [f32]) requires u.len * 2 == y.len && v.len == u.len && a.len == y.len && r.len == y.len && g.len == y.len && b.len == y.len {
+    for i in 0..y.len {
+        let k = undo(a[i])
+        let c = rgb_of(16.0 + (y[i].to_f32() - 16.0) * k, 128.0 + (u[i / 2] - 128.0) * k, 128.0 + (v[i / 2] - 128.0) * k)
+        r[i] = c.r; g[i] = c.g; b[i] = c.b
+    }
+}
+/// The same where they no longer are.
+fn layer_row(y: [u8], u: [f32], v: [f32], a: [f32], mut r: [f32], mut g: [f32], mut b: [f32]) requires u.len * 2 == y.len && v.len == u.len && a.len == y.len && r.len == y.len && g.len == y.len && b.len == y.len {
+    for i in 0..y.len {
+        let c = rgb_of(16.0 + (y[i].to_f32() - 16.0) * undo(a[i]), u[i / 2], v[i / 2])
+        r[i] = c.r; g[i] = c.g; b[i] = c.b
+    }
+}
+fn light_row(r: [f32], g: [f32], b: [f32], mut l: [f32]) requires r.len == l.len && g.len == l.len && b.len == l.len { for i in 0..l.len { l[i] = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i] } }
+fn put_light(l: [f32], seen: [u8], mut d: [u8]) requires l.len == d.len && seen.len * 2 == d.len { for i in 0..d.len { d[i] = if seen[i / 2] != 0 { byte(16.0 + 219.0 * l[i]) } else { d[i] } } }
+fn sum_pairs(c: [f32], l: [f32], mut t: [f32]) requires c.len == t.len * 2 && l.len == c.len { for i in 0..t.len { t[i] = t[i] + (c[i * 2] - l[i * 2]) + (c[i * 2 + 1] - l[i * 2 + 1]) } }
+fn put_solid(ab: [f32], sa: [f32], op: f32, seen: [u8], mut d: [u8]) requires ab.len == d.len && sa.len == d.len && seen.len * 2 == d.len {
+    for i in 0..d.len { let a = sa[i] * op; d[i] = if seen[i / 2] != 0 { byte((ab[i] * (1.0 - a) + a) * 255.0) } else { d[i] } }
+}
+fn put_colour(t: [f32], k: f32, seen: [u8], mut d: [u8]) requires t.len == d.len && seen.len == d.len { for i in 0..d.len { d[i] = if seen[i] != 0 { byte(128.0 + 224.0 * (t[i] / 4.0) / k) } else { d[i] } } }

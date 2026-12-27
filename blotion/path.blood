@@ -31,6 +31,18 @@ pub fn Path.to_d(p: Path) -> str {
     o
 }
 
+/// Says which path it is, as one number. Paths whose `to_d` reads the same have the same one, and no text is made for it.
+fn Path.key(p: Path, seed: u64) -> u64 {
+    let k = std.hash.wymix(seed ^ 0x9E37_79B9_7F4A_7C15, p.d.cmds.len() ^ 0xD6E8_FEB8_6659_FD93)
+    for c in p.d.cmds {
+        let q = points_of(c)
+        k = std.hash.wymix(k ^ 0xA076_1D64_78BD_642F, kind_of(c) ^ 0xE703_7ED1_A0B4_28DB)
+        for i in 0..count_of(c) { k = std.hash.wymix(k ^ 0xA076_1D64_78BD_642F, (std.f64.round(q[i] * 1000000.0) / 1000000.0 + 0.0).to_bits() ^ 0xE703_7ED1_A0B4_28DB) }
+    }
+    k
+}
+fn count_of(c: svg.PathCmd) -> u64 { match c { .Move { .. } => 2, .Line { .. } => 2, .Quad { .. } => 4, .Cubic { .. } => 6, .Close => 0 } }
+
 /// Moves every point. `f` gets a point and returns where it goes.
 pub fn Path.each(p: Path, f: (f64, f64) -> (f64, f64)) -> Path {
     let o = Path.new()
@@ -77,9 +89,32 @@ fn Path.flat(p: Path, most: f64) -> Path {
 
 /// The box it fills. `getBoundingBox`.
 pub fn Path.bounds(p: Path) -> Place {
-    let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
-    for q in p.walk().pts { x0 = std.num.min(x0, q.0); y0 = std.num.min(y0, q.1); x1 = std.num.max(x1, q.0); y1 = std.num.max(y1, q.1) }
-    if x1 < x0 { Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { Place { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }
+    // The same points as `walk`, without measuring the way between them.
+    let b = Extent { x0: 1.0e18, y0: 1.0e18, x1: -1.0e18, y1: -1.0e18 }
+    let (cx, cy, sx, sy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for c in p.d.cmds {
+        match c {
+            .Move { x, y } => { b.to(x, y); cx = x; cy = y; sx = x; sy = y }
+            .Line { x, y } => { b.to(x, y); cx = x; cy = y }
+            .Quad { cx: ax, cy: ay, x, y } => { for i in 1..STEPS + 1 { let q = quad_at(i, cx, cy, ax, ay, x, y); b.to(q.0, q.1) }; cx = x; cy = y }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => { for i in 1..STEPS + 1 { let q = cubic_at(i, cx, cy, c1x, c1y, c2x, c2y, x, y); b.to(q.0, q.1) }; cx = x; cy = y }
+            .Close => { if b.x1 >= b.x0 && (cx != sx || cy != sy) { b.to(sx, sy) }; cx = sx; cy = sy }
+        }
+    }
+    if b.x1 < b.x0 { Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } } else { Place { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 } }
+}
+struct Extent { x0: f64, y0: f64, x1: f64, y1: f64 }
+@inline(always)
+fn Extent.to(mut b: Extent, x: f64, y: f64) { b.x0 = low(b.x0, x); b.y0 = low(b.y0, y); b.x1 = high(b.x1, x); b.y1 = high(b.y1, y) }
+
+/// Step `i` of `STEPS` along a curve.
+@inline(always)
+fn quad_at(i: u64, cx: f64, cy: f64, ax: f64, ay: f64, x: f64, y: f64) -> (f64, f64) { let t = i.to_f64() / STEPS.to_f64(); let u = 1.0 - t; (u * u * cx + 2.0 * u * t * ax + t * t * x, u * u * cy + 2.0 * u * t * ay + t * t * y) }
+@inline(always)
+fn cubic_at(i: u64, cx: f64, cy: f64, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) -> (f64, f64) {
+    let t = i.to_f64() / STEPS.to_f64()
+    let u = 1.0 - t
+    (u * u * u * cx + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x, u * u * u * cy + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y)
 }
 
 /// The path as points, close enough together to measure, with the distance walked at each.
@@ -107,15 +142,11 @@ fn Path.walk(p: Path) -> Walk {
             }
             .Line { x, y } => { w.to(x, y); cx = x; cy = y }
             .Quad { cx: ax, cy: ay, x, y } => {
-                for i in 1..STEPS + 1 { let t = i.to_f64() / STEPS.to_f64(); let u = 1.0 - t; w.to(u * u * cx + 2.0 * u * t * ax + t * t * x, u * u * cy + 2.0 * u * t * ay + t * t * y) }
+                for i in 1..STEPS + 1 { let q = quad_at(i, cx, cy, ax, ay, x, y); w.to(q.0, q.1) }
                 cx = x; cy = y
             }
             .Cubic { c1x, c1y, c2x, c2y, x, y } => {
-                for i in 1..STEPS + 1 {
-                    let t = i.to_f64() / STEPS.to_f64()
-                    let u = 1.0 - t
-                    w.to(u * u * u * cx + 3.0 * u * u * t * c1x + 3.0 * u * t * t * c2x + t * t * t * x, u * u * u * cy + 3.0 * u * u * t * c1y + 3.0 * u * t * t * c2y + t * t * t * y)
-                }
+                for i in 1..STEPS + 1 { let q = cubic_at(i, cx, cy, c1x, c1y, c2x, c2y, x, y); w.to(q.0, q.1) }
                 cx = x; cy = y
             }
             .Close => { if w.pts.len() > 0 && (cx != sx || cy != sy) { w.to(sx, sy) }; cx = sx; cy = sy }
@@ -292,13 +323,15 @@ fn cover(d: svg.PathBuf, even_odd: bool, x: f64, y: f64, w: u64, h: u64) -> Stam
     let c = svg.canvas_try_new(w, h) catch { _ => return Stamp.of(4, 4, Vec.filled<u8>(16, 0u8)) }
     let s = svg.raster_scratch_new(w, h)
     svg.raster_fill_solid(mut c, d, svg.tf_translate(0.0 - x, 0.0 - y), if even_odd { .EvenOdd } else { .NonZero }, 0xFFFFFFFF, mut s)
-    let m: Vec<u8> = Vec.with_capacity<u8>(w * h)
-    for i in 0..w * h { m.push(c.pixels[i * 4 + 3]) }
+    let m: Vec<u8> = Vec.filled<u8>(w * h, 0u8)
+    alphas(c.pixels.view_of()[0..w * h * 4], mut m.items.slice_mut(0, w * h))
     let o = Stamp.of(w, h, move m)
     o.x = x
     o.y = y
     o
 }
+
+fn alphas(p: [u8], mut o: [u8]) requires p.len == o.len * 4 { for i in 0..o.len { o[i] = p[i * 4 + 3] } }
 
 fn raster(d: svg.PathBuf, even_odd: bool) -> Stamp {
     let b = svg.path_bbox(d)
