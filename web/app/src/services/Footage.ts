@@ -1,10 +1,11 @@
 // Files of a video, named by what's in them. Where the bytes are is this service's business alone: here, on the person's own device.
 import { Context, Effect, Layer } from "effect"
+import { type Known, sumOf } from "../../../core/core.ts"
 import { type Problem, problem } from "./Problem.ts"
 import * as Store from "./Store.ts"
 
-/** Footage by its content: the same on every device. The rule for `sum` is in web/README.md. */
-export interface Ref { readonly sum: string; readonly size: number; readonly name: string }
+/** Footage by its content: the same on every device, and in the `files` of the timeline. */
+export type Ref = Known
 /** A file somebody chose, with the handle that finds it again where the browser gives one. */
 export interface Chosen { readonly file: File; readonly handle?: FileSystemFileHandle | undefined }
 /** Where it stands: ready, waiting for the person's yes, or nowhere to be found. */
@@ -20,13 +21,6 @@ interface Shape {
   readonly remove: (ref: Ref) => Effect.Effect<void, Problem>
 }
 export class Footage extends Context.Service<Footage, Shape>()("scar/Footage") {}
-
-const PIECE = 65536
-export const sumOf = async (f: Blob) => {
-  const size = f.size, head = new Uint8Array(8); new DataView(head.buffer).setBigUint64(0, BigInt(size), true)
-  const parts = size <= PIECE * 64 ? [f] : Array.from({ length: 64 }, (_, i) => { const a = Math.floor(i * (size - PIECE) / 63); return f.slice(a, a + PIECE) })
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await new Blob([head, ...parts]).arrayBuffer())).subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")
-}
 
 const TYPES: Record<Kind, Record<string, string[]>> = {
   video: { "video/*": [".mp4", ".mov", ".m4v", ".mkv", ".webm"], "image/*": [".png", ".jpg", ".jpeg", ".webp"], "application/json": [".json"], "text/plain": [".srt", ".vtt"], "audio/*": [".mp3", ".m4a", ".wav"] },
@@ -61,9 +55,9 @@ const local = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: bro
 export const FootageHere = Layer.succeed(Footage, Footage.of({
   choose: (kind, several) => local(() => picked(kind, several)),
   add: Effect.fn("Footage.add")(function* ({ file, handle }: Chosen) {
-    const sum = yield* local(() => sumOf(file)), ref: Ref = { sum, size: file.size, name: file.name }, row: Row = handle ? { ...ref, handle } : file.size <= SMALL ? { ...ref, blob: file } : ref
+    const ref = yield* local(() => sumOf(file, file.name)), row: Row = handle ? { ...ref, handle } : file.size <= SMALL ? { ...ref, blob: file } : ref
     yield* Store.put("footage", row)
-    if (!handle && file.size > SMALL) yield* Effect.forkDetach(local(() => copy(file, sum)).pipe(Effect.flatMap((copied) => copied ? Store.put("footage", { ...row, copied }) : Effect.void), Effect.ignore))
+    if (!handle && file.size > SMALL) yield* Effect.forkDetach(local(() => copy(file, ref.sum)).pipe(Effect.flatMap((copied) => copied ? Store.put("footage", { ...row, copied }) : Effect.void), Effect.ignore))
     return ref
   }),
   find: Effect.fn("Footage.find")(function* (ref: Ref) {

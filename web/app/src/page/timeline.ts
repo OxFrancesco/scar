@@ -2,6 +2,7 @@
 import type { Desk } from "./desk.ts"
 import { Glide, type Mover, Speed, Spring, buzz, calm, clamp, hold, loop, mix, rubber, wake } from "./feel.ts"
 import { type Smalls, loud } from "./smalls.ts"
+import { step } from "../../../core/core.ts"
 import { type Layer, type Piece, type View, limits, snap } from "./view.ts"
 
 type Lane = [start: number, size: number];
@@ -155,7 +156,7 @@ export class Timeline {
       else if (m === "trim") { this.trimming = null; this.over = 0; d.commit(); }
       else if (m === "layer") d.commit();
       else if (m === "lift" && this.lift) {
-        const l = this.lift, r = this.liftRect(); l.scroll = 0; this.seen = null; l.home = new Spring(1).aim(0); l.hx = r.x; l.hy = r.y; if (l.at !== d.clip(l.id)?.index) d.live((core, together) => d.move(core, l.id, l.at, together));
+        const l = this.lift, r = this.liftRect(); l.scroll = 0; this.seen = null; l.home = new Spring(1).aim(0); l.hx = r.x; l.hy = r.y; if (l.at !== d.clip(l.id)?.index) d.live(d.carrying(l.id, l.at));
         const t = d.view.pieces.find((q) => q.clip.id === l.id)?.start ?? d.now; d.commit(); buzz(8); this.pps.aim(this.zoom); d.glide(t + 0.001); if (calm()) this.lift = null;
       } else d.let(0);
       wake();
@@ -296,10 +297,10 @@ export class Timeline {
   }
 }
 
-/** Moves one end of a piece to second `s` of its file. An end beside a struck part moves that part, and any other end is the clip's own. */
+/** Moves one end of a piece to second `s` of its file. */
 export const trimTo = (d: Desk, p: Piece, side: Side, s: number, at?: (v: View) => number) => {
-  const c = p.clip, own = side === "in" ? Math.abs(c.in - p.from) < 0.003 : Math.abs(c.out - p.to) < 0.003, x = Math.round(s * 1000) / 1000;
-  const ok = d.live((core, together) => own ? core.set(`${c.address}.${side}`, x, { together }) : core.set(`${c.address}.struck`, c.struck.map(([a, b]) => side === "in" ? [a, Math.abs(b - p.from) < 0.003 ? x : b] : [Math.abs(a - p.to) < 0.003 ? x : a, b]).filter(([a, b]) => b! - a! > 0.001), { together }), at);
+  const which = d.view.pieces.findIndex((q) => q.key === p.key); if (which < 0) return false;
+  const ok = d.live([step.trim(which, side === "in" ? "start" : "end", Math.round(s * 1000) / 1000)], at);
   const now = d.piece(p); if (!now) return ok; const all = d.view.pieces, i = all.indexOf(now), q = all[side === "in" ? i - 1 : i + 1], me = { src: now.clip.src, t: side === "in" ? now.from : now.to - 0.03 }, other = q ? { src: q.clip.src, t: side === "in" ? q.to - 0.03 : q.from } : null;
   d.sides(side === "in" ? other : me, side === "in" ? me : other, side === "in" ? 1 : 0); return ok;
 };
@@ -307,7 +308,7 @@ export const trimTo = (d: Desk, p: Piece, side: Side, s: number, at?: (v: View) 
 export const placeLayer = (d: Desk, id: string, start: number, end: number) => {
   const l = d.layer(id); if (!l) return false; const v = d.view, r = (x: number) => Math.round(x * 1000) / 1000, first = new Map<string, Piece>(); for (const p of v.pieces) if (!first.has(p.clip.id)) first.set(p.clip.id, p);
   const over = v.clips.find((c) => { const a = first.get(c.id); if (!a || !c.json.id || c.struck.length) return false; const all = v.pieces.filter((p) => p.clip.id === c.id); return start >= a.start - 1e-6 && end <= all[all.length - 1]!.end + 1e-6; }), base = over ? first.get(over.id)!.start : 0, { clip: _, ...rest } = l.json;
-  return d.live((core, together) => core.set(`layers[${l.index}]`, { ...rest, ...(over ? { clip: over.id } : {}), start: r(start - base), end: r(end - base) }, { together }));
+  return d.live([step.set(`layers[${l.index}]`, { ...rest, ...(over ? { clip: over.id } : {}), start: r(start - base), end: r(end - base) })]);
 };
 
 /** The whole video at once. Touch anywhere to go there. */

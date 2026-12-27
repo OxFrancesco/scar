@@ -1,7 +1,7 @@
 // One open project on the page: the core with its timeline, the playhead, what's chosen, and the workers kept up to date.
 // The canvases and the text read it many times a second. The rest of the page hears `Facts` when something in them changed.
 import { Effect } from "effect"
-import type { Answer, Core, Facts as FileFacts } from "../../../core/core.ts"
+import { type Answer, type Core, type Facts as FileFacts, type Step, step } from "../../../core/core.ts"
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
 import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel.ts"
@@ -31,7 +31,7 @@ export class Desk {
   readonly missing = new Set<string>()
   /** What went wrong with the last change, in the core's words. */
   refused = ""
-  private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private step = 0; private mine = { undo: false, redo: false }
+  private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private changes = 0; private mine = { undo: false, redo: false }
   private readonly ears = new Set<(k: News) => void>(); private readonly off: () => void; private said: Map<string, ReturnType<typeof spoken> extends Map<string, infer A> ? A : never> | undefined
   private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
 
@@ -118,7 +118,7 @@ export class Desk {
   get canUndo() { return this.mine.undo }
   get canRedo() { return this.mine.redo }
   /** What can be taken back is the core's to say. Changes of others are theirs to undo. */
-  private count() { const all = this.core.past().filter((p) => p.who === "me"); this.mine = { undo: all.some((p) => !p.undone), redo: all.some((p) => p.undone) } }
+  count() { const all = this.core.past().filter((p) => p.who === "me"); this.mine = { undo: all.some((p) => !p.undone), redo: all.some((p) => p.undone) } }
   private taken(a: Answer): boolean {
     if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
     this.refused = ""; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
@@ -126,8 +126,9 @@ export class Desk {
     return true
   }
   /** Makes a change and keeps the playhead on the same picture. False when the core refused it. */
-  edit(f: (core: Core, together: string) => Answer, o: { sel?: Sel; at?: number } = {}): boolean {
-    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = f(this.core, this.hold || `s${++this.step}`)
+  edit(steps: ReadonlyArray<Step>, o: { sel?: Sel; at?: number; together?: string } = {}): boolean {
+    if (!steps.length) return false
+    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = this.core.do(steps, { together: this.hold || o.together || `s${++this.changes}` })
     if (!this.taken(a)) { this.tell("sel"); return false }
     this.count(); this.now = clamp(o.at ?? (here ? timeOf(this.view, here.src, here.t, t) : t), 0, this.view.seconds)
     if (o.sel !== undefined) this.sel = o.sel
@@ -136,8 +137,8 @@ export class Desk {
   /** While something is held, all its changes count as one. `live` makes the next one, `commit` lets go. */
   begin() { this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
-  live(f: (core: Core, together: string) => Answer, at?: (v: View) => number): boolean {
-    if (!this.taken(f(this.core, this.hold))) return false
+  live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
+    if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false
     this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.tell("live"); return true
   }
   commit() {
@@ -152,16 +153,23 @@ export class Desk {
   undo() { if (this.canUndo) this.back(false) }
   redo() { if (this.canRedo) this.back(true) }
 
-  strike(a: number, b: number, together: string, core = this.core) { return this.each(a, b, (x) => core.strike(x.src, x.words, { together, clip: x.clip }), (w) => !!w.at) }
-  restore(a: number, b: number, together: string, core = this.core) { return this.each(a, b, (x) => core.restore(x.src, x.words, { together, clip: x.clip }), (w) => !w.at) }
-  private each(a: number, b: number, f: (x: ReturnType<typeof stretchesOf>[number]) => Answer, which: (w: View["words"][number]) => boolean): Answer {
+  /** The steps that cut the words of these rows, or bring them back. */
+  striking(a: number, b: number) { return this.each(a, b, "strike", (w) => !!w.at) }
+  restoring(a: number, b: number) { return this.each(a, b, "restore", (w) => !w.at) }
+  private each(a: number, b: number, how: "strike" | "restore", which: (w: View["words"][number]) => boolean): ReadonlyArray<Step> {
     const rows: number[] = []; for (let i = a; i <= b; i++) if (which(this.view.words[i]!)) rows.push(i)
-    let last = this.core.answer!; for (const x of stretchesOf(this.view, rows)) { last = f(x); if (!last.ok) return last } return last
+    return stretchesOf(this.view, rows).map((x) => step[how](x.src, x.words, x.clip))
   }
   /** Puts a clip elsewhere in the row. What hangs on it goes with it. */
-  move(core: Core, id: string, to: number, together: string) { const all = this.view.doc.clips.slice(), i = this.view.clips.findIndex((c) => c.id === id), [c] = all.splice(i, 1); all.splice(to, 0, c as Json); return core.set("clips", all, { together }) }
-  remove(core: Core, c: Clip, together: string) { return core.remove([c.address, ...this.view.layers.filter((l) => l.json.clip === c.id).map((l) => l.address)], { together }) }
-  splitHere() { return this.edit((core, together) => core.split(this.time, { together })) }
+  carrying(id: string, to: number): ReadonlyArray<Step> {
+    const v = this.view, i = v.clips.findIndex((c) => c.id === id); if (i < 0 || i === to) return []
+    const own = v.pieces.flatMap((p, k) => p.clip.index === i ? [k] : []), before = v.clips[to < i ? to : to + 1], at = before ? v.pieces.findIndex((p) => p.clip.index === before.index) : v.pieces.length
+    return own.length && at >= 0 ? [step.carry(own[0]!, own[own.length - 1]!, at)] : []
+  }
+  removing(c: Clip): ReadonlyArray<Step> { return [step.remove(c.address, ...this.view.layers.filter((l) => l.json.clip === c.id).map((l) => l.address))] }
+  splitHere() { return this.edit([step.split(this.time)]) }
+  /** Loads the same timeline again, with everything that was done to it: what the core knows about the files has changed. */
+  reload() { if (this.busy) { const off = this.on((k) => { if (k === "edit" && !this.busy) { off(); this.reload() } }); return } if (this.core.load(this.core.text(), { past: this.core.log() }).ok) this.refresh() }
   /** Works the view out again without a change, once what's in the files is known. */
   refresh() { this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.said = undefined }
   /** A file came back: the picture is drawn again. */

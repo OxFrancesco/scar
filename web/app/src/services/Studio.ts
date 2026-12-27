@@ -1,6 +1,6 @@
 // Opens a video and keeps it: brings the files to the workers and the core, saves after every change, and tells the page what it needs to draw.
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
-import { type Answer, Core, type Facts as FileFacts } from "../../../core/core.ts"
+import { type Answer, Core, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
 import { Smalls } from "../page/smalls.ts"
@@ -60,15 +60,15 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const coreFor = (text: string) => Effect.tryPromise({ try: async () => { const full = /"type"\s*:\s*"html"/.test(text); let m = wasm.get(full); if (!m) wasm.set(full, m = WebAssembly.compileStreaming(fetch(full ? "core.wasm" : "core-small.wasm"))); return new Core(await WebAssembly.instantiate(await m, {})) }, catch: (e) => explain(e, "start") })
     let inter: Promise<Uint8Array> | undefined
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
-    const load = (core: Core, text: string, give: (name: string) => boolean) => Effect.promise(async (): Promise<Answer> => {
-      let a = core.load(text); const done = new Set<string>()
+    const load = (core: Core, text: string, give: (name: string) => boolean, past: ReadonlyArray<Happened> = []) => Effect.promise(async (): Promise<Answer> => {
+      let a = core.load(text, { past }); const done = new Set<string>()
       for (let i = 0; i < 8; i++) {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
           if (/InterVariable\.ttf$/.test(w)) { const b = await (inter ??= fetch("inter.ttf").then(async (r) => new Uint8Array(await r.arrayBuffer()))); core.file(w, b); stage.pictures.tell("give", { name: w, bytes: b }); any = true } else if (give(w)) any = true
         }
-        if (!any) break; a = core.load(text)
+        if (!any) break; a = core.load(text, { past })
       }
       return a
     })
@@ -87,27 +87,27 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const kept = yield* Store.get<{ sum: string; levels: Float32Array }>("levels", ref.sum).pipe(Effect.orElseSucceed(() => undefined)), levels = kept?.levels ?? (yield* stage.ears.ask("levels", { name }))
       if (!kept) yield* Store.put("levels", { sum: ref.sum, levels }).pipe(Effect.ignore)
       if (open !== o) return
-      o.desk.levels.set(name, levels); o.desk.core.levels(name, levels); if (!o.desk.canUndo) o.desk.core.load(o.desk.core.text()); o.desk.tell("files")
+      o.desk.levels.set(name, levels); o.desk.core.levels(name, levels); o.desk.reload(); o.desk.tell("files")
     }).pipe(Effect.ignore)
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>) {
       yield* closeNow
       const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), o: Open = { desk, smalls, project, asks, release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) } for (const n of missing) desk.missing.add(n)
-      desk.refresh(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
+      desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
       const off = desk.on((k) => { if (k === "edit" || k === "time") later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden") void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       open = { ...o, release: () => { off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
-      told = ""; tell(); later(true); return { open: project.id } as Opened
+      told = ""; kept = 0; tell(); later(true); return { open: project.id } as Opened
     })
 
     // ---- saving, by itself
     const later = (changed: boolean) => { if (changed && saved) { saved = false; tell() } clearTimeout(timer); timer = window.setTimeout(() => void Effect.runPromise(save.pipe(Effect.ignore)), changed ? 400 : 1500) }
-    let shot = 0
+    let shot = 0, kept = 0
     const save = Effect.gen(function* () {
       const o = open; if (!o) return; clearTimeout(timer)
       const poster = Date.now() - shot > 15e3 && !o.desk.missing.size && !o.desk.player.on ? yield* stage.pictures.ask("poster", { width: 640 }).pipe(Effect.orElseSucceed(() => null)) : null; if (poster) shot = Date.now()
       o.project = { ...o.project, timeline: o.desk.core.text(), seconds: o.desk.view.seconds, at: o.desk.time, changed: Date.now(), ...(poster ? { poster } : {}) }
-      yield* projects.save(o.project); if (open === o && !saved) { saved = true; tell() }
+      const past = o.desk.core.log(kept); yield* projects.save(o.project); yield* projects.keepPast(o.project.id, past); kept = past.at(-1)?.n ?? kept; if (open === o && !saved) { saved = true; tell() }
     })
     const closeNow: Effect.Effect<void> = Effect.gen(function* () { if (!open) return; yield* save.pipe(Effect.ignore); const o = open; open = undefined; o.release(); for (const n of Object.keys(o.project.files)) { stage.pictures.tell("drop", { name: n }); stage.ears.tell("drop", { name: n }) } })
 
@@ -141,7 +141,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       if (!clips.length) return yield* problem("Choose a video or a picture", "Sound alone makes no video. Add the music once a video is open.")
       const said: Record<string, Uint8Array> = {}, words: Record<string, string> = {}, talk = Object.entries(used).find(([, u]) => u.facts.kind === "video" && u.facts.sound)?.[0]
       for (const t of texts) if (talk) { const name = free(t.file.name, (n) => n in said || n in used); said[name] = yield* transcript(t.file); words[talk] = name }
-      const doc = { clips, ...(audio.length ? { audio: audio.slice(0, 1) } : {}), ...(Object.keys(words).length ? { words } : {}) }
+      const doc = { clips, ...(audio.length ? { audio: audio.slice(0, 1) } : {}), ...(Object.keys(words).length ? { words } : {}), files: Object.fromEntries(Object.entries(used).map(([n, u]) => [n, u.ref])) }
       return yield* put(stem(media[0]!.file.name), JSON.stringify(doc), used, said, facts)
     })
     const put = Effect.fnUntraced(function* (name: string, text: string, used: Record<string, Used>, texts: Record<string, Uint8Array>, facts: ReadonlyMap<string, FileFacts>) {
@@ -171,7 +171,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       if (!(yield* locked(id))) return yield* problem(`${p.name} is open in another tab`, "Go on there, or close that tab and open it here again.")
       yield* closeNow; const core = yield* coreFor(p.timeline), facts = new Map(Object.entries(p.files).map(([n, u]) => [n, u.facts])), missing: string[] = [], asks: Ref[] = []
       for (const [n, u] of Object.entries(p.files)) { const f = yield* footage.find(u.ref); if (f.at === "here") yield* bring(n, f.file).pipe(Effect.catch(() => Effect.sync(() => { missing.push(n) }))); else { missing.push(n); if (f.at === "asks") asks.push(u.ref) } }
-      const a = yield* load(core, p.timeline, giver(core, facts, p.texts)); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
+      const a = yield* load(core, p.timeline, giver(core, facts, p.texts), yield* projects.past(id).pipe(Effect.orElseSucceed(() => []))); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
       return yield* begin(p, core, facts, missing, asks)
     })
     const back = Effect.fnUntraced(function* (o: Open, name: string, file: File) { const f = yield* bring(name, file); o.desk.facts.set(name, f); o.desk.missing.delete(name); o.smalls.forget(name); if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, o.project.files[name]!.ref)) })
@@ -183,14 +183,14 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         if (TEXTS.test(c.file.name)) {
           const src = pieceAt(d.view, d.time)?.clip.src, talk = src && d.facts.get(src)?.sound ? src : Object.entries(o.project.files).find(([, u]) => u.facts.kind === "video" && u.facts.sound)?.[0]; if (!talk) return yield* problem("There's no speech to put words to", "Open a video with sound first, then its transcript.")
           const name = free(c.file.name, (n) => n in o.project.texts || n in o.project.files), bytes = yield* transcript(c.file); d.core.file(name, bytes); stage.pictures.tell("give", { name, bytes })
-          if (!d.edit((core, together) => core.set("words", { ...d.view.doc.words, [talk]: name }, { together }), { sel: null })) return yield* problem(`${c.file.name} isn't a transcript Scar can read`, `${d.refused} It needs words with their times: JSON from Whisper or ElevenLabs, SRT or VTT.`)
+          if (!d.edit([step.set("words", { ...d.view.doc.words, [talk]: name })], { sel: null })) return yield* problem(`${c.file.name} isn't a transcript Scar can read`, `${d.refused} It needs words with their times: JSON from Whisper or ElevenLabs, SRT or VTT.`)
           o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }; d.tell("open"); continue
         }
         const name = free(c.file.name, (n) => n in o.project.files), f = yield* bring(name, c.file), ref = yield* footage.add(c); d.facts.set(name, f); d.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }
-        const here = d.time, over = pieceAt(d.view, here)
-        const ok = f.kind === "sound" ? d.edit((core, together) => d.view.music ? core.set(`${d.view.music.address}.src`, name, { together }) : core.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }, {}, { together }), { sel: { kind: "music" } })
-          : f.kind === "picture" ? d.edit((core, together) => core.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }, {}, { together }))
-          : d.edit((core, together) => core.add("clips", { src: name }, over && over.clip.json.id ? { after: over.clip.id } : {}, { together }))
+        const here = d.time, over = pieceAt(d.view, here), known = step.footage(name, ref)
+        const ok = f.kind === "sound" ? d.edit([d.view.music ? step.set(`${d.view.music.address}.src`, name) : step.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }), known], { sel: { kind: "music" } })
+          : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }), known])
+          : d.edit([step.add("clips", { src: name }, over && over.clip.json.id ? { after: over.clip.id } : {}), known])
         if (!ok) return yield* problem(`${c.file.name} can't be added`, d.refused)
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
         if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, ref))

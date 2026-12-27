@@ -3,6 +3,7 @@
 // Only parts that changed are written again: with an hour of talk that is the difference between a frame and four.
 import type { Desk, News } from "./desk.ts"
 import { Glide, Speed, Spring, buzz, clamp, loop, wake } from "./feel.ts"
+import { step } from "../../../core/core.ts"
 import { trimTo } from "./timeline.ts"
 import { type View, breaks, timeOf } from "./view.ts"
 
@@ -154,7 +155,7 @@ export class TextPage {
         if (s0.kind === "cut") {
           // Further out strikes more words, back in brings them back.
           const a = side ? r0[0] : Math.min(k, r0[1]), b = side ? Math.max(k - 1, r0[0]) : r0[1]
-          const ok = d.live((core, together) => { let x = core.answer!; const lo = Math.min(a, r0[0]), hi = Math.max(b, r0[1]); if (a <= b) x = d.strike(a, b, together, core); if (x.ok && a > lo) x = d.restore(lo, a - 1, together, core); if (x.ok && b < hi) x = d.restore(b + 1, hi, together, core); return x }, (v) => { const w = v.words[Math.min(b + 1, v.words.length - 1)]!; return w.at ? w.at.start : d.now })
+          const lo = Math.min(a, r0[0]), hi = Math.max(b, r0[1]), ok = d.live([...(a <= b ? d.striking(a, b) : []), ...(a > lo ? d.restoring(lo, a - 1) : []), ...(b < hi ? d.restoring(b + 1, hi) : [])], (v) => { const w = v.words[Math.min(b + 1, v.words.length - 1)]!; return w.at ? w.at.start : d.now })
           if (ok) { const v = d.view; d.sel = { kind: "cut", a: v.keys[a]!, b: v.keys[Math.max(a, b)]! }; const p = v.words[a - 1], q = v.words[b + 1]; d.sides(p?.at ? { src: v.recordings[p.recording]!.src, t: p.to } : null, q?.at ? { src: v.recordings[q.recording]!.src, t: q.from } : null, side) } return
         }
         const c = d.chosen, all = c ? v.pieces.filter((p) => p.clip.id === c.id) : [], p = side ? all[all.length - 1] : all[0], w = v.words[side ? k - 1 : k]; if (!c || !p || !w || v.recordings[w.recording]!.src !== c.src) return
@@ -192,7 +193,7 @@ export class TextPage {
     const d = this.d, v = d.view, p = this.parts[from], q = this.parts[to]; if (from === to || !p || !q) return this.mark()
     const spokenRow = (a: number, b: number, by: 1 | -1) => { for (let i = by > 0 ? a : b; i >= a && i <= b; i += by) if (v.words[i]!.at) return v.words[i]; return undefined }
     const a = spokenRow(p.first, p.last, 1), b = spokenRow(p.first, p.last, -1), x = to > from ? spokenRow(q.first, q.last, -1) : spokenRow(q.first, q.last, 1); if (!a || !b || !x) return this.mark(); const src = v.recordings[a.recording]!.src
-    const ok = v.recordings[x.recording]!.src === src && d.edit((core, together) => core.move(src, a.word, b.word, to > from ? { after: x.word } : { before: x.word }, { together }), { sel: null }); if (!ok) return this.mark()
+    const ok = v.recordings[x.recording]!.src === src && d.edit([step.move(src, a.word, b.word, to > from ? { after: x.word } : { before: x.word })], { sel: null }); if (!ok) return this.mark()
     const now = d.view.words.find((w) => w.recording === a.recording && w.word === a.word); if (now?.at) d.glide(now.at.start + 0.01)
   }
 }

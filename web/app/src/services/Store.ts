@@ -2,11 +2,11 @@
 import { Effect } from "effect"
 import { type Problem, problem } from "./Problem.ts"
 
-const STORES = ["projects", "footage", "levels"] as const
+const STORES = ["projects", "footage", "levels", "past"] as const
 export type StoreName = (typeof STORES)[number]
 let opened: Promise<IDBDatabase> | undefined
 const base = () => opened ??= new Promise((done, failed) => {
-  const r = indexedDB.open("scar", 1); r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: s === "projects" ? "id" : "sum" }) }
+  const r = indexedDB.open("scar", 2); r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: s === "projects" ? "id" : s === "past" ? ["id", "n"] : "sum" }) }
   r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); opened = undefined }; done(r.result) }; r.onerror = () => { opened = undefined; failed(r.error) }
 })
 const run = <A>(store: StoreName, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<A>): Effect.Effect<A, Problem> => Effect.tryPromise({
@@ -16,4 +16,9 @@ const run = <A>(store: StoreName, mode: IDBTransactionMode, f: (s: IDBObjectStor
 export const get = <A>(store: StoreName, key: string) => run<A | undefined>(store, "readonly", (s) => s.get(key))
 export const all = <A>(store: StoreName) => run<A[]>(store, "readonly", (s) => s.getAll())
 export const put = (store: StoreName, value: unknown) => run(store, "readwrite", (s) => s.put(value)).pipe(Effect.asVoid)
+/** The rows of one project, by their number. */
+const rows = (id: string) => IDBKeyRange.bound([id, 0], [id, Infinity])
+export const past = <A>(id: string) => run<A[]>("past", "readonly", (s) => s.getAll(rows(id)))
+export const putAll = (store: StoreName, values: ReadonlyArray<unknown>) => run<number>(store, "readwrite", (s) => { for (const v of values) s.put(v); return s.count() }).pipe(Effect.asVoid)
+export const removePast = (id: string) => run("past", "readwrite", (s) => s.delete(rows(id))).pipe(Effect.asVoid)
 export const remove = (store: StoreName, key: string) => run(store, "readwrite", (s) => s.delete(key)).pipe(Effect.asVoid)
