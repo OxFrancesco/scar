@@ -172,9 +172,12 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
   const lost = a.files.filter((f) => !files.has(f) && !whole.has(f)); if (lost.length) throw fail("unreadable", `${lost.join(", ")} isn't here. Open it again first`)
   const factor = Math.min(1, o.height / a.height), width = EVEN(a.width * factor), tall = EVEN(a.height * factor), sheet = new OffscreenCanvas(width, tall), pen = new Draw(sheet, mine), all = stretches(mine), readers = new Map<string, Reader>(), sounds = new Map<string, Sound>(), plays = mine.sounds()
   for (const p of plays) { const n = a.files[p.file]!; if (!sounds.has(n)) sounds.set(n, await openSound(files.get(n)!.file)) }
-  const dir = await folder(), disk = async (n: string): Promise<Disk> => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), data = await disk(o.name), log = await disk(`${o.name}.log`), began = performance.now(); let first = -1
+  const dir = await folder(), disk = async (n: string): Promise<Disk> => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), began = performance.now(); let first = -1
+  let data: Disk | undefined, log: Disk | undefined, handed = false
   for (const v of files.values()) if (v.kind === "video") v.previews?.pause()
   try {
+    signal.throwIfAborted()
+    data = await disk(o.name); log = await disk(`${o.name}.log`); handed = true
     const r = await Effect.runPromise(write({
       print: o.print, width, height: tall, fps: a.fps, frames: a.frames,
       picture: async (n, stop) => {
@@ -195,6 +198,7 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
     await dir.removeEntry(`${o.name}.log`).catch(() => {})
     return { name: o.name, bytes: r.bytes, seconds: a.seconds, copied: r.copied, frames: a.frames }
   } finally {
+    if (!handed) { try { data?.close() } catch {} try { log?.close() } catch {} }
     for (const x of readers.values()) x.close()
     for (const s of sounds.values()) s?.close()
     pen.close(); for (const v of files.values()) if (v.kind === "video") v.previews?.go()

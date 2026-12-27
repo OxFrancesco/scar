@@ -7,7 +7,7 @@ export class MediaError extends Schema.TaggedError<MediaError>()("MediaError", {
 
 export const fail = (reason: Reason, message: string) => new MediaError({ reason, message })
 
-const told = (e: unknown, reason: Reason) => {
+export const told = (e: unknown, reason: Reason) => {
   if (e instanceof MediaError) return e
   const name = e instanceof Error ? e.name : ""
   if (name === "AbortError") return fail("stopped", "Stopped")
