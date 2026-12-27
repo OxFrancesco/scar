@@ -414,49 +414,28 @@ FN(js_probe) {
 
 // A picture, or a moment of a video, as straight RGBA. ffmpeg reads the file. The last few files stay open, so that the frames of a
 // video one after another cost no seeking.
-typedef struct { char *path; AVFormatContext *f; AVCodecContext *c; AVFrame *now, *next; double unit, first; int s, end; uint64_t used; struct SwsContext *z; } Reel;
+int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads);
+AVFrame *blot_video_at(int64_t h, double t);
+void blot_video_close(int64_t h);
+typedef struct { char *path; int64_t h; uint64_t used; struct SwsContext *z; } Reel;
 static Reel reels[6];
-static void reel_free(Reel *r) { free(r->path); av_frame_free(&r->now); av_frame_free(&r->next); avcodec_free_context(&r->c); avformat_close_input(&r->f); sws_freeContext(r->z); memset(r, 0, sizeof *r); }
+static void reel_free(Reel *r) { if (r->path) blot_video_close(r->h); free(r->path); sws_freeContext(r->z); memset(r, 0, sizeof *r); }
 static Reel *reel_open(const char *p) {
   static uint64_t turn; Reel *r = &reels[0];
   for (int i = 0; i < 6; i++) { if (reels[i].path && !strcmp(reels[i].path, p)) { reels[i].used = ++turn; return &reels[i]; } if (reels[i].used < r->used) r = &reels[i]; }
   reel_free(r);
-  const AVCodec *d = NULL;
-  if (blot_open_media(&r->f, p) < 0 || avformat_find_stream_info(r->f, NULL) < 0 || (r->s = av_find_best_stream(r->f, AVMEDIA_TYPE_VIDEO, -1, -1, &d, 0)) < 0) { reel_free(r); return NULL; }
-  AVStream *st = r->f->streams[r->s];
-  for (unsigned i = 0; i < r->f->nb_streams; i++) if ((int)i != r->s) r->f->streams[i]->discard = AVDISCARD_ALL;
-  r->c = avcodec_alloc_context3(d); avcodec_parameters_to_context(r->c, st->codecpar); r->c->thread_count = 1;
-  if (avcodec_open2(r->c, d, NULL) < 0) { reel_free(r); return NULL; }
-  r->unit = av_q2d(st->time_base); r->first = st->start_time == AV_NOPTS_VALUE ? 0 : st->start_time * r->unit; r->path = strdup(p); r->used = ++turn;
+  int64_t h = blot_video_open((const uint8_t *)p, strlen(p), 1);
+  if (h <= 0) return NULL;
+  r->h = h; r->path = strdup(p); r->used = ++turn;
   return r;
-}
-static double reel_time(Reel *r, AVFrame *v) { return v->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : v->best_effort_timestamp * r->unit - r->first; }
-// Decodes one more picture into `next`.
-static int reel_step(Reel *r) {
-  if (!r->next) r->next = av_frame_alloc();
-  for (;;) {
-    int e = avcodec_receive_frame(r->c, r->next); if (e >= 0) return 1; if (e != AVERROR(EAGAIN)) return 0;
-    AVPacket *k = av_packet_alloc(); int g; while ((g = av_read_frame(r->f, k)) >= 0 && k->stream_index != r->s) av_packet_unref(k);
-    avcodec_send_packet(r->c, g < 0 ? NULL : k); av_packet_free(&k);
-  }
 }
 FN(js_pixels) {
   ARG_STR(p, 0); char real[PATH_MAX]; if (!may_read(p, real)) { JS_FreeCString(ctx, p); return JS_NULL; }
   double at = 0; if (argc > 1) JS_ToFloat64(ctx, &at, argv[1]);
   Reel *r = reel_open(real); JS_FreeCString(ctx, p);
   if (!r) return JS_NULL;
-  // Backwards, or far ahead: from the keyframe before it.
-  double t = r->now ? reel_time(r, r->now) : -1;
-  if (r->now && (at < t - 0.001 || at > t + 2)) { av_seek_frame(r->f, r->s, (int64_t)((at + r->first) / r->unit), AVSEEK_FLAG_BACKWARD); avcodec_flush_buffers(r->c); av_frame_free(&r->now); if (r->next) av_frame_unref(r->next); r->end = 0; }
-  else if (!r->now && at > 2) av_seek_frame(r->f, r->s, (int64_t)((at + r->first) / r->unit), AVSEEK_FLAG_BACKWARD);
-  while (!r->end) {
-    if (!(r->next && r->next->buf[0]) && !reel_step(r)) { r->end = 1; break; }
-    if (r->now && reel_time(r, r->next) > at + 0.001) break;
-    if (!r->now) r->now = av_frame_alloc(); else av_frame_unref(r->now);
-    av_frame_move_ref(r->now, r->next);
-    if (at <= 0) break;
-  }
-  AVFrame *v = r->now; if (!v) return JS_NULL;
+  // Times come from scripts, rounded, so a picture may be up to a millisecond away.
+  AVFrame *v = blot_video_at(r->h, at + 0.0009); if (!v) return JS_NULL;
   int w = v->width, h = v->height, line[4] = {w * 4}; uint8_t *b = malloc((size_t)w * h * 4), *to[4] = {b};
   if (v->format == AV_PIX_FMT_RGBA) for (int y = 0; y < h; y++) memcpy(b + (size_t)y * w * 4, v->data[0] + (ptrdiff_t)y * v->linesize[0], (size_t)w * 4);
   else {

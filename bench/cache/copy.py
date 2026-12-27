@@ -38,7 +38,7 @@ cut("the same in Matroska", [(a, 17, 130), (b, 33, 160), (c, 11, 100)], True, "m
 cut("the same in QuickTime", [(a, 17, 130), (b, 33, 160), (c, 11, 100)], True, "mov", "--codec", "h264")
 cut("whole clips and nothing to encode", [(a, 0, 225), (c, 0, 240)], True)
 cut("settings number 1", [(mkv, 10, 170), (a, 17, 130)], True)
-cut("a transport stream, which is encoded", [(ts, 13, 120)], False)
+cut("a transport stream", [(ts, 13, 120)], True)
 cut("with a cache", [(a, 17, 130), (b, 33, 160)], True, "mp4", "--cache", d + "/kept"); cut("with a cache again", [(a, 17, 130), (b, 33, 160)], True, "mp4", "--cache", d + "/kept")
 cut("groups that lean on each other", [(clip("open.mp4", "a", "-preset", "medium", "-g", "45", "-x264-params", "open-gop=1"), 10, 200)], False)
 sh("ffmpeg", "-nostdin", "-v", "error", "-y", "-display_rotation", "180", "-i", a, "-c", "copy", d + "/turned.mp4"); r = json.loads(sh("ffprobe", "-v", "error", "-show_entries", "stream_side_data=rotation", "-of", "json", d + "/turned.mp4"))

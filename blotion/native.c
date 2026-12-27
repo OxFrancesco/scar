@@ -141,6 +141,11 @@ typedef struct {
   // `thrifty` is 0 where everything is decoded.
   double goal, due, step, each, gone[64];
   int thrifty, steady, left;
+  // After a jump: `landed` is where it came out, `clean` the first keyframe from there, and `jumped` is off when that's the start of the file.
+  // `head` is the file's first picture, once seen. Nothing comes before it.
+  double clean, head;
+  int64_t landed, last;
+  int jumped;
   AVFilterGraph *tone;  // HDR footage goes through here
   AVFilterContext *in, *out;
   struct Anim *anim;    // an animated WebP, which ffmpeg doesn't read
@@ -259,11 +264,11 @@ int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   v->alpha = d && (d->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
   AVRational every = av_guess_frame_rate(v->f, s, NULL);
   v->each = every.num > 0 && every.den > 0 ? av_q2d(av_inv_q(every)) : 0;
-  // 2 also leaves out what the pace of the moments says nobody will ask for. If that turns out wrong it has to go back, which only MP4 and MOV
-  // files do exactly: their index lists every picture.
+  // 2 also leaves out what the pace of the moments says nobody will ask for. If that turns out wrong it has to go back. MP4 and MOV files say
+  // where their keyframes are, so that takes one or two jumps. Others may have to look for them.
   int mov = !strncmp(v->f->iformat->name, "mov,", 4), mkv = !strncmp(v->f->iformat->name, "matroska,", 9);
   if ((s->codecpar->codec_id == AV_CODEC_ID_H264 || s->codecpar->codec_id == AV_CODEC_ID_HEVC) && (s->codecpar->field_order == AV_FIELD_UNKNOWN || s->codecpar->field_order == AV_FIELD_PROGRESSIVE)) v->thrifty = mov ? 2 : mkv;
-  v->goal = v->due = -INFINITY;
+  v->goal = v->due = v->head = -INFINITY; v->landed = v->last = AV_NOPTS_VALUE;
   v->pkt = av_packet_alloc(); v->cur = av_frame_alloc(); v->next = av_frame_alloc(); v->conv = av_frame_alloc();
   return H(v);
 }
@@ -309,16 +314,34 @@ static enum AVDiscard unseen(Video *v) {
   return AVDISCARD_NONREF;
 }
 
+// Whether a packet that follows a jump is of use. Without a keyframe before it a decoder has nothing to build on. -1 when the first keyframe
+// is already past the moment asked for: pictures shown before it may need others from before the jump.
+static int of_use(Video *v) {
+  const AVPacket *p = v->pkt;
+  if (v->landed == AV_NOPTS_VALUE) v->landed = p->dts != AV_NOPTS_VALUE ? p->dts : p->pts;
+  if (!v->jumped || v->clean < INFINITY) return 1;
+  double at = p->pts == AV_NOPTS_VALUE ? -INFINITY : (p->pts - v->start) * v->tb;
+  if (p->flags & AV_PKT_FLAG_KEY) v->clean = at;
+  return at > v->goal ? -1 : v->clean < INFINITY;
+}
+
 // The next picture out of the decoder, in the order they're shown.
 static int pull(Video *v, AVFrame *f) {
   for (;;) {
     int e = avcodec_receive_frame(v->c, f);
-    if (e == 0) return 1;
+    if (e == 0) {
+      // Old AVI files don't give every picture a time. It comes one step after the last.
+      if (f->best_effort_timestamp == AV_NOPTS_VALUE) f->best_effort_timestamp = f->pts != AV_NOPTS_VALUE ? f->pts : v->last == AV_NOPTS_VALUE ? v->start : v->last + (int64_t)(v->each / v->tb + .5);
+      v->last = f->best_effort_timestamp;
+      return 1;
+    }
     if (e != AVERROR(EAGAIN)) return 0;
     for (;;) {
       e = av_read_frame(v->f, v->pkt);
       if (e < 0) { avcodec_send_packet(v->c, NULL); break; }
-      if (v->pkt->stream_index == v->st) { v->c->skip_frame = unseen(v); avcodec_send_packet(v->c, v->pkt); av_packet_unref(v->pkt); break; }
+      int use = v->pkt->stream_index == v->st ? of_use(v) : 0;
+      if (use < 0) { av_packet_unref(v->pkt); return 0; }
+      if (use) { v->c->skip_frame = unseen(v); avcodec_send_packet(v->c, v->pkt); av_packet_unref(v->pkt); break; }
       av_packet_unref(v->pkt);
     }
   }
@@ -399,26 +422,43 @@ static int32_t anim_frame(Video *v, double t, uint8_t *px, size_t n, uint8_t *al
   return 1;
 }
 
+// Starts to decode at the last keyframe before `to`, or at the start of the file. 1 with a picture in `cur` that can be trusted.
+static int video_land(Video *v, int64_t to, int start) {
+  if (!start && av_seek_frame(v->f, v->st, to, AVSEEK_FLAG_BACKWARD) < 0) start = 1;
+  // Decoding times can lie before the first picture. Some files don't take a time from before they start, and a few only take a place in bytes.
+  if (start && av_seek_frame(v->f, v->st, v->start - (int64_t)(10 / v->tb), AVSEEK_FLAG_BACKWARD) < 0 && av_seek_frame(v->f, v->st, v->start, AVSEEK_FLAG_BACKWARD) < 0) av_seek_frame(v->f, -1, 0, AVSEEK_FLAG_BYTE);
+  avcodec_flush_buffers(v->c);
+  v->eof = 0; v->due = -INFINITY; v->left = 0; v->landed = v->last = AV_NOPTS_VALUE; v->clean = INFINITY; v->jumped = !start;
+  do if (!pull(v, v->cur)) return 0; while (v->jumped && when(v, v->cur) < v->clean);
+  if (start) v->head = when(v, v->cur);
+  return 1;
+}
+
 // Moves the decoder until `cur` is the picture on screen at `t` seconds. 1 when that's another one than before.
 static int video_reach(Video *v, double t) {
   const double slack = 1e-4;
-  int fresh = 0;
+  int fresh = 0, jump = 0;
   double step = t + slack - v->goal;
   if (step != 0) { v->steady = fabs(step - v->step) < 1e-6 ? v->steady + 1 : 0; v->step = step; v->goal = t + slack; }
+  if (v->have_cur && v->goal < when(v, v->cur)) jump = when(v, v->cur) > v->head;
+  else if (v->have_next && t > when(v, v->next) + 1.0) jump = blot_video_key(H(v), t) > when(v, v->next);
+  else if (!v->have_cur) jump = t > 0.5;
 again:
-  if (v->have_cur && t + slack < when(v, v->cur)) v->have_cur = v->have_next = 0, fresh = 2;
-  else if (v->have_next && t > when(v, v->next) + 1.0) {
-    double k = blot_video_key(H(v), t);
-    if (k > when(v, v->next)) v->have_cur = v->have_next = 0, fresh = 2;
-  } else if (!v->have_cur && !v->have_next && t > 0.5) fresh = 2;
-  if (fresh == 2) {
-    if (av_seek_frame(v->f, v->st, (int64_t)(t / v->tb) + v->start, AVSEEK_FLAG_BACKWARD) < 0) av_seek_frame(v->f, v->st, 0, AVSEEK_FLAG_BACKWARD);
-    avcodec_flush_buffers(v->c);
-    v->eof = 0; v->due = -INFINITY; v->left = 0;
-  }
-  if (!v->have_cur) {
+  if (jump) {
+    // Files are searched by when pictures are decoded, or only roughly, so the keyframe found can be shown after `t`. Then an earlier one
+    // is needed: from before the last place, and further back each time, because not every file says where its keyframes are.
+    v->have_cur = v->have_next = 0; v->landed = AV_NOPTS_VALUE;
+    for (double back = 0;; back = back ? back * 2 : 0.25) {
+      int64_t to = (int64_t)((t - back) / v->tb) + v->start;
+      if (v->landed != AV_NOPTS_VALUE && v->landed <= to) to = v->landed - 1;
+      if (video_land(v, to, to <= v->start || v->goal <= v->head) && (!v->jumped || when(v, v->cur) <= v->goal)) break;
+      av_frame_unref(v->cur);
+      if (!v->jumped) FAIL("no picture at %.3f s", t);
+    }
+    v->have_cur = 1; fresh = 1;
+  } else if (!v->have_cur) {
     if (!pull(v, v->cur)) FAIL("no picture at %.3f s", t);
-    v->have_cur = 1; fresh = 1; v->eof = 0;
+    v->have_cur = 1; fresh = 1; v->eof = 0; v->head = when(v, v->cur);
   }
   while (!v->eof) {
     if (!v->have_next) { if (!pull(v, v->next)) { v->eof = 1; break; } v->have_next = 1; }
@@ -430,7 +470,7 @@ again:
   double now = when(v, v->cur);
   int kept = 0;
   for (int i = 0; i < v->left; i++) {
-    if (v->gone[i] > now && v->gone[i] <= v->goal) { v->have_cur = v->have_next = 0; v->thrifty = 1; fresh = 2; goto again; }
+    if (v->gone[i] > now && v->gone[i] <= v->goal) { v->have_cur = v->have_next = 0; v->thrifty = 1; jump = 1; goto again; }
     if (v->gone[i] > now) v->gone[kept++] = v->gone[i];
   }
   v->left = kept;
@@ -476,6 +516,9 @@ int32_t blot_video_frame(int64_t h, double t, uint8_t *px, size_t n, uint8_t *al
   int r = video_reach(v, t);
   return r <= 0 ? r : video_pixels(v, v->cur, v->c->width, v->c->height, px, n, al, an);
 }
+
+// The picture on screen at `t` seconds as it was decoded, for other parts written in C. It stays the decoder's. NULL when there's none.
+AVFrame *blot_video_at(int64_t h, double t) { Video *v = P(h); return !v->anim && video_reach(v, t > 0 ? t : 0) >= 0 ? v->cur : NULL; }
 
 void blot_video_close(int64_t h) { video_free(P(h)); }
 

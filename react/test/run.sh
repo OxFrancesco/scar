@@ -26,5 +26,9 @@ why=$(timeout 20 "$player" still 0 "$d/a.png" --comp Never -- "$d/scenes" 2>&1) 
 # Its text never changes, so the dry run has to know that the drawing does.
 timeout 40 "$player" render "$d/a.mp4" --comp Moving -- "$d/scenes" >/dev/null
 [ "$(light "$d/a.mp4")" -lt 20 ] && [ "$(light "$d/a.mp4" "-ss 1.5")" -gt 230 ] || bad "a moving drawing stands still"
+# A video on a canvas shows the picture asked for, also just before a keyframe.
+$q -f lavfi -i testsrc2=s=64x36:r=30:d=5 -pix_fmt yuv420p -c:v libx264 -g 60 -x264-params open-gop=1 "$p/near.mp4"; $q -i "$p/near.mp4" -c:v libx264 -qp 0 -g 1 "$p/keys.mp4"
+for id in Near AllKeys; do timeout 40 "$player" render "$d/$id.mkv" --codec ffv1 --muted --frames 0-7 --comp $id -- "$d/scenes" >/dev/null; $q -i "$d/$id.mkv" -f framemd5 "$d/$id.md5"; done
+[ "$(grep -vc '^#' "$d/Near.md5")" = 8 ] && cmp -s "$d/Near.md5" "$d/AllKeys.md5" || bad "a video on a canvas shows another picture than the one asked for"
 PLAYER=$player bash react/test/holes.sh
-echo "7 scenes passed"
+echo "8 scenes passed"

@@ -137,6 +137,7 @@ fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, un
 
 /// `timeline` is the file it comes from, or empty.
 fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+    may_write(out)?
     let draft = took(mut options, "--draft")
     let fresh = took(mut options, "--no-cache")
     let progress = took(mut options, "--progress")
@@ -186,6 +187,7 @@ fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Ho
 fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 3 || a[0].starts_with("--") || a[2].starts_with("--") { plain([], "still", 3, 3, [])? }
     let at = typed_number(a[1], "still takes seconds")?
+    may_write(a[2])?
     let v = read_json(a[0])?
     let (s, warnings) = staged(v, folder(a[0]), 1.0, true)?
     let n = s.t.frame_at(at)?
@@ -258,6 +260,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let only: Vec<str> = if value(mut a, "--only")? is .Some(x) { x.split(",") } else { [] }
     let columns = amount(mut a, "--columns", 0.0)?
     plain(a, "sheet", 2, 2, ["--at", "--only", "--columns", "--json"])?
+    may_write(a[1])?
     let v = read_json(a[0])?
     let (d0, t0) = load(v, folder(a[0]))
     if d0.problems.len() > 0 { fail Stop { code: 1, problems: d0.problems, warnings: d0.warnings } }
@@ -495,8 +498,9 @@ fn save(path: str, v: std.json.Value) needs { Probe, std.sys.Fs, std.sys.Process
     std.sys.Fs.write_atomic(new, doc.view_of()) catch { _ => fail stop("$path can't be written") }
     arrive(new, path)?
 }
-/// Keeps other changes to timelines in this folder waiting until this program is done, so none is lost between reading and writing.
+/// Keeps other changes to timelines in this folder waiting until this program is done or lets go, so none is lost between reading and writing.
 fn hold(path: str) needs { Probe, std.sys.Fs } fails { Stop } {
+    may_write(path)?
     let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
     let at = std.bytes.of_str(folder(real))
     if Probe.hold(at.view_of()) != 0 { fail stop("$path can't be kept from being changed by others meanwhile: ${wrong()}") }
@@ -506,6 +510,8 @@ fn save_new(path: str, v: std.json.Value, force: bool) needs { Probe, std.sys.Fs
     hold(path)?
     not_there(path, force)?
     save(path, v)?
+    // What follows can take long, and others needn't wait for it.
+    Probe.let_go()
 }
 fn not_there(path: str, force: bool) needs { std.sys.Fs } fails { Stop } { if !force && (std.sys.Fs.exists(path) catch { _ => false }) { fail stop("$path is there already. Add --force to replace it") } }
 fn do_new(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
