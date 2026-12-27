@@ -109,7 +109,16 @@ A render keeps its finished pieces in `~/.cache/scar`, 2 GB at most, and the nex
 
 Renders give way to your other programs. Several at once share the memory and the processor, or wait their turn, so the computer stays usable. `--load full` turns that off.
 
-SPEED TABLE HERE
+| One minute of 1080 × 1920 video, 20 clips with captions, an inset and music | Seconds |
+|---|---|
+| Check the timeline | 0.04 |
+| Draw one frame | 0.14 |
+| Draft at half size | 1.7 |
+| First render | 5.5 |
+| Render after another title | 0.6 |
+| Render with nothing changed | 0.4 |
+
+Middle of five turns on a cloud machine with 16 processors, 27 December 2026, measured with [`edit/prove/speed.py`](edit/prove/speed.py). An edit that moves most of the later frames takes about as long as a first render. Phone footage in 4K takes much longer the first time, because decoding it is most of the work.
 
 [edit/AGENTS.md](edit/AGENTS.md) describes every setting, and `scar schema` prints the format as JSON Schema.
 
