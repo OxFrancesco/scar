@@ -89,6 +89,8 @@ pub fn Job.reuse(j: Job) -> Option<Reuse> { if j.kept.on { .Some(Reuse { reused:
 /// Why a cache that was only a wish (`--try-cache`) wasn't used, or why new pieces couldn't be put into it. Empty when all went well. Ask when
 /// `Job.next` has given `.None`.
 pub fn Job.cache_problem(j: Job) -> str { j.kept.problem.clone() }
+/// Why `--copy-footage` copied nothing, or an empty string.
+pub fn Job.not_copied(j: Job) -> str { j.kept.why_not.clone() }
 
 fn said(name: str, why: str) -> str { if why == "" { return "" }; let b = std.bytes.Bytes.new(); std.json.push_str_with(mut b, why, std.json.PutStrOptions {}); ",\"$name\":${std.text.from_utf8_lossy(b.view_of())}" }
 /// One line for programs: how many frames came from where.

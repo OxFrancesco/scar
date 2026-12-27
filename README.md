@@ -1,8 +1,10 @@
+<img src="docs/icon.svg" width="96" alt="">
+
 # Blotion
 
 A port of [Remotion](https://www.remotion.dev) to [Blood](https://github.com/anomalyco/blood). Make videos with code, where a frame is a function of its number, with no browser and no graphics card.
 
-> Unofficial. Blotion isn't affiliated with or endorsed by Remotion, and contains none of its code. You can write a video in Blood, or [run a project written for Remotion](#remotion-projects-in-react). Blood is pre-alpha, and Blotion is pinned to version 0.0.19.
+> Unofficial. Blotion isn't affiliated with or endorsed by Remotion, and contains none of its code. You can write a video in Blood, [edit footage from one JSON file](#edit-videos-from-one-json-file), or [run a project written for Remotion](#remotion-projects-in-react). Blood is pre-alpha, and Blotion is pinned to version 0.0.19.
 
 It lays out HTML, CSS and SVG by itself, style sheets, Tailwind and CSS animations included, and has springs and easings, footage, sound, captions, transitions, shapes and paths, SVG, Lottie, gradients, blur, masks, blend modes, 3D tilts, motion blur, Remotion's effects and a live preview. **[PORTING.md](PORTING.md) lists Remotion's whole API** and says for each part whether it's ported, planned or not possible without a browser.
 
@@ -42,12 +44,13 @@ Your video may differ. Some Remotion effects can use a graphics card. Method, li
 
 ## Try it
 
-You need Debian 13 on x86-64. Setup takes under a minute.
+You need Debian 13 or Ubuntu 24.04 on x86-64, or Arch Linux on x86-64 or ARM. On Debian, setup takes under a minute. On Arch, `setup.sh` installs no packages itself. It prints the `pacman` command for what's missing.
 
 ```sh
 ./setup.sh && export PATH="$HOME/.blood/bin:$PATH"
-./blotion.sh render titles.main out/titles.mp4 -- /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
-./blotion.sh studio titles.main -- /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+font=$(fc-match -f '%{file}' sans:bold)
+./blotion.sh render titles.main out/titles.mp4 -- "$font"
+./blotion.sh studio titles.main -- "$font"
 ```
 
 | Example | Shows |
@@ -62,6 +65,51 @@ You need Debian 13 on x86-64. Setup takes under a minute.
 | [`bench/mix`](bench/mix/main.blood) | Blurred backdrops, transitions, captions and a volume curve, with [the same scene in Remotion](bench/remotion/src/index.jsx) |
 | [`bench/page`](bench/page/main.blood) | A dashboard written as HTML and CSS, with the same page in Remotion |
 | [`bench/lottie`](bench/lottie/match.sh) | Small Lottie files for every feature the player has, scored against lottie-web |
+| [`edit/prove`](edit/prove/mix.json) | JSON timelines for the `blotion` command, with a zoom, a transition, captions, an HTML layer and ducked music. [`run.sh`](edit/prove/run.sh) makes the footage and renders them |
+| [`bench/cache`](bench/cache/main.blood) | A video that changes one thing at a time, to check `--cache` and `--copy-footage` |
+
+## Edit videos from one JSON file
+
+`blotion` cuts footage and adds titles, captions, pictures and music, all described in one JSON file. You don't write or compile a program, and with `--json` every command answers in one JSON object, for scripts and agents.
+
+```sh
+./setup.sh && export PATH="$HOME/.local/bin:$PATH"
+```
+
+On Debian 13 and Ubuntu 24.04, `setup.sh` installs the packages it needs. On Arch, x86-64 or ARM, it prints the `pacman` command for what's missing, and you run `setup.sh` again afterwards. It links `blotion` into `~/.local/bin`. The first command builds the editor once.
+
+Save this as `edit.json` beside two videos and a song of your own. Times are seconds:
+
+```json
+{
+  "size": [1080, 1920],
+  "clips": [
+    {"id": "hook", "src": "talk.mp4", "in": 1.2, "out": 4.8},
+    {"id": "demo", "src": "screen.mp4", "in": 3, "out": 9, "fit": "blur"}
+  ],
+  "layers": [{"id": "title", "type": "text", "text": "Ten cuts", "end": 2, "at": "top", "enter": "rise"}],
+  "audio": [{"id": "music", "src": "song.mp3", "volume": "-17dB", "fadeOut": 2, "duck": true}]
+}
+```
+
+```sh
+blotion probe talk.mp4 screen.mp4                       # size, length, frame rate, sound
+blotion check edit.json                                 # every mistake at once
+blotion sheet edit.json sheet.png                       # one picture of the frames around cuts and titles
+blotion render edit.json draft.mp4 --draft              # half size
+blotion set edit.json hook.out 4.2 title.text "Nine cuts"
+blotion render edit.json out.mp4 --crf 18
+```
+
+`blotion new edit.json talk.mp4@1.2-8.5 screen.mp4` writes a first timeline for you. `blotion --help` lists the other commands.
+
+A render keeps its finished pieces in `~/.cache/blotion`, 2 GB at most, and the next one draws and encodes only what changed. `--no-cache` turns that off, and `--cache-size 5G` allows more.
+
+SPEED TABLE HERE
+
+[edit/AGENTS.md](edit/AGENTS.md) describes every setting, and `blotion schema` prints the format as JSON Schema.
+
+Limits: it writes no GIFs and reads no HEIC photos. Frame rates are whole numbers, so 29.97 becomes 30. Sound at another `speed` can be up to about 20 ms off the picture, and looped music can slip by up to a frame each round. HTML layers run no scripts.
 
 ## How a video is written
 
@@ -187,11 +235,14 @@ Run a built program without arguments to see every option. `./blotion.sh font "I
 
 ## Why it's fast
 
-- **Nothing is done twice.** Workers draw side by side. One encoder takes their pictures in order from memory they share, and one reader decodes footage once for all of them, through ffmpeg's own libraries. There's no browser, and no screenshots or pipes.
+- **Nothing is done twice.** Workers draw side by side. An encoder takes their pictures in order from memory they share, and a reader decodes footage once for all of them, through ffmpeg's own libraries. There's one such pair for about every eight processors. There's no browser, and no screenshots or pipes.
 - **It works in the video's own colours.** Frames stay in YUV 4:2:0 from decoder to encoder, so nothing is converted.
 - **A dry run comes first.** Your code runs once for every frame without drawing. That finds the cuts, the sounds and the frames that repeat, which are drawn once.
 - **It uses every core.** The program copies itself after setup, and each copy renders whole stretches of the video.
 - **It draws things once.** A line of text becomes a mask, then only moves.
+- **It skips pictures nobody sees.** Footage often has to be decoded from before a cut, and a 30 fps video shows only every other picture of 60 fps footage. The reader leaves out the unseen pictures that no other picture needs. This works for H.264 and H.265 in MP4 and MOV files. In Matroska files it only works before a cut.
+- **Sound is encoded while the pictures are drawn.** Long AAC sound is encoded on several cores.
+- **It can keep finished pieces.** With `--cache FOLDER`, the next render draws and encodes only what changed. The `blotion` command does this by itself.
 
 What's left is mostly H.264. In the footage and mixed videos, 86 to 92 % of the processor time goes into decoding and encoding, and 4 to 10 % into Blotion's own drawing. Going much faster means changing the output, for example `--preset ultrafast` for larger files.
 
@@ -201,8 +252,10 @@ What's left is mostly H.264. In the footage and mixed videos, 86 to 92 % of the 
 
 [`bench/react`](bench/react/stills.mjs) draws moments of whole React projects with Remotion and with Blotion and scores them. `lab` holds a small scene for each library and feature.
 
+[`edit/prove/run.sh`](edit/prove/run.sh) renders timelines from made footage and measures cuts, sync and ducking in the finished videos. [`bench/cache/check.py`](bench/cache/check.py) changes one thing after another and compares each cached render with one that starts from an empty cache. [`bench/cache/copy.py`](bench/cache/copy.py) compares copied footage with its source, picture by picture.
+
 [`bench/match`](bench/match/match.sh) draws 472 effects, transitions and HTML pages with both and scores how alike they are. 406 reach 0.98, where 1 is identical. Most of the others are noise textures whose specks fall in other places. [What's ported](PORTING.md) has the scores for each group.
 
 ## Licence
 
-MIT. `setup.sh` downloads Blood and its `svg`, `xml`, `color`, `image` and `noise` packages, which are MIT too and aren't included here. The test pages in `bench/match/cases/tailwind.json` hold style sheets made by Tailwind CSS, also MIT. `setup.sh react` downloads [QuickJS-ng](https://github.com/quickjs-ng/quickjs), [esbuild](https://github.com/evanw/esbuild), [React](https://github.com/facebook/react) and [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), all MIT, with their notices beside them, and Mesa's libraries from Debian, mostly MIT. Programs you build use your system's ffmpeg, which on Debian includes parts under the GPL, such as x264. That matters if you hand out the built program, not for the videos you make.
+MIT. `setup.sh` downloads Blood and its `svg`, `xml`, `color`, `image` and `noise` packages, which are MIT too and aren't included here. The test pages in `bench/match/cases/tailwind.json` hold style sheets made by Tailwind CSS, also MIT. `setup.sh react` downloads [QuickJS-ng](https://github.com/quickjs-ng/quickjs), [esbuild](https://github.com/evanw/esbuild), [React](https://github.com/facebook/react) and [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), all MIT, with their notices beside them, and Mesa's libraries from Debian or Ubuntu, mostly MIT. On Arch you install Mesa with `pacman`. Programs you build use your system's ffmpeg, which on Debian includes parts under the GPL, such as x264. That matters if you hand out the built program, not for the videos you make.
