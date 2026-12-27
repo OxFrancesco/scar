@@ -5,6 +5,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
@@ -40,8 +41,11 @@
 #include <hb-ft.h>
 #include <hb.h>
 
+#include "keep.h"
+
 static _Thread_local char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
+void blot_say(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(why, sizeof why, f, a); va_end(a); }
 #define P(h) ((void *)(intptr_t)(h))
 #define H(p) ((int64_t)(intptr_t)(p))
 
@@ -58,11 +62,13 @@ int (*blot_gate)(const char *path, int font, char *real);
 // file to the check and another to the library that reads it.
 static char *checked(const char *p, int font) {
   char real[PATH_MAX];
-  if (!blot_gate) return strdup(p);
-  if (blot_gate(p, font, real)) return strdup(real);
+  if (!blot_gate) { blot_saw(p, font); return strdup(p); }
+  if (blot_gate(p, font, real)) { blot_saw(real, font); return strdup(real); }
   snprintf(why, sizeof why, "the project may not open %.300s", p);
   return NULL;
 }
+char *blot_checked(const char *p) { return checked(p, 0); }
+void blot_look(const char *p) { char was[sizeof why]; memcpy(was, why, sizeof why); free(checked(p, 0)); memcpy(why, was, sizeof why); }
 static char *checked_text(const uint8_t *path, size_t n, int font) { char *p = text_of(path, n), *r = checked(p, font); free(p); return r; }
 // The same for Blood: how long the path is, or -1.
 int64_t blot_may_open(const uint8_t *path, size_t n, uint8_t *out, size_t room) {
@@ -441,7 +447,7 @@ int32_t blot_enc_works(const uint8_t *name, size_t n, const uint8_t *pix, size_t
   return e >= 0;
 }
 
-typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; uint8_t *held; } Enc;
+typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; int64_t base; } Enc;
 
 static void put_nothing(void *o, uint8_t *d) { (void)o; (void)d; }
 
@@ -524,7 +530,7 @@ int32_t blot_enc_frame(int64_t h, const uint8_t *px, size_t n, const uint8_t *al
     // x264 and x265 copy the picture before they return. Everyone else is handed a copy by ffmpeg.
     if (!strncmp(e->c->codec->name, "libx26", 6)) f->buf[0] = av_buffer_create(d[0], a * 3 / 2, put_nothing, NULL, AV_BUFFER_FLAG_READONLY);
   }
-  f->pts = pts;
+  f->pts = pts - e->base;
   f->pict_type = AV_PICTURE_TYPE_NONE;
   int r = avcodec_send_frame(e->c, f);
   if (!e->sws) av_buffer_unref(&f->buf[0]);
@@ -532,16 +538,76 @@ int32_t blot_enc_frame(int64_t h, const uint8_t *px, size_t n, const uint8_t *al
   return enc_flush(e);
 }
 
+// Counts pictures from `n` on, so a piece is the same wherever it goes in the video.
+void blot_enc_base(int64_t h, int64_t n) { ((Enc *)P(h))->base = n; }
+
 int32_t blot_enc_close(int64_t h) {
   Enc *e = P(h);
   avcodec_send_frame(e->c, NULL);
   int r = enc_flush(e);
   if (fclose(e->out)) { snprintf(why, sizeof why, "cannot finish the video: %s", strerror(errno)); r = -1; }
-  avcodec_free_context(&e->c); av_frame_free(&e->f); av_packet_free(&e->p); sws_freeContext(e->sws); free(e->held); free(e);
+  avcodec_free_context(&e->c); av_frame_free(&e->f); av_packet_free(&e->p); sws_freeContext(e->sws); free(e);
   return r;
 }
 
+// Ending an encoder means waiting for the pictures it still holds. That happens beside the next piece, and the finished one goes into the cache.
+typedef struct { int64_t h, frames; char *part, *dir, *key, why[sizeof why]; int bad; } Ending;
+static Ending ending; static pthread_t ender; static int ending_now;
+static void *end_piece(void *o) {
+  Ending *e = o;
+  if (blot_enc_close(e->h) < 0) { e->bad = 1; memcpy(e->why, why, sizeof why); }
+  else if (*e->key) blot_keep_piece(e->part, e->dir, e->key, e->frames);
+  free(e->part); free(e->dir); free(e->key);
+  return NULL;
+}
+// Waits for the last piece that was ended.
+int32_t blot_enc_settle(void) {
+  if (!ending_now) return 0;
+  pthread_join(ender, NULL); ending_now = 0;
+  if (ending.bad) { memcpy(why, ending.why, sizeof why); return -1; }
+  return 0;
+}
+int32_t blot_enc_end(int64_t h, const uint8_t *part, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, int64_t frames) {
+  if (blot_enc_settle() < 0) return -1;
+  ending = (Ending){h, frames, text_of(part, pn), text_of(dir, dn), text_of(key, kn), "", 0};
+  if (pthread_create(&ender, NULL, end_piece, &ending)) { end_piece(&ending); if (ending.bad) { memcpy(why, ending.why, sizeof why); return -1; } return 0; }
+  ending_now = 1;
+  return 0;
+}
+
+// The number of pictures a piece keeps back before it gives out the first, which its first packet tells.
+static int64_t held_back(FILE *in) {
+  int64_t q[5]; long at = ftell(in);
+  int64_t r = fread(q, sizeof q, 1, in) == 1 && !blot_piece_ends(q[0]) ? q[0] - q[1] : 0;
+  fseek(in, at, SEEK_SET);
+  return r;
+}
+
+// Adds the parameter sets of `x` (H.264 with start codes) that `o` doesn't have yet.
+static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
+  for (size_t i = 0; i + 4 < len;) {
+    if (x[i] || x[i + 1] || x[i + 2] != 1) { i++; continue; }
+    size_t from = i + 3, to = from;
+    while (to < len && !(to + 2 < len && !x[to] && !x[to + 1] && x[to + 2] <= 1)) to++;
+    size_t k = to - from; int kind = x[from] & 31, had = 0;
+    for (size_t q = 0; q + 4 + k <= *n && !had; q++) had = !memcmp(*o + q, "\0\0\0\1", 4) && !memcmp(*o + q + 4, x + from, k) && (q + 4 + k == *n || !memcmp(*o + q + 4 + k, "\0\0\0\1", 4));
+    if ((kind == 7 || kind == 8) && !had) {
+      // The set that asks most of a player goes first, because that one names the file's level.
+      int first = kind == 7 && *n > 8 && k > 3 && x[from + 3] > (*o)[7];
+      *o = av_realloc(*o, *n + 4 + k + AV_INPUT_BUFFER_PADDING_SIZE);
+      if (first) memmove(*o + 4 + k, *o, *n);
+      uint8_t *at = first ? *o : *o + *n;
+      memcpy(at, "\0\0\0\1", 4); memcpy(at + 4, x + from, k);
+      *n += 4 + k; memset(*o + *n, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+    }
+    i = to;
+  }
+}
+// Where in the video a part begins. Cuts that off the path.
+static int64_t part_from(char *one) { char *t = strchr(one, '\t'); if (!t) return 0; *t = 0; return atoll(t + 1); }
+
 // Joins parts (paths split by newlines, in order) and the sound into one file. `audio` is stereo floats at `rate`.
+// A number after a path and a tab says where in the video that part begins, for parts that count from 0.
 int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const float *audio, size_t an, uint64_t samples, int32_t rate, const uint8_t *acodec, size_t kn, int64_t abits, const uint8_t *comment, size_t mn) {
   if (an < samples * 2) FAIL("the sound is shorter than it says");
   char *path = text_of(out, on), *list = text_of(parts, pn), *ac = text_of(acodec, kn), *note = text_of(comment, mn);
@@ -571,10 +637,30 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
   AVPacket *p = av_packet_alloc();
   AVFrame *af = NULL;
   size_t at = 0;
-  int64_t shift = 0, seen = 0, vend = 0;
+  int64_t shift = 0, seen = 0, vend = 0, hold = 0;
+  int uneven = 0; uint8_t *sets = NULL; size_t set_bytes = 0;  // whether parts keep back different numbers of pictures, and all their parameter sets
   double fps = 1;
   AVRational tick = {1, 1};
   if (*list) vs = avformat_new_stream(f, NULL);
+  if (*list) {
+    // Copied footage comes from other encoders, so look at all parts before the first is written.
+    char *all = strdup(list), *keep = NULL; uint8_t *was = NULL; int64_t bytes = -1;
+    for (char *q = strtok_r(all, "\n", &keep); q; q = strtok_r(NULL, "\n", &keep)) {
+      int64_t m[11]; part_from(q);
+      FILE *in = fopen(q, "rb");
+      if (!in || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", q);
+      uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
+      if (m[6] && fread(x, 1, m[6], in) != (size_t)m[6]) FAIL("a part of the video is cut short");
+      int64_t back = held_back(in);
+      fclose(in);
+      if (bytes >= 0 && back != hold) uneven = 1;
+      if (back > hold) hold = back;
+      if (m[0] == AV_CODEC_ID_H264 && (bytes < 0 || bytes != m[6] || memcmp(was, x, bytes))) add_sets(&sets, &set_bytes, x, m[6]);
+      if (bytes < 0) was = x, bytes = m[6];
+      else { if (m[0] != AV_CODEC_ID_H264 || (bytes == m[6] && !memcmp(was, x, bytes))) {} else uneven = 1; av_free(x); }
+    }
+    av_free(was); free(all);
+  }
   if (samples) {
     const AVCodec *k = avcodec_find_encoder_by_name(ac);
     if (!k) FAIL("this ffmpeg has no encoder called %.60s", ac);
@@ -603,6 +689,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     FILE *in = NULL;
     int64_t m[11];
     if (one) {
+      shift = part_from(one);
       if (!(in = fopen(one, "rb")) || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", one);
       setvbuf(in, NULL, _IOFBF, 1 << 20);
       uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -615,6 +702,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
         c->bits_per_coded_sample = m[9];
         int rgb = (av_pix_fmt_desc_get(m[3])->flags & AV_PIX_FMT_FLAG_RGB) != 0;
         c->color_space = space_tag(rgb); c->color_primaries = AVCOL_PRI_BT709; c->color_trc = AVCOL_TRC_BT709; c->color_range = rgb ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+        if (uneven && set_bytes) { av_free(x); x = sets; m[6] = set_bytes; sets = NULL; }
         c->extradata = x; c->extradata_size = m[6];
         tick = (AVRational){(int)m[10], (int)m[7]};
         fps = av_q2d(av_inv_q(tick));
@@ -640,8 +728,9 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     }
     for (;;) {
       int64_t q[5];
-      int got = in && fread(q, sizeof q, 1, in) == 1;
-      double vt = got ? (double)(q[1] + shift) / fps : in ? (double)vend / fps : 1e18;
+      int got = in && fread(q, sizeof q, 1, in) == 1 && !blot_piece_ends(q[0]);
+      if (got) { q[0] += shift; q[1] = uneven ? seen - hold : q[1] + shift; }
+      double vt = got ? (double)q[1] / fps : in ? (double)vend / fps : 1e18;
       // Sound goes in just ahead of the pictures it belongs to.
       while (a && at < samples && (double)at / rate <= vt + .5) {
         int want = a->frame_size ? a->frame_size : 1024;
@@ -687,7 +776,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
   if ((e = av_write_trailer(f)) < 0) FAIL("cannot finish %.300s: %s", path, av_err2str(e));
   if (f->pb) avio_closep(&f->pb);
   avformat_free_context(f); av_packet_free(&p); av_frame_free(&af); avcodec_free_context(&a);
-  free(path); free(list); free(ac); free(note); free(made);
+  free(path); free(list); free(ac); free(note); free(made); av_free(sets);
   return seen;
 }
 
@@ -1201,11 +1290,12 @@ int32_t blot_line_encode(int32_t l, int64_t n, int64_t h) {
   Enc *e = P(h); Lane *a = &line->lane[l];
   size_t size = (size_t)e->w * e->h * 3 / 2;
   const uint8_t *same = line_same(), *px;
-  if (n > a->from && same[n]) px = e->held;
+  static uint8_t *held;  // the encoder can change between two pictures that look the same
+  if (n > a->from && same[n]) px = held;
   else {
     LOCK; WAIT_FOR(ENCODER(l), a->ready[n % line->slots] == n + 1); OPEN;
     px = line_slot(l, n);
-    if (n + 1 < a->to && same[n + 1]) { if (!e->held && !(e->held = malloc(size))) FAIL("out of memory"); memcpy(e->held, px, size); }
+    if (n + 1 < a->to && same[n + 1]) { if (!held && !(held = malloc(size))) FAIL("out of memory"); memcpy(held, px, size); }
   }
   int r = blot_enc_frame(h, px, size, NULL, 0, n);
   LOCK; a->enc = n + 1; TELL(DRAWERS); if (line->reads) TELL(READER(l)); OPEN;

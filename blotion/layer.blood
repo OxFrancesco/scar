@@ -20,6 +20,8 @@ fn Frame.open_sized(mut f: Frame, w: u64, h: u64, glass: bool) -> Frame {
     g.now = f.now
     g.turn = f.turn
     g.mark = 0
+    g.salt = f.salt
+    g.odd = false
     // Decoders belong to whoever is drawing.
     std.mem.swap(mut g.feeds, mut f.feeds)
     std.mem.swap(mut g.spare, mut f.spare)
@@ -30,6 +32,7 @@ fn Frame.open_sized(mut f: Frame, w: u64, h: u64, glass: bool) -> Frame {
 /// Lays a group from `open` over this frame.
 pub fn Frame.close(mut f: Frame, move g: Frame, look: Look) {
     f.take_back(mut g)
+    f.meet(g)
     if f.noted(7, [g.mark.to_f64()]) { let _ = f.noted(5, look_notes(look)) }
     else { f.lay_frame(g, place(0, 0, f.w, f.h), look) }
     if !f.plan { f.keep(move g) }
@@ -43,6 +46,7 @@ fn Frame.take_back(mut f: Frame, mut g: Frame) {
     for s in g.sounds { f.sounds.push(s.clone()) }
     g.cues.clear()
     g.sounds.clear()
+    if g.odd { f.odd = true }
 }
 
 fn Frame.keep(mut f: Frame, move g: Frame) {
@@ -54,6 +58,7 @@ fn Frame.keep(mut f: Frame, move g: Frame) {
 
 /// Lays another frame over a box of this one.
 pub fn Frame.lay_frame(mut f: Frame, g: Frame, to: Place, look: Look) {
+    f.meet(g)
     if f.noted(8, [g.mark.to_f64(), to.x, to.y, to.w, to.h]) { let _ = f.noted(5, look_notes(look)); return }
     if g.alpha.len() == 0 { f.lay_any(g.w, g.h, g.px.view_of(), g.alpha.view_of(), g.alpha.view_of(), to, look); return }
     let .Some(part) = g.drawn() else { return }
@@ -127,18 +132,20 @@ fn dim_row(mut d: [u8], m: [u8], base: u32) requires m.len == d.len {
 
 /// Writes a file while rendering, once for the frame that asks for it: subtitles, a list of cuts, anything. Remotion's `<Artifact>`.
 pub fn Frame.artifact(f: Frame, path: str, content: str) needs { std.sys.Fs } fails { Refused } {
-    if !f.plan { std.sys.Fs.write(path, std.bytes.of_str(content).view_of().to_vec()) catch { _ => fail Refused { why: "cannot write $path" } } }
+    // With a cache the frame may never be drawn, so the dry run writes too.
+    if !f.plan || f.salt != 0 { std.sys.Fs.write(path, std.bytes.of_str(content).view_of().to_vec()) catch { _ => fail Refused { why: "cannot write $path" } } }
 }
 
 /// Adds up several drawings of one moment, for motion blur. Remotion's `<CameraMotionBlur>`.
-pub struct Exposure { sum: Vec<u32>, al: Vec<u32>, count: u32, mark: u64 }
+pub struct Exposure { sum: Vec<u32>, al: Vec<u32>, count: u32, mark: u64, salt: u64 = 0 }
 
-pub fn Frame.expose(f: Frame) -> Exposure { Exposure { sum: if f.plan { [] } else { std.Vec.filled<u32>(f.px.len(), 0u32) }, al: if f.plan { [] } else { std.Vec.filled<u32>(f.alpha.len(), 0u32) }, count: 0, mark: 0 } }
+pub fn Frame.expose(f: Frame) -> Exposure { Exposure { sum: if f.plan { [] } else { std.Vec.filled<u32>(f.px.len(), 0u32) }, al: if f.plan { [] } else { std.Vec.filled<u32>(f.alpha.len(), 0u32) }, count: 0, mark: 0, salt: f.salt } }
 
 /// Adds what's on `f` now. Draw the next moment over it and add again.
 @overflow(wrap)
 pub fn Exposure.add(mut e: Exposure, f: Frame) {
     e.count += 1
+    if e.salt != f.salt { e.mark = std.hash.wymix(e.mark ^ e.salt, 0x3C6E_F372_FE94_F82B) }
     if f.plan { e.mark = std.hash.wymix(e.mark ^ 0x51ED_270B_7A3C_9B1D, f.mark); return }
     let n = e.sum.len()
     let s = f.px.view_of()[0..n]

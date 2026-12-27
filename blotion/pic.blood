@@ -90,7 +90,7 @@ pub fn Pic.open(path: str) -> Pic needs { Native } fails { Refused } {
     if r < 0 { fail bad }
     if m > 0 { premultiply(mut px, al.view_of(), i.w, i.h) }
     let soft: Vec<u8> = if m > 0 { halve_side(al.view_of(), i.w, i.h) } else { [] }
-    let key = std.hash.wyhash(px.view_of(), i.w)
+    let key = std.hash.wyhash(al.view_of(), std.hash.wyhash(px.view_of(), i.w))
     Pic { w: i.w, h: i.h, px: move px, al: move al, soft: move soft, key, smaller: [] }.steps()
 }
 

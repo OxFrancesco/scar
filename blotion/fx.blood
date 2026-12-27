@@ -5,7 +5,7 @@ namespace blotion
 // `bench/match` scores each one against Remotion's own output.
 
 /// A picture as RGBA, four bytes a pixel, colours multiplied by transparency.
-pub struct Sheet { pub w: u64, pub h: u64, pub px: Vec<u8>, plan: bool, mark: u64 }
+pub struct Sheet { pub w: u64, pub h: u64, pub px: Vec<u8>, plan: bool, mark: u64, salt: u64 = 0 }
 
 /// One pixel from 0 to 1, colours multiplied by `a`.
 @derive(Copy)
@@ -72,7 +72,7 @@ fn hsl(s: str) -> Px {
 
 /// Takes the picture off the frame as RGBA. On the dry run it stays empty and only takes notes.
 pub fn Frame.sheet(f: Frame) -> Sheet {
-    if f.plan { return Sheet { w: f.w, h: f.h, px: [], plan: true, mark: f.mark } }
+    if f.plan { return Sheet { w: f.w, h: f.h, px: [], plan: true, mark: f.mark, salt: f.salt } }
     let w = f.w
     let h = f.h
     let n = w * h
@@ -118,7 +118,7 @@ fn to_rgb_row(y: [u8], u: [i32], v: [i32], mut o: [u8]) requires u.len == y.len 
 
 /// Puts a sheet back in place of what's on the frame.
 pub fn Frame.lay_sheet(mut f: Frame, s: Sheet) {
-    if s.plan { f.mark = std.hash.wymix(s.mark ^ 0x5851_F42D_4C95_7F2D, 0x1405_7B7E_F767_814F); return }
+    if s.plan { let mine = s.salt == f.salt; f.mark = std.hash.wymix(s.mark ^ 0x5851_F42D_4C95_7F2D, 0x1405_7B7E_F767_814F); if !mine { f.unseen() }; return }
     let w = f.w
     let n = w * f.h
     if s.w != f.w || s.h != f.h { return }
@@ -163,6 +163,8 @@ pub fn Sheet.noted(mut s: Sheet, name: str, o: str) -> bool {
     if !s.plan { return false }
     let b = std.bytes.of_str("$name$o")
     s.mark = std.hash.wyhash(b.view_of(), s.mark)
+    // An effect of the program's own may read more than it says.
+    if s.salt != 0 && !is_own_effect(name) { s.unseen() }
     true
 }
 
@@ -206,6 +208,7 @@ fn Sheet.put(mut s: Sheet, i: u64, p: Px) {
 pub fn Sheet.shade(mut s: Sheet, how: (Sheet, f32, f32, Px) -> Px) {
     let w = s.w
     let h = s.h
+    if s.plan { s.unseen() }
     let from = Sheet { w, h, px: s.px.clone(), plan: false, mark: 0 }
     for y in 0..h {
         for x in 0..w { let i = (y * w + x) * 4; s.put(i, how(from, x.to_f32() + 0.5, y.to_f32() + 0.5, from.get(x.to_i64(), y.to_i64()))) }

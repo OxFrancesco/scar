@@ -102,6 +102,7 @@ pub fn Frame.html(mut f: Frame, mut w: Web, src: str) needs { Native, std.sys.Fs
 /// The same in a box of the frame. Percentages, `vw` and `vh` count from the box.
 pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Native, std.sys.Fs } fails { Refused } {
     w.tidy()
+    w.vouch(mut f, src)
     if f.plan && !src.contains("<video") {
         // The dry run only has to know whether the picture changes, and the text says that. The first page of a kind is
         // laid out all the same, which loads its fonts and pictures once for every worker.
@@ -452,6 +453,7 @@ fn Tree.turned_flat(t: Tree, i: u64, x: f64, y: f64) -> Option<Matrix> {
 /// Keeps of this layer only what lies under another one. The other one comes from `g.open()`.
 fn Frame.keep_shape(mut g: Frame, move t: Frame) {
     g.take_back(mut t)
+    g.meet(t)
     if !g.noted(13, [t.mark.to_f64()]) { g.keep_under(t.alpha.view_of()) }
     if !g.plan { g.keep(move t) }
 }

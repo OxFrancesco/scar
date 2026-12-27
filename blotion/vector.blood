@@ -163,6 +163,7 @@ fn Path.around_line(p: Path, width: f64, cap: str, join: str, miter: f64, fine: 
 /// An SVG drawing in a box of the frame, sharp at any size.
 pub fn Frame.svg(mut f: Frame, mut w: Web, doc: str, to: Place) needs { Native, std.sys.Fs } fails { Refused } {
     w.tidy()
+    w.vouch(mut f, doc)
     if f.plan {
         // As in `html_in`: the text says whether the picture changes.
         let (mark, new) = w.glance(f, doc)

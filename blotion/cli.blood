@@ -40,9 +40,13 @@ pub struct Cli {
     space: str
     hardware: str
     bitrate: str
+    keep: str
+    keep_most: u64
+    copying: bool
+    piece: str
 }
 
-const HELP: str = "render OUT | still FRAME OUT | sequence FOLDER | studio | info   [--frames A-B] [--props JSON|FILE] [--comp NAME] [--codec h264|h265|vp8|vp9|av1|prores] [--crf N] [--preset NAME] [--pixel-format NAME] [--encoder-options k=v:k=v] [--jobs N] [--threads N] [--encoders N] [--every-nth-frame N] [--scale N] [--quality N] [--image-format png|jpeg|webp] [--transparent] [--width N] [--height N] [--fps N] [--duration FRAMES] [--video-bitrate N] [--max-rate N] [--buffer-size N] [--gop N] [--prores-profile NAME] [--color-space bt709|bt601|bt2020-ncl] [--hardware-acceleration disable|if-possible|required] [--image-sequence-pattern element-[frame].[ext]] [--metadata key=value] [--separate-audio-to FILE] [--sample-rate N] [--enforce-audio-track] [--muted] [--audio FILE] [--audio-codec NAME] [--audio-bitrate N] [--port N] [-- PROGRAM'S OWN ARGUMENTS]"
+const HELP: str = "render OUT | still FRAME OUT | sequence FOLDER | studio | info   [--frames A-B] [--props JSON|FILE] [--comp NAME] [--codec h264|h265|vp8|vp9|av1|prores] [--crf N] [--preset NAME] [--pixel-format NAME] [--encoder-options k=v:k=v] [--jobs N] [--threads N] [--encoders N] [--every-nth-frame N] [--scale N] [--quality N] [--image-format png|jpeg|webp] [--transparent] [--width N] [--height N] [--fps N] [--duration FRAMES] [--video-bitrate N] [--max-rate N] [--buffer-size N] [--gop N] [--prores-profile NAME] [--color-space bt709|bt601|bt2020-ncl] [--hardware-acceleration disable|if-possible|required] [--image-sequence-pattern element-[frame].[ext]] [--metadata key=value] [--separate-audio-to FILE] [--sample-rate N] [--enforce-audio-track] [--muted] [--audio FILE] [--audio-codec NAME] [--audio-bitrate N] [--port N] [--cache FOLDER] [--cache-size 2G] [--copy-footage] [-- PROGRAM'S OWN ARGUMENTS]"
 
 fn number(s: str, what: str) -> u64 fails { Refused } { std.num.parse_u64(s) catch { _ => fail Refused { why: "$what needs a whole number, not $s" } } }
 
@@ -50,7 +54,7 @@ fn number(s: str, what: str) -> u64 fails { Refused } { std.num.parse_u64(s) cat
 pub fn Cli.named(c: Cli) -> Vec<str> { if c.audio == "" { [] } else { [c.audio.clone()] } }
 
 /// A command with nothing else said.
-fn Cli.plain(verb: str) -> Cli { Cli { verb: verb.clone(), out: "", args: [], props: "{}", comp: "", at: 0, jobs: 0, threads: 0, encoders: 0, codec: "", crf: "", preset: "", pixels: "", extra: "", audio: "", audio_codec: "", audio_bits: 320000, first: 0, last: .None, every: 1, scale: 1.0, quality: 90, clear: false, muted: false, port: 3000, kind: "", key: "", w: 0, h: 0, fps: 0, frames: 0, pattern: "", silence: false, apart: "", notes: "", space: "", hardware: "", bitrate: "" } }
+fn Cli.plain(verb: str) -> Cli { Cli { verb: verb.clone(), out: "", args: [], props: "{}", comp: "", at: 0, jobs: 0, threads: 0, encoders: 0, codec: "", crf: "", preset: "", pixels: "", extra: "", audio: "", audio_codec: "", audio_bits: 320000, first: 0, last: .None, every: 1, scale: 1.0, quality: 90, clear: false, muted: false, port: 3000, kind: "", key: "", w: 0, h: 0, fps: 0, frames: 0, pattern: "", silence: false, apart: "", notes: "", space: "", hardware: "", bitrate: "", keep: "", keep_most: 2000000000, copying: false, piece: "" } }
 
 /// Reads the command line. Call it first.
 pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
@@ -70,6 +74,7 @@ pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
         if k == "--" { while i < a.len() { c.args.push(a[i].clone()); i += 1 }; break }
         if k == "--muted" { c.muted = true; continue }
         if k == "--transparent" { c.clear = true; continue }
+        if k == "--copy-footage" { c.copying = true; continue }
         if k == "--enforce-audio-track" { c.silence = true; continue }
         // Remotion has these too. Here files are always replaced, and parts always encode side by side.
         if k == "--overwrite" || k == "--disallow-parallel-encoding" { continue }
@@ -105,6 +110,9 @@ pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
         else if k == "--height" { c.h = number(v, k)? }
         else if k == "--fps" { c.fps = number(v, k)? }
         else if k == "--duration" { c.frames = number(v, k)? }
+        else if k == "--cache" { if v == "" { fail Refused { why: "--cache needs a folder" } }; c.keep = v.clone() }
+        else if k == "--cache-size" { c.keep_most = bytes_in(v)? }
+        else if k == "--piece" { c.piece = v.clone() }
         else if k == "--video-bitrate" { c.bitrate = v.clone() }
         else if k == "--max-rate" { c.more("maxrate=$v") }
         else if k == "--buffer-size" { c.more("bufsize=$v") }
@@ -119,6 +127,17 @@ pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
         else { fail Refused { why: "unknown option $k" } }
     }
     c
+}
+
+/// A size such as `500M`, `2G` or a plain number of bytes.
+fn bytes_in(s: str) -> u64 fails { Refused } {
+    let t = s.trim()
+    let n = t.len()
+    let last: u8 = if n > 0 { t.byte(n - 1) } else { 0 }
+    let k: u64 = if last == 'K' || last == 'k' { 1000 } else if last == 'M' || last == 'm' { 1000000 } else if last == 'G' || last == 'g' { 1000000000 } else { 1 }
+    let v = number(if k == 1 { t.clone() } else { t[0..n - 1].clone() }, "--cache-size")?
+    if v > 1000000000000000 / k { fail Refused { why: "--cache-size is too large" } }
+    v * k
 }
 
 fn Cli.more(mut c: Cli, s: str) { if c.extra != "" { c.extra.push(":") }; c.extra.push(s) }
