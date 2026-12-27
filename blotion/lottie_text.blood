@@ -252,7 +252,8 @@ fn LotText.bend(x: LotText, move m: LotMat, mut ink: LotInk, much: Vec<f64>, t: 
         if q.has[4] { ink.opacity += (q.v[4].one(t) / 100.0 * k - ink.opacity) * k }
         if q.has[12] { ink.pen += q.v[12].one(t) * k }
         if q.has[11] { ink.edge = .Some(lot_mix(ink.edge ?? [0.0, 0.0, 0.0], q.v[11], k, t)) }
-        if ink.fill is .Some(c) {
+        if ink.fill is .Some(was) {
+            let c = was
             if q.has[10] { c = lot_mix(c, q.v[10], k, t) }
             if q.has[13] { c = lot_hsv(c, q.v[13].one(t) / 360.0 * k, 0.0, 0.0) }
             if q.has[14] { c = lot_hsv(c, 0.0, q.v[14].one(t) / 100.0 * k, 0.0) }
