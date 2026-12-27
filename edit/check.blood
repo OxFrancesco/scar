@@ -124,7 +124,7 @@ fn instead(said: str, names: Vec<str>) -> str {
     let best: u64 = 1000
     let name = ""
     for n in names { let k = apart(said, n); if k < best { best = k; name = n.clone() } }
-    if best <= std.num.max(1, std.num.min(3, said.len() / 3 + 1)) && name != "" { ". Did you mean $name?" } else { ". There are ${std.text.join(names, ", ")}" }
+    if best <= std.num.max(1, std.num.min(3, (said.len() + 2) / 4)) && name != "" { ". Did you mean $name?" } else { ". There are ${std.text.join(names, ", ")}" }
 }
 /// How many letters have to change to turn one word into the other. Capitals don't count.
 fn apart(a: str, b: str) -> u64 {
