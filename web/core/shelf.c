@@ -105,9 +105,9 @@ _Noreturn void abort(void) { __builtin_trap(); }
 // How loud a file is, a number for every 10 ms, which the page keeps here as `NAME levels`. One at a time.
 static struct { const float *at; size_t n; } heard;
 int64_t blot_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, size_t fn, double from, double len, int32_t rate) {
-  char name[1024]; (void)filter; (void)fn; (void)len;
-  int k = snprintf(name, sizeof name, "%.*s levels", (int)n, path);
-  Item *x = k < (int)sizeof name ? item((uint8_t *)name, k, 1) : NULL;
+  uint8_t name[1024]; (void)filter; (void)fn; (void)len;
+  Item *x = NULL;
+  if (n + 7 <= sizeof name) { memcpy(name, path, n); memcpy(name + n, " levels", 7); x = item(name, n + 7, 1); }
   if (!x || !here(x) || !x->data) FAIL("the page hasn't listened to %.*s", (int)n, path);
   size_t at = (size_t)lround(from * rate), all = x->n / 4;
   heard.at = (const float *)x->data + (at < all ? at : all); heard.n = at < all ? all - at : 0;

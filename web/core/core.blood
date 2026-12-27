@@ -324,6 +324,15 @@ pub fn core_reply(h: u64, mut out: [u8]) {
     std.hot.box_put<Core>(h, move c)
 }
 
+/// How long that is. After a list without entries it's the reason, or 0 when there was nothing to list.
+@export("core_said")
+pub fn core_said(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+
 /// Where every clip and then every layer is: start and end in seconds, first frame and the one after the last. Gives how many numbers there are.
 @export("core_places")
 pub fn core_places(h: u64) -> u32 {
@@ -343,6 +352,7 @@ pub fn core_places(h: u64) -> u32 {
 pub fn core_frame(h: u64, n: u32) -> u32 {
     let c = std.hot.box_take<Core>(h)
     c.list.clear()
+    c.reply = ""
     if c.stage.len() > 0 {
         provide { std.sys.Fs.Empty, Handed, Shelf, blotion.Native } { try { c.draw(n.to_u64())? } catch { blotion.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
     }

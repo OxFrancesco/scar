@@ -77,6 +77,7 @@ const page = {
     if (e) throw new Error(`WebGL error ${e}`)
     return { missing: draw.missing.length, entries: list.length }
   },
+  make: async (module: WebAssembly.Module) => new Core(await WebAssembly.instantiate(module, {})),
   /** What the browser thinks of a file's colours: what the file says, and what a decoded picture says. */
   async space(name: string) {
     const track = await trackOf(name)

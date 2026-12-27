@@ -15,6 +15,7 @@ interface Exports {
   readonly core_change: (h: bigint, words: number, n: number) => number
   readonly core_text: (h: bigint) => number
   readonly core_reply: (h: bigint, out: number, n: number) => void
+  readonly core_said: (h: bigint) => number
   readonly core_places: (h: bigint) => number
   readonly core_frame: (h: bigint, n: number) => number
   readonly core_list: (h: bigint, out: number, n: number) => void
@@ -183,14 +184,16 @@ export class Core {
   /** The timeline as the command would write it. */
   text() { return this.reply(this.wasm.core_text(this.h)) }
 
+  /** The list the core just made. An empty one can have a reason. */
   private list(n: number) {
+    if (n === 0) { const why = this.wasm.core_said(this.h); if (why) throw new Error(this.reply(why)) }
     const at = this.scratch(n * 8)
     this.wasm.core_list(this.h, at, n)
     return new Float64Array(this.wasm.memory.buffer, at, n)
   }
   /** Where every clip and every layer is, in the order of the timeline. */
   places(clips: number): { clips: ReadonlyArray<Place>; layers: ReadonlyArray<Place> } {
-    const b = this.list(this.wasm.core_places(this.h))
+    const n = this.wasm.core_places(this.h), b = n ? this.list(n) : new Float64Array()
     const all = Array.from({ length: b.length / 4 }, (_, i) => ({ start: b[i * 4]!, end: b[i * 4 + 1]!, first: b[i * 4 + 2]!, last: b[i * 4 + 3]! }))
     return { clips: all.slice(0, clips), layers: all.slice(clips) }
   }
