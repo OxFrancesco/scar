@@ -1,0 +1,175 @@
+namespace edit
+
+// What somebody might want to strike: fillers, words said twice in a row, and lines that were said again. This only finds them.
+
+/// Words that may go: `kind` is filler, maybe, broken, noise, doubled or take. For the last two, `again` is where the same is said once more.
+struct Find { kind: str, lo: u64, hi: u64, again: Option<(u64, u64)> }
+
+/// Sounds people make while they think, in a few languages.
+const SOUNDS: [str; 30] = ["um", "umm", "uh", "uhh", "uhm", "erm", "er", "hm", "hmm", "mm", "mmm", "mhm", "ehm", "ehmm", "eh", "ehh", "äh", "ähm", "öh", "öhm", "euh", "eum", "ahm", "ahem", "ööö", "mh", "mhh", "uhum", "uhmm", "emm"]
+/// Words that often add nothing, and sometimes do.
+const MAYBE: [str; 14] = ["you know", "i mean", "basically", "sort of", "kind of", "like", "actually", "literally", "diciamo", "cioè", "tipo", "praticamente", "sozusagen", "quoi"]
+
+/// A word without capitals and punctuation, or nothing when there's no more to it.
+fn bare(s: str) -> str {
+    let t = lower(s).replace("’", "'").replace("“", "").replace("”", "").replace("…", "").replace("«", "").replace("»", "").replace("–", "").replace("—", "").replace("¿", "").replace("¡", "")
+    let o = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(t) { if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '\'' || c >= 128 { o.push_byte(c) } }
+    let r = std.text.from_utf8_lossy(o.view_of())
+    while r.starts_with("'") { r = "${r[1..]}" }
+    while r.ends_with("'") { r = "${r[0..r.len() - 1]}" }
+    r
+}
+fn bares(q: Said) -> Vec<str> { [bare(w.text) for w in q.words] }
+
+fn finds(q: Said) -> Vec<Find> {
+    let b = bares(q)
+    let n = b.len()
+    let o: Vec<Find> = []
+    let taken: Vec<bool> = Vec.filled<bool>(n, false)
+    for i in 0..n {
+        let raw = q.words[i].text.trim()
+        let kind: str = if raw.starts_with("(") || raw.starts_with("[") { "noise" } else if SOUNDS.to_vec().contains(b[i]) { "filler" } else if (raw.ends_with("-") || raw.ends_with("–") || raw.ends_with("—")) && b[i].len() > 0 && b[i].len() < 12 { "broken" } else { "" }
+        if kind != "" { o.push(Find { kind: kind.clone(), lo: i, hi: i + 1, again: .None }); taken[i] = kind != "broken" }
+    }
+    // What's left when the sounds are gone, so "the um the" is said twice too.
+    let at = [i for i in 0..n if !taken[i] && b[i] != ""]
+    let m = at.len()
+    for m0 in MAYBE {
+        let p = m0.split(" ")
+        for i in 0..m {
+            if i + p.len() > m { break }
+            let same = true
+            for k in 0..p.len() { if b[at[i + k]] != p[k] { same = false } }
+            // Set apart by commas or pauses, it's a filler more often than not.
+            if same && loose(q, at[i], at[i + p.len() - 1]) { o.push(Find { kind: "maybe", lo: at[i], hi: at[i + p.len() - 1] + 1, again: .None }) }
+        }
+    }
+    let i: u64 = 0
+    while i < m {
+        // The longest stretch that comes again at once.
+        let found: u64 = 0
+        for k in 1..13u64 {
+            if i + 2 * k > m { break }
+            let same = true
+            for j in 0..k { if b[at[i + j]] != b[at[i + k + j]] { same = false; break } }
+            if same { found = k }
+        }
+        // "very very" and "no no" are meant. So is a sentence that begins as the last one ended.
+        if found == 1 && (["very", "really", "no", "yes", "yeah", "so", "bye", "ha", "far", "many", "much", "molto", "sì", "ja", "nein", "that", "had"].to_vec().contains(b[at[i]]) || ends_sentence(q.words[at[i]].text)) { found = 0 }
+        if found > 0 { o.push(Find { kind: "doubled", lo: at[i], hi: at[i + found], again: .Some((at[i + found], at[i + 2 * found - 1] + 1)) }) }
+        i += std.num.max(found, 1)
+    }
+    for f in takes(q, b, at) {
+        let known = false
+        for x in o { if x.kind == "doubled" && x.lo <= f.lo && x.hi + (x.hi - x.lo) >= f.hi { known = true } }
+        if !known { o.push(f.clone()) }
+    }
+    o.sort_by { x, y => x.lo.cmp(y.lo) }
+    o
+}
+/// Whether a pause or a comma sets these words apart on both sides.
+fn loose(q: Said, i: u64, j: u64) -> bool {
+    let left = i == 0 || q.words[i - 1].text.trim().ends_with(",") || ends_sentence(q.words[i - 1].text) || q.start(i) - q.end(i - 1) > 0.25
+    let t = q.words[j].text.trim()
+    left && (t.ends_with(",") || ends_sentence(t) || j + 1 < q.words.len() && q.start(j + 1) - q.end(j) > 0.25)
+}
+
+/// Lines that are said again within a minute and a half: most of the same words in the same order, or the same beginning.
+fn takes(q: Said, b: Vec<str>, at: Vec<u64>) -> Vec<Find> {
+    // A line ends with its sentence or where the speaker stops.
+    let lines: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..at.len() {
+        let last = i + 1 == at.len()
+        if !last { if !ends_sentence(q.words[at[i]].text) && q.start(at[i + 1]) - q.end(at[i]) < 0.6 { continue } }
+        lines.push((from, i + 1))
+        from = i + 1
+    }
+    let o: Vec<Find> = []
+    for i in 0..lines.len() {
+        let x = lines[i]
+        let n = x.1 - x.0
+        if n < 3 { continue }
+        for j in i + 1..std.num.min(i + 13, lines.len()) {
+            let y = lines[j]
+            let k = y.1 - y.0
+            if q.start(at[y.0]) - q.end(at[x.1 - 1]) > 90.0 { break }
+            if k < 3 { continue }
+            let head: u64 = 0
+            while head < std.num.min(n, k) && b[at[x.0 + head]] == b[at[y.0 + head]] { head += 1 }
+            let same = in_order(b, at, x, y)
+            // Broken off early, or said nearly the same.
+            let good = head >= 4 || head == 3 && n <= 5 || same >= 4 && same * 100 >= std.num.max(n, k) * 65 || same >= 5 && same * 100 >= n * 80
+            if !good { continue }
+            o.push(Find { kind: "take", lo: at[x.0], hi: at[x.1 - 1] + 1, again: .Some((at[y.0], at[y.1 - 1] + 1)) })
+            break
+        }
+    }
+    o
+}
+/// How many words two lines share in the same order.
+fn in_order(b: Vec<str>, at: Vec<u64>, x: (u64, u64), y: (u64, u64)) -> u64 {
+    let k = y.1 - y.0
+    let row: Vec<u64> = Vec.filled<u64>(k + 1, 0u64)
+    for i in x.0..x.1 {
+        let corner: u64 = 0
+        for j in 0..k {
+            let up = row[j + 1]
+            row[j + 1] = if b[at[i]] == b[at[y.0 + j]] { corner + 1 } else { std.num.max(up, row[j]) }
+            corner = up
+        }
+    }
+    row[k]
+}
+
+// ---- words by what they say
+
+/// The words somebody means: a number, `12-18`, words as they're said, or `from … to …`. Of several places only those count that `fits` allows, and it has to be one.
+fn meant(s: str, q: Said, fits: Vec<bool>, what: str) -> (u64, u64) fails { Stop } {
+    let n = q.words.len()
+    let ends = s.split("-")
+    if ends.len() <= 2 && ends[0] != "" {
+        let a: Option<u64> = try std.num.parse_u64(ends[0].trim())
+        let b: Option<u64> = if ends.len() == 2 { try std.num.parse_u64(ends[1].trim()) } else { a }
+        if a is .Some(x) { if b is .Some(y) {
+            if y < x { fail misuse("$s goes backwards. Write the first word before the last") }
+            if y >= n { fail stop("there's no word $y. They're numbered 0 to ${n - 1}") }
+            return (x, y + 1)
+        } }
+    }
+    let b = bares(q)
+    let at = [i for i in 0..n if b[i] != ""]
+    let parts = [p.trim().clone() for p in s.replace("...", "…").split("…")]
+    if parts.len() > 2 { fail misuse("\"$s\" has more than one … in it") }
+    let heads = said_at(parts[0], b, at)
+    let all: Vec<(u64, u64)> = []
+    if parts.len() == 1 { all = move heads } else {
+        let tails = said_at(parts[1], b, at)
+        for t in tails {
+            // The nearest beginning before each end.
+            let best: Option<u64> = .None
+            for h in heads { if h.1 <= t.0 { best = .Some(h.0) } }
+            if best is .Some(x) { let new = true; for r in all { if r.0 == x { new = false } }; if new { all.push((x, t.1)) } }
+        }
+    }
+    let good: Vec<(u64, u64)> = []
+    for r in all { let ok = false; for i in r.0..r.1 { if fits[i] { ok = true } }; if ok { good.push(r) } }
+    if good.len() == 1 { return good[0] }
+    if all.len() == 0 { fail stop("nobody says \"$s\". `scar words` lists what's said, with numbers") }
+    if good.len() == 0 { fail stop("\"$s\" is $what already, at ${std.text.join([span(r) for r in all], ", ")}") }
+    fail stop("\"$s\" is said ${good.len()} times: ${std.text.join([span(r) for r in good], ", ")}. Say which one by its numbers")
+}
+fn span(r: (u64, u64)) -> str { if r.1 == r.0 + 1 { "${r.0}" } else { "${r.0}-${r.1 - 1}" } }
+/// Every place where these words are said in a row, sounds between them aside.
+fn said_at(s: str, b: Vec<str>, at: Vec<u64>) -> Vec<(u64, u64)> {
+    let p = [bare(w) for w in s.split(" ") if bare(w) != ""]
+    let o: Vec<(u64, u64)> = []
+    if p.len() == 0 { return o }
+    for i in 0..at.len() { if i + p.len() <= at.len() {
+        let same = true
+        for k in 0..p.len() { if b[at[i + k]] != p[k] { same = false; break } }
+        if same { o.push((at[i], at[i + p.len() - 1] + 1)) }
+    } }
+    o
+}

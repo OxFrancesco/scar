@@ -1,0 +1,70 @@
+namespace edit
+
+// What's said in a recording, and when. Reading it and grouping it takes longer than most edits, so both are kept while a timeline is open.
+
+/// A transcript as it was read. `mark` tells its text apart from another one under the same name. `sorted` when no word comes before the one ahead of
+/// it. The rest belongs to captions: how wide each word is and which group it's in, for the letters and the room that `cut` tells.
+struct Said { path: str = "", mark: u64 = 0, words: Vec<scar.Caption> = [], sorted: bool = false, cut: str = "", widths: Vec<f64> = [], groups: Vec<(f64, Vec<u64>)> = [] }
+impl std.Default for Said { fn default() -> Said { Said {} } }
+struct Library { said: Vec<Said> }
+
+/// The number of a transcript on the shelf, reading it when it's new or has changed.
+fn Library.read(mut s: Library, path: str) -> u64 needs { std.sys.Fs } fails { scar.Refused } {
+    let doc = std.sys.Fs.read_text(path) catch { _ => fail scar.Refused { why: "cannot read $path" } }
+    let mark = std.hash.wyhash(doc, 11)
+    let at = s.said.len()
+    for i in 0..s.said.len() { if s.said[i].path == path { if s.said[i].mark == mark { return i }; at = i } }
+    let q = Said { path: path.clone(), mark, words: words_in(doc)?, sorted: true }
+    for i in 1..std.num.max(q.words.len(), 1) { if q.middle(i) < q.middle(i - 1) { q.sorted = false; break } }
+    if at == s.said.len() { s.said.push(move q) } else { s.said[at] = move q }
+    at
+}
+
+/// The middle of a word in seconds. A word belongs to whatever its middle is in.
+fn Said.middle(q: Said, i: u64) -> f64 { (q.words[i].startMs + q.words[i].endMs) / 2000.0 }
+fn Said.start(q: Said, i: u64) -> f64 { q.words[i].startMs / 1000.0 }
+fn Said.end(q: Said, i: u64) -> f64 { q.words[i].endMs / 1000.0 }
+/// The words from one second to another, as the first one and the one after the last. All of them when they aren't in order.
+fn Said.between(q: Said, from: f64, to: f64) -> (u64, u64) {
+    if !q.sorted { return (0, q.words.len()) }
+    let lo = q.first_from(from)
+    (lo, std.num.max(q.first_from(to), lo))
+}
+fn Said.first_from(q: Said, at: f64) -> u64 {
+    let (lo, hi) = (0u64, q.words.len())
+    while lo < hi { let m = (lo + hi) / 2; if q.middle(m) < at { lo = m + 1 } else { hi = m } }
+    lo
+}
+/// Which of `groups` holds them for this speed.
+fn Said.grouped(mut q: Said, m: Room, speed: f64) -> u64 {
+    for i in 0..q.groups.len() { if q.groups[i].0 == speed { return i } }
+    let g = groups(q.words.view_of(), q.widths.view_of(), m, speed)
+    q.groups.push((speed, move g))
+    q.groups.len() - 1
+}
+
+/// The words of a caption file, by its own clock in milliseconds.
+fn words_in(doc: str) -> Vec<scar.Caption> fails { scar.Refused } {
+    let t = doc.trim()
+    let cues = false
+    let all = if t.starts_with("[") { scar.parse_captions(t)? } else if t.starts_with("{") { scar.captions_from_words(t)? } else { cues = true; scar.parse_srt(t)? }
+    // Some tools hand over pieces of words, and say with a space in front where a new one starts.
+    let spaced = cues
+    for i in 1..std.num.max(all.len(), 1) { if all[i].text.starts_with(" ") { spaced = true } }
+    let words: Vec<scar.Caption> = []
+    for c in all {
+        let parts = [p.clone() for p in c.text.replace("\n", " ").split(" ") if p != ""]
+        if parts.len() == 0 { continue }
+        if words.len() > 0 && spaced && !cues && !c.text.starts_with(" ") { let q = words.len() - 1; words[q].text.push(parts[0]); words[q].endMs = c.endMs; if parts.len() == 1 { continue } }
+        // A line of a subtitle only has a start and an end. Its words share that time by their length.
+        let letters: u64 = 0
+        for p in parts { letters += p.len() + 1 }
+        let at = c.startMs
+        for i in 0..parts.len() {
+            let to = at + (c.endMs - c.startMs) * (parts[i].len() + 1).to_f64() / letters.to_f64()
+            if !(i == 0 && words.len() > 0 && spaced && !cues && !c.text.starts_with(" ")) { words.push(scar.Caption { text: parts[i].clone(), startMs: at, endMs: to, timestampMs: .None, confidence: .None }) }
+            at = to
+        }
+    }
+    words
+}

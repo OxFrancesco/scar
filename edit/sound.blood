@@ -3,8 +3,9 @@ namespace edit
 // Every sound of the video as stretches with a loudness for each frame, joined without clicks, and music that makes room for speech.
 
 /// One stretch of a sound: from frame `first`, starting `at` seconds into its file. `gains` has a value for each frame, and one more
-/// when the sound runs on under what follows.
-struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool }
+/// when the sound runs on under what follows. `exact` is how many seconds it lasts when it ends at a word that was struck: pictures come in whole
+/// frames, but a word mustn't lose its end to that. It fades from second `out` on.
+struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool, exact: Option<f64> = .None, out: f64 = 0.0 }
 
 /// How long two sounds overlap where one takes over from the other, in seconds. Long enough to hide the step, too short to hear a word.
 const SEAM: f64 = 0.012
@@ -27,6 +28,8 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
         // The clip's own sound may start apart from its pictures. Another file is taken to start with them.
         let shift = if c.file is .Some(q) { if q == k { files[k].offset } else { 0.0 } } else { 0.0 }
         let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true }
+        let w = t.wholes[c.place]
+        if i + 1 < w.head + w.parts || c.to < w.to { p.exact = .Some((c.to - c.from) / c.speed) }
         // Sound leaves on the frame where the next clip's transition is over.
         for n in 0..c.frames + 1 {
             let s = n.to_f64() / fps
@@ -37,6 +40,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
             let last = o.len() - 1
             o[last].gains.truncate(o[last].frames)
             for g in p.gains { o[last].gains.push(g) }
+            o[last].exact = if p.exact is .Some(x) { .Some(x + o[last].frames.to_f64() / fps) } else { .None }
             o[last].frames += p.frames
             continue
         } }
@@ -70,18 +74,19 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
         }
     }
     let kept: Vec<Play> = []
-    for p in o { if p.within(r) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
+    for p in o { if p.within(r, fps) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
     kept
 }
 /// Whether `q` is simply more of the same recording, as after a split.
 fn Play.goes_on(p: Play, q: Play, fps: f64) -> bool { p.clip && p.path == q.path && p.rate == q.rate && p.first + p.frames == q.first && std.f64.abs(p.at + p.frames.to_f64() / fps * p.rate - q.at) < 0.0015 }
 
 /// The part that falls on frames that are rendered.
-fn Play.within(p: Play, r: Range) -> Option<Play> {
+fn Play.within(p: Play, r: Range, fps: f64) -> Option<Play> {
     let a = std.num.max(p.first, r.from)
     let b = std.num.min(p.first + p.frames, r.to)
     if b <= a { return .None }
-    .Some(Play { first: a, frames: b - a, at: p.at, gains: p.gains.slice(a - p.first, b - p.first + 1), path: p.path.clone(), filter: "", ..p.clone() })
+    let exact: Option<f64> = if b < p.first + p.frames { .None } else if p.exact is .Some(x) { .Some(x - (a - p.first).to_f64() / fps) } else { .None }
+    .Some(Play { exact, first: a, frames: b - a, at: p.at, gains: p.gains.slice(a - p.first, b - p.first + 1), path: p.path.clone(), filter: "", ..p.clone() })
 }
 /// Works out where it fades. Its start comes in over `SEAM` seconds, and its end runs on for as long under whatever follows.
 fn Play.finish(mut p: Play, fps: f64, r: Range) {
@@ -92,7 +97,9 @@ fn Play.finish(mut p: Play, fps: f64, r: Range) {
     let on = p.first + p.frames < r.to && end + SEAM * p.rate < p.long
     if !on { p.gains.truncate(p.frames) }
     let up = if p.at > 0.005 { "afade=t=in:d=$SEAM," } else { "" }
-    p.filter = "${up}afade=t=out:st=${if on { long } else { std.num.max(long - SEAM, 0.0) }}:d=$SEAM"
+    p.out = if on { long } else { std.num.max(long - SEAM, 0.0) }
+    if on { if p.exact is .Some(x) { p.out = std.num.max(std.num.min(x - SEAM / 2.0, long + 1.0 / fps - SEAM), 0.0) } }
+    p.filter = "${up}afade=t=out:st=${p.out}:d=$SEAM"
     p.at = std.num.max(p.at, 0.0)
 }
 

@@ -23,7 +23,7 @@ fn steps_to(v: std.json.Value, address: str) -> Vec<Step> fails { Stop } {
         let cut = p.find("[") catch { _ => p.len() }
         if cut < p.len() { name = "${p[0..cut]}"; rest = "${p[cut..p.len()]}" }
         if name == "" { fail misuse("$address isn't an address. Write an id and a setting, such as hook.out") }
-        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "clips", "layers", "audio"].to_vec().contains(name)) {
+        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "words", "clips", "layers", "audio"].to_vec().contains(name)) {
             let known: Vec<str> = []
             let found = false
             for l in LISTS { if v.get_view(l) is .Some(q) { if q is .List { items } { for k in 0..items.len() {
@@ -118,6 +118,13 @@ fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str
     let d = std.f64.floor((at - c.at) * fps + 0.5) / fps
     if d <= 0.0 || d >= c.len { fail stop("${shown(at)} s is less than a frame from the clip's edge") }
     if d < c.lap || k + 1 < t.clips.len() && c.len - d < t.clips[k + 1].lap { fail stop("${shown(at)} s is inside a transition. Split before or after it") }
+    let w = t.wholes[c.place]
+    let m = c.from + d * c.speed
+    divide(v, t, w, if w.struck.len() == 0 { d } else { (m - w.from) / w.speed }, m)?
+}
+/// Cuts a clip in two at its own second `d`, which is second `m` of its file.
+fn divide(v: std.json.Value, t: Timeline, c: Whole, d: f64, m: f64) -> (std.json.Value, Vec<str>) fails { Stop } {
+    let k = c.place
     let taken = all_ids(v)
     let base = if c.id == "" { "c${k + 1}" } else { c.id.clone() }
     let first = if c.id == "" { free_id(taken, base) } else { c.id.clone() }
@@ -126,12 +133,14 @@ fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str
     let here = "clips[$k]"
     let a = put(v, "$here.id", .Some(.Str { value: first.clone() }))?
     let b = put(a, "$here.id", .Some(.Str { value: second.clone() }))?
-    let video = c.sound is .Some(_) || c.to - c.from > 0.0 && c.file is .Some(_) && num(item(v, "clips", k), "duration") is .None
-    if video {
-        let m = number(c.from + d * c.speed)
-        a = put(a, "$here.out", .Some(m.clone()))?
-        b = put(b, "$here.in", .Some(m))?
-    } else { a = put(a, "$here.duration", .Some(number(d)))?; b = put(b, "$here.duration", .Some(number(c.len - d)))? }
+    if c.video {
+        a = put(a, "$here.out", .Some(number(m)))?
+        b = put(b, "$here.in", .Some(number(m)))?
+        if c.struck.len() > 0 {
+            a = put(a, "$here.struck", ranges([(s.0, std.num.min(s.1, m)) for s in c.struck if s.0 < m - 0.0005]))?
+            b = put(b, "$here.struck", ranges([(std.num.max(s.0, m), s.1) for s in c.struck if s.1 > m + 0.0005]))?
+        }
+    } else { a = put(a, "$here.duration", .Some(number(d)))?; b = put(b, "$here.duration", .Some(number(t.clips[c.head].len - d)))? }
     b = put(put(b, "$here.transition", .None)?, "$here.fadeIn", .None)?
     a = put(a, "$here.fadeOut", .None)?
     // Both halves keep the whole movement. The second one is further along in it.
@@ -148,10 +157,12 @@ fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str
             o = put(put(o, "$l[$i].clip", .Some(.Str { value: second.clone() }))?, "$l[$i].start", .Some(number(start - d)))?
             if end is .Some(e) { o = put(o, "$l[$i].end", .Some(number(e - d)))? }
         // Without an end it goes on to the clip's, or to the end of its own file when that comes first. That moment stays.
-        } else if end is .None { o = put(o, "$l[$i].end", .Some(number((if l == "layers" { t.layers[i].end } else { t.tracks[i].end }) - c.at)))? }
+        } else if end is .None { o = put(o, "$l[$i].end", .Some(number(if c.parts == 0 { d } else { t.on_clip(c, if l == "layers" { t.layers[i].end } else { t.tracks[i].end }) })))? }
     } } } }
     (o, [first, second])
 }
+/// A list of from and to, or nothing when it's empty.
+fn ranges(all: Vec<(f64, f64)>) -> Option<std.json.Value> { if all.len() == 0 { return .None }; .Some(list_of([list_of([number(r.0), number(r.1)]) for r in all])) }
 fn item(v: std.json.Value, list: str, i: u64) -> std.json.Value { if v.get_view(list) is .Some(q) { if q is .List { items } { if i < items.len() { return items.get(i).clone() } } }; .Null }
 
 // ---- writing it back

@@ -22,7 +22,7 @@ fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.nu
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
 fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
     let s = Stage.bare(d, move t, k, art)
-    let type = Letters { type: scar.Setter.new(), slots: [] }
+    let type = Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }
     s.fill(mut d, mut type, v)?
     s
 }
@@ -49,14 +49,14 @@ fn Stage.fill(mut s: Stage, mut d: Desk, mut type: Letters, v: std.json.Value) n
         if (l.kind == "text" || l.kind == "captions") && l.type.font != "" {
             let slot = type.slot(l.type.font)?
             let path = "layers[$i]"
-            if l.kind == "text" { s.set_text(mut d, type.type, l, slot, path, mut a)? } else { s.set_captions(mut d, type.type, l, slot, path, mut a)? }
+            if l.kind == "text" { s.set_text(mut d, type.type, l, slot, path, mut a)? } else { s.set_captions(mut d, mut type, l, slot, path, mut a)? }
         }
         s.arts.push(move a)
     }
     if pages { s.dress(d.dir, v)? }
 }
-/// The fonts opened so far.
-struct Letters { type: scar.Setter, slots: Vec<str> }
+/// The fonts opened so far, and the transcripts read.
+struct Letters { type: scar.Setter, slots: Vec<str>, library: Library }
 fn Letters.slot(mut l: Letters, font: str) -> u64 needs { scar.Native } fails { scar.Refused } {
     for q in 0..l.slots.len() { if l.slots[q] == font { return q } }
     let slot = l.type.font(font)?
@@ -124,33 +124,6 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64,
     else if x < z.x - 1.0 || y < z.y - 1.0 || x + bw > z.x + z.w + 1.0 || y + bh > z.y + z.h + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
 
-/// The words of a caption file, by its own clock in milliseconds.
-fn words_of(l: Layer) -> Vec<scar.Caption> needs { std.sys.Fs } fails { scar.Refused } {
-    let doc = std.sys.Fs.read_text(l.src) catch { _ => fail scar.Refused { why: "cannot read ${l.src}" } }
-    let t = doc.trim()
-    let cues = false
-    let all = if t.starts_with("[") { scar.parse_captions(t)? } else if t.starts_with("{") { scar.captions_from_words(t)? } else { cues = true; scar.parse_srt(t)? }
-    // Some tools hand over pieces of words, and say with a space in front where a new one starts.
-    let spaced = cues
-    for i in 1..std.num.max(all.len(), 1) { if all[i].text.starts_with(" ") { spaced = true } }
-    let words: Vec<scar.Caption> = []
-    for c in all {
-        let parts = [p.clone() for p in c.text.replace("\n", " ").split(" ") if p != ""]
-        if parts.len() == 0 { continue }
-        if words.len() > 0 && spaced && !cues && !c.text.starts_with(" ") { let q = words.len() - 1; words[q].text.push(parts[0]); words[q].endMs = c.endMs; if parts.len() == 1 { continue } }
-        // A line of a subtitle only has a start and an end. Its words share that time by their length.
-        let letters: u64 = 0
-        for p in parts { letters += p.len() + 1 }
-        let at = c.startMs
-        for i in 0..parts.len() {
-            let to = at + (c.endMs - c.startMs) * (parts[i].len() + 1).to_f64() / letters.to_f64()
-            if !(i == 0 && words.len() > 0 && spaced && !cues && !c.text.starts_with(" ")) { words.push(scar.Caption { text: parts[i].clone(), startMs: at, endMs: to, timestampMs: .None, confidence: .None }) }
-            at = to
-        }
-    }
-    words
-}
-
 /// What fits into a group of words. Widths are at full size, times in milliseconds of the video.
 @derive(Copy)
 struct Room { width: f64, gap: f64, lines: u64, hold: f64 }
@@ -207,8 +180,8 @@ fn ends_sentence(w: str) -> bool { let t = w.replace("\"", "").replace("”", ""
 
 /// Groups the words of a recording as if all of it were shown, and gives each word the number of its group. Nothing here knows about cuts, so
 /// they can't move the groups of words they don't touch. Between pauses and ends of sentences the words are spread evenly.
-fn groups(words: Vec<scar.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<u64> {
-    let n = words.len()
+fn groups(words: [scar.Caption], wide: [f64], m: Room, speed: f64) -> Vec<u64> {
+    let n = words.len
     let o: Vec<u64> = Vec.filled<u64>(n, 0u64)
     let count: u64 = 0
     let a: u64 = 0
@@ -237,26 +210,23 @@ fn groups(words: Vec<scar.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<u64
 struct Shown { word: u64, group: u64, clip: u64, base: u64, from: f64, to: f64 }
 
 /// The words that are left after the cuts, in the order they're heard.
-fn Stage.heard(s: Stage, l: Layer, words: Vec<scar.Caption>, wide: [f64], m: Room) -> Vec<Shown> {
+fn Stage.heard(s: Stage, l: Layer, mut q: Said, m: Room) -> Vec<Shown> {
     let o: Vec<Shown> = []
     let tick = 1000.0 / s.t.fps.to_f64()
     if l.of == "" {
-        let g = groups(words, wide, m, 1.0)
-        for i in 0..words.len() { if words[i].startMs / 1000.0 < l.end && words[i].endMs / 1000.0 > l.start { o.push(Shown { word: i, group: g[i], clip: 0, base: 0, from: words[i].startMs, to: words[i].endMs }) } }
+        let k = q.grouped(m, 1.0)
+        for i in 0..q.words.len() { let w = q.words[i]; if w.startMs / 1000.0 < l.end && w.endMs / 1000.0 > l.start { o.push(Shown { word: i, group: q.groups[k].1[i], clip: 0, base: 0, from: w.startMs, to: w.endMs }) } }
         return o
     }
-    let speeds: Vec<(f64, Vec<u64>)> = []
     for k in 0..s.t.clips.len() {
         let c = s.t.clips[k]
         if c.src != l.of { continue }
-        let q = speeds.len()
-        for i in 0..speeds.len() { if speeds[i].0 == c.speed { q = i } }
-        if q == speeds.len() { speeds.push((c.speed, groups(words, wide, m, c.speed))) }
-        for i in 0..words.len() {
-            // A word belongs to the clip its middle is in.
-            let mid = (words[i].startMs + words[i].endMs) / 2000.0
-            if mid < c.from || mid >= c.to { continue }
-            let w = Shown { word: i, group: speeds[q].1[i], clip: k, base: c.first, from: (std.num.max(words[i].startMs / 1000.0, c.from) - c.from) / c.speed * 1000.0, to: (std.num.min(words[i].endMs / 1000.0, c.to) - c.from) / c.speed * 1000.0 }
+        let g = q.grouped(m, c.speed)
+        // A word belongs to the clip its middle is in.
+        let (lo, hi) = q.between(c.from, c.to)
+        for i in lo..hi {
+            if !q.sorted && !(q.middle(i) >= c.from && q.middle(i) < c.to) { continue }
+            let w = Shown { word: i, group: q.groups[g].1[i], clip: k, base: c.first, from: (std.num.max(q.words[i].startMs / 1000.0, c.from) - c.from) / c.speed * 1000.0, to: (std.num.min(q.words[i].endMs / 1000.0, c.to) - c.from) / c.speed * 1000.0 }
             let at = c.first.to_f64() * tick
             if (at + w.from) / 1000.0 < l.end && (at + w.to) / 1000.0 > l.start { o.push(w) }
         }
@@ -269,7 +239,7 @@ fn Shown.ends(a: Shown, b: Shown, tick: f64) -> f64 { if a.base == b.base { b.to
 
 /// Whether `b` can stand in one group with `a` just before it: the recording goes on there, give or take a word that was cut out, and there's no
 /// pause and no end of a sentence between them.
-fn goes_on(words: Vec<scar.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
+fn goes_on(words: [scar.Caption], a: Shown, b: Shown, tick: f64) -> bool {
     if b.word <= a.word || b.word - a.word > 3 { return false }
     if b.word - a.word > 1 && words[b.word].startMs - words[a.word].endMs > 1200.0 { return false }
     a.starts(b, tick) - a.to <= PAUSE && !ends_sentence(words[a.word].text)
@@ -277,7 +247,7 @@ fn goes_on(words: Vec<scar.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
 
 /// The groups to show, as from and to in `all`. They're the recording's own, less what was cut out. Where that leaves a short word by itself, it
 /// joins the group beside it, or the two share their words. Nothing further away changes.
-fn lines_of(words: Vec<scar.Caption>, all: Vec<Shown>, wide: [f64], m: Room, tick: f64) -> Vec<(u64, u64)> {
+fn lines_of(words: [scar.Caption], all: Vec<Shown>, wide: [f64], m: Room, tick: f64) -> Vec<(u64, u64)> {
     let raw: Vec<(u64, u64)> = []
     for i in 0..all.len() {
         let n = raw.len()
@@ -322,14 +292,27 @@ fn Stage.is_more(s: Stage, k: u64) -> bool {
     a.src == b.src && a.speed == b.speed && b.lap == 0.0 && std.f64.abs(b.from - a.to) < 0.002
 }
 
-fn Stage.set_captions(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
-    let words = words_of(l) catch { scar.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
+fn Stage.set_captions(s: Stage, mut d: Desk, mut type: Letters, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let i = type.library.read(l.src) catch { scar.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
+    let said = std.mem.take(mut type.library.said[i])
+    defer type.library.said[i] = said
+    s.lay_captions(mut d, type.type, mut said, l, slot, path, mut a)?
+}
+fn Stage.lay_captions(s: Stage, mut d: Desk, type: scar.Setter, mut said: Said, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native } fails { scar.Refused } {
     let whole = l.type.font_at(slot, 1.0)
     let m = Room { width: l.width, gap: type.width(" ", whole)?, lines: l.lines, hold: l.hold * 1000.0 }
-    let widths: Vec<f64> = []
-    for w in words { widths.push(type.width(w.text, whole)?) }
+    // How wide the words are and how they group only changes with the letters.
+    let cut = "$slot ${whole.size} ${whole.tracking} ${whole.weight} ${m.width} ${m.lines} ${m.hold}"
+    if said.cut != cut {
+        said.cut = cut
+        said.widths.clear()
+        said.groups.clear()
+        for w in said.words { said.widths.push(type.width(w.text, whole)?) }
+    }
     let tick = 1000.0 / s.t.fps.to_f64()
-    let all = s.heard(l, words, widths.view_of(), m)
+    let all = s.heard(l, mut said, m)
+    let words = said.words.view_of()
+    let widths = said.widths.view_of()
     if all.len() == 0 { d.warn(path, if l.of != "" { "$path shows nothing: none of its words fall inside the clips of ${l.of}" } else { "$path shows nothing: it has no words between ${shown(l.start)} and ${shown(l.end)} s" }); return }
     let wide = [widths[w.word] for w in all]
     let lines = lines_of(words, all, wide.view_of(), m, tick)

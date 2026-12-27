@@ -17,6 +17,7 @@ const SCHEMA: str = r##"{
     "background": {"$ref": "#/$defs/colour", "description": "Behind everything. Black when left out."},
     "look": {"$ref": "#/$defs/look", "description": "For every clip that has no look of its own."},
     "fonts": {"type": "object", "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": {"type": "string"}}]}, "description": "Names for font files: {\"Brand\": \"brand.ttf\"}, or by weight {\"Brand\": {\"400\": \"a.ttf\", \"700\": \"b.ttf\"}}."},
+    "words": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Transcripts for editing by the words: {\"talk.mp4\": \"talk.json\"}. A recording whose captions are in the video doesn't need it."},
     "clips": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/clip"}, "description": "The picture and its sound, one clip after another, with hard cuts."},
     "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "description": "What lies over the clips. Later ones are on top."},
     "audio": {"type": "array", "items": {"$ref": "#/$defs/audio"}, "description": "Music, sound effects and recorded voice."}
@@ -67,6 +68,7 @@ const SCHEMA: str = r##"{
       "src": {"type": "string", "description": "A video or a picture. Left out: a plain card of `color`, with a `duration`."},
       "in": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds into the file where it starts. 0 when left out."},
       "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400, "description": "Seconds into the file where it ends. The end of the file when left out."},
+      "struck": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 86400}, "minItems": 2, "maxItems": 2}, "description": "Parts that are left out, each from and to in seconds of the file. `strike` and `restore` write them. What hangs on the clip still counts its seconds as if nothing were struck."},
       "duration": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400, "description": "How long a picture or a card stays. Videos have in and out instead."},
       "speed": {"type": "number", "minimum": 0.05, "maximum": 20, "description": "2 is twice as fast. Voices keep their pitch."},
       "volume": {"$ref": "#/$defs/gain"},

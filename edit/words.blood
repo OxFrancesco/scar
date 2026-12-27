@@ -1,0 +1,421 @@
+namespace edit
+
+// Editing by the words: where each word of a recording is in the video, and striking, bringing back and moving them. Struck words become `struck`
+// parts of their clips, so nothing else about a clip changes and bringing them back leaves what was there before.
+
+/// Which transcript belongs to which recording: the timeline's `words`, and captions that say what they're `of`.
+fn transcripts(v: std.json.Value, dir: str) -> Vec<(str, str)> {
+    let o: Vec<(str, str)> = []
+    if v.get_view("words") is .Some(x) { if x is .Object { keys, values } { for i in 0..keys.len() { if values.get(i) is .Str { value } { o.push((keys.get(i).clone(), full_path(dir, value.clone()))) } } } }
+    for i in 0..many(v, "layers") {
+        let l = nth(v, "layers", i)
+        let of = text(l, "of")
+        if of == "" || text(l, "src") == "" { continue }
+        let known = false
+        for q in o { if q.0 == of { known = true } }
+        if !known { o.push((of, full_path(dir, text(l, "src")))) }
+    }
+    o
+}
+/// A recording and the number of its transcript in the library.
+struct Talk { src: str, said: u64 }
+fn talks(v: std.json.Value, dir: str, mut lib: Library) -> Vec<Talk> needs { std.sys.Fs } fails { scar.Refused } {
+    let o: Vec<Talk> = []
+    for q in transcripts(v, dir) { o.push(Talk { src: q.0.clone(), said: lib.read(q.1)? }) }
+    o
+}
+
+/// A word where it stands in the text of the video. `place` is its clip in the list, if it has one. `start` and `end` are seconds of the video, and
+/// below zero for a word that's cut.
+@derive(Copy)
+struct Spoken { talk: u64, word: u64, place: Option<u64>, start: f64, end: f64 }
+
+/// Words in a row that one clip covers, or none.
+@derive(Copy)
+struct Stretch { talk: u64, lo: u64, hi: u64, place: Option<u64> }
+
+/// The whole text, in the order of the video. Words that no clip covers stand where the recording has them, beside the nearest ones that a clip does.
+fn Timeline.spoken(t: Timeline, all: Vec<Talk>, lib: Library) -> Vec<Spoken> {
+    let rows: Vec<Stretch> = []
+    for k in 0..all.len() { for w in t.wholes { if w.video && w.src == all[k].src {
+        let (lo, hi) = lib.said[all[k].said].between(w.from, w.to)
+        if hi > lo { rows.push(Stretch { talk: k, lo, hi, place: .Some(w.place) }) }
+    } } }
+    rows.sort_by { a, b => (a.place ?? 0).cmp(b.place ?? 0) }
+    let before: Vec<Vec<Stretch>> = [[] for _ in rows]
+    let after: Vec<Vec<Stretch>> = [[] for _ in rows]
+    let rest: Vec<Stretch> = []
+    for k in 0..all.len() {
+        let n = lib.said[all[k].said].words.len()
+        for g in gaps(rows, k, n) {
+            let s = Stretch { talk: k, lo: g.0, hi: g.1, place: .None }
+            let found = false
+            for i in 0..rows.len() { if !found && rows[i].talk == k && rows[i].hi == g.0 { after[i].push(s); found = true } }
+            for i in 0..rows.len() { if !found && rows[i].talk == k && rows[i].lo == g.1 { before[i].push(s); found = true } }
+            if !found { rest.push(s) }
+        }
+    }
+    let o: Vec<Spoken> = []
+    for i in 0..rows.len() {
+        for s in before[i] { silent(s, mut o) }
+        t.lay_words(rows[i], lib.said[all[rows[i].talk].said], mut o)
+        for s in after[i] { silent(s, mut o) }
+    }
+    for s in rest { silent(s, mut o) }
+    o
+}
+fn silent(s: Stretch, mut o: Vec<Spoken>) { for i in s.lo..s.hi { o.push(Spoken { talk: s.talk, word: i, place: .None, start: -1.0, end: -1.0 }) } }
+/// The words of recording `k` that none of the rows has.
+fn gaps(rows: Vec<Stretch>, k: u64, n: u64) -> Vec<(u64, u64)> {
+    let mine = [(r.lo, r.hi) for r in rows if r.talk == k]
+    mine.sort_by { a, b => a.0.cmp(b.0) }
+    let o: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    for m in mine { if m.0 > at { o.push((at, m.0)) }; at = std.num.max(at, m.1) }
+    if at < n { o.push((at, n)) }
+    o
+}
+fn Timeline.lay_words(t: Timeline, s: Stretch, q: Said, mut o: Vec<Spoken>) {
+    let w = t.wholes[s.place ?? 0]
+    let k = w.head
+    let stop = w.head + w.parts
+    for i in s.lo..s.hi {
+        let m = q.middle(i)
+        if !q.sorted { if m < w.from || m >= w.to { continue }; k = w.head }
+        while k < stop && m >= t.clips[k].to { k += 1 }
+        let x = Spoken { talk: s.talk, word: i, place: s.place, start: -1.0, end: -1.0 }
+        if k < stop && m >= t.clips[k].from {
+            let c = t.clips[k]
+            x.start = c.at + (std.num.max(q.start(i), c.from) - c.from) / c.speed
+            x.end = c.at + (std.num.min(q.end(i), c.to) - c.from) / c.speed
+        }
+        o.push(x)
+    }
+}
+
+// ---- where to cut. A transcript is right about when words start, and often tells their end too early. So the sound decides, close to where the
+// transcript says: after a word once it has died away, and before one just ahead of its attack.
+
+/// How long it has to be quiet for a word to be over, and how much of the quiet stays before a word, after one, and after the end of a sentence.
+const HOLD: u64 = 4
+const LEAD: f64 = 0.08
+const TAIL: f64 = 0.12
+const REST: f64 = 0.3
+
+/// Sixteen seconds of a recording in steps of 10 ms, in dB. `limit` parts speech from quiet, unless there's too little between them.
+struct Ear { from: f64, level: Vec<f64>, limit: f64, clear: bool }
+/// Listens to one recording. `doubts` are words that had to be cut on sound.
+struct Ears { path: str, shift: f64, long: f64, heard: Vec<Ear>, doubts: Vec<str> }
+
+fn Ears.near(mut e: Ears, at: f64) -> u64 needs { scar.Native } {
+    // The same stretch for the same place whatever is asked for, so a cut always falls where it did before.
+    let from = std.num.max(std.f64.floor(at / 4.0) * 4.0 - 6.0, 0.0)
+    for i in 0..e.heard.len() { if e.heard[i].from == from { return i } }
+    let l: Vec<f64> = if e.path == "" { [] } else { levels(e.path, from + e.shift, std.num.max(std.num.min(16.0, e.long - from), 0.0)) catch { _ => [] } }
+    let ear = Ear { from, level: [db(x) for x in l], limit: 0.0, clear: false }
+    let s = ear.level.clone()
+    if s.len() > 50 {
+        s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        // A second of digital silence says nothing about the room.
+        let (low, high) = (std.num.max(s[s.len() / 10], -75.0), s[s.len() * 9 / 10])
+        ear.limit = low + 0.4 * (high - low)
+        ear.clear = high - low >= 15.0
+    }
+    e.heard.push(move ear)
+    e.heard.len() - 1
+}
+fn Ear.step(h: Ear, at: f64) -> i64 { std.f64.floor((at - h.from) * 100.0).to_i64() }
+fn Ear.time(h: Ear, k: i64) -> f64 { h.from + (k.to_f64() + 0.5) / 100.0 }
+fn Ear.quiet(h: Ear, k: i64, long: u64) -> bool { for i in k..k + long.to_i64() { if i >= 0 && i < h.level.len().to_i64() { if h.level[i.to_u64()] >= h.limit { return false } } }; true }
+/// The quietest moment from `a` to `b`, and whether it's quiet at all.
+fn Ear.quietest(h: Ear, a: f64, b: f64) -> (f64, bool) {
+    let (x, y) = (h.step(std.num.min(a, b)), h.step(std.num.max(a, b)))
+    let best = x
+    for k in x..y + 1 { if k >= 0 && k < h.level.len().to_i64() { if best < 0 || best >= h.level.len().to_i64() || h.level[k.to_u64()] < h.level[best.to_u64()] { best = k } } }
+    (h.time(best), h.quiet(best, 1))
+}
+fn thousandth(x: f64) -> f64 { std.f64.floor(x * 1000.0 + 0.5) / 1000.0 }
+
+/// Where to cut after word `i`, which stays.
+fn Ears.after(mut e: Ears, q: Said, i: u64) -> f64 needs { scar.Native } {
+    let end = q.end(i)
+    let next = if i + 1 < q.words.len() { std.num.max(q.start(i + 1), q.start(i) + 0.02) } else { e.long }
+    let tail = if ends_sentence(q.words[i].text) { REST } else { TAIL }
+    let k = e.near(end)
+    if !e.heard[k].clear { return thousandth(if next > end { end + std.num.min(tail, (next - end) / 2.0) } else { next }) }
+    let h = e.heard[k]
+    // The next word can begin a little before its time.
+    let last = std.num.min(end + 0.45, if i + 1 < q.words.len() { next - 0.06 } else { next })
+    let (a, b) = (h.step(end - 0.03), h.step(last))
+    for s in a..std.num.max(b + 1, a) {
+        if !h.quiet(s, HOLD) { continue }
+        let on = s
+        while on < b && (on - s).to_f64() < tail * 100.0 && h.quiet(on + 1, 1) { on += 1 }
+        return thousandth(h.time(on))
+    }
+    let (at, still) = h.quietest(std.num.min(end - 0.03, next - 0.02), next - 0.01)
+    if !still { e.doubts.push("\"${q.words[i].text.trim()}\" runs straight into the next word at ${shown(at)} s of the recording, so it's cut where it's quietest. Listen there") }
+    thousandth(at)
+}
+/// Where to cut before word `i`, which stays.
+fn Ears.before(mut e: Ears, q: Said, i: u64) -> f64 needs { scar.Native } {
+    let start = q.start(i)
+    let last = if i > 0 { q.end(i - 1) } else { 0.0 }
+    let k = e.near(start)
+    if !e.heard[k].clear { return thousandth(if start > last { start - std.num.min(LEAD, (start - last) / 2.0) } else { start }) }
+    let h = e.heard[k]
+    let first = std.num.min(std.num.max(start - 0.3, if i > 0 { q.start(i - 1) + 0.06 } else { 0.0 }), start - 0.01)
+    let (a, b) = (h.step(first), h.step(start + 0.03))
+    let s = b
+    while s >= a && s >= 0 {
+        if h.quiet(s, 1) {
+            let on = s
+            while on > a && on > 0 && (s - on).to_f64() < LEAD * 100.0 && h.quiet(on - 1, 1) { on -= 1 }
+            return thousandth(h.time(on))
+        }
+        s -= 1
+    }
+    let (at, still) = h.quietest(std.num.max(first, start - 0.04), start + 0.01)
+    if !still { e.doubts.push("\"${q.words[i].text.trim()}\" comes straight out of the word before at ${shown(at)} s of the recording, so it's cut where it's quietest. Listen there") }
+    thousandth(at)
+}
+
+// ---- striking and bringing back
+
+fn Whole.lies_in(w: Whole, at: f64) -> bool { for r in w.struck { if at >= r.0 && at < r.1 { return true } }; false }
+
+/// Strikes the words `lo` up to `hi` in one clip, or brings them back. False when they were that way already. Parts without words, such as a pause that
+/// somebody took out, stay as they are, and so does every edge that's still where a struck stretch begins or ends.
+fn Whole.strike(mut w: Whole, q: Said, lo: u64, hi: u64, on: bool, mut e: Ears) -> bool needs { scar.Native } {
+    let (a, b) = q.between(w.from, w.to)
+    let (x, y) = (std.num.max(lo, a), std.num.min(hi, b))
+    if x >= y { return false }
+    let now = [w.lies_in(q.middle(i)) for i in a..b]
+    let same = true
+    for i in x..y { if now[i - a] != on { now[i - a] = on; same = false } }
+    if same { return false }
+    // Every stretch of struck words that touches the change is laid down anew.
+    let (x0, y0) = (if x > a { x - 1 } else { a }, std.num.min(y + 1, b))
+    let old = w.struck.clone()
+    let new: Vec<(f64, f64)> = []
+    for r in old {
+        let (p, s) = q.between(r.0, r.1)
+        let (p, s) = (std.num.max(p, a), std.num.min(s, b))
+        if p >= s || s <= x0 || p >= y0 { new.push(r) }
+    }
+    let i = a
+    while i < b {
+        if !now[i - a] { i += 1; continue }
+        let j = i
+        while j < b && now[j - a] { j += 1 }
+        if j > x0 && i < y0 {
+            let left = if i == a { w.from } else { edge(old, q, i, true) ?? e.after(q, i - 1) }
+            let right = if j == b { w.to } else { edge(old, q, j, false) ?? e.before(q, j) }
+            if left >= right { left = q.start(i); right = std.num.max(q.end(j - 1), left + 0.02) }
+            new.push((left, right))
+        }
+        i = j
+    }
+    new.sort_by { p, r => if p.0 < r.0 { .Less } else if p.0 > r.0 { .Greater } else { .Equal } }
+    w.struck = move new
+    true
+}
+/// Where something struck began or ended already, between word `i` and the one before it. A pause that was taken out there counts too, so no sliver of
+/// it is left beside the cut.
+fn edge(old: Vec<(f64, f64)>, q: Said, i: u64, left: bool) -> Option<f64> {
+    let (from, to) = (q.middle(i - 1), q.middle(i))
+    for r in old {
+        let at = if left { r.0 } else { r.1 }
+        if at > from && at <= to && (if left { r.1 > to } else { r.0 <= from }) { return .Some(at) }
+    }
+    for r in old { if r.0 > from && r.1 <= to { return .Some(if left { r.0 } else { r.1 }) } }
+    .None
+}
+
+/// Brings back words that no clip covers: the clip of the recording that's nearest gets longer. What lies between stays out.
+fn reach(mut all: Vec<Whole>, src: str, only: Option<u64>, q: Said, lo: u64, hi: u64, mut e: Ears) -> bool needs { scar.Native } {
+    let best: Option<u64> = .None
+    let far: f64 = 1.0e18
+    for k in 0..all.len() {
+        let w = all[k]
+        if !w.video || w.src != src { continue }
+        if only is .Some(p) { if p != k { continue } }
+        let d = if q.middle(lo) < w.from { w.from - q.end(hi - 1) } else { q.start(lo) - w.to }
+        if d < far { far = d; best = .Some(k) }
+    }
+    let .Some(k) = best else { return false }
+    let (a, b) = q.between(all[k].from, all[k].to)
+    if q.middle(lo) < all[k].from {
+        let old = all[k].from
+        all[k].from = std.num.max(std.num.min(e.before(q, lo), old), 0.0)
+        if hi < a { all[k].struck.push((std.num.min(e.after(q, hi - 1), old), old)) }
+    } else {
+        let old = all[k].to
+        all[k].to = std.num.min(std.num.max(e.after(q, hi - 1), old), all[k].long)
+        if lo > b { all[k].struck.push((old, std.num.max(e.before(q, lo), old))) }
+    }
+    all[k].struck.sort_by { p, r => if p.0 < r.0 { .Less } else if p.0 > r.0 { .Greater } else { .Equal } }
+    true
+}
+
+/// Strikes the words `lo` up to `hi` of a recording wherever they're heard, or only in the clip at `only`, or brings them back. Gives the changed
+/// timeline and what to listen to.
+fn restrike(v: std.json.Value, t: Timeline, src: str, q: Said, spans: Vec<(u64, u64)>, only: Option<u64>, on: bool) -> (std.json.Value, Vec<str>) needs { scar.Native } fails { Stop } {
+    let all = t.wholes.clone()
+    let doubts: Vec<str> = []
+    let changed = false
+    let any = false
+    let ears: Vec<Ears> = []
+    for s in spans {
+        for k in 0..all.len() {
+            if !all[k].video || all[k].src != src { continue }
+            any = true
+            if only is .Some(p) { if p != k { continue } }
+            let i = ears_of(mut ears, t, all[k])
+            if all[k].strike(q, s.0, s.1, on, mut ears[i]) { changed = true }
+        }
+        if on { continue }
+        for g in gaps([Stretch { talk: 0, lo: r.0, hi: r.1, place: .None } for r in covered(all, src, only, q)], 0, q.words.len()) {
+            let (lo, hi) = (std.num.max(g.0, s.0), std.num.min(g.1, s.1))
+            if lo >= hi || !any { continue }
+            let i = ears_of(mut ears, t, t.wholes[first_of(all, src, only)])
+            if reach(mut all, src, only, q, lo, hi, mut ears[i]) { changed = true }
+        }
+    }
+    if !any { fail stop("no clip shows $src") }
+    if !changed { fail stop(if on { "these words are struck already" } else { "these words are in the video already" }) }
+    for e in ears { for d in e.doubts { if !doubts.contains(d) { doubts.push(d.clone()) } } }
+    for k in 0..all.len() { if !same_parts(all[k].struck, t.wholes[k].struck) || all[k].to != t.wholes[k].to { if t.under_a_transition(k, all[k], q) is .Some(d) { doubts.push(d) } } }
+    (written_back(v, t.wholes, all)?, doubts)
+}
+/// What to say when a clip now ends so soon after a word that its fade or the next clip's transition runs over it.
+fn Timeline.under_a_transition(t: Timeline, k: u64, w: Whole, q: Said) -> Option<str> {
+    let p = t.wholes[k]
+    let fade = if p.parts > 0 { t.clips[p.head + p.parts - 1].fade_out } else { 0.0 }
+    let next = if k + 1 < t.wholes.len() { if t.wholes[k + 1].parts > 0 { t.clips[t.wholes[k + 1].head].lap } else { 0.0 } } else { 0.0 }
+    let over = std.num.max(fade, next)
+    let left = left_of(w.from, w.to, w.struck)
+    if over <= 0.0 || left.len() == 0 { return .None }
+    let end = left[left.len() - 1].1
+    let (lo, hi) = q.between(left[left.len() - 1].0, end)
+    if hi <= lo || q.end(hi - 1) <= end - over * w.speed { return .None }
+    .Some("the ${if next >= fade { "${t.clips[t.wholes[k + 1].head].join} into ${name_of(t.wholes[k + 1].id, "clips", k + 1)}" } else { "fadeOut of ${name_of(w.id, "clips", k)}" }} now runs over \"${q.words[hi - 1].text.trim()}\". Make it shorter or take it out")
+}
+fn first_of(all: Vec<Whole>, src: str, only: Option<u64>) -> u64 { if only is .Some(p) { return p }; for k in 0..all.len() { if all[k].video && all[k].src == src { return k } }; 0 }
+fn covered(all: Vec<Whole>, src: str, only: Option<u64>, q: Said) -> Vec<(u64, u64)> {
+    let o: Vec<(u64, u64)> = []
+    for k in 0..all.len() { if all[k].video && all[k].src == src && (only is .None || only == .Some(k)) { o.push(q.between(all[k].from, all[k].to)) } }
+    o
+}
+/// The ears for what a clip is heard from, by its number.
+fn ears_of(mut ears: Vec<Ears>, t: Timeline, w: Whole) -> u64 {
+    let path = if w.sound is .Some(k) { t.heard_from[k].clone() } else { "" }
+    for i in 0..ears.len() { if ears[i].path == path && ears[i].shift == w.shift { return i } }
+    ears.push(Ears { path, shift: w.shift, long: w.long, heard: [], doubts: [] })
+    ears.len() - 1
+}
+
+/// The timeline with the clips as they are now. A clip that begins earlier keeps its zoom and what hangs on it where they were.
+fn written_back(v: std.json.Value, old: Vec<Whole>, new: Vec<Whole>) -> std.json.Value fails { Stop } {
+    let clips: Vec<std.json.Value> = []
+    let moved: Vec<(str, f64)> = []
+    for k in 0..new.len() {
+        let c = item(v, "clips", k)
+        let (a, b) = (old[k].clone(), new[k].clone())
+        if !same_parts(a.struck, b.struck) { c = with(c, "struck", ranges(b.struck))? }
+        if b.from != a.from {
+            c = with(c, "in", .Some(number(b.from)))?
+            let d = (a.from - b.from) / b.speed
+            moved.push((b.id.clone(), d))
+            if c.get_view("zoom") is .Some(z) { if z is .List { items } { let n = items.len(); for i in 0..n { c = changed(c, [.Name("zoom"), .At(i), .Name("t")], 0, .Some(number((num(nth(c, "zoom", i), "t") ?? 0.0) + d)))? } } }
+        }
+        if b.to != a.to { c = with(c, "out", .Some(number(b.to)))? }
+        clips.push(move c)
+    }
+    let o = with(v, "clips", .Some(list_of(move clips)))?
+    if moved.len() == 0 { return o }
+    for l in ["layers", "audio"] { for i in 0..many(o, l) { for m in moved {
+        let x = item(o, l, i)
+        if m.0 == "" || text(x, "clip") != m.0 || !has(x, "start") && !has(x, "end") { continue }
+        x = with(x, "start", .Some(number((num(x, "start") ?? 0.0) + m.1)))?
+        if num(x, "end") is .Some(e) { x = with(x, "end", .Some(number(e + m.1)))? }
+        o = put(o, "$l[$i]", .Some(x))?
+    } } }
+    o
+}
+fn with(v: std.json.Value, k: str, new: Option<std.json.Value>) -> std.json.Value fails { Stop } { changed(v, [.Name(k.clone())], 0, new)? }
+fn same_parts(a: Vec<(f64, f64)>, b: Vec<(f64, f64)>) -> bool { if a.len() != b.len() { return false }; for i in 0..a.len() { if a[i].0 != b[i].0 || a[i].1 != b[i].1 { return false } }; true }
+
+// ---- moving
+
+/// A place between two words of the video: in the clip at `place`, at second `at` of its file, or where the clip begins when that's `.None`.
+@derive(Copy)
+struct Seam { place: u64, at: Option<f64> }
+fn Seam.is_before(a: Seam, b: Seam) -> bool { a.place < b.place || a.place == b.place && (a.at ?? -1.0) < (b.at ?? -1.0) }
+fn Seam.is(a: Seam, b: Seam) -> bool { !a.is_before(b) && !b.is_before(a) }
+
+/// The seam before word `i` in a clip, in the middle of the quiet and on one of its frames, so nothing changes until something moves.
+fn Timeline.seam(t: Timeline, place: u64, q: Said, i: u64, mut e: Ears) -> Seam needs { scar.Native } {
+    let w = t.wholes[place]
+    let (a, b) = q.between(w.from, w.to)
+    if i <= a { return Seam { place, at: .None } }
+    if i >= b { return Seam { place: place + 1, at: .None } }
+    let (x, y) = (e.after(q, i - 1), e.before(q, i))
+    let at = (x + y) / 2.0
+    for k in w.head..w.head + w.parts {
+        let c = t.clips[k]
+        if at <= c.from || at >= c.to { continue }
+        let frame = w.speed / t.fps.to_f64()
+        let n = std.f64.floor((at - c.from) / frame + 0.5)
+        if n < 1.0 || n >= c.frames.to_f64() { continue }
+        at = c.from + n * frame
+    }
+    Seam { place, at: .Some(at) }
+}
+/// Which clip a word is heard in, the first one when there are several.
+fn Timeline.clip_of(t: Timeline, src: str, q: Said, i: u64, only: Option<u64>) -> Option<u64> {
+    for w in t.wholes { if w.video && w.src == src && q.middle(i) >= w.from && q.middle(i) < w.to && (only is .None || only == .Some(w.place)) { return .Some(w.place) } }
+    .None
+}
+/// Moves the words `lo` up to `hi`, with everything between them in the video, to before word `to`, or after it.
+fn move_words(v: std.json.Value, t: Timeline, src: str, q: Said, lo: u64, hi: u64, only: Option<u64>, to: u64, after: bool) -> (std.json.Value, Vec<str>) needs { scar.Native } fails { Stop } {
+    let .Some(p) = t.clip_of(src, q, lo, only) else { fail stop("word $lo isn't in the video") }
+    let .Some(r) = t.clip_of(src, q, hi - 1, only) else { fail stop("word ${hi - 1} isn't in the video") }
+    let .Some(s) = t.clip_of(src, q, to, .None) else { fail stop("word $to isn't in the video") }
+    let ears: Vec<Ears> = []
+    let i = ears_of(mut ears, t, t.wholes[p])
+    let a = t.seam(p, q, lo, mut ears[i])
+    let b = t.seam(r, q, hi, mut ears[i])
+    let c = t.seam(s, q, if after { to + 1 } else { to }, mut ears[i])
+    if !a.is_before(b) { fail stop("word ${hi - 1} comes before word $lo in the video, so they can't move as one") }
+    if a.is_before(c) && c.is_before(b) { fail stop("word $to is one of the words to move") }
+    if c.is(a) || c.is(b) { fail stop("they're there already") }
+    // From the back, so what's still to be cut stays where the timeline says.
+    let seams: Vec<Seam> = [a, b, c]
+    seams.sort_by { x, y => if y.is_before(x) { .Less } else if x.is_before(y) { .Greater } else { .Equal } }
+    let o = v.clone()
+    let whole = t.wholes.clone()
+    for x in seams { if x.at is .Some(m) {
+        let w = whole[x.place].clone()
+        let (cut, names) = divide(o, t, w, (m - w.from) / w.speed, m)?
+        o = cut
+        whole[x.place].id = names[0].clone()
+        // What's left of it ends here.
+        whole[x.place].to = m
+        whole[x.place].struck = [(z.0, std.num.min(z.1, m)) for z in w.struck if z.0 < m - 0.0005]
+    } }
+    let at = [a.index(seams), b.index(seams), c.index(seams)]
+    let list: Vec<std.json.Value> = []
+    let n = many(o, "clips")
+    for k in 0..n + 1 {
+        if k == at[2] { for j in at[0]..at[1] { list.push(item(o, "clips", j)) } }
+        if k < n && !(k >= at[0] && k < at[1]) { list.push(item(o, "clips", k)) }
+    }
+    // Nothing comes in over nothing.
+    list[0] = with(list[0], "transition", .None)?
+    let ids: Vec<str> = []
+    for j in at[0]..at[1] { let x = text(item(o, "clips", j), "id"); ids.push(if x == "" { "clips[$j]" } else { x }) }
+    (with(o, "clips", .Some(list_of(move list)))?, ids)
+}
+/// Where a seam is in the list once all of them are cut.
+fn Seam.index(x: Seam, all: Vec<Seam>) -> u64 { let k = x.place; for y in all { if y.at is .Some(_) { if y.is_before(x) || y.is(x) { k += 1 } } }; k }

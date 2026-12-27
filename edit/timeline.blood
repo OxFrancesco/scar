@@ -15,8 +15,13 @@ struct Grade { name: str, amount: f64, tone: Option<scar.Tone> }
 struct Move { kind: u64, seconds: f64 }
 
 /// `at` is where it starts, on frame `first`: there its picture and its sound begin with `from`. `from` and `to` are seconds of the file. `join` is the
-/// transition it comes in with, and `lap` how long that takes.
-struct Clip { id: str, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
+/// transition it comes in with, and `lap` how long that takes. A clip with struck parts is read as one of these for every piece that's left, all with
+/// the same `place` in the list.
+struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
+
+/// A clip as it's written, before anything is struck: its pieces are `parts` clips from `head` on. `sound` is the file it's heard from, `shift` how
+/// much later that starts, and `long` how long the recording is.
+struct Whole { id: str, place: u64, src: str, video: bool, from: f64, to: f64, speed: f64, struck: Vec<(f64, f64)>, head: u64, parts: u64, sound: Option<u64>, shift: f64, long: f64 }
 
 /// Letters: which font, how large and in what colours. Text and captions share it.
 struct Type { font: str, weight: f64, size: f64, tracking: f64, line: f64, color: Colour, outline: f64, edge: Colour, shadow: f64 }
@@ -28,7 +33,7 @@ struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, 
 
 struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool }
 
-struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Colour, clips: Vec<Clip>, layers: Vec<Layer>, tracks: Vec<Track> }
+struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Colour, clips: Vec<Clip>, wholes: Vec<Whole>, heard_from: Vec<str>, layers: Vec<Layer>, tracks: Vec<Track> }
 
 // ---- the safe zone
 
@@ -185,7 +190,7 @@ fn nth(v: std.json.Value, k: str, i: u64) -> view std.json.Value from { v } { if
 
 /// Reads a timeline that `walk` has been over. What's wrong goes to the desk, and the rest is read all the same, so every problem shows at once.
 fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.sys.Fs, std.sys.Process } {
-    let t = Timeline { w: 0.0, h: 0.0, fps: 0, frames: 0, seconds: 0.0, back: d.colour(v, "background", "") ?? Colour { rgb: 0, a: 1.0 }, clips: [], layers: [], tracks: [] }
+    let t = Timeline { w: 0.0, h: 0.0, fps: 0, frames: 0, seconds: 0.0, back: d.colour(v, "background", "") ?? Colour { rgb: 0, a: 1.0 }, clips: [], wholes: [], heard_from: [], layers: [], tracks: [] }
     // Size and speed come from the first clip that has any. What's wrong with it is told further down.
     let first: Option<u64> = .None
     for i in 0..many(v, "clips") { let s = text(nth(v, "clips", i), "src"); if s != "" && first is .None { let f = d.look(s); if d.files[f].video { first = .Some(f) } } }
@@ -199,12 +204,13 @@ fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.
     let grade = d.grade(v, "")
     let ids: Vec<str> = []
     for i in 0..many(v, "clips") { d.read_clip(mut t, nth(v, "clips", i), "clips[$i]", i, grade, mut ids) }
-    if t.clips.len() > 0 { let l = t.clips[t.clips.len() - 1]; t.seconds = l.at + l.len }
+    if t.clips.len() > 0 { let l = t.clips[t.clips.len() - 1]; t.seconds = l.at + l.len } else if t.wholes.len() > 0 { d.bad("clips", "every clip is struck from start to end, so nothing is left to show") }
     // A sum that no single clip gives away.
     let one = false
     for c in t.clips { if c.len > 86400.0 { one = true } }
     if t.seconds > 86400.0 && !one { d.bad("clips", "clips are ${shown(t.seconds)} s long together. A video can last a day, which is 86400 s") }
     t.seconds = std.num.min(t.seconds, 86400.0)
+    t.heard_from = [f.path.clone() for f in d.files]
     let fps = t.fps.to_f64()
     t.frames = std.f64.floor(t.seconds * fps + 0.5).to_u64()
     let none = std.json.Value.Null
@@ -214,6 +220,7 @@ fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.
         if values.get(i) is .Str { value } { d.there(value.clone(), "fonts.$k") }
         if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { d.there(value.clone(), "fonts.$k.${ws.get(j)}") } } }
     } }
+    if v.get_view("words") is .Some(x) { if x is .Object { keys, values } { for i in 0..keys.len() { if values.get(i) is .Str { value } { d.there(value.clone(), "words.${keys.get(i)}") } } } }
     for i in 0..many(v, "layers") { d.read_layer(mut t, nth(v, "layers", i), "layers[$i]", i, fonts, mut ids) }
     for i in 0..t.layers.len() { for h in t.layers[i].hide { let known: Vec<str> = [l.id.clone() for l in t.layers if l.id != ""]; if !known.contains(h) { d.bad("layers[$i].hide", "layers[$i].hide names \"$h\", which is no layer's id${instead(h, known)}") } } }
     for i in 0..many(v, "audio") { d.read_track(mut t, nth(v, "audio", i), "audio[$i]", mut ids) }
@@ -235,7 +242,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     let src = text(v, "src")
     let all = scar.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
     let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
-    let c = Clip { id: d.name(v, path, mut ids), src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
+    let c = Clip { id: d.name(v, path, mut ids), place: i, src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
     let still = src == ""
     if f is .Some(k) { d.flat(k, "$path.src") }
@@ -266,19 +273,71 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
         if !d.files[k].sound { d.bad("$path.sound", "$path.sound: $heard has no sound") }
         else { c.sound = .Some(k); let long = d.files[k].sound_seconds; if long + 0.1 < c.to { d.warn("$path.sound", "$path.sound: $heard ends at ${shown(long)} s and the clip goes on to ${shown(c.to)}, so the rest is silent") } }
     } }
+    if has(v, "struck") && still { d.bad("$path.struck", "$path.struck is for videos, which have words and moments to leave out") }
+    let struck = if still { [] } else { d.struck(v, path) }
+    // What's shorter than half a frame has no picture.
+    let parts = [p for p in left_of(c.from, c.to, struck) if (p.1 - p.0) / c.speed * t.fps.to_f64() >= 0.5]
+    let head = if struck.len() == 0 { c.len } else if parts.len() == 0 { 0.0 } else { (parts[0].1 - parts[0].0) / c.speed }
     if v.get_view("transition") is .Some(q) {
         c.join = if q is .Str { value } { value.clone() } else { text(q, "type") }
         c.side = text(q, "direction")
         c.lap = std.num.max(num(q, "duration") ?? 0.5, 0.0)
         if i == 0 { d.bad("$path.transition", "$path.transition has no clip before it. Use fadeIn on the first clip"); c.lap = 0.0; c.join = "" }
+        // Everything before it is struck.
+        else if t.clips.len() == 0 { c.lap = 0.0; c.join = "" }
         else {
             let p = t.clips[t.clips.len() - 1]
             // What's left of the clip before after its own transition.
-            let room = std.num.min(p.len - p.lap, c.len)
-            if c.lap > room + 0.51 / t.fps.to_f64() { d.bad("$path.transition", "$path.transition takes ${shown(c.lap)} s but the clips around it have only ${shown(room)} s for it. Make it shorter"); c.lap = std.num.max(room, 0.0) }
+            let room = std.num.min(p.len - p.lap, head)
+            // Striking words mustn't fail over it, so then it gets as short as it has to.
+            let cut = struck.len() > 0
+            for k in p.place..t.wholes.len() { if t.wholes[k].struck.len() > 0 { cut = true } }
+            if cut { c.lap = std.num.max(std.num.min(c.lap, room), 0.0) }
+            else if c.lap > room + 0.51 / t.fps.to_f64() { d.bad("$path.transition", "$path.transition takes ${shown(c.lap)} s but the clips around it have only ${shown(room)} s for it. Make it shorter"); c.lap = std.num.max(room, 0.0) }
         }
     }
     if c.fade_in + c.fade_out > c.len + 0.0001 { d.bad("$path.fadeOut", "$path is ${shown(c.len)} s long, too short for fades of ${shown(c.fade_in)} and ${shown(c.fade_out)} s") }
+    let sound = c.sound
+    let whole = Whole { id: c.id.clone(), place: i, src: src.clone(), video: !still, from: c.from, to: c.to, speed: c.speed, struck: struck.clone(), head: t.clips.len(), parts: 0, sound, shift: if sound == c.file { if sound is .Some(k) { d.files[k].offset } else { 0.0 } } else { 0.0 }, long: if f is .Some(k) { d.files[k].seconds } else { 0.0 } }
+    if struck.len() == 0 { d.push_clip(mut t, move c, path) }
+    else {
+        // The transition and the fade at the start go to the first piece that's left, and the fade at the end to the last one.
+        for k in 0..parts.len() {
+            let p = c.clone()
+            p.from = parts[k].0; p.to = parts[k].1; p.len = (p.to - p.from) / p.speed
+            for q in mut p.shot.keys { q.t -= (p.from - c.from) / p.speed }
+            if t.clips.len() > whole.head { p.lap = 0.0; p.join = ""; p.fade_in = 0.0 }
+            if k + 1 < parts.len() { p.fade_out = 0.0 }
+            p.fade_in = std.num.min(p.fade_in, p.len)
+            p.fade_out = std.num.min(p.fade_out, p.len - p.fade_in)
+            d.push_clip(mut t, move p, path)
+        }
+    }
+    whole.parts = t.clips.len() - whole.head
+    t.wholes.push(move whole)
+}
+/// The struck parts of a clip, by where they start.
+fn Desk.struck(mut d: Desk, v: std.json.Value, path: str) -> Vec<(f64, f64)> {
+    let o: Vec<(f64, f64)> = []
+    for i in 0..many(v, "struck") {
+        let q = nth(v, "struck", i)
+        if q is .List { items } { if items.len() == 2 {
+            let (a, b) = (as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0)
+            if b <= a { d.bad("$path.struck[$i]", "$path.struck[$i] goes from ${shown(a)} to ${shown(b)}. It has to end after it starts") } else { o.push((a, b)) }
+        } }
+    }
+    o.sort_by { p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } }
+    o
+}
+/// What's left between `from` and `to`.
+fn left_of(from: f64, to: f64, struck: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let o: Vec<(f64, f64)> = []
+    let at = from
+    for s in struck { if s.0 > at && s.0 < to { o.push((at, s.0)) }; at = std.num.max(at, s.1) }
+    if at < to { o.push((at, to)) }
+    o
+}
+fn Desk.push_clip(mut d: Desk, mut t: Timeline, move c: Clip, path: str) {
     // Every clip is a whole number of frames long, whatever comes before it. So a change to one clip leaves all others exactly as they were, and only
     // moves them. The end is off by half a frame at most.
     let fps = t.fps.to_f64()
@@ -295,6 +354,24 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     t.clips.push(move c)
 }
 
+/// The second of the video for one of a clip's own, which count as if nothing were struck. What's struck lies where the clip goes on.
+fn Timeline.on_video(t: Timeline, w: Whole, s: f64) -> f64 {
+    let c = t.clips[w.head]
+    if w.struck.len() == 0 || s <= 0.0 { return c.at + s }
+    let r = w.from + s * w.speed
+    for k in w.head..w.head + w.parts { let p = t.clips[k]; if r < p.from { return p.at }; if r < p.to { return p.at + (r - p.from) / w.speed } }
+    let last = t.clips[w.head + w.parts - 1]
+    last.at + last.len + std.num.max(r - w.to, 0.0) / w.speed
+}
+/// The other way round.
+fn Timeline.on_clip(t: Timeline, w: Whole, at: f64) -> f64 {
+    let c = t.clips[w.head]
+    if w.struck.len() == 0 || at <= c.at { return at - c.at }
+    for k in w.head..w.head + w.parts { let p = t.clips[k]; if at < p.at + p.len { return (p.from - w.from) / w.speed + at - p.at } }
+    let last = t.clips[w.head + w.parts - 1]
+    (w.to - w.from) / w.speed + at - last.at - last.len
+}
+
 /// From and to on the video's clock, for something that may hang on a clip. `natural` is how long it lasts by itself, or 0.
 fn Desk.span(mut d: Desk, t: Timeline, v: std.json.Value, path: str, natural: f64) -> (f64, f64) {
     let (base, stop) = (0.0f64, t.seconds)
@@ -302,7 +379,19 @@ fn Desk.span(mut d: Desk, t: Timeline, v: std.json.Value, path: str, natural: f6
     if on != "" {
         let found = false
         let known: Vec<str> = []
-        for c in t.clips { if c.id != "" { known.push(c.id.clone()) }; if c.id == on { base = c.at; stop = c.at + c.len; found = true } }
+        for w in t.wholes { if w.id != "" { known.push(w.id.clone()) }; if w.id == on {
+            found = true
+            // What hangs on a clip goes and comes back with it.
+            if w.parts == 0 { return (0.0, 0.0) }
+            let last = t.clips[w.head + w.parts - 1]
+            base = t.clips[w.head].at; stop = last.at + last.len
+            if w.struck.len() == 0 { continue }
+            let (x, y) = (num(v, "start") ?? 0.0, num(v, "end"))
+            let a = t.on_video(w, x)
+            let b = if y is .Some(q) { t.on_video(w, q) } else if natural > 0.0 { std.num.min(a + natural, stop) } else { stop }
+            if y is .Some(q) { if q <= x { continue } }
+            return if b <= a || a >= t.seconds { (0.0, 0.0) } else { (std.num.max(a, 0.0), std.num.min(b, t.seconds)) }
+        } }
         if !found { d.bad("$path.clip", if known.len() == 0 { "$path.clip is \"$on\" but no clip has an id" } else { "$path.clip is \"$on\"${instead(on, known)}" }) }
     }
     let a = base + (num(v, "start") ?? 0.0)
@@ -352,7 +441,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
         l.src = full_path(d.dir, src)
         d.named.push(l.src.clone())
         if src != "" && !(std.sys.Fs.exists(l.src) catch { _ => false }) { d.bad("$path.src", "$path.src: there's no file at ${l.src}") }
-        if l.of != "" { let known: Vec<str> = []; for c in t.clips { if c.src != "" && !known.contains(c.src) { known.push(c.src.clone()) } }; if !known.contains(l.of) { d.bad("$path.of", "$path.of is \"${l.of}\", which no clip shows${instead(l.of, known)}") } }
+        if l.of != "" { let known: Vec<str> = []; for w in t.wholes { if w.src != "" && !known.contains(w.src) { known.push(w.src.clone()) } }; if !known.contains(l.of) { d.bad("$path.of", "$path.of is \"${l.of}\", which no clip shows${instead(l.of, known)}") } }
     }
     let box = d.box(v, path, t.w, t.h)
     if box is .Some(p) { l.shot.box = p; if has(v, "at") || has(v, "width") { d.bad("$path.box", "$path has a box and also at or width. Keep one of the two ways") } }

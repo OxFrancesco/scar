@@ -15,6 +15,10 @@ scar COMMAND ... : edits videos from one JSON timeline.
   add TIMELINE LIST JSON             adds to clips, layers or audio
   rm TIMELINE ID...                  takes things out
   split TIMELINE SECONDS             cuts the clip that's on at that moment in two
+  words TIMELINE                     what's said, with numbers, times, what's cut, fillers and repeated takes
+  strike TIMELINE WORDS...           cuts words out: 12-18, "you know", or "so this … anyway"
+  restore TIMELINE WORDS...          brings them back, just as they were
+  move TIMELINE WORDS --before WORD  puts a stretch of words somewhere else. Or --after
   schema                             the timeline's format as JSON Schema
 
   react, font, emoji, whisper        as in scar.sh: Remotion projects, Google Fonts, emoji, transcripts
@@ -82,10 +86,28 @@ Takes clips, layers and sounds out by id, or by place, such as clips[2].
 scar split TIMELINE SECONDS [--json]
 Cuts the clip that's on at that second of the video in two. Nothing looks different until you change one half.
   scar split edit.json 4.5
+""" } else if verb == "words" { """
+scar words TIMELINE [--of FILE] [--each] [--json]
+The text of the video line by line: the numbers of its words, when it's said, and the words. What's cut stands in [brackets].
+Below it, what may be worth striking: fillers, words said twice, and lines that were said again. Nothing is changed.
+Transcripts are those of the captions, or the ones that `words` in the timeline names. --each lists every word with --json.
+  scar words edit.json
+""" } else if verb == "strike" || verb == "restore" { """
+scar strike TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
+scar restore TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
+Cuts words out of the video, or brings them back. WORDS are numbers from `scar words`, words as they're said, or the first and
+the last ones with … or ... between them. Cuts go into the quiet beside a word. What hangs on a clip and its captions follow.
+A recording that's used twice loses them in both places, unless --clip says which.
+  scar strike edit.json 12-18 40 "you know"
+  scar restore edit.json "so this ... anyway"
+""" } else if verb == "move" { """
+scar move TIMELINE WORDS --before WORDS | --after WORDS [--of FILE] [--clip ID] [--json]
+Moves a stretch of the video, given by its first and last word, to another place in the text. Clips are divided where they have to be.
+  scar move edit.json 120-164 --before 12
 """ } else if verb == "schema" { """
 scar schema
 Prints the timeline's format as JSON Schema, with a line on every setting.
   scar schema > timeline.schema.json
 """ } else { "" }
 }
-const VERBS: [str; 13] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "schema"]
+const VERBS: [str; 17] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "words", "strike", "restore", "move", "schema"]

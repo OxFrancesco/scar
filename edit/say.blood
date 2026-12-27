@@ -1,0 +1,160 @@
+namespace edit
+
+// The commands `words`, `strike`, `restore` and `move`.
+
+/// A timeline with its transcripts read.
+struct Spoke { v: std.json.Value, d: Desk, t: Timeline, all: Vec<Talk>, lib: Library }
+fn spoke(path: str) -> Spoke needs { Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let v = read_json(path)?
+    let (d, t) = load(v, folder(path))
+    if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
+    let lib = Library { said: [] }
+    let all = talks(v, folder(path), mut lib) catch { scar.Refused { why } => fail stop(why) }
+    if all.len() == 0 { fail stop("$path names no transcript. Write one next to its recording: scar set $path words '{\"talk.mp4\": \"talk.json\"}'") }
+    Spoke { v, d, t, all, lib }
+}
+/// The recording that `--of` names, or the only one.
+fn Spoke.which(s: Spoke, of: Option<str>) -> u64 fails { Stop } {
+    let names = [q.src.clone() for q in s.all]
+    let .Some(x) = of else { if names.len() == 1 { return 0 }; fail misuse("there are transcripts of ${std.text.join(names, ", ")}. Say which with --of") }
+    for i in 0..names.len() { if names[i] == x { return i } }
+    fail stop("there's no transcript of $x${instead(x, names)}")
+}
+/// The clip that `--clip` names, by id or as clips[2].
+fn Spoke.clip(s: Spoke, name: Option<str>) -> Option<u64> fails { Stop } {
+    let .Some(x) = name else { return .None }
+    let p = steps_to(s.v, x)?
+    if p.len() == 2 { if p[0] is .Name(l) { if l == "clips" { if p[1] is .At(i) { if i < s.t.wholes.len() { return .Some(i) } } } } }
+    fail stop("$x isn't a clip")
+}
+
+fn clock(s: f64) -> str { let k = std.f64.floor(s * 10.0 + 0.5).to_u64(); let m = k / 600; let r = k % 600; "$m:${if r < 100 { "0" } else { "" }}${r / 10}.${r % 10}" }
+
+/// Lines of text: they end at sentences, at pauses, and where another clip or recording goes on.
+fn Spoke.lines(s: Spoke, text: Vec<Spoken>) -> Vec<(u64, u64)> {
+    let o: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if i + 1 < text.len() {
+            let (a, b) = (text[i], text[i + 1])
+            let q = s.lib.said[s.all[a.talk].said]
+            if a.talk == b.talk && a.place == b.place && b.word == a.word + 1 && !ends_sentence(q.words[a.word].text) && q.start(b.word) - q.end(a.word) < BREATH / 1000.0 && i - from < 40 { continue }
+        }
+        o.push((from, i + 1))
+        from = i + 1
+    }
+    o
+}
+
+fn do_words(mut a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
+    let each = took(mut a, "--each")
+    let of = value(mut a, "--of")?
+    plain(a, "words", 1, 1, ["--of", "--each", "--json"])?
+    let s = spoke(a[0])?
+    let only: Option<u64> = if of is .Some(_) { .Some(s.which(of)?) } else { .None }
+    let text = [x for x in s.t.spoken(s.all, s.lib) if only is .None || only == .Some(x.talk)]
+    let say = ""
+    let lines = std.bytes.Bytes.new()
+    let words = std.bytes.Bytes.new()
+    let last: Option<u64> = .None
+    for r in s.lines(text) {
+        let (x, y) = (text[r.0], text[r.1 - 1])
+        let q = s.lib.said[s.all[x.talk].said]
+        let src = s.all[x.talk].src
+        if s.all.len() > 1 && last != .Some(x.talk) { say.push("$src\n"); last = .Some(x.talk) }
+        // Struck words stand in brackets, and the numbers of each struck stretch go along.
+        let shown_ = ""
+        let plain_ = ""
+        let cut: Vec<(u64, u64)> = []
+        let at: f64 = -1.0
+        for i in r.0..r.1 {
+            let w = text[i]
+            let t = q.words[w.word].text.trim()
+            let gone = w.start < 0.0
+            if !gone && at < 0.0 { at = w.start }
+            if i > r.0 { shown_.push(" "); plain_.push(" ") }
+            if gone && (i == r.0 || text[i - 1].start >= 0.0) { shown_.push("["); cut.push((w.word, w.word + 1)) } else if gone { cut[cut.len() - 1] = (cut[cut.len() - 1].0, w.word + 1) }
+            shown_.push(t)
+            plain_.push(t)
+            if gone && (i + 1 == r.1 || text[i + 1].start >= 0.0) { shown_.push("]") }
+        }
+        let pause = if y.word + 1 < q.words.len() { std.num.max(q.start(y.word + 1) - q.end(y.word), 0.0) } else { 0.0 }
+        let where_ = if x.place is .Some(k) { name_of(s.t.wholes[k].id, "clips", k) } else { "" }
+        say.push("  ${x.word}-${y.word}  ${if at < 0.0 { "cut" } else { clock(at) }}  $shown_${if pause * 1000.0 >= BREATH { "  (${shown(std.f64.floor(pause * 10.0 + 0.5) / 10.0)} s pause)" } else { "" }}\n")
+        if lines.len() > 0 { lines.push_str(",") }
+        lines.push_str("{\"of\":${quote(src)},\"first\":${x.word},\"last\":${y.word},\"clip\":${if where_ == "" { "null" } else { quote(where_) }},\"at\":${if at < 0.0 { "null" } else { shown(at) }},\"from\":${shown(q.start(x.word))},\"to\":${shown(q.end(y.word))},\"text\":${quote(plain_)},\"cut\":[${std.text.join(["[${c.0},${c.1 - 1}]" for c in cut], ",")}],\"pause\":${if pause * 1000.0 >= BREATH { shown(pause) } else { "0" }}}")
+    }
+    if each { for w in text {
+        let q = s.lib.said[s.all[w.talk].said]
+        if words.len() > 0 { words.push_str(",") }
+        words.push_str("{\"of\":${quote(s.all[w.talk].src)},\"word\":${w.word},\"text\":${quote(q.words[w.word].text.trim())},\"from\":${shown(q.start(w.word))},\"to\":${shown(q.end(w.word))},\"clip\":${if w.place is .Some(k) { quote(name_of(s.t.wholes[k].id, "clips", k)) } else { "null" }},\"start\":${if w.start < 0.0 { "null" } else { shown(w.start) }},\"end\":${if w.start < 0.0 { "null" } else { shown(w.end) }}}")
+    } }
+    let found = ""
+    let hints = ""
+    for k in 0..s.all.len() {
+        if only is .Some(p) { if p != k { continue } }
+        let q = s.lib.said[s.all[k].said]
+        let on: Vec<bool> = Vec.filled<bool>(q.words.len(), false)
+        for w in text { if w.talk == k && w.start >= 0.0 { on[w.word] = true } }
+        for f in finds(q) {
+            // What's struck already needs no hint.
+            let left = false
+            for i in f.lo..f.hi { if on[i] { left = true } }
+            if f.again is .Some(g) { let there = false; for i in g.0..g.1 { if on[i] { there = true } }; if !there { left = false } }
+            if !left { continue }
+            if found != "" { found.push(",") }
+            found.push("{\"of\":${quote(s.all[k].src)},\"kind\":\"${f.kind}\",\"first\":${f.lo},\"last\":${f.hi - 1},\"text\":${quote(q.phrase(f.lo, f.hi, 1000))}${if f.again is .Some(g) { ",\"again\":[${g.0},${g.1 - 1}],\"then\":${quote(q.phrase(g.0, g.1, 1000))}" } else { "" }}}")
+            hints.push("  ${span((f.lo, f.hi))}  ${f.kind}: ${q.phrase(f.lo, f.hi, 12)}${if f.again is .Some(g) { "  -> again at ${span(g)}: ${q.phrase(g.0, g.1, 12)}" } else { "" }}\n")
+        }
+    }
+    if hints != "" { say.push("worth a look:\n$hints") }
+    let list = std.text.join(["{\"src\":${quote(q.src)},\"transcript\":${quote(s.lib.said[q.said].path)},\"words\":${s.lib.said[q.said].words.len()}}" for q in s.all], ",")
+    Reply { say: "${say.trim_end()}", json: "\"file\":${quote(a[0])},\"recordings\":[$list],\"lines\":[${lines.to_str() catch { _ => "" }}]${if each { ",\"words\":[${words.to_str() catch { _ => "" }}]" } else { "" }},\"found\":[$found]", warnings: s.d.warnings }
+}
+fn Said.phrase(q: Said, lo: u64, hi: u64, most: u64) -> str {
+    let o = ""
+    for i in lo..hi { if i - lo >= most { o.push(" …"); break }; if i > lo { o.push(" ") }; o.push(q.words[i].text.trim()) }
+    o
+}
+
+/// `strike` and `restore`.
+fn do_strike(mut a: Vec<str>, on: bool) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
+    let verb = if on { "strike" } else { "restore" }
+    let of = value(mut a, "--of")?
+    let clip = value(mut a, "--clip")?
+    plain(a, verb, 2, 10000, ["--of", "--clip", "--json"])?
+    hold(a[0])?
+    let s = spoke(a[0])?
+    let k = s.which(of)?
+    let only = s.clip(clip)?
+    let q = s.lib.said[s.all[k].said]
+    let fits: Vec<bool> = Vec.filled<bool>(q.words.len(), !on)
+    for w in s.t.spoken(s.all, s.lib) { if w.talk == k && w.start >= 0.0 { fits[w.word] = on } }
+    let spans: Vec<(u64, u64)> = []
+    for x in a.slice(1, a.len()) { spans.push(meant(x, q, fits, if on { "struck" } else { "in the video" })?) }
+    let (o, doubts) = restrike(s.v, s.t, s.all[k].src, q, spans, only, on)?
+    let r = settle(a[0], s.v, o, if on { "struck" } else { "brought back" }, [span(x) for x in spans], ["clips"])?
+    for x in doubts { r.warnings.push(Problem { path: "", message: x.clone() }) }
+    r.json = "${r.json},\"words\":[${std.text.join(["{\"first\":${x.0},\"last\":${x.1 - 1},\"text\":${quote(q.phrase(x.0, x.1, 1000))}}" for x in spans], ",")}]"
+    for x in spans { r.say.push("\n  ${span(x)}  ${q.phrase(x.0, x.1, 16)}") }
+    r
+}
+fn do_move(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
+    let of = value(mut a, "--of")?
+    let clip = value(mut a, "--clip")?
+    let before = value(mut a, "--before")?
+    let after = value(mut a, "--after")?
+    plain(a, "move", 2, 2, ["--of", "--clip", "--before", "--after", "--json"])?
+    if before.is_some() == after.is_some() { fail misuse("move takes --before or --after and a word. scar move --help has an example") }
+    hold(a[0])?
+    let s = spoke(a[0])?
+    let k = s.which(of)?
+    let q = s.lib.said[s.all[k].said]
+    let there: Vec<bool> = Vec.filled<bool>(q.words.len(), true)
+    let x = meant(a[1], q, there, "")?
+    let to = meant(before ?? (after ?? ""), q, there, "")?
+    let (o, ids) = move_words(s.v, s.t, s.all[k].src, q, x.0, x.1, s.clip(clip)?, if before is .Some(_) { to.0 } else { to.1 - 1 }, after.is_some())?
+    let r = settle(a[0], s.v, o, "moved", ids, [])?
+    r.say.push("\n  ${span(x)}  ${q.phrase(x.0, x.1, 16)}")
+    r
+}

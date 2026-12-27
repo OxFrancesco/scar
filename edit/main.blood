@@ -235,10 +235,10 @@ fn picks(t: Timeline, only: Vec<str>) -> Vec<Pick> {
     let fps = t.fps.to_f64()
     for i in 0..t.clips.len() {
         let c = t.clips[i]
-        let name = name_of(c.id, "clips", i)
+        let name = name_of(c.id, "clips", c.place)
         if only.len() > 0 && !only.contains("cuts") && !only.contains(name) { continue }
         if i > 0 {
-            let old = name_of(t.clips[i - 1].id, "clips", i - 1)
+            let old = name_of(t.clips[i - 1].id, "clips", t.clips[i - 1].place)
             if c.lap == 0.0 { pick(mut o, t, c.first.to_f64() - 1.0, "end of $old"); pick(mut o, t, c.first.to_f64(), "cut to $name") }
             else { pick(mut o, t, c.first.to_f64() - 1.0, "before ${c.join}"); pick(mut o, t, c.first.to_f64() + c.lap * fps / 2.0, "${c.join} to $name"); pick(mut o, t, c.first.to_f64() + std.f64.ceil(c.lap * fps), "after ${c.join}") }
         } else { pick(mut o, t, 0.0, "start of $name") }
@@ -346,11 +346,15 @@ fn do_check(a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fai
     let clips = ""
     let layers = ""
     let say = "${a[0]} is fine: ${told(s.t)}"
-    for i in 0..s.t.clips.len() {
-        let c = s.t.clips[i]
+    for i in 0..s.t.wholes.len() {
+        let w = s.t.wholes[i]
         if i > 0 { clips.push(",") }
-        clips.push("{\"id\":${quote(c.id)},\"start\":${shown(c.at)},\"end\":${shown(c.at + c.len)},\"src\":${quote(c.src)}}")
-        say.push("\n  ${shown(c.at)} to ${shown(c.at + c.len)}  ${name_of(c.id, "clips", i)}  ${if c.src == "" { "card" } else { c.src.clone() }}")
+        let what = "${name_of(w.id, "clips", i)}  ${if w.src == "" { "card" } else { w.src.clone() }}"
+        if w.parts == 0 { clips.push("{\"id\":${quote(w.id)},\"start\":null,\"end\":null,\"src\":${quote(w.src)}}"); say.push("\n  struck  $what"); continue }
+        let a = s.t.clips[w.head]
+        let e = s.t.clips[w.head + w.parts - 1]
+        clips.push("{\"id\":${quote(w.id)},\"start\":${shown(a.at)},\"end\":${shown(e.at + e.len)},\"src\":${quote(w.src)}${if w.parts > 1 { ",\"pieces\":${w.parts}" } else { "" }}}")
+        say.push("\n  ${shown(a.at)} to ${shown(e.at + e.len)}  $what${if w.parts > 1 { ", in ${w.parts} pieces" } else { "" }}")
     }
     for i in 0..s.t.layers.len() {
         let l = s.t.layers[i]
@@ -658,7 +662,8 @@ fn do_split(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
 fn run(verb: str, mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     if verb == "render" { do_render(mut a)? } else if verb == "still" { do_still(mut a)? } else if verb == "sheet" { do_sheet(mut a)? } else if verb == "check" { do_check(a)? }
     else if verb == "probe" { do_probe(a)? } else if verb == "silences" { do_silences(mut a)? } else if verb == "new" { do_new(mut a)? } else if verb == "cut" { do_cut(mut a)? }
-    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "schema" { fail misuse("schema takes nothing else") }
+    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "words" { do_words(mut a)? }
+    else if verb == "strike" { do_strike(mut a, true)? } else if verb == "restore" { do_strike(mut a, false)? } else if verb == "move" { do_move(mut a)? } else if verb == "schema" { fail misuse("schema takes nothing else") }
     else { fail misuse("there's no command $verb${instead(verb, VERBS.to_vec())}") }
 }
 fn listed(all: Vec<Problem>) -> str { let o = ""; for p in all { if o != "" { o.push(",") }; o.push("{\"path\":${quote(p.path)},\"message\":${quote(p.message)}}") }; o }
