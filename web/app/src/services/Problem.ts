@@ -1,0 +1,29 @@
+// Everything that can go wrong, in words for the person in front of it: what happened, and what to do.
+import { Schema } from "effect"
+import { StageError } from "./Stage.ts"
+
+/** `fix` is what the button beside the words does, when there's something the page can do. */
+export const Fix = Schema.Literals(["find", "allow", "export", "none"])
+export class Problem extends Schema.TaggedError<Problem>()("Problem", { title: Schema.String, words: Schema.String, fix: Fix }) {}
+export const problem = (title: string, words: string, fix: typeof Fix.Type = "none") => new Problem({ title, words, fix })
+
+const CODECS: ReadonlyArray<readonly [RegExp, string]> = [[/^(hvc1|hev1)/, "HEVC (H.265)"], [/^av01/, "AV1"], [/^vp09/, "VP9"], [/^avc/, "H.264"], [/^(ap|pro)/, "ProRes"], [/^(ec-3|ac-3)/, "Dolby Digital"]]
+export const codecName = (c: string) => CODECS.find(([r]) => r.test(c))?.[1] ?? c
+export const unplayable = (name: string, codec: string) => problem(`This browser can't play ${name}`, `It's compressed as ${codecName(codec)}, which this browser or device doesn't know. Chrome on a newer computer often does. Otherwise save the video as H.264 and open that.`)
+export const noRoom = (need: number) => problem("There's no room on this device", `The video needs about ${size(need)}. Delete something, or choose a smaller size, and export again.`, "export")
+export const size = (bytes: number) => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`
+
+/** `doing` says what was going on, such as "open talk.mp4". */
+export const explain = (e: unknown, doing: string, name = "the file"): Problem => {
+  if (e instanceof Problem) return e
+  const why = e instanceof StageError ? e.why : e instanceof Error && e.name === "QuotaExceededError" ? "disk full" : "broken", said = e instanceof Error ? e.message : String(e)
+  switch (why) {
+    case "unreadable": return problem(`${name} can't be opened`, `${said}. Check that it plays elsewhere, or choose another file.`)
+    case "codec": case "decoder": return problem(`${name} can't be played`, "This browser gave up on its pictures. Close other videos and tabs, then open it again. If it happens again, save the video as H.264.")
+    case "encoder": return problem("The export stopped", "This device can't write a video of this size. Choose 1080p and export again.", "export")
+    case "disk full": return problem("There's no room on this device", "Delete something, then export again. What's finished is kept and goes on from there.", "export")
+    case "disk": return problem("This browser can't save here", "It doesn't let pages keep files, as in a private window. Open Scar in a normal window.")
+    case "stopped": return problem("Stopped", "What's finished is kept. Export again to go on from there.", "export")
+    case "broken": return problem(`Scar couldn't ${doing}`, `Load the page again. Your video is saved. (${said})`)
+  }
+}

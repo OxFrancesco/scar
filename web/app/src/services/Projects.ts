@@ -1,0 +1,35 @@
+// The person's videos: the timeline as `scar` reads it, and which footage it uses. Here they live on the device.
+import { Context, Effect, Layer } from "effect"
+import type { Facts } from "../../../core/core.ts"
+import type { Ref } from "./Footage.ts"
+import type { Problem } from "./Problem.ts"
+import * as Store from "./Store.ts"
+
+export interface Used { readonly ref: Ref; /** What was in it, so the timeline opens also while the file isn't here. */ readonly facts: Facts }
+export interface Project {
+  readonly id: string; readonly name: string; readonly changed: number; readonly seconds: number
+  /** The timeline, as text. The same file works for `scar`, here and in the cloud. */
+  readonly timeline: string
+  /** By the name the timeline uses. */
+  readonly files: Readonly<Record<string, Used>>
+  /** Small files the timeline names: transcripts. */
+  readonly texts: Readonly<Record<string, Uint8Array>>
+  /** Where the playhead stood. */
+  readonly at: number
+  readonly poster?: Blob | undefined
+}
+export type Summary = Pick<Project, "id" | "name" | "changed" | "seconds" | "poster">
+interface Shape {
+  readonly list: Effect.Effect<ReadonlyArray<Summary>, Problem>
+  readonly open: (id: string) => Effect.Effect<Project | undefined, Problem>
+  readonly save: (p: Project) => Effect.Effect<void, Problem>
+  /** Gives back the project, so that it can be saved again. */
+  readonly remove: (id: string) => Effect.Effect<Project | undefined, Problem>
+}
+export class Projects extends Context.Service<Projects, Shape>()("scar/Projects") {}
+export const ProjectsHere = Layer.succeed(Projects, Projects.of({
+  list: Store.all<Project>("projects").pipe(Effect.map((all) => all.sort((a, b) => b.changed - a.changed))),
+  open: (id) => Store.get<Project>("projects", id),
+  save: Effect.fn("Projects.save")(function* (p: Project) { yield* Store.put("projects", p); yield* Effect.promise(async () => { await navigator.storage?.persist?.() }).pipe(Effect.ignore) }),
+  remove: Effect.fn("Projects.remove")(function* (id: string) { const p = yield* Store.get<Project>("projects", id); yield* Store.remove("projects", id); return p }),
+}))

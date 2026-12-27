@@ -31,7 +31,7 @@ export class Desk {
   readonly missing = new Set<string>()
   /** What went wrong with the last change, in the core's words. */
   refused = ""
-  private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private step = 0; private steps = 0; private undone = 0
+  private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private step = 0; private mine = { undo: false, redo: false }
   private readonly ears = new Set<(k: News) => void>(); private readonly off: () => void; private said: Map<string, ReturnType<typeof spoken> extends Map<string, infer A> ? A : never> | undefined
   private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
 
@@ -115,19 +115,21 @@ export class Desk {
   spoken(src: string) { return (this.said ??= spoken(this.view)).get(src) }
 
   // ---- changing things
-  get canUndo() { return this.steps > 0 }
-  get canRedo() { return this.undone > 0 }
-  private taken(a: Answer, live: boolean): boolean {
+  get canUndo() { return this.mine.undo }
+  get canRedo() { return this.mine.redo }
+  /** What can be taken back is the core's to say. Changes of others are theirs to undo. */
+  private count() { const all = this.core.past().filter((p) => p.who === "me"); this.mine = { undo: all.some((p) => !p.undone), redo: all.some((p) => p.undone) } }
+  private taken(a: Answer): boolean {
     if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
     this.refused = ""; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
     if (before.words.length !== this.view.words.length || before.recordings !== this.view.recordings) this.said = undefined
-    void live; return true
+    return true
   }
   /** Makes a change and keeps the playhead on the same picture. False when the core refused it. */
   edit(f: (core: Core, together: string) => Answer, o: { sel?: Sel; at?: number } = {}): boolean {
     this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = f(this.core, this.hold || `s${++this.step}`)
-    if (!this.taken(a, false)) { this.tell("sel"); return false }
-    this.steps++; this.undone = 0; this.now = clamp(o.at ?? (here ? timeOf(this.view, here.src, here.t, t) : t), 0, this.view.seconds)
+    if (!this.taken(a)) { this.tell("sel"); return false }
+    this.count(); this.now = clamp(o.at ?? (here ? timeOf(this.view, here.src, here.t, t) : t), 0, this.view.seconds)
     if (o.sel !== undefined) this.sel = o.sel
     this.check(); this.tell("edit"); return true
   }
@@ -135,17 +137,17 @@ export class Desk {
   begin() { this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(f: (core: Core, together: string) => Answer, at?: (v: View) => number): boolean {
-    if (!this.taken(f(this.core, this.hold), true)) return false
+    if (!this.taken(f(this.core, this.hold))) return false
     this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.tell("live"); return true
   }
   commit() {
-    if (this.changedNow) { this.steps++; this.undone = 0 }
+    if (this.changedNow) this.count()
     this.hold = ""; this.changedNow = false; this.pair?.a?.close(); this.pair?.b?.close(); this.pair = null; this.now = clamp(this.now, 0, this.view.seconds); this.asked = undefined; this.check(); this.let(0); this.tell("edit")
   }
-  cancel() { if (this.changedNow) this.taken(this.core.undo(), false); this.changedNow = false; this.commit() }
+  cancel() { if (this.changedNow) this.taken(this.core.undo()); this.changedNow = false; this.commit() }
   private back(redo: boolean) {
-    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a, false)) return
-    this.steps += redo ? 1 : -1; this.undone += redo ? -1 : 1; this.now = clamp(here ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
+    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a)) return
+    this.count(); this.now = clamp(here ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
   }
   undo() { if (this.canUndo) this.back(false) }
   redo() { if (this.canRedo) this.back(true) }
@@ -160,5 +162,9 @@ export class Desk {
   move(core: Core, id: string, to: number, together: string) { const all = this.view.doc.clips.slice(), i = this.view.clips.findIndex((c) => c.id === id), [c] = all.splice(i, 1); all.splice(to, 0, c as Json); return core.set("clips", all, { together }) }
   remove(core: Core, c: Clip, together: string) { return core.remove([c.address, ...this.view.layers.filter((l) => l.json.clip === c.id).map((l) => l.address)], { together }) }
   splitHere() { return this.edit((core, together) => core.split(this.time, { together })) }
+  /** Works the view out again without a change, once what's in the files is known. */
+  refresh() { this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.said = undefined }
+  /** A file came back: the picture is drawn again. */
+  again() { this.sent = ""; this.dirty = true; wake() }
   piece(p: Piece) { return this.view.pieces.find((q) => q.key === p.key) }
 }
