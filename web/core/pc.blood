@@ -1,0 +1,6 @@
+namespace edit
+
+// Takes the place of `edit/pc.blood`: a page serves nobody.
+
+extern service Door { fn jobs_end() = "edit_jobs_end" }
+fn do_edit(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, Door, std.sys.Host } fails { Stop } { let _ = a.len(); fail stop("this runs without a computer around it") }

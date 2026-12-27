@@ -8,19 +8,21 @@ namespace edit
 const BLOCK: u64 = 65536
 const BLOCKS: u64 = 64
 
-/// The sum over a file and its size. `s1-` is the way it's made: SHA-256 over the size in digits, a line break, and the content, of which the first half is
-/// kept as hexadecimal digits. Of more than 4 MB only 64 blocks of 64 KB count, spread evenly from the first to the last, so an hour of 4K takes no longer
+/// The sum over a file and its size: the first 16 bytes of SHA-256, as hexadecimal digits, over the size as 8 bytes, the lowest first, and then the content.
+/// Of more than 4 MB only 64 blocks of 64 KB count, spread evenly from the first to the last, so an hour of 4K takes no longer
 /// than a song. `web/core/sum.ts` makes the same one.
 fn sum_of(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
     defer std.sys.Fs.close_quiet(move fd)
     let size = std.sys.Fs.size(fd)?
     let h = std.crypto.Sha256.new()
-    h.update(std.bytes.of_str("$size\n").view_of())
     let b = std.bytes.Bytes.new()
+    b.push_u64_le(size)
+    h.update(b.view_of())
+    b.clear()
     if size <= BLOCK * BLOCKS { let _ = std.sys.Fs.read_at(fd, 0, size, mut b)?; h.update(b.view_of()) }
     else { for k in 0..BLOCKS { b.clear(); let _ = std.sys.Fs.read_at(fd, k * (size - BLOCK) / (BLOCKS - 1), BLOCK, mut b)?; h.update(b.view_of()) } }
-    let o = "s1-"
+    let o = ""
     for x in h.finish()[0..16] { for q in [x / 16, x % 16] { o.push("${"0123456789abcdef"[q.to_u64()..q.to_u64() + 1]}") } }
     (o, size)
 }

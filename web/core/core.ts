@@ -277,6 +277,14 @@ export class Core {
     const [at, w] = this.put(b, who)
     return this.answered(this.run(() => this.wasm.core_change(this.h, at!, b.length, w!, who.length)))
   }
+  // Changes of one step, for short.
+  set(address: string, value: unknown, by?: By) { return this.do([step.set(address, value)], by) }
+  add(list: "clips" | "layers" | "audio", item: unknown, near: { readonly before?: string; readonly after?: string } = {}, by?: By) { return this.do([step.add(list, item, near)], by) }
+  remove(addresses: ReadonlyArray<string>, by?: By) { return this.do([step.remove(...addresses)], by) }
+  split(seconds: number, by?: By) { return this.do([step.split(seconds)], by) }
+  strike(src: string, words: Words, by: By & { readonly clip?: number | undefined } = {}) { return this.do([step.strike(src, words, by.clip)], by) }
+  restore(src: string, words: Words, by: By & { readonly clip?: number | undefined } = {}) { return this.do([step.restore(src, words, by.clip)], by) }
+  move(src: string, first: number, last: number, to: { readonly before: number } | { readonly after: number }, by: By & { readonly clip?: number | undefined } = {}) { return this.do([step.move(src, first, last, to, by.clip)], by) }
   private back(who: string, redo: boolean): Answer {
     const b = encoder.encode(who), [at] = this.put(b)
     return this.answered(this.run(() => this.wasm.core_step(this.h, at!, b.length, redo ? 1 : 0)))
