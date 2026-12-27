@@ -55,8 +55,9 @@ The frame that's on at that second. The ending says the format: png, jpeg or web
 """ } else if verb == "render" { """
 blotion render TIMELINE OUT [--draft] [--progress] [--json] [OPTIONS]
 Renders to mp4, mov, webm or mkv, or only the sound to wav, mp3, m4a or flac. --draft is half size and quick.
+Pieces of video are kept in ~/.cache/blotion, or in the folder that BLOTION_CACHE names, so after a change only what changed is rendered.
 Options go on to Blotion: --crf N, --preset NAME, --codec h264|h265|vp9|av1|prores, --scale N, --frames A-B, --video-bitrate N,
---audio-bitrate N, --muted, --jobs N, --hardware-acceleration if-possible, and all others of `blotion.sh render`.
+--audio-bitrate N, --muted, --jobs N, --no-cache, --cache-size 2G, --copy-footage, --hardware-acceleration if-possible, and all others of `blotion.sh render`.
   blotion render edit.json out.mp4 --crf 18
   blotion render edit.json draft.mp4 --draft --progress
 """ } else if verb == "cut" { """

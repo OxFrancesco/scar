@@ -77,6 +77,12 @@ fn Kept.note(mut k: Kept, mut f: Frame) needs { Native } {
     if f.odd { k.unsure += 1; f.odd = false }
 }
 
+/// Where the frames of a finished render came from.
+@derive(Copy)
+pub struct Reuse { pub reused: u64, pub copied: u64, pub uncacheable: u64 }
+/// `.None` for a render without a cache and without copied footage. Ask when `Job.next` has given `.None`.
+pub fn Job.reuse(j: Job) -> Option<Reuse> { if j.kept.on { .Some(Reuse { reused: j.kept.reused, copied: j.kept.copied, uncacheable: j.kept.unsure }) } else { .None } }
+
 /// One line for programs: how many frames came from where.
 fn Kept.tell(k: Kept, all: u64) needs { Native, std.sys.Stdio } {
     if !k.on { return }

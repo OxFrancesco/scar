@@ -12,7 +12,7 @@ case ${1:-} in react|font|emoji|whisper) exec "$root/blotion.sh" "$@" ;; esac
 stale() {
   local f
   [ -x "$bin" ] && [ -f "$bin.libs" ] || return 0
-  for f in "$here" "$root/workspace.blood" "$root/pkg/.version" "$root"/{blotion,edit} "$root"/{blotion,edit}/*.{blood,c}; do [ "$f" -nt "$bin" ] && return 0; done
+  for f in "$here" "$root/workspace.blood" "$root/pkg/.version" "$root"/{blotion,edit} "$root"/{blotion,edit}/*.{blood,c,h}; do [ "$f" -nt "$bin" ] && return 0; done
   # The libraries it was linked with. After an update of ffmpeg they can have other names, and then it has to be built again.
   while IFS= read -r f; do [ -e "$f" ] || return 0; done < "$bin.libs"
   return 1

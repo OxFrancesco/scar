@@ -15,9 +15,15 @@ layer Hushed: std.sys.Stdio needs { std.sys.Stdio } {
     ..
 }
 
-/// Options that every render gets unless the command says otherwise. The one place to turn on a cache for all of them, such as
-/// `["--cache".clone(), "$dir/.blotion-cache"]`: `dir` is the timeline's folder.
-fn usual_options(_dir: str) -> Vec<str> { [] }
+/// Options that every render gets unless the command says otherwise: one cache for all timelines, so a change renders only what it touches.
+/// `BLOTION_CACHE` names another folder. Where none can be made, a render goes on without.
+fn usual_options() -> Vec<str> needs { std.sys.Host } {
+    let home = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if home == "" { home = std.sys.Env.var("HOME") ?? ""; if home != "" { home.push("/.cache") } }
+    let at = std.sys.Env.var("BLOTION_CACHE") ?? (if home == "" { "" } else { "$home/blotion" })
+    if at == "" { return [] }
+    try { std.sys.Fs.make_dir_all(at)?; ["--cache", at] } catch { _ => [] }
+}
 /// What `--draft` changes: half the size, the encoder's quickest way, and less sound. Small pictures leave the cores waiting for footage, so
 /// more stretches of it are read side by side. Measured on 16 cores with a minute of 1080p: 8.0 s without the last two, 3.1 s with them.
 const DRAFT_SCALE: f64 = 0.5
@@ -92,11 +98,12 @@ fn understood(words: Vec<str>) -> f64 needs { std.sys.Host } fails { Stop } {
     scale
 }
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
-fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
-    let done = provide { Told(words.clone()), Hushed } { try { draw_all(mut s, plays, at, progress)?; "" } catch { blotion.Refused { why } => why } }
-    if done != "" { fail stop(done) }
+fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Option<blotion.Reuse> needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+    let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (.None, why) } }
+    if why != "" { fail stop(why) }
+    r
 }
-fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) needs { blotion.Native, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { blotion.Refused } {
+fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Option<blotion.Reuse> needs { blotion.Native, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { blotion.Refused } {
     let c = blotion.cli()?
     let picked = at.len() > 0
     let fps = s.t.fps.to_f64()
@@ -114,6 +121,7 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) needs 
             if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
         }
     }
+    j.reuse()
 }
 
 /// The frames that `--frames A-B` leaves.
@@ -130,12 +138,13 @@ fn range_of(options: Vec<str>, frames: u64) -> Range {
 
 fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let draft = took(mut options, "--draft")
+    let fresh = took(mut options, "--no-cache")
     let progress = took(mut options, "--progress")
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     if lower(out).ends_with(".gif") { fail misuse("$verb makes no GIFs. Render an mp4, then turn it into one: ffmpeg -i VIDEO.mp4 -filter_complex \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" $out") }
     let begun = blotion.Native.clock()
     let words: Vec<str> = ["render", out.clone()]
-    for x in usual_options(dir) { words.push(x.clone()) }
+    if !fresh { for x in usual_options() { words.push(x.clone()) } }
     if draft { for x in draft_options() { words.push(x.clone()) } }
     for x in options { words.push(x.clone()) }
     let scale = understood(words)?
@@ -144,13 +153,13 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let quiet = options.contains("--muted")
     let plays: Vec<Play> = if quiet { [] } else { s.t.plays(s.files, r) catch { e => fail no(e) } }
     let sound = plays.len() > 0
-    run_job(words, mut s, plays, [], progress)?
+    let from = run_job(words, mut s, plays, [], progress)? ?? blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }
     let size = if (try std.sys.Fs.stat(out)) is .Ok(x) { x.len } else { 0 }
     let took_s = blotion.Native.clock() - begun
     let frames = if r.to > r.from { r.to - r.from } else { 0 }
     let long = frames.to_f64() / s.t.fps.to_f64()
     let (w, h) = if scale == 1.0 { (s.w, s.h) } else { (even(s.w.to_f64() * scale), even(s.h.to_f64() * scale)) }
-    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${s.t.fps} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${s.t.fps},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)}", warnings }
+    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${s.t.fps} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${s.t.fps},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied}", warnings }
 }
 
 fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
@@ -167,7 +176,7 @@ fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let n = s.t.frame_at(at)?
     let words: Vec<str> = ["still", "$n", a[2].clone()]
     for x in a.slice(3, a.len()) { words.push(x.clone()) }
-    run_job(words, mut s, [], [], false)?
+    let _ = run_job(words, mut s, [], [], false)?
     Reply { say: "${a[2]}: ${shown(n.to_f64() / s.t.fps.to_f64())} s, frame $n", json: "\"out\":${quote(a[2])},\"at\":${shown(n.to_f64() / s.t.fps.to_f64())},\"frame\":$n", warnings }
 }
 fn Timeline.frame_at(t: Timeline, at: f64) -> u64 fails { Stop } {
@@ -230,7 +239,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let dir = "$base/blotion-sheet-${std.sys.Process.pid()}"
     let at: Vec<u64> = [p.n for p in all]
-    let done: Option<Stop> = try { run_job(["sequence", dir.clone(), "--image-format", "png"], mut s, [], at, false)?; s.compose(all, dir, a[1], columns)?; .None } catch { e => .Some(e) }
+    let done: Option<Stop> = try { let _ = run_job(["sequence", dir.clone(), "--image-format", "png"], mut s, [], at, false)?; s.compose(all, dir, a[1], columns)?; .None } catch { e => .Some(e) }
     std.sys.Fs.remove_tree(dir) catch { _ => () }
     if done is .Some(e) { fail e }
     let list = ""
