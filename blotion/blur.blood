@@ -19,27 +19,25 @@ enum Rim { Same, Nothing(u8) }
 /// Averages `r` pixels either side along every row.
 fn smear_rows(s: [u8], mut d: [u8], w: u64, h: u64, r: u64, past: Rim) requires s.len == w * h && d.len == w * h && w > 0 {
     let line: Vec<u8> = Vec.filled<u8>(w + 2 * r, 0u8)
+    let sums: Vec<u32> = Vec.filled<u32>(w + 2 * r + 1, 0u32)
     for y in 0..h {
         let a = s[y * w..y * w + w]
         let (lo, hi) = match past { .Same => (a[0], a[w - 1]), .Nothing(v) => (v, v) }
         fill(mut line.items.slice_mut(0, r), lo)
         copy(mut line.items.slice_mut(r, r + w), a)
         fill(mut line.items.slice_mut(r + w, w + 2 * r), hi)
-        smear_line(line.view_of(), mut d[y * w..y * w + w], 2 * r)
+        smear_line(line.view_of(), mut sums.items.slice_mut(0, w + 2 * r + 1), mut d[y * w..y * w + w], 2 * r)
     }
 }
 @overflow(wrap)
-fn smear_line(a: [u8], mut d: [u8], span: u64) requires a.len == d.len + span {
-    let k = (1u32 << 24) / (span + 1).to_u32()
-    // `sum` holds the window without the pixel about to enter it.
+fn smear_line(a: [u8], mut sums: [u32], mut d: [u8], span: u64) requires a.len == d.len + span && sums.len == a.len + 1 {
+    // `sums` counts up along the row, so a window is the difference of two of them.
     let sum: u32 = 0
-    for i in 0..span { sum += a[i].to_u32() }
-    for x in 0..d.len {
-        sum += a[x + span].to_u32()
-        d[x] = ((sum.to_u64() * k.to_u64() + 8388608) >> 24).to_u8()
-        sum -= a[x].to_u32()
-    }
+    for i in 0..a.len { sum += a[i].to_u32(); sums[i + 1] = sum }
+    window_row(sums[span + 1..span + 1 + d.len], sums[0..d.len], ((1u32 << 24) / (span + 1).to_u32()), mut d)
 }
+@overflow(wrap)
+fn window_row(a: [u32], b: [u32], k: u32, mut d: [u8]) requires a.len == d.len && b.len == d.len { for i in 0..d.len { d[i] = (((a[i] - b[i]).to_u64() * k.to_u64() + 8388608) >> 24).to_u8() } }
 
 /// The same down every column, a row at a time.
 @overflow(wrap)

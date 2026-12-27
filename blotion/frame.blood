@@ -55,7 +55,7 @@ pub struct Look {
 /// Working memory, kept between frames so drawing allocates nothing.
 pub struct Scratch { cols: Cols, a: Vec<i16>, b: Vec<i16>, ca: Vec<i16>, cb: Vec<i16>, row: Vec<u8>, cov: Vec<u8>, keep: Vec<u8> }
 
-fn Scratch.new() -> Scratch { Scratch { cols: Cols { ix: [], fx: [], base: [], ia: [], ib: [], wa: [], wb: [], quick: false }, a: [], b: [], ca: [], cb: [], row: [], cov: [], keep: [] } }
+fn Scratch.new() -> Scratch { Scratch { cols: Cols { ix: [], fx: [], base: [], ia: [], ib: [], wa: [], wb: [], loads: 0 }, a: [], b: [], ca: [], cb: [], row: [], cov: [], keep: [] } }
 
 /// One picture in planar 4:2:0, the layout decoders give and encoders want. Both sides are even.
 /// With transparency, `alpha` holds a byte a pixel and colours are already multiplied by it, over black.
@@ -255,12 +255,13 @@ fn run_over(mut d: [u8], s: [u8], m: [u8], base: i32, a: i32) requires s.len == 
 fn run_dim(mut m: [u8], a: u32) { if a < 255 { for x in mut m { x = ((x.to_u32() * a + 127) / 255).to_u8() } } }
 
 /// Which source samples each output column mixes: the left one, and how much of its neighbour in 128ths.
-/// The rest is the same thing arranged for shuffles, 16 columns from two loads of 16 bytes.
-struct Cols { ix: Vec<u32>, fx: Vec<u16>, base: Vec<u32>, ia: Vec<u8>, ib: Vec<u8>, wa: Vec<i16>, wb: Vec<i16>, quick: bool }
+/// The rest is the same thing arranged for shuffles, 16 columns from `loads` loads of 16 bytes: two, or four when a picture shrinks
+/// to about half and more of its samples lie under them. 0 when neither reaches far enough.
+struct Cols { ix: Vec<u32>, fx: Vec<u16>, base: Vec<u32>, ia: Vec<u8>, ib: Vec<u8>, wa: Vec<i16>, wb: Vec<i16>, loads: u64 }
 
 /// Works out the columns, up to the next multiple of 16.
 fn Cols.plan(mut c: Cols, from: u64, w: u64, k: f64, at: f64, sw: u64) {
-    c.ix.clear(); c.fx.clear(); c.base.clear(); c.ia.clear(); c.ib.clear(); c.wa.clear(); c.wb.clear()
+    c.ix.clear(); c.fx.clear(); c.wa.clear(); c.wb.clear()
     let n = (w + 15) / 16 * 16
     for i in 0..n {
         let (s, part) = split((from + i).to_f64() * k + at, sw)
@@ -270,26 +271,34 @@ fn Cols.plan(mut c: Cols, from: u64, w: u64, k: f64, at: f64, sw: u64) {
         c.wa.push(128 - f)
         c.wb.push(f)
     }
-    c.quick = sw >= 16
-    if !c.quick { return }
-    for g in 0..n / 8 {
-        let base = std.num.min(c.ix[g * 8].to_u64(), sw - 16)
+    c.loads = 0
+    if sw < 16 { return }
+    if c.shuffles(n, sw, 2) { c.loads = 2 } else if c.shuffles(n, sw, 4) { c.loads = 4 }
+}
+/// Arranges the columns in groups that each come out of one load. False when a group's samples lie too far apart for that.
+fn Cols.shuffles(mut c: Cols, n: u64, sw: u64, loads: u64) -> bool {
+    c.base.clear(); c.ia.clear(); c.ib.clear()
+    let size = 16 / loads
+    for g in 0..n / size {
+        let base = std.num.min(c.ix[g * size].to_u64(), sw - 16)
+        if c.ix[g * size + size - 1].to_u64() - base + 1 > 15 { return false }
         c.base.push(base.to_u32())
-        // Even groups land in the low half of 16 bytes, odd ones in the high half. 0x80 leaves a zero.
+        // Every group lands in its own part of 16 bytes. 0x80 leaves a zero in the others.
         for q in 0..16u64 {
-            if (q >= 8) == (g % 2 == 1) {
-                let s = c.ix[g * 8 + q % 8].to_u64() - base
-                if s + 1 > 15 { c.quick = false }
+            if q / size == g % loads {
+                let s = c.ix[g * size + q % size].to_u64() - base
                 c.ia.push(s.to_u8())
                 c.ib.push((s + 1).to_u8())
             } else { c.ia.push(0x80); c.ib.push(0x80) }
         }
     }
+    true
 }
 
 /// One source row squeezed or stretched to the output's columns, 7 fraction bits kept.
 fn across(row: [u8], c: Cols, mut out: [i16]) requires out.len % 16 == 0 {
-    if c.quick { across_quick(row, c.base.view_of(), c.ia.view_of(), c.ib.view_of(), c.wa.view_of(), c.wb.view_of(), mut out) }
+    if c.loads == 2 { across_quick(row, c.base.view_of(), c.ia.view_of(), c.ib.view_of(), c.wa.view_of(), c.wb.view_of(), mut out) }
+    else if c.loads == 4 { across_wide(row, c.base.view_of(), c.ia.view_of(), c.ib.view_of(), c.wa.view_of(), c.wb.view_of(), mut out) }
     else { across_plain(row, c.ix.view_of()[0..out.len], c.fx.view_of()[0..out.len], mut out) }
 }
 
@@ -311,6 +320,24 @@ fn across_quick(row: [u8], base: [u32], ia: [u8], ib: [u8], wa: [i16], wb: [i16]
         let at = g * 32
         let a = std.simd.u8x16.swizzle(u, std.simd.u8x16.load(ia, at)) | std.simd.u8x16.swizzle(v, std.simd.u8x16.load(ia, at + 16))
         let b = std.simd.u8x16.swizzle(u, std.simd.u8x16.load(ib, at)) | std.simd.u8x16.swizzle(v, std.simd.u8x16.load(ib, at + 16))
+        let s = std.simd.i16x16.widen_u8(a) * std.simd.i16x16.load_slice(wa, g * 16) + std.simd.i16x16.widen_u8(b) * std.simd.i16x16.load_slice(wb, g * 16)
+        std.simd.i16x16.store_slice(s, mut out, g * 16)
+        g += 1
+    }
+}
+
+/// The same from four loads.
+@overflow(wrap)
+fn across_wide(row: [u8], base: [u32], ia: [u8], ib: [u8], wa: [i16], wb: [i16], mut out: [i16]) requires out.len % 16 == 0 {
+    let g: u64 = 0
+    while g * 16 < out.len {
+        let at = g * 64
+        let u = std.simd.u8x16.load(row, base[g * 4].to_u64())
+        let v = std.simd.u8x16.load(row, base[g * 4 + 1].to_u64())
+        let x = std.simd.u8x16.load(row, base[g * 4 + 2].to_u64())
+        let y = std.simd.u8x16.load(row, base[g * 4 + 3].to_u64())
+        let a = std.simd.u8x16.swizzle(u, std.simd.u8x16.load(ia, at)) | std.simd.u8x16.swizzle(v, std.simd.u8x16.load(ia, at + 16)) | std.simd.u8x16.swizzle(x, std.simd.u8x16.load(ia, at + 32)) | std.simd.u8x16.swizzle(y, std.simd.u8x16.load(ia, at + 48))
+        let b = std.simd.u8x16.swizzle(u, std.simd.u8x16.load(ib, at)) | std.simd.u8x16.swizzle(v, std.simd.u8x16.load(ib, at + 16)) | std.simd.u8x16.swizzle(x, std.simd.u8x16.load(ib, at + 32)) | std.simd.u8x16.swizzle(y, std.simd.u8x16.load(ib, at + 48))
         let s = std.simd.i16x16.widen_u8(a) * std.simd.i16x16.load_slice(wa, g * 16) + std.simd.i16x16.widen_u8(b) * std.simd.i16x16.load_slice(wb, g * 16)
         std.simd.i16x16.store_slice(s, mut out, g * 16)
         g += 1

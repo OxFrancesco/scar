@@ -134,11 +134,16 @@ pub fn Frame.lay_sheet(mut f: Frame, s: Sheet) {
     let n = w * f.h
     if s.w != f.w || s.h != f.h { return }
     let glass = f.alpha.len() > 0
-    let cu: Vec<i32> = Vec.filled<i32>(n, 0i32)
-    let cv: Vec<i32> = Vec.filled<i32>(n, 0i32)
-    from_rgb(s.px.view_of(), mut f.px.items.slice_mut(0, n), mut cu.items.slice_mut(0, n), mut cv.items.slice_mut(0, n))
-    halve_colour(cu.view_of(), w, f.h, mut f.px.items.slice_mut(n, n * 5 / 4))
-    halve_colour(cv.view_of(), w, f.h, mut f.px.items.slice_mut(n * 5 / 4, n * 3 / 2))
+    // Two rows of colour at a time make one row of the colour planes.
+    let cu: Vec<i32> = Vec.filled<i32>(w * 2, 0i32)
+    let cv: Vec<i32> = Vec.filled<i32>(w * 2, 0i32)
+    let hw = w / 2
+    for j in 0..f.h / 2 {
+        let at = j * 2 * w
+        from_rgb(s.px.view_of()[at * 4..(at + w * 2) * 4], mut f.px.items.slice_mut(at, at + w * 2), mut cu.items.slice_mut(0, w * 2), mut cv.items.slice_mut(0, w * 2))
+        halve_colour(cu.view_of(), w, 2, mut f.px.items.slice_mut(n + j * hw, n + j * hw + hw))
+        halve_colour(cv.view_of(), w, 2, mut f.px.items.slice_mut(n * 5 / 4 + j * hw, n * 5 / 4 + j * hw + hw))
+    }
     if glass { for i in 0..n { f.alpha[i] = s.px[i * 4 + 3] } }
 }
 

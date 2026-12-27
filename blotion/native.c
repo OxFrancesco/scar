@@ -323,8 +323,15 @@ double blot_video_key(int64_t h, double t) {
 static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn) {
   if (turn == 0) { for (int y = 0; y < h; y++) memcpy(d + (size_t)y * w, s + (ptrdiff_t)y * stride, w); return; }
   if (turn == 2) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) d[(size_t)(h - 1 - y) * w + w - 1 - x] = s[(ptrdiff_t)y * stride + x]; return; }
-  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)  // turned pictures are h wide
-    d[turn == 1 ? (size_t)x * h + (h - 1 - y) : (size_t)(w - 1 - x) * h + y] = s[(ptrdiff_t)y * stride + x];
+  // Turned pictures are h wide. In small squares, so that few rows of either side are in use at once.
+  for (int top = 0; top < h; top += 16) for (int left = 0; left < w; left += 16) {
+    int end = top + 16 < h ? top + 16 : h, side = left + 16 < w ? left + 16 : w;
+    for (int x = left; x < side; x++) {
+      const uint8_t *from = s + (ptrdiff_t)top * stride + x;
+      if (turn == 1) { uint8_t *to = d + (size_t)x * h + (h - 1 - top); for (int y = top; y < end; y++, from += stride) *to-- = *from; }
+      else { uint8_t *to = d + (size_t)(w - 1 - x) * h + top; for (int y = top; y < end; y++, from += stride) *to++ = *from; }
+    }
+  }
 }
 
 // HDR colours squeezed into what BT.709 can show.
