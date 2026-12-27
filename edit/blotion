@@ -37,7 +37,23 @@ if stale 2>/dev/null; then
   fi
   exec 9>&-
 fi
-[ -n "$json" ] || exec "$bin" "$@"
+[ -n "$json" ] || # A render gives way to other programs. A low priority only counts among programs of the same group, and a desktop gives each program a group of its
+# own, so a render gets one that weighs next to nothing. Not when it's in such a group already, and not where there's no systemd.
+behind() {
+  case ${1:-} in render|cut) ;; *) return 1 ;; esac
+  case " $* " in *" --load full "*|*" --load=full "*|*" --help "*) return 1 ;; esac
+  [ -S "${XDG_RUNTIME_DIR:-/none}/systemd/private" ] && command -v systemd-run >/dev/null || return 1
+  local g w
+  IFS= read -r g < /proc/self/cgroup || return 1
+  g=${g#0::}
+  while [ -n "$g" ] && [ "$g" != / ]; do
+    if IFS= read -r w 2>/dev/null < "/sys/fs/cgroup$g/cpu.weight" && [ "$w" -le 20 ]; then return 1; fi
+    g=${g%/*}
+  done
+  systemd-run --user --scope -q -p CPUWeight=1 -- true 2>/dev/null
+}
+if behind "$@" 2>/dev/null; then exec systemd-run --user --scope -q -p CPUWeight=1 -- "$bin" "$@"; fi
+exec "$bin" "$@"
 # A program that crashed or was killed can't say so itself. Somebody who stops this stops it too.
 "$bin" "$@" <&0 & p=$!; stop=; trap 'stop=1; kill -TERM "$p" 2>/dev/null' TERM INT HUP
 code=0; while :; do wait "$p" && code=0 || code=$?; kill -0 "$p" 2>/dev/null || break; done

@@ -1426,10 +1426,12 @@ static void line_wake(void) {
 }
 static void line_wake_all(void) { while (line->idles) { int id = line->idle[--line->idles]; line->asleep[id] = 0; pthread_cond_signal(&line->nap[id]); } }
 
-// How many workers may draw from now on.
+// How many workers may draw from now on. A worker that was killed may have held the line for good, and whoever asks here also has to end the render,
+// so this doesn't wait for ever.
 void blot_line_limit(int32_t n) {
   if (!line) return;
-  LOCK;
+  struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec++;
+  if (pthread_mutex_timedlock(&line->mu, &t)) return;
   line->limit = n;
   line_wake();
   for (int l = 0; l < line->lanes; l++) TELL(READER(l));

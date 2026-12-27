@@ -29,7 +29,7 @@ No command writes over the timeline or a file it names. Results appear under the
 
 A render keeps its finished pieces in `~/.cache/blotion` (2 GB at most), so the next one draws only what changed. `rendered` and `reused` in the answer count the frames. Drafts and full renders have pieces of their own. `--no-cache` leaves it out, `--cache-size 5G` allows more, and `BLOTION_CACHE` names another folder. `--copy-footage` copies clips that nothing is drawn on instead of encoding them again: faster, with the quality and size of the original. It works for upright H.264 in the video's own size and frame rate.
 
-Several renders at once are fine. They share the computer, leave memory and processor time to everything else, and wait their turn when there's no room, which `waited` counts in seconds. `slowed` says that memory was short. `--load full` turns that off, for a machine that only renders.
+Several renders at once are fine. They share the computer, leave memory and processor time to everything else, and wait their turn when there's no room, which `waited` counts in seconds. `slowed` says that fewer workers drew than on an idle computer, because memory was short or other renders ran. `--load full` turns that off, for a machine that only renders.
 
 With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and `warnings`. Each error has a `path` such as `clips[2].out` and a `message` with the fix. The same messages go to stderr. Exit codes: 0 done, 1 something's wrong with the timeline or a file, 2 the command was written wrong.
 

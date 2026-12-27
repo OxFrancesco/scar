@@ -134,13 +134,28 @@ fn files_in(page: str) -> Vec<str> {
             if quoted { at += 1 }
             if name == "src" || name == "poster" || (name == "href" || name == "xlink:href") && tag != "a" && tag != "link" && tag != "base" { keep_name(v, mut o) }
             // Several sizes of a picture, each with what it's for after a space.
-            if name == "srcset" || name == "imagesrcset" { for q in v.split(",") { keep_name(q.trim().split(" ")[0], mut o) } }
+            if name == "srcset" || name == "imagesrcset" { srcset_in(v, mut o) }
             if name == "style" { urls_in(v, mut o) }
         }
         i = at
         if tag == "style" { let end = page.find_from("</style", std.num.min(i, n)) catch { _ => n }; urls_in("${page[std.num.min(i, end)..end]}", mut o); i = end }
     }
     o
+}
+/// An address goes on to the next space, commas and all. A comma at its end, or the next one after what it's for, ends that picture.
+fn srcset_in(v: str, mut o: Vec<str>) {
+    let b: [u8] = v
+    let at: u64 = 0
+    let n = v.len()
+    while at < n {
+        while at < n && (b[at] <= ' ' || b[at] == ',') { at += 1 }
+        let begin = at
+        while at < n && b[at] > ' ' { at += 1 }
+        let end = at
+        while end > begin && b[end - 1] == ',' { end -= 1 }
+        if end > begin { keep_name("${v[begin..end]}", mut o) }
+        if end == at { while at < n && b[at] != ',' { at += 1 } }
+    }
 }
 fn is_name(c: u8) -> bool { let l = low(c); l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == ':' || c >= 128 }
 fn urls_in(css: str, mut o: Vec<str>) {

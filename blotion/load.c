@@ -24,6 +24,8 @@
 
 static int gentle;
 static int64_t killed_before;
+// Counted from the start, whether the render is gentle or not.
+__attribute__((constructor)) static void count_killed(void) { killed_before = blot_number_in("/proc/vmstat", "oom_kill "); }
 
 static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000ll + t.tv_nsec / 1000000; }
 static void put(const char *path, const char *s) { int fd = open(path, O_WRONLY | O_CLOEXEC); if (fd >= 0) { if (write(fd, s, strlen(s)) < 0) { /* then not */ } close(fd); } }
@@ -33,7 +35,6 @@ static void put(const char *path, const char *s) { int fd = open(path, O_WRONLY 
 // Everything started from here on inherits it.
 void blot_load_gentle(void) {
   gentle = 1;
-  killed_before = blot_number_in("/proc/vmstat", "oom_kill ");
   struct sched_param p = {0};
   sched_setscheduler(0, SCHED_BATCH, &p);
   setpriority(PRIO_PROCESS, 0, 19);
@@ -126,7 +127,7 @@ static int join_folder(void) {
     snprintf(my_name, sizeof my_name, "render.%d.%lld", (int)getpid(), t.tv_sec * 1000000000ll + t.tv_nsec);
     held = openat(folder, my_name, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (held < 0) *my_name = 0;
-    if (held >= 0 && !flock(held, LOCK_EX | LOCK_NB) && !ftruncate(held, sizeof *mine)) { mine = mmap(NULL, sizeof *mine, PROT_READ | PROT_WRITE, MAP_SHARED, held, 0); if (mine == MAP_FAILED) mine = NULL; }
+    if (held >= 0 && !flock(held, LOCK_EX | LOCK_NB) && !posix_fallocate(held, 0, sizeof *mine)) { mine = mmap(NULL, sizeof *mine, PROT_READ | PROT_WRITE, MAP_SHARED, held, 0); if (mine == MAP_FAILED) mine = NULL; }
     if (mine) *mine = (Note){KIND, t.tv_sec * 1000000000ll + t.tv_nsec, now_ms(), 0, 0, 0};
     flock(gate, LOCK_UN);
   }
