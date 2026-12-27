@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# setup.sh [react]: gets a Debian 13 (or Ubuntu 24.04) x86-64 machine ready to build and run Blotion. Safe to run again.
+# setup.sh [react]: gets a machine ready to build and run Blotion, and links the `blotion` command into ~/.local/bin. Safe to run again.
+# Debian 13 and Ubuntu 24.04 get their packages here. On Arch, x86-64 or arm64, it only says which are missing and changes nothing by itself.
 # With `react` it also fetches what React projects need: Node, esbuild, React, and the QuickJS-ng engine. All but Node are MIT, and so is most of Node.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); blood=0.0.19; export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update -qq
-sudo apt-get install -y -qq git curl ffmpeg time clang-19 lld-19 fonts-dejavu-core fonts-lmodern fonts-inter fonts-jetbrains-mono libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libswresample-dev libfreetype-dev libharfbuzz-dev libwebpdemux2 >/dev/null
+arch=; if ! command -v apt-get >/dev/null && command -v pacman >/dev/null; then
+  arch=1; need=(git curl ffmpeg clang lld freetype2 harfbuzz fontconfig); [ "${1:-}" != react ] || need+=(nodejs npm unzip mesa libglvnd)
+  missing=$(pacman -T "${need[@]}" | tr '\n' ' ') || true
+  [ -z "$missing" ] || { echo "Install these first, then run this again:  sudo pacman -S --needed $missing" >&2; exit 1; }
+  [ -n "$(fc-list :lang=en file 2>/dev/null | head -1)" ] || echo "There are no fonts here. For titles and captions:  sudo pacman -S inter-font" >&2
+  command -v time >/dev/null || echo "blotion.sh benchmark also needs:  sudo pacman -S time" >&2
+fi
+[ -n "$arch" ] || sudo apt-get update -qq
+[ -n "$arch" ] || sudo apt-get install -y -qq git curl ffmpeg time clang-19 lld-19 fontconfig fonts-dejavu-core fonts-lmodern fonts-inter fonts-jetbrains-mono libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libswresample-dev libfreetype-dev libharfbuzz-dev libwebpdemux2 >/dev/null
 if [ "$(cat "$here/pkg/.version" 2>/dev/null)" != "$blood" ] || ! [ -d "$here/pkg/svg" ] || ! [ -x "$HOME/.blood/toolchains/v$blood/blood" ]; then
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   git -c advice.detachedHead=false clone -q --depth 1 --branch "v$blood" https://github.com/anomalyco/blood "$tmp/blood"
@@ -14,8 +22,8 @@ if [ "$(cat "$here/pkg/.version" 2>/dev/null)" != "$blood" ] || ! [ -d "$here/pk
 fi
 if [ "${1:-}" = react ]; then
   js=0.18.0; sum=6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e; q=$here/react/quickjs
-  command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || sudo apt-get install -y -qq nodejs npm >/dev/null
-  sudo apt-get install -y -qq unzip fontconfig libegl-dev libgles-dev libegl1 libgles2 libgl1-mesa-dri >/dev/null
+  command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || [ -n "$arch" ] || sudo apt-get install -y -qq nodejs npm >/dev/null
+  [ -n "$arch" ] || sudo apt-get install -y -qq unzip fontconfig libegl-dev libgles-dev libegl1 libgles2 libgl1-mesa-dri >/dev/null
   if [ "$(cat "$q/.version" 2>/dev/null)" != "$js" ]; then
     z=$(mktemp -d)
     curl -fsSL "https://github.com/quickjs-ng/quickjs/releases/download/v$js/quickjs-amalgam.zip" -o "$z/q.zip"
@@ -26,4 +34,8 @@ if [ "${1:-}" = react ]; then
   (cd "$here/react/tools" && npm ci --silent --no-audit --no-fund)
   [ -s "$here/react/tools/fonts.json" ] || curl -fsSL https://fonts.google.com/metadata/fonts | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s.slice(s.indexOf("{"))).familyMetadataList.map((f)=>f.family))))' > "$here/react/tools/fonts.json" || rm -f "$here/react/tools/fonts.json"
 fi
+# The command goes where most systems look already. A file of somebody else's by that name stays.
+cmd=$HOME/.local/bin/blotion
+if [ -e "$cmd" ] && ! [ -L "$cmd" ]; then echo "$cmd is there already and isn't Blotion's, so it stays. Start $here/edit/blotion instead." >&2
+else mkdir -p "$HOME/.local/bin"; ln -sfn "$here/edit/blotion" "$cmd"; case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Add the blotion command to your PATH:  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac; fi
 echo "Ready. Add Blood to your PATH:  export PATH=\"\$HOME/.blood/bin:\$PATH\""

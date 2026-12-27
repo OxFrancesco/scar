@@ -9,10 +9,13 @@
 #   blotion.sh emoji 🔥 fire.json                    (an animated emoji as a Lottie file, by Google, CC BY 4.0)
 #   blotion.sh react src/index.tsx render out.mp4 --comp Main --props '{"title": "Hi"}'   (a Remotion project, written in React; also still, sequence, studio and info)
 #   blotion.sh whisper talk.wav talk.json base.en   (words with their times, as captions; builds whisper.cpp the first time)
+# To edit a video without writing a program, use edit/blotion, which setup.sh links into ~/.local/bin.
 # Everything after ENTRY goes to the program, which can also be run by itself once it's built, from out/bin.
 set -euo pipefail
+# The version of Blood this is written for, whichever one is the default here.
+[ ! -x "$HOME/.blood/toolchains/v0.0.19/blood" ] || PATH=$HOME/.blood/toolchains/v0.0.19:$PATH
 die() { echo "blotion: $*" >&2; exit 1; }
-[ $# -ge 2 ] || { sed -n '2,12p' "$0" | cut -c3-; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,13p' "$0" | cut -c3-; exit 2; }
 verb=$1; entry=$2; shift 2
 if [ "$verb" = font ]; then
   weight=${1:-400}; out=${2:-$entry-$weight.ttf}

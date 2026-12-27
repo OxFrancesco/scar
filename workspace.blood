@@ -5,6 +5,7 @@ Workspace {
         "teaching/examples",
         "teaching/examples/board",
         "teaching/examples/space",
+        "edit",
         "examples/titles",
         "examples/footage",
         "examples/gallery",

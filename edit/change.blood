@@ -1,0 +1,176 @@
+namespace edit
+
+// Small changes to a timeline by id, and writing it back the way people would lay it out.
+
+struct Stop { code: u8, problems: Vec<Problem>, warnings: Vec<Problem> }
+fn stop(why: str) -> Stop { Stop { code: 1, problems: [Problem { path: "", message: why.clone() }], warnings: [] } }
+/// The command was written wrong.
+fn misuse(why: str) -> Stop { Stop { code: 2, problems: [Problem { path: "", message: why.clone() }], warnings: [] } }
+
+enum Step { Name(str), At(u64) }
+const LISTS: [str; 3] = ["clips", "layers", "audio"]
+
+fn count(v: std.json.Value) -> u64 { if v is .List { items } { items.len() } else { 0 } }
+
+/// `hook.out`, `clips[2].zoom[1].scale` or `fps` as steps from the top. The first word is a setting of the whole timeline or an id.
+fn steps_to(v: std.json.Value, address: str) -> Vec<Step> fails { Stop } {
+    let o: Vec<Step> = []
+    let parts = address.split(".")
+    for i in 0..parts.len() {
+        let p = parts[i].clone()
+        let name = p.clone()
+        let rest = ""
+        let cut = p.find("[") catch { _ => p.len() }
+        if cut < p.len() { name = "${p[0..cut]}"; rest = "${p[cut..p.len()]}" }
+        if name == "" { fail misuse("$address isn't an address. Write an id and a setting, such as hook.out") }
+        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "clips", "layers", "audio"].to_vec().contains(name)) {
+            let known: Vec<str> = []
+            let found = false
+            for l in LISTS { if v.get_view(l) is .Some(q) { if q is .List { items } { for k in 0..items.len() {
+                let id = text(items.get(k), "id")
+                if id != "" { known.push(id.clone()) }
+                if id == name && !found { o.push(.Name(l.clone())); o.push(.At(k)); found = true }
+            } } } }
+            if !found { fail stop("nothing here is called $name${instead(name, known)}") }
+        } else { o.push(.Name(name)) }
+        for q in rest.split("[") { if q != "" { o.push(.At(std.num.parse_u64(q.replace("]", "")) catch { _ => fail misuse("$address isn't an address: $q is no number") })) } }
+    }
+    o
+}
+
+/// The same file with something else at the end of `path`, or without it.
+fn changed(v: std.json.Value, path: Vec<Step>, from: u64, new: Option<std.json.Value>) -> std.json.Value fails { Stop } {
+    match path[from] {
+        .Name(k) => {
+            let last = from + 1 == path.len()
+            let o = std.json.object()
+            let done = false
+            if v is .Object { keys, values } { for i in 0..keys.len() {
+                if keys.get(i) != k { o.push(keys.get(i), values.get(i)); continue }
+                done = true
+                if !last { o.push(k, changed(values.get(i), path, from + 1, new)?) } else if new is .Some(x) { o.push(k, x) }
+            } } else { fail stop("there's no $k in ${v.encode()}") }
+            if !done { if !last { o.push(k, changed(std.json.object().finish(), path, from + 1, new)?) } else if new is .Some(x) { o.push(k, x) } }
+            o.finish()
+        }
+        .At(at) => {
+            let all: Vec<std.json.Value> = []
+            if at >= count(v) { fail stop("there's no number $at: the list has ${count(v)}") }
+            if v is .List { items } { for i in 0..items.len() {
+                if i != at { all.push(items.get(i).clone()) } else if from + 1 < path.len() { all.push(changed(items.get(i), path, from + 1, new)?) } else if new is .Some(x) { all.push(x.clone()) }
+            } }
+            list_of(move all)
+        }
+    }
+}
+fn list_of(move all: Vec<std.json.Value>) -> std.json.Value { match move all { Vec { items } => .List { items } } }
+fn put(v: std.json.Value, address: str, new: Option<std.json.Value>) -> std.json.Value fails { Stop } { changed(v, steps_to(v, address)?, 0, new)? }
+
+/// A value as somebody types it: JSON when it is some, or else plain words.
+fn typed(s: str) -> std.json.Value { std.json.Value.parse(s) catch { _ => .Str { value: s.clone() } } }
+fn number(x: f64) -> std.json.Value { std.json.Value.parse(shown(x)) catch { _ => .Null } }
+
+fn all_ids(v: std.json.Value) -> Vec<str> { let o: Vec<str> = []; for l in LISTS { if v.get_view(l) is .Some(q) { if q is .List { items } { for i in 0..items.len() { let id = text(items.get(i), "id"); if id != "" { o.push(id) } } } } }; o }
+fn free_id(taken: Vec<str>, wish: str) -> str { if !taken.contains(wish) { return wish.clone() }; let i: u64 = 2; while taken.contains("$wish-$i") { i += 1 }; "$wish-$i" }
+
+/// Puts `new` into a list, before or after something, or at the end. Gives the id it got.
+fn insert(v: std.json.Value, list: str, new: std.json.Value, before: str, after: str) -> (std.json.Value, str) fails { Stop } {
+    if !LISTS.to_vec().contains(list) { fail misuse("$list isn't a list${instead(list, LISTS.to_vec())}") }
+    if !(new is .Object { .. }) { fail misuse("what to add has to be a JSON object, such as '{\"type\": \"text\", \"text\": \"Hi\"}'") }
+    let id = text(new, "id")
+    let one = new.clone()
+    if id == "" {
+        let word = if list == "clips" { "c" } else if list == "audio" { "a" } else { text(new, "type") }
+        let taken = all_ids(v)
+        let i: u64 = 1
+        while taken.contains("$word$i") { i += 1 }
+        id = "$word$i"
+        let o = std.json.object()
+        o.push("id", .Str { value: id.clone() })
+        if new is .Object { keys, values } { for k in 0..keys.len() { o.push(keys.get(k), values.get(k)) } }
+        one = o.finish()
+    }
+    let all: Vec<std.json.Value> = []
+    let near = if before != "" { before.clone() } else { after.clone() }
+    let done = false
+    if v.get_view(list) is .Some(q) { if q is .List { items } { for i in 0..items.len() {
+        let here = near != "" && text(items.get(i), "id") == near
+        if here && before != "" { all.push(one.clone()); done = true }
+        all.push(items.get(i).clone())
+        if here && before == "" { all.push(one.clone()); done = true }
+    } } }
+    if near != "" && !done { fail stop("nothing in $list is called $near${instead(near, all_ids(v))}") }
+    if near == "" { all.push(move one) }
+    (put(v, list, .Some(list_of(move all)))?, id)
+}
+
+/// Cuts the clip on screen at `at` seconds in two. What hangs on it goes with the half it's over.
+fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str>) fails { Stop } {
+    let k = t.clips.len()
+    for i in 0..t.clips.len() { let c = t.clips[i]; if at > c.at && at < c.at + c.len { k = i } }
+    if k == t.clips.len() { fail stop("no clip is on at ${shown(at)} s, or one starts right there. The video is ${shown(t.seconds)} s long") }
+    let c = t.clips[k]
+    let d = at - c.at
+    if d < c.lap || k + 1 < t.clips.len() && c.len - d < t.clips[k + 1].lap { fail stop("${shown(at)} s is inside a transition. Split before or after it") }
+    let taken = all_ids(v)
+    let base = if c.id == "" { "c${k + 1}" } else { c.id.clone() }
+    let first = if c.id == "" { free_id(taken, base) } else { c.id.clone() }
+    taken.push(first.clone())
+    let second = free_id(taken, "$first-2")
+    let here = "clips[$k]"
+    let a = put(v, "$here.id", .Some(.Str { value: first.clone() }))?
+    let b = put(a, "$here.id", .Some(.Str { value: second.clone() }))?
+    let video = c.sound is .Some(_) || c.to - c.from > 0.0 && c.file is .Some(_) && num(item(v, "clips", k), "duration") is .None
+    if video {
+        let m = number(c.from + d * c.speed)
+        a = put(a, "$here.out", .Some(m.clone()))?
+        b = put(b, "$here.in", .Some(m))?
+    } else { a = put(a, "$here.duration", .Some(number(d)))?; b = put(b, "$here.duration", .Some(number(c.len - d)))? }
+    b = put(put(b, "$here.transition", .None)?, "$here.fadeIn", .None)?
+    a = put(a, "$here.fadeOut", .None)?
+    // Both halves keep the whole movement. The second one is further along in it.
+    if item(v, "clips", k).get_view("zoom") is .Some(z) { if z is .List { items } { for i in 0..items.len() { b = put(b, "$here.zoom[$i].t", .Some(number((num(items.get(i), "t") ?? 0.0) - d)))? } } }
+    let all: Vec<std.json.Value> = []
+    if v.get_view("clips") is .Some(q) { if q is .List { items } { for i in 0..items.len() { if i == k { all.push(item(a, "clips", k)); all.push(item(b, "clips", k)) } else { all.push(items.get(i).clone()) } } } }
+    let o = put(a, "clips", .Some(list_of(move all)))?
+    for l in ["layers", "audio"] { if v.get_view(l) is .Some(q) { if q is .List { items } { for i in 0..items.len() {
+        let x = items.get(i)
+        if c.id == "" || text(x, "clip") != c.id { continue }
+        let start = num(x, "start") ?? 0.0
+        let end = num(x, "end")
+        if start >= d {
+            o = put(put(o, "$l[$i].clip", .Some(.Str { value: second.clone() }))?, "$l[$i].start", .Some(number(start - d)))?
+            if end is .Some(e) { o = put(o, "$l[$i].end", .Some(number(e - d)))? }
+        } else if end is .None { o = put(o, "$l[$i].end", .Some(number(c.len)))? }
+    } } } }
+    (o, [first, second])
+}
+fn item(v: std.json.Value, list: str, i: u64) -> std.json.Value { if v.get_view(list) is .Some(q) { if q is .List { items } { if i < items.len() { return items.get(i).clone() } } }; .Null }
+
+// ---- writing it back
+
+/// On one line, with a space after commas and colons.
+fn flat(v: std.json.Value) -> str {
+    let o = ""
+    match v {
+        .List { items } => { o.push("["); for i in 0..items.len() { if i > 0 { o.push(", ") }; o.push(flat(items.get(i))) }; o.push("]") }
+        .Object { keys, values } => { o.push("{"); for i in 0..keys.len() { if i > 0 { o.push(", ") }; o.push(quote(keys.get(i))); o.push(": "); o.push(flat(values.get(i))) }; o.push("}") }
+        _ => { o.push(v.encode()) }
+    }
+    o
+}
+/// One clip, layer or sound on a line while it fits, so the file reads like a list.
+fn laid_out(v: std.json.Value, deep: u64) -> str {
+    let one = flat(v)
+    if deep > 0 && one.len() + deep * 2 <= 160 && !(deep == 1 && v is .List { .. } && one.contains("{")) { return one }
+    let pad = "\n"
+    for _ in 0..deep + 1 { pad.push("  ") }
+    let end = "${pad[0..pad.len() - 2]}"
+    let o = ""
+    match v {
+        .List { items } => { if items.len() == 0 { return one }; o.push("["); for i in 0..items.len() { if i > 0 { o.push(",") }; o.push(pad); o.push(laid_out(items.get(i), deep + 1)) }; o.push(end); o.push("]") }
+        .Object { keys, values } => { if keys.len() == 0 { return one }; o.push("{"); for i in 0..keys.len() { if i > 0 { o.push(",") }; o.push(pad); o.push(quote(keys.get(i))); o.push(": "); o.push(laid_out(values.get(i), deep + 1)) }; o.push(end); o.push("}") }
+        _ => { return one }
+    }
+    o
+}

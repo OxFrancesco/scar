@@ -1,0 +1,185 @@
+namespace edit
+
+// Every sound of the video as stretches with a loudness for each frame, joined without clicks, and music that makes room for speech.
+
+/// One stretch of a sound: from frame `first`, starting `at` seconds into its file. `gains` has a value for each frame, and one more
+/// when the sound runs on under what follows.
+struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool }
+
+/// How long two sounds overlap where one takes over from the other, in seconds. Long enough to hide the step, too short to hear a word.
+const SEAM: f64 = 0.012
+
+/// The frames that will be rendered.
+@derive(Copy)
+struct Range { from: u64, to: u64 }
+
+fn unit(x: f64) -> f64 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x } }
+/// A straight way up at the start and down at the end.
+fn fades(t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { unit(t / up) } else { 1.0 }) * (if down > 0.0 { unit((long - t) / down) } else { 1.0 }) }
+
+fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { blotion.Native } fails { blotion.Refused } {
+    let o: Vec<Play> = []
+    let fps = t.fps.to_f64()
+    for i in 0..t.clips.len() {
+        let c = t.clips[i]
+        let .Some(k) = c.sound else { continue }
+        let next: f64 = if i + 1 < t.clips.len() { t.clips[i + 1].lap } else { 0.0 }
+        // The clip's own sound may start apart from its pictures. Another file is taken to start with them.
+        let shift = if c.file is .Some(q) { if q == k { files[k].offset } else { 0.0 } } else { 0.0 }
+        let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true }
+        // Sound leaves on the frame where the next clip's transition is over.
+        for n in 0..c.frames + 1 {
+            let s = (c.first + n).to_f64() / fps - c.at
+            let over = (if c.lap > 0.0 { std.f64.sin(unit(s / c.lap) * blotion.PI / 2.0) } else { 1.0 }) * (if next > 0.0 { std.f64.sin(unit((c.len - s) / next) * blotion.PI / 2.0) } else { 1.0 })
+            p.gains.push(c.gain * over * fades(s, c.len, c.fade_in, c.fade_out))
+        }
+        // The first frame rarely falls on the clip's exact start.
+        p.at += (c.first.to_f64() / fps - c.at) * c.speed
+        if o.len() > 0 && c.lap == 0.0 { if o[o.len() - 1].goes_on(p, fps) {
+            let last = o.len() - 1
+            o[last].gains.truncate(o[last].frames)
+            for g in p.gains { o[last].gains.push(g) }
+            o[last].frames += p.frames
+            continue
+        } }
+        o.push(move p)
+    }
+    for l in t.layers {
+        let .Some(k) = l.file else { continue }
+        if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first { continue }
+        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset + (l.first.to_f64() / fps - l.start) * l.speed, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false }
+        for n in 0..p.frames + 1 { p.gains.push(l.gain * fades(n.to_f64() / fps, l.end - l.start, l.enter.seconds, l.exit.seconds)) }
+        o.push(move p)
+    }
+    let speech = t.speech(files, o)?
+    for q in t.tracks {
+        let first = std.f64.floor(q.start * fps + 0.5).to_u64()
+        let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
+        let f = files[q.file]
+        // A loop is a whole number of frames, so its rounds meet.
+        let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) * fps).to_u64(), 1) } else { t.frames + 1 }
+        let n = first
+        while n < last {
+            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from + (if q.loops { 0.0 } else { first.to_f64() / fps - q.start }), rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false }
+            for i in 0..p.frames + 1 {
+                let s = (n + i).to_f64() / fps
+                let g = q.gain * fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out)
+                if q.duck is .Some(d) { g = g * std.f64.pow(std.num.max(d, 0.0001), loudest(speech, s)) }
+                p.gains.push(g)
+            }
+            n += p.frames
+            o.push(move p)
+        }
+    }
+    let kept: Vec<Play> = []
+    for p in o { if p.within(r) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
+    kept
+}
+/// Whether `q` is simply more of the same recording, as after a split.
+fn Play.goes_on(p: Play, q: Play, fps: f64) -> bool { p.clip && p.path == q.path && p.rate == q.rate && p.first + p.frames == q.first && std.f64.abs(p.at + p.frames.to_f64() / fps * p.rate - q.at) < 0.0015 }
+
+/// The part that falls on frames that are rendered.
+fn Play.within(p: Play, r: Range) -> Option<Play> {
+    let a = std.num.max(p.first, r.from)
+    let b = std.num.min(p.first + p.frames, r.to)
+    if b <= a { return .None }
+    .Some(Play { first: a, frames: b - a, at: p.at, gains: p.gains.slice(a - p.first, b - p.first + 1), path: p.path.clone(), filter: "", ..p.clone() })
+}
+/// Works out where it fades. Its start comes in over `SEAM` seconds, and its end runs on for as long under whatever follows.
+fn Play.finish(mut p: Play, fps: f64, r: Range) {
+    let skipped = p.gains.len() - 1 - p.frames
+    let _ = skipped
+    let long = p.frames.to_f64() / fps
+    let end = p.at + long * p.rate
+    let on = p.first + p.frames < r.to && end + SEAM * p.rate < p.long
+    if !on { p.gains.truncate(p.frames) }
+    let up = if p.at > 0.005 { "afade=t=in:d=$SEAM," } else { "" }
+    p.filter = "${up}afade=t=out:st=${if on { long } else { std.num.max(long - SEAM, 0.0) }}:d=$SEAM"
+    p.at = std.num.max(p.at, 0.0)
+}
+
+/// Notes the sounds of frame `n`. Only the dry run listens.
+fn play_all(mut f: blotion.Frame, all: Vec<Play>, n: u64, fps: f64) {
+    if !f.plan { return }
+    for p in all {
+        if n < p.first || n >= p.first + p.gains.len() { continue }
+        let i = n - p.first
+        f.sound(p.path, p.at + i.to_f64() / fps * p.rate, blotion.Sound { volume: p.gains[i], rate: p.rate, filter: p.filter.clone() })
+    }
+}
+
+// ---- listening
+
+/// Loudness in steps of 10 ms, as the mean square of both sides. Read a minute at a time, so an hour of sound doesn't have to fit in memory.
+fn levels(path: str, from: f64, seconds: f64) -> Vec<f64> needs { blotion.Native } fails { blotion.Refused } {
+    let o: Vec<f64> = []
+    let done: f64 = 0.0
+    while done < seconds - 0.001 {
+        let part = std.num.min(60.0, seconds - done)
+        let s = blotion.load_sound(path, "", from + done, part)?
+        let steps = (part * 100.0 + 0.5).to_u64()
+        for i in 0..steps { o.push(power(s.view_of()[std.num.min(i * 960, s.len())..std.num.min((i + 1) * 960, s.len())])) }
+        done += part
+    }
+    o
+}
+fn power(s: [f32]) -> f64 { let a: f32 = 0.0; for x in s { a += x * x }; if s.len == 0 { 0.0 } else { a.to_f64() / s.len.to_f64() } }
+fn db(p: f64) -> f64 { if p <= 1.0e-12 { -120.0 } else { 10.0 * std.f64.log10(p) } }
+/// What counts as quiet in a recording: 28 dB under its loud parts, which leaves room noise out and soft word ends in.
+fn quiet_under(all: Vec<f64>) -> f64 {
+    let s = [x for x in all if x > 1.0e-9]
+    if s.len() == 0 { return -60.0 }
+    s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    std.num.max(db(s[s.len() * 95 / 100]) - 28.0, -60.0)
+}
+/// Stretches louder than `limit` dB, in seconds. Pauses shorter than `gap` don't count, nor does anything shorter than 50 ms.
+fn loud_parts(all: Vec<f64>, limit: f64, gap: f64) -> Vec<(f64, f64)> {
+    let o: Vec<(f64, f64)> = []
+    let k = std.f64.pow(10.0, limit / 10.0)
+    let from: Option<u64> = .None
+    for i in 0..all.len() + 1 {
+        let on = i < all.len() && all[i] >= k
+        if on { if from is .None { from = .Some(i) }; continue }
+        if from is .Some(a) {
+            from = .None
+            let (x, y) = (a.to_f64() / 100.0, i.to_f64() / 100.0)
+            if o.len() > 0 { let last = o[o.len() - 1]; if x - last.1 < gap { o[o.len() - 1] = (last.0, y); continue } }
+            // A click by itself makes way for what comes next.
+            if o.len() > 0 { let last = o[o.len() - 1]; if last.1 - last.0 < 0.05 { o.truncate(o.len() - 1) } }
+            o.push((x, y))
+        }
+    }
+    if o.len() > 0 { let last = o[o.len() - 1]; if last.1 - last.0 < 0.05 { o.truncate(o.len() - 1) } }
+    o
+}
+
+/// When somebody speaks, on the video's clock. Empty when nothing ducks.
+fn Timeline.speech(t: Timeline, files: Vec<File>, plays: Vec<Play>) -> Vec<(f64, f64)> needs { blotion.Native } fails { blotion.Refused } {
+    let any = false
+    for q in t.tracks { if q.duck is .Some(_) { any = true } }
+    if !any { return [] }
+    let fps = t.fps.to_f64()
+    let all: Vec<f64> = Vec.filled<f64>((t.seconds * 100.0).to_u64() + 2, 0.0f64)
+    for p in plays { if p.clip { hear(mut all, levels(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } }
+    for q in t.tracks { if q.voice { hear(mut all, levels(files[q.file].path, q.from, q.end - q.start)?, q.start, 1.0, [q.gain], fps) } }
+    loud_parts(all, quiet_under(all), 0.6)
+}
+fn hear(mut all: Vec<f64>, l: Vec<f64>, at: f64, rate: f64, gains: Vec<f64>, fps: f64) {
+    if l.len() == 0 { return }
+    for i in 0..(l.len().to_f64() / rate).to_u64() {
+        let k = (at * 100.0 + 0.5).to_u64() + i
+        if k >= all.len() { return }
+        let g = gains[std.num.min((i.to_f64() / 100.0 * fps).to_u64(), gains.len() - 1)]
+        all[k] = std.num.max(all[k], l[std.num.min((i.to_f64() * rate).to_u64(), l.len() - 1)] * g * g)
+    }
+}
+/// How far down a ducked sound is at `t`, 0 to 1: on its way before the first word, and slowly back after the last.
+fn loudest(speech: Vec<(f64, f64)>, t: f64) -> f64 {
+    let o: f64 = 0.0
+    for s in speech {
+        if s.0 - 0.25 > t { break }
+        let x = if t < s.0 { 1.0 - (s.0 - t) / 0.25 } else if t <= s.1 { 1.0 } else { 1.0 - (t - s.1) / 0.6 }
+        o = std.num.max(o, unit(x))
+    }
+    o * o * (3.0 - 2.0 * o)
+}

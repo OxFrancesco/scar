@@ -1,0 +1,15 @@
+/// `edit`: a video from one JSON file, without writing or compiling a program. `AGENTS.md` here has the format and the usual steps.
+/// `blotion` is the command itself: it builds this package when Blotion changed, then runs it.
+Package {
+    name: "edit"
+    entry: "edit.main"
+    deps: [Dep { name: "blotion", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["edit_*"]
+        linux: Link {
+            c_sources: ["probe.c"]
+            c_flags: ["-std=gnu2x", "-O2"]
+            libs: ["avformat", "avcodec", "swscale", "avutil", "m"]
+        }
+    }
+}
