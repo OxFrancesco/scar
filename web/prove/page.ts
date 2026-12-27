@@ -24,6 +24,7 @@ const tried = new Set<string>()
 const bring = async (want: string) => {
   if (tried.has(want)) return
   tried.add(want)
+  if (want.endsWith(" levels")) { core.levels(want.slice(0, -7), new Float32Array(await (await fetch(`/levels?${encodeURIComponent(want.slice(0, -7))}`)).arrayBuffer())); return }
   if (/\.(mp4|mkv|mov|webm|mp3|wav|m4a|png|jpe?g|webp)$/.test(want)) {
     const f = await (await fetch(`/probe?${encodeURIComponent(want)}`)).json() as Facts | string
     core.facts(want, f)
@@ -91,6 +92,7 @@ const page = {
     return r
   },
   png: () => canvas.toDataURL("image/png"),
+  bring,
   get core() { return core },
   get draw() { return draw },
   get answer() { return answer },

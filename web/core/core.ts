@@ -12,8 +12,13 @@ interface Exports {
   readonly shelf_wants: (out: number, room: number) => number
   readonly shelf_near: (names: number, n: number) => void
   readonly core_new: (scale: number) => bigint
-  readonly core_load: (h: bigint, doc: number, n: number) => number
-  readonly core_change: (h: bigint, words: number, n: number) => number
+  readonly core_load: (h: bigint, doc: number, n: number, who: number, wn: number) => number
+  readonly core_change: (h: bigint, words: number, n: number, who: number, wn: number, together: number, tn: number) => number
+  readonly core_step: (h: bigint, who: number, n: number, redo: number) => number
+  readonly core_past: (h: bigint) => number
+  readonly core_words: (h: bigint) => number
+  readonly core_texts: (h: bigint, talk: number) => number
+  readonly core_finds: (h: bigint, talk: number) => number
   readonly core_text: (h: bigint) => number
   readonly core_reply: (h: bigint, out: number, n: number) => void
   readonly core_said: (h: bigint) => number
@@ -74,7 +79,45 @@ export interface Play {
   readonly fadesOutAt: number
   readonly gains: Float32Array
 }
-export interface Place { readonly start: number; readonly end: number; readonly first: number; readonly last: number }
+/** `item` is which clip or layer of the list. A clip with struck words has a place for each piece that's left. `from` and `to` are seconds of its file. */
+export interface Place { readonly start: number; readonly end: number; readonly first: number; readonly last: number; readonly item: number; readonly from: number; readonly to: number }
+
+/** Who makes a change. One person's can be undone without another's. Changes in a row with the same `together` count as one, as while dragging. */
+export interface By { readonly who?: string; readonly together?: string }
+export interface Done { readonly who: string; readonly what: string; readonly undone: boolean }
+
+/** A word where it stands in the text of the video. */
+export interface Word {
+  /** Which of `recordings`, and its number there. That number never changes. */
+  readonly recording: number
+  readonly word: number
+  readonly text: string
+  /** Its clip in the list. Nothing when no clip reaches as far as this word. */
+  readonly clip: number | undefined
+  /** Seconds of the video. Nothing when it's cut. */
+  readonly at: { readonly start: number; readonly end: number } | undefined
+  /** Seconds of the recording, and how long it's quiet there afterwards. */
+  readonly from: number
+  readonly to: number
+  readonly pause: number
+}
+export interface Recording { readonly src: string; readonly transcript: string; readonly texts: ReadonlyArray<string> }
+export interface Find { readonly recording: number; readonly kind: "filler" | "maybe" | "broken" | "noise" | "doubled" | "take"; readonly first: number; readonly last: number; readonly again?: { readonly first: number; readonly last: number } }
+const KINDS = ["filler", "maybe", "broken", "noise", "doubled", "take"] as const
+
+/** The text of the video, struck words and all. `length` words, each made when it's asked for, because a long talk has thousands. */
+export class Text {
+  constructor(readonly recordings: ReadonlyArray<Recording>, private readonly rows: Float64Array) {}
+  get length() { return this.rows.length / 8 }
+  word(i: number): Word {
+    const r = this.rows, k = i * 8, recording = r[k]!, word = r[k + 1]!
+    return { recording, word, text: this.recordings[recording]!.texts[word]!, clip: r[k + 2]! < 0 ? undefined : r[k + 2]!, at: r[k + 3]! < 0 ? undefined : { start: r[k + 3]!, end: r[k + 4]! }, from: r[k + 5]!, to: r[k + 6]!, pause: r[k + 7]! }
+  }
+  /** Whether a word is cut, without making it. */
+  isCut(i: number) { return this.rows[i * 8 + 3]! < 0 }
+  /** The word that's said at a second of the video, or the last one before it. -1 before the first. */
+  at(seconds: number) { let best = -1, from = -1; for (let i = 0; i < this.length; i++) { const s = this.rows[i * 8 + 3]!; if (s >= 0 && s <= seconds + 1e-6 && s >= from) { best = i; from = s } } return best }
+}
 
 /** What the entries of a draw list are. `web/core/core.blood` has their numbers. */
 export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12
@@ -168,22 +211,42 @@ export class Core {
     if (answer.ok) this.answer = answer
     return answer
   }
-  /** Takes in a timeline, with the checks and the words of `scar check`. With a mistake in it, the one before stays. */
-  load(doc: string): Answer {
-    const b = encoder.encode(doc)
-    const [at] = this.put(b)
-    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length)))
+  /**
+   * Takes in a timeline, with the checks and the words of `scar check`. With a mistake in it, the one before stays. With `who`, it's the open timeline as
+   * somebody else changed it, such as an agent that wrote the file, and their change can be undone by itself.
+   */
+  load(doc: string, by: By = {}): Answer {
+    const b = encoder.encode(doc), who = encoder.encode(by.who ?? "")
+    const [at, w] = this.put(b, who)
+    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length, w!, who.length)))
   }
-  private change(...words: ReadonlyArray<string>): Answer {
-    const b = encoder.encode(JSON.stringify(words))
-    const [at] = this.put(b)
-    return this.answered(this.run(() => this.wasm.core_change(this.h, at!, b.length)))
+  private change(by: By, ...words: ReadonlyArray<string>): Answer {
+    const b = encoder.encode(JSON.stringify(words)), who = encoder.encode(by.who ?? "me"), together = encoder.encode(by.together ?? "")
+    const [at, w, t] = this.put(b, who, together)
+    return this.answered(this.run(() => this.wasm.core_change(this.h, at!, b.length, w!, who.length, t!, together.length)))
   }
+  private step(who: string, redo: boolean): Answer {
+    const b = encoder.encode(who), [at] = this.put(b)
+    return this.answered(this.run(() => this.wasm.core_step(this.h, at!, b.length, redo ? 1 : 0)))
+  }
+  /** Takes back the last change of one person. When somebody else has changed the same setting since, the answer says so and nothing changes. */
+  undo(who = "me") { return this.step(who, false) }
+  redo(who = "me") { return this.step(who, true) }
+  /** Everybody's changes, the oldest first. */
+  past() { return JSON.parse(this.reply(this.wasm.core_past(this.h))) as ReadonlyArray<Done> }
   /** `set("hook.out", 4.2)` as the command does it. `null` takes the setting out. */
-  set(address: string, value: unknown) { return this.change("set", address, JSON.stringify(value)) }
-  add(list: "clips" | "layers" | "audio", item: unknown, near: { before?: string; after?: string } = {}) { return this.change("add", list, JSON.stringify(item), near.before ?? "", near.after ?? "") }
-  remove(...addresses: ReadonlyArray<string>) { return this.change("rm", ...addresses) }
-  split(seconds: number) { return this.change("split", String(seconds)) }
+  set(address: string, value: unknown, by: By = {}) { return this.change(by, "set", address, JSON.stringify(value)) }
+  add(list: "clips" | "layers" | "audio", item: unknown, near: { before?: string; after?: string } = {}, by: By = {}) { return this.change(by, "add", list, JSON.stringify(item), near.before ?? "", near.after ?? "") }
+  remove(addresses: ReadonlyArray<string>, by: By = {}) { return this.change(by, "rm", ...addresses) }
+  split(seconds: number, by: By = {}) { return this.change(by, "split", String(seconds)) }
+  /** Cuts words out, given as first and last. `clip` is one place in the list, for a recording that's used twice. */
+  strike(src: string, words: ReadonlyArray<readonly [number, number]>, by: By & { readonly clip?: number | undefined } = {}) { return this.change(by, "strike", src, by.clip === undefined ? "" : String(by.clip), ...words.flat().map(String)) }
+  /** Brings them back, just as they were. */
+  restore(src: string, words: ReadonlyArray<readonly [number, number]>, by: By & { readonly clip?: number | undefined } = {}) { return this.change(by, "restore", src, by.clip === undefined ? "" : String(by.clip), ...words.flat().map(String)) }
+  /** Puts a stretch of the video, from one word to another, before or after a third. */
+  move(src: string, first: number, last: number, to: { readonly before: number } | { readonly after: number }, by: By & { readonly clip?: number | undefined } = {}) {
+    return this.change(by, "move", src, by.clip === undefined ? "" : String(by.clip), String(first), String(last), String("before" in to ? to.before : to.after), "before" in to ? "before" : "after")
+  }
   /** The timeline as the command would write it. */
   text() { return this.reply(this.wasm.core_text(this.h)) }
 
@@ -194,10 +257,29 @@ export class Core {
     this.wasm.core_list(this.h, at, n)
     return new Float64Array(this.wasm.memory.buffer, at, n)
   }
-  /** Where every clip and every layer is, in the order of the timeline. */
-  places(clips: number): { clips: ReadonlyArray<Place>; layers: ReadonlyArray<Place> } {
-    const n = this.wasm.core_places(this.h), b = n ? this.list(n) : new Float64Array()
-    const all = Array.from({ length: b.length / 4 }, (_, i) => ({ start: b[i * 4]!, end: b[i * 4 + 1]!, first: b[i * 4 + 2]!, last: b[i * 4 + 3]! }))
+  private texts = new Map<string, ReadonlyArray<string>>()
+  /** What's said, in the order of the video. */
+  words(): Text {
+    const n = this.run(() => this.wasm.core_words(this.h)), rows = n ? Float64Array.from(this.list(n)) : new Float64Array()
+    const said = this.wasm.core_said(this.h), all = (said ? JSON.parse(this.reply(said)) : []) as ReadonlyArray<{ src: string; transcript: string; mark: string }>
+    const texts = new Map<string, ReadonlyArray<string>>()
+    const recordings = all.map((r, i) => {
+      const key = `${r.transcript} ${r.mark}`, t = this.texts.get(key) ?? JSON.parse(this.reply(this.wasm.core_texts(this.h, i))) as ReadonlyArray<string>
+      texts.set(key, t)
+      return { src: r.src, transcript: r.transcript, texts: t }
+    })
+    this.texts = texts
+    return new Text(recordings, rows)
+  }
+  /** Fillers, words said twice and lines said again in a recording. Nothing is changed. */
+  finds(recording: number): ReadonlyArray<Find> {
+    const n = this.run(() => this.wasm.core_finds(this.h, recording)), b = n ? this.list(n) : new Float64Array()
+    return Array.from({ length: n / 5 }, (_, i) => { const [k, a, z, x, y] = b.subarray(i * 5, i * 5 + 5) as unknown as [number, number, number, number, number]; return { recording, kind: KINDS[k]!, first: a, last: z - 1, ...(x >= 0 ? { again: { first: x, last: y - 1 } } : {}) } })
+  }
+  /** Where every piece of a clip and every layer is, in the order of the timeline. */
+  places(): { clips: ReadonlyArray<Place>; layers: ReadonlyArray<Place> } {
+    const n = this.wasm.core_places(this.h), [clips = 0, ...b] = n ? this.list(n) : []
+    const all = Array.from({ length: b.length / 7 }, (_, i) => ({ start: b[i * 7]!, end: b[i * 7 + 1]!, first: b[i * 7 + 2]!, last: b[i * 7 + 3]!, item: b[i * 7 + 4]!, from: b[i * 7 + 5]!, to: b[i * 7 + 6]! }))
     return { clips: all.slice(0, clips), layers: all.slice(clips) }
   }
   /** What to draw on frame `n`: entries of a kind, a count and that many numbers. A view into the core, so copy what has to outlive the next call. */

@@ -163,6 +163,7 @@ fn divide(v: std.json.Value, t: Timeline, c: Whole, d: f64, m: f64) -> (std.json
 }
 /// A list of from and to, or nothing when it's empty.
 fn ranges(all: Vec<(f64, f64)>) -> Option<std.json.Value> { if all.len() == 0 { return .None }; .Some(list_of([list_of([number(r.0), number(r.1)]) for r in all])) }
+fn listed_in(v: std.json.Value, list: str) -> Vec<std.json.Value> { let o: Vec<std.json.Value> = []; if v.get_view(list) is .Some(q) { if q is .List { items } { for i in 0..items.len() { o.push(items.get(i).clone()) } } }; o }
 fn item(v: std.json.Value, list: str, i: u64) -> std.json.Value { if v.get_view(list) is .Some(q) { if q is .List { items } { if i < items.len() { return items.get(i).clone() } } }; .Null }
 
 // ---- writing it back

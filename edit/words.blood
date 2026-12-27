@@ -319,8 +319,11 @@ fn ears_of(mut ears: Vec<Ears>, t: Timeline, w: Whole) -> u64 {
 fn written_back(v: std.json.Value, old: Vec<Whole>, new: Vec<Whole>) -> std.json.Value fails { Stop } {
     let clips: Vec<std.json.Value> = []
     let moved: Vec<(str, f64)> = []
+    // Asking for one item copies the list, so it's asked for once.
+    let all = listed_in(v, "clips")
     for k in 0..new.len() {
-        let c = item(v, "clips", k)
+        if same_parts(old[k].struck, new[k].struck) && old[k].from == new[k].from && old[k].to == new[k].to { clips.push(all[k].clone()); continue }
+        let c = all[k].clone()
         let (a, b) = (old[k].clone(), new[k].clone())
         if !same_parts(a.struck, b.struck) { c = with(c, "struck", ranges(b.struck))? }
         if b.from != a.from {
@@ -406,15 +409,16 @@ fn move_words(v: std.json.Value, t: Timeline, src: str, q: Said, lo: u64, hi: u6
     } }
     let at = [a.index(seams), b.index(seams), c.index(seams)]
     let list: Vec<std.json.Value> = []
-    let n = many(o, "clips")
+    let all = listed_in(o, "clips")
+    let n = all.len()
     for k in 0..n + 1 {
-        if k == at[2] { for j in at[0]..at[1] { list.push(item(o, "clips", j)) } }
-        if k < n && !(k >= at[0] && k < at[1]) { list.push(item(o, "clips", k)) }
+        if k == at[2] { for j in at[0]..at[1] { list.push(all[j].clone()) } }
+        if k < n && !(k >= at[0] && k < at[1]) { list.push(all[k].clone()) }
     }
     // Nothing comes in over nothing.
     list[0] = with(list[0], "transition", .None)?
     let ids: Vec<str> = []
-    for j in at[0]..at[1] { let x = text(item(o, "clips", j), "id"); ids.push(if x == "" { "clips[$j]" } else { x }) }
+    for j in at[0]..at[1] { let x = text(all[j], "id"); ids.push(if x == "" { "clips[$j]" } else { x }) }
     (with(o, "clips", .Some(list_of(move list)))?, ids)
 }
 /// Where a seam is in the list once all of them are cut.

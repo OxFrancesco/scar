@@ -19,6 +19,12 @@ export const serve = async (dir: string) => {
       if (u.pathname === "/page.js") return new Response(script, { headers: { "content-type": "text/javascript" } })
       if (u.pathname === "/core.wasm") return new Response(Bun.file(process.env.CORE ?? `${import.meta.dir}/../build/core.wasm`), { headers: { "content-type": "application/wasm" } })
       if (u.pathname === "/probe") { const a = JSON.parse(run([scar, "probe", path, "--json"]).out); return Response.json(a.ok ? a.files[0] : a.errors[0].message) }
+      if (u.pathname === "/levels") {
+        // The mean square of both sides for every 10 ms, as the editor works it out when it opens a file.
+        const s = new Float32Array(Bun.spawnSync(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-ac", "2", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 30 }).stdout.buffer), o = new Float32Array(Math.ceil(s.length / 960))
+        for (let i = 0; i < o.length; i++) { let a = 0; const end = Math.min((i + 1) * 960, s.length); for (let k = i * 960; k < end; k++) a += s[k]! * s[k]!; o[i] = a / 960 }
+        return new Response(o)
+      }
       if (u.pathname === "/file") {
         const f = Bun.file(path)
         if (!await f.exists()) return new Response(null, { status: 404 })

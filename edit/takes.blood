@@ -29,7 +29,7 @@ fn finds(q: Said) -> Vec<Find> {
     let taken: Vec<bool> = Vec.filled<bool>(n, false)
     for i in 0..n {
         let raw = q.words[i].text.trim()
-        let kind: str = if raw.starts_with("(") || raw.starts_with("[") { "noise" } else if SOUNDS.to_vec().contains(b[i]) { "filler" } else if (raw.ends_with("-") || raw.ends_with("–") || raw.ends_with("—")) && b[i].len() > 0 && b[i].len() < 12 { "broken" } else { "" }
+        let kind: str = if raw.starts_with("(") || raw.starts_with("[") { "noise" } else if SOUNDS.to_vec().contains(b[i]) { "filler" } else if (raw.ends_with("-") || raw.ends_with("–") || raw.ends_with("—")) && b[i].len() > 0 && b[i].len() < 12 || stutters(raw) { "broken" } else { "" }
         if kind != "" { o.push(Find { kind: kind.clone(), lo: i, hi: i + 1, again: .None }); taken[i] = kind != "broken" }
     }
     // What's left when the sounds are gone, so "the um the" is said twice too.
@@ -68,6 +68,11 @@ fn finds(q: Said) -> Vec<Find> {
     o.sort_by { x, y => x.lo.cmp(y.lo) }
     o
 }
+/// "Ras-Raspberry": the beginning of a word, and then the word.
+fn stutters(s: str) -> bool {
+    let p = lower(s).split("-")
+    p.len() == 2 && p[0].len() >= 1 && p[1].len() > p[0].len() && p[1].starts_with(p[0])
+}
 /// Whether a pause or a comma sets these words apart on both sides.
 fn loose(q: Said, i: u64, j: u64) -> bool {
     let left = i == 0 || q.words[i - 1].text.trim().ends_with(",") || ends_sentence(q.words[i - 1].text) || q.start(i) - q.end(i - 1) > 0.25
@@ -100,7 +105,7 @@ fn takes(q: Said, b: Vec<str>, at: Vec<u64>) -> Vec<Find> {
             while head < std.num.min(n, k) && b[at[x.0 + head]] == b[at[y.0 + head]] { head += 1 }
             let same = in_order(b, at, x, y)
             // Broken off early, or said nearly the same.
-            let good = head >= 4 || head == 3 && n <= 5 || same >= 4 && same * 100 >= std.num.max(n, k) * 65 || same >= 5 && same * 100 >= n * 80
+            let good = head >= 4 || head == 3 && n <= 5 || same >= 4 && same * 100 >= std.num.min(n, k) * 80 || same >= 4 && same * 100 >= std.num.max(n, k) * 65 || same == 3 && std.num.max(n, k) <= 4
             if !good { continue }
             o.push(Find { kind: "take", lo: at[x.0], hi: at[x.1 - 1] + 1, again: .Some((at[y.0], at[y.1 - 1] + 1)) })
             break

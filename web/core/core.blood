@@ -47,27 +47,28 @@ struct Drawn { layer: u64, line: u64 }
 const DRAWN: u64 = 24
 
 /// A timeline and everything made from it. `stage` is empty until a timeline without mistakes came in.
-struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
+struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, past: Past, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
 
 fn Core.new(scale: f64) -> Core {
     let f = scar.Frame.new(2, 2)
     f.plan = true
     f.telling = true
-    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [] }, frame: move f, names: [], drawn: [], list: [], head: 0, reply: "" }
+    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }, frame: move f, names: [], past: Past { changes: [], base: .Null }, drawn: [], list: [], head: 0, reply: "" }
 }
 
 /// The answer to a page, with the words and the members that `scar check --json` has.
 fn Core.say(mut c: Core, problems: Vec<Problem>, warnings: Vec<Problem>, more: str) { c.reply = "{\"ok\":${problems.len() == 0}$more,\"errors\":[${listed(problems)}],\"warnings\":[${listed(warnings)}]}" }
 
-/// Takes in a timeline. With a mistake in it, the one before stays.
-fn Core.take(mut c: Core, v: std.json.Value) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
+/// Takes in a timeline. With a mistake in it, the one before stays and this is false. `doubts` go along with its warnings.
+fn Core.take(mut c: Core, v: std.json.Value, doubts: Vec<str>) -> bool needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
     let d = Desk.new("")
     d.walk(v, c.schema, c.schema, "")
     let t = d.timeline(v)
-    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
+    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return false }
     let made: Option<Stage> = try { .Some(c.staged(mut d, move t, v)?) } catch { scar.Refused { why } => { d.bad("", why); .None } }
-    let .Some(s) = made else { c.say(d.problems, d.warnings, ""); return }
-    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
+    let .Some(s) = made else { c.say(d.problems, d.warnings, ""); return false }
+    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return false }
+    for x in doubts { d.warnings.push(Problem { path: "", message: x.clone() }) }
     c.names = [std.hash.wyhash(f.path, 6).to_f64() for f in s.files]
     c.drawn.clear()
     let files = std.text.join([quote(f.name) for f in s.files], ",")
@@ -75,6 +76,7 @@ fn Core.take(mut c: Core, v: std.json.Value) needs { scar.Native, Probe, Shelf, 
     c.stage.clear()
     c.stage.push(move s)
     c.v = v.clone()
+    true
 }
 
 /// What `Stage.new` does, but letters wait until they're on screen, and drawings, colour tables and fonts come from the stage before.
@@ -212,8 +214,30 @@ fn Core.more(mut c: Core, t: Vec<f64>, from: u64) {
 
 // ---- changes, the same ones the command makes
 
-/// A change as words: `set ADDRESS JSON …`, `add LIST JSON BEFORE AFTER`, `rm ADDRESS …` or `split SECONDS`.
-fn Core.changed(c: Core, a: Vec<str>) -> std.json.Value fails { Stop } {
+/// A change as words: `set ADDRESS JSON …`, `add LIST JSON BEFORE AFTER`, `rm ADDRESS …`, `split SECONDS`, `strike RECORDING CLIP FROM TO …`, `restore` with
+/// the same, or `move RECORDING CLIP FROM TO WORD before|after`. Words go by their numbers, and CLIP is its place in the list or empty.
+fn Core.changed(mut c: Core, a: Vec<str>) -> (std.json.Value, Vec<str>) needs { scar.Native, std.sys.Fs } fails { Stop } {
+    if (a[0] == "strike" || a[0] == "restore" || a[0] == "move") && a.len() >= 5 && c.stage.len() > 0 {
+        let all = talks(c.v, "", mut c.type.library) catch { scar.Refused { why } => fail stop(why) }
+        for k in all {
+            if k.src != a[1] { continue }
+            let q = c.type.library.said[k.said]
+            let only: Option<u64> = if a[2] == "" { .None } else { .Some(whole(a[2])?) }
+            if only is .Some(p) { if p >= c.stage[0].t.wholes.len() { fail stop("there's no clip ${a[2]}") } }
+            let spans: Vec<(u64, u64)> = []
+            let i: u64 = 3
+            while i + 1 < a.len() && (i == 3 || a[0] != "move") {
+                let (x, y) = (whole(a[i])?, whole(a[i + 1])?)
+                if y < x || y >= q.words.len() { fail stop("there are no words $x to $y in ${k.src}") }
+                spans.push((x, y + 1))
+                i += 2
+            }
+            if a[0] != "move" { return restrike(c.v, c.stage[0].t, k.src, q, spans, only, a[0] == "strike")? }
+            if a.len() != 7 { fail misuse("move takes the first and the last word, another word, and before or after") }
+            return (move_words(c.v, c.stage[0].t, k.src, q, spans[0].0, spans[0].1, only, whole(a[5])?, a[6] == "after")?.0, [])
+        }
+        fail stop("there's no transcript of ${a[1]}")
+    }
     let o = c.v.clone()
     if a[0] == "set" {
         let i: u64 = 1
@@ -229,8 +253,11 @@ fn Core.changed(c: Core, a: Vec<str>) -> std.json.Value fails { Stop } {
     } else if a[0] == "split" && a.len() == 2 && c.stage.len() > 0 {
         o = split_at(o, c.stage[0].t, std.num.parse_f64(a[1]) catch { _ => fail misuse("split takes seconds") })?.0
     } else { fail misuse("there's no change called ${a[0]}") }
-    o
+    (o, [])
 }
+fn whole(s: str) -> u64 fails { Stop } { std.num.parse_u64(s) catch { _ => fail misuse("$s isn't a whole number") } }
+/// A change in a few words, for a list of what was done.
+fn told_as(a: Vec<str>) -> str { if a.len() > 4 && (a[0] == "strike" || a[0] == "restore" || a[0] == "move") { "${a[0]} ${a[3]}-${a[4]}" } else if a.len() > 1 && a[0] != "split" { "${a[0]} ${a[1]}" } else { a[0].clone() } }
 
 // ---- what the page calls. `h` is the core that `core_new` made.
 
@@ -238,12 +265,17 @@ fn Core.changed(c: Core, a: Vec<str>) -> std.json.Value fails { Stop } {
 @export("core_new")
 pub fn core_new(scale: f64) -> u64 { std.hot.box_new<Core>(Core.new(scale)) }
 
-/// Reads a timeline. Gives the length of the answer, which `core_reply` hands over.
+/// Reads a timeline. Gives the length of the answer, which `core_reply` hands over. With `who`, it's a change that somebody made to the open one, and can
+/// be undone. Without, it's another timeline.
 @export("core_load")
-pub fn core_load(h: u64, doc: [u8]) -> u32 {
+pub fn core_load(h: u64, doc: [u8], who: [u8]) -> u32 {
     let c = std.hot.box_take<Core>(h)
     provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
-        try { let v = parsed(std.text.from_utf8_lossy(doc))?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
+        try {
+            let v = parsed(std.text.from_utf8_lossy(doc))?
+            let name = std.text.from_utf8_lossy(who)
+            if name == "" { if c.take(v, []) { c.past = Past { changes: [], base: .Null } } } else { c.make(v, name, "changed the file", "", []) }
+        } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
     }
     let n = c.reply.len().to_u32()
     std.hot.box_put<Core>(h, move c)
@@ -259,14 +291,15 @@ fn parsed(doc: str) -> std.json.Value fails { Stop } {
     } }
 }
 
-/// Changes the timeline that's loaded. `words` is a JSON list, as `Core.changed` says.
+/// Changes the timeline that's loaded. `words` is a JSON list, as `Core.changed` says. `who` made the change, and changes in a row with the same
+/// `together` count as one, as while something is dragged.
 @export("core_change")
-pub fn core_change(h: u64, words: [u8]) -> u32 {
+pub fn core_change(h: u64, words: [u8], who: [u8], together: [u8]) -> u32 {
     let c = std.hot.box_take<Core>(h)
     let a = std.json.decode<Vec<str>>(std.text.from_utf8_lossy(words)) catch { _ => [] }
     if a.len() == 0 { a.push("") }
     provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
-        try { let v = c.changed(a)?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
+        try { let (v, doubts) = c.changed(a)?; c.make(v, std.text.from_utf8_lossy(who), told_as(a), std.text.from_utf8_lossy(together), doubts) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
     }
     let n = c.reply.len().to_u32()
     std.hot.box_put<Core>(h, move c)
@@ -301,19 +334,76 @@ pub fn core_said(h: u64) -> u32 {
     n
 }
 
-/// Where every clip and then every layer is: start and end in seconds, first frame and the one after the last. Gives how many numbers there are.
+/// Where every piece of a clip and then every layer is: start and end in seconds, first frame and the one after the last, which clip or layer of the
+/// list it is, and from and to in seconds of its file. How many pieces there are comes first. Gives how many numbers there are.
 @export("core_places")
 pub fn core_places(h: u64) -> u32 {
     let c = std.hot.box_take<Core>(h)
     c.list.clear()
     if c.stage.len() > 0 {
-        for x in c.stage[0].t.clips { c.list.push(x.at); c.list.push(x.at + x.len); c.list.push(x.first.to_f64()); c.list.push((x.first + x.frames).to_f64()) }
-        for x in c.stage[0].t.layers { c.list.push(x.start); c.list.push(x.end); c.list.push(x.first.to_f64()); c.list.push(x.last.to_f64()) }
+        c.list.push(c.stage[0].t.clips.len().to_f64())
+        for x in c.stage[0].t.clips { c.list.push(x.at); c.list.push(x.at + x.len); c.list.push(x.first.to_f64()); c.list.push((x.first + x.frames).to_f64()); c.list.push(x.place.to_f64()); c.list.push(x.from); c.list.push(x.to) }
+        for i in 0..c.stage[0].t.layers.len() { let x = c.stage[0].t.layers[i]; c.list.push(x.start); c.list.push(x.end); c.list.push(x.first.to_f64()); c.list.push(x.last.to_f64()); c.list.push(i.to_f64()); c.list.push(x.from); c.list.push(x.from + (x.end - x.start) * x.speed) }
     }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)
     k
 }
+
+/// The text of the video in its order: which recording, which word of it, its clip in the list or -1, start and end in the video or -1 when it's cut,
+/// from and to in the recording, and the pause after it there. The answer has the recordings, each with a `mark` that changes with its transcript.
+@export("core_words")
+pub fn core_words(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 { provide { std.sys.Fs.Empty, Handed, Shelf } { try { c.tell_words()? } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } } }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+fn Core.tell_words(mut c: Core) needs { std.sys.Fs } fails { scar.Refused } {
+    let all = talks(c.v, "", mut c.type.library)?
+    for w in c.stage[0].t.spoken(all, c.type.library) {
+        let q = c.type.library.said[all[w.talk].said]
+        let next = if w.word + 1 < q.words.len() { std.num.max(q.start(w.word + 1) - q.end(w.word), 0.0) } else { 0.0 }
+        for x in [w.talk.to_f64(), w.word.to_f64(), if w.place is .Some(k) { k.to_f64() } else { -1.0 }, w.start, w.end, q.start(w.word), q.end(w.word), next] { c.list.push(x) }
+    }
+    c.reply = "[${std.text.join(["{\"src\":${quote(q.src)},\"transcript\":${quote(c.type.library.said[q.said].path)},\"mark\":\"${c.type.library.said[q.said].mark}\"}" for q in all], ",")}]"
+}
+/// What recording `talk` says, word by word, as a JSON list in the answer.
+@export("core_texts")
+pub fn core_texts(h: u64, talk: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.reply = "[]"
+    provide { std.sys.Fs.Empty, Handed, Shelf } { try {
+        let all = talks(c.v, "", mut c.type.library)?
+        if talk.to_u64() < all.len() { c.reply = "[${std.text.join([quote("${w.text.trim()}") for w in c.type.library.said[all[talk.to_u64()].said].words], ",")}]" }
+    } catch { scar.Refused { .. } => () } }
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+/// What may be worth striking in recording `talk`, cut already or not: the kind as a number in `KINDS`, the first word and the one after the last, and
+/// where the same comes again, or -1 twice.
+@export("core_finds")
+pub fn core_finds(h: u64, talk: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    provide { std.sys.Fs.Empty, Handed, Shelf } { try {
+        let all = talks(c.v, "", mut c.type.library)?
+        if talk.to_u64() < all.len() { for f in finds(c.type.library.said[all[talk.to_u64()].said]) {
+            let g: (f64, f64) = if f.again is .Some(r) { (r.0.to_f64(), r.1.to_f64()) } else { (-1.0, -1.0) }
+            let kind: u64 = 0
+            for i in 0..6u64 { if KINDS[i] == f.kind { kind = i } }
+            for x in [kind.to_f64(), f.lo.to_f64(), f.hi.to_f64(), g.0, g.1] { c.list.push(x) }
+        } }
+    } catch { scar.Refused { .. } => () } }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+const KINDS: [str; 6] = ["filler", "maybe", "broken", "noise", "doubled", "take"]
 
 /// Works out frame `n`. Gives how many numbers its list has, and `core_list` hands them over.
 @export("core_frame")
@@ -432,8 +522,7 @@ pub fn core_sounds(h: u64) -> u32 {
             for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames })? {
                 let file: f64 = -1.0
                 for k in 0..c.stage[0].files.len() { if c.stage[0].files[k].path == p.path { file = k.to_f64() } }
-                let long = p.frames.to_f64() / t.fps.to_f64()
-                for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, if p.gains.len() > p.frames { long } else { std.num.max(long - SEAM, 0.0) }, p.gains.len().to_f64()] { c.list.push(x) }
+                for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, p.out, p.gains.len().to_f64()] { c.list.push(x) }
                 for g in p.gains { c.list.push(g) }
             }
         } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
