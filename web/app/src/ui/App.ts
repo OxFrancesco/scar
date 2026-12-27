@@ -218,7 +218,7 @@ const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
     part("track"), (wide || !f.speech || m.size === "fold") && part("all"), !wide && part("roller"), !wide && thumb(h, f, m), panels(h, f, m, out))
 }
 const videos = (h: H, m: Model) => h.main.key("videos").class("videos").children(
-  h.header.class("top").children(h.div(h.span.class("name").children("Scar"))),
+  h.header.class("top").children(h.div.class("mark").children(h.img.attrs({ src: "icon.svg", alt: "", width: "28", height: "28" }), h.span.class("name").children("Scar"))),
   h.div.class("begin").children(Button(h, { label: "Open a video", kind: "default", press: Message.PressedOpen() })),
   h.ul(...(m.videos ?? []).map((v) => h.li.key(v.id).children(h.button.class("video").attr("type", "button").on("click", Message.PressedVideo({ id: v.id })).children(h.span.class("poster").children(v.poster ? h.img.attrs({ src: v.poster, alt: "" }) : null), h.b(v.name), h.small(`${v.when}, `, h.span.class("num").children(clock(v.seconds, false)))), Button(h, { label: `Delete ${v.name}`, icon: "bin", only: true, press: Message.PressedRemove({ id: v.id, name: v.name }) })))))
 const gathering = (h: H, m: Model) => h.main.key("gathering").class("gather").children(
