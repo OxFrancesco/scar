@@ -55,7 +55,7 @@ pub fn Sheet.chromatic_aberration(mut s: Sheet, o: ChromaticAberration) {
     let dy = 0.0 - sn * o.amount.to_f32()
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { from, x, y, p => Px { r: from.at((x - dx) / w, (y - dy) / h).r, g: p.g, b: from.at((x + dx) / w, (y + dy) / h).b, a: p.a } }
+    s.shade { from, x, y, p => Px { r: from.part_at((x - dx) / w, (y - dy) / h, 0), g: p.g, b: from.part_at((x + dx) / w, (y + dy) / h, 2), a: p.a } }
 }
 
 /// `cornerPin`: puts the picture's four corners somewhere else, from 0 to 1 across and down.

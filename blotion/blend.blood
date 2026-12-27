@@ -152,9 +152,9 @@ fn layer_row(y: [u8], u: [f32], v: [f32], a: [f32], mut r: [f32], mut g: [f32], 
     }
 }
 fn light_row(r: [f32], g: [f32], b: [f32], mut l: [f32]) requires r.len == l.len && g.len == l.len && b.len == l.len { for i in 0..l.len { l[i] = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i] } }
-fn put_light(l: [f32], seen: [u8], mut d: [u8]) requires l.len == d.len && seen.len * 2 == d.len { for i in 0..d.len { d[i] = if seen[i / 2] != 0 { (16.0 + 219.0 * l[i] + 0.5).to_i32().to_u8() } else { d[i] } } }
+fn put_light(l: [f32], seen: [u8], mut d: [u8]) requires l.len == d.len && seen.len * 2 == d.len { for i in 0..d.len { d[i] = if seen[i / 2] != 0 { byte(16.0 + 219.0 * l[i]) } else { d[i] } } }
 fn sum_pairs(c: [f32], l: [f32], mut t: [f32]) requires c.len == t.len * 2 && l.len == c.len { for i in 0..t.len { t[i] = t[i] + (c[i * 2] - l[i * 2]) + (c[i * 2 + 1] - l[i * 2 + 1]) } }
 fn put_solid(ab: [f32], sa: [f32], op: f32, seen: [u8], mut d: [u8]) requires ab.len == d.len && sa.len == d.len && seen.len * 2 == d.len {
-    for i in 0..d.len { let a = sa[i] * op; d[i] = if seen[i / 2] != 0 { ((ab[i] * (1.0 - a) + a) * 255.0 + 0.5).to_i32().to_u8() } else { d[i] } }
+    for i in 0..d.len { let a = sa[i] * op; d[i] = if seen[i / 2] != 0 { byte((ab[i] * (1.0 - a) + a) * 255.0) } else { d[i] } }
 }
-fn put_colour(t: [f32], k: f32, seen: [u8], mut d: [u8]) requires t.len == d.len && seen.len == d.len { for i in 0..d.len { d[i] = if seen[i] != 0 { (128.0 + 224.0 * (t[i] / 4.0) / k + 0.5).to_i32().to_u8() } else { d[i] } } }
+fn put_colour(t: [f32], k: f32, seen: [u8], mut d: [u8]) requires t.len == d.len && seen.len == d.len { for i in 0..d.len { d[i] = if seen[i] != 0 { byte(128.0 + 224.0 * (t[i] / 4.0) / k) } else { d[i] } } }

@@ -90,31 +90,49 @@ fn blend(m: Blend, b: Rgb, s: Rgb) -> Rgb {
 /// What a warp reads from: a picture, or one colour with or without a mask.
 struct Tex { w: u64, h: u64, px: [u8], al: [u8], ah: [u8], c: Ink, flat: bool, part: Option<Place> }
 
-/// Bilinear, in samples counted from the middle of the first.
+/// Where a sample lies: its place in the plane, the steps to its right and lower neighbours, and how much of them it takes.
+@derive(Copy)
+struct Sample { a: u64, r: u64, d: u64, fx: f32, fy: f32 }
+
+/// The whole part of a number from 0 to four million, and the number itself again without its fraction. Compilers can do many of these at
+/// once, which they can't with a conversion that looks for numbers out of range.
 @inline(always)
 @overflow(wrap)
-fn peek(p: [u8], w: u64, h: u64, x: f32, y: f32) -> f32 {
-    let mx = (w - 1).to_f32()
-    let my = (h - 1).to_f32()
-    let cx = if x < 0.0 { 0.0 } else if x > mx { mx } else { x }
-    let cy = if y < 0.0 { 0.0 } else if y > my { my } else { y }
-    let ix = cx.to_u32().to_u64()
-    let iy = cy.to_u32().to_u64()
-    let fx = cx - ix.to_f32()
-    let fy = cy - iy.to_f32()
-    let a = iy * w + ix
-    let r = if ix + 1 < w { 1 } else { 0 }
-    let d = if iy + 1 < h { w } else { 0 }
-    let t = p[a].to_f32() * (1.0 - fx) + p[a + r].to_f32() * fx
-    let u = p[a + d].to_f32() * (1.0 - fx) + p[a + d + r].to_f32() * fx
-    t * (1.0 - fy) + u * fy
+fn floor32(x: f32) -> (u32, f32) {
+    let k = (x + 8388608.0) - 8388608.0
+    let f = if k > x { k - 1.0 } else { k }
+    ((f + 8388608.0).to_bits() & 0x7F_FFFF, f)
 }
+
+/// The place `x`, `y` on a plane, in samples counted from the middle of the first.
+@inline(always)
+@overflow(wrap)
+fn spot(w: u64, h: u64, x: f32, y: f32) -> Sample {
+    let mx = (w - 1).to_u32().to_f32()
+    let my = (h - 1).to_u32().to_f32()
+    // Written so that what isn't a number lands on the first sample too.
+    let cx = if x > 0.0 { if x < mx { x } else { mx } } else { 0.0 }
+    let cy = if y > 0.0 { if y < my { y } else { my } } else { 0.0 }
+    let (ix, lx) = floor32(cx)
+    let (iy, ly) = floor32(cy)
+    Sample { a: iy.to_u64() * w + ix.to_u64(), r: if ix.to_u64() + 1 < w { 1 } else { 0 }, d: if iy.to_u64() + 1 < h { w } else { 0 }, fx: cx - lx, fy: cy - ly }
+}
+/// Bilinear.
+@inline(always)
+@overflow(wrap)
+fn peek_at(p: [u8], s: Sample) -> f32 {
+    let t = p[s.a].to_f32() * (1.0 - s.fx) + p[s.a + s.r].to_f32() * s.fx
+    let u = p[s.a + s.d].to_f32() * (1.0 - s.fx) + p[s.a + s.d + s.r].to_f32() * s.fx
+    t * (1.0 - s.fy) + u * s.fy
+}
+@inline(always)
+fn peek(p: [u8], w: u64, h: u64, x: f32, y: f32) -> f32 { peek_at(p, spot(w, h, x, y)) }
 
 fn Frame.warp_flat(mut f: Frame, at: Place, c: Ink, look: Look) { let e = f.px.view_of()[0..0].to_vec(); f.warp(Tex { w: 4, h: 4, px: e.view_of(), al: e.view_of(), ah: e.view_of(), c, flat: true, part: .None }, at, look) }
 fn Frame.warp_stamp(mut f: Frame, s: Stamp, at: Place, c: Ink, look: Look) { f.warp(Tex { w: s.w, h: s.h, px: s.mask.view_of()[0..0], al: s.mask.view_of(), ah: s.half.view_of(), c, flat: true, part: .None }, at, look) }
 
 @inline(always)
-fn byte(x: f32) -> u8 { (x + 0.5).to_u8() }
+fn byte(x: f32) -> u8 { let v = x + 0.5; floor32(if v > 0.0 { if v < 255.0 { v } else { 255.0 } } else { 0.0 }).0.to_u8() }
 
 /// Any transform and any blend, two by two pixels at a time.
 @overflow(wrap)
@@ -160,6 +178,8 @@ fn Frame.warp(mut f: Frame, t: Tex, to: Place, look: Look) {
     let glass = f.alpha.len() > 0
     let w = f.w
     let hw = f.w / 2
+    let none = t.px[0..0]
+    let (tl_plane, tu_plane, tv_plane) = if t.flat { (none, none, none) } else { (t.px[0..n], t.px[n..n * 5 / 4], t.px[n * 5 / 4..n * 3 / 2]) }
     for by in by0..by1 {
         for bx in bx0..bx1 {
             let cov: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
@@ -201,19 +221,21 @@ fn Frame.warp(mut f: Frame, t: Tex, to: Place, look: Look) {
             }
             let hx = mx / 2.0
             let hy = (my - 0.5) / 2.0
-            let ha: f32 = if t.ah.len > 0 { peek(t.ah, t.w / 2, t.h / 2, hx, hy) / 255.0 } else { 1.0 }
-            let su: f32 = if t.flat { 128.0 + (t.c.u.to_f32() - 128.0) * ha } else { peek(t.px[n..n * 5 / 4], t.w / 2, t.h / 2, hx, hy) }
-            let sv: f32 = if t.flat { 128.0 + (t.c.v.to_f32() - 128.0) * ha } else { peek(t.px[n * 5 / 4..n * 3 / 2], t.w / 2, t.h / 2, hx, hy) }
+            let hs = spot(t.w / 2, t.h / 2, hx, hy)
+            let ha: f32 = if t.ah.len > 0 { peek_at(t.ah, hs) / 255.0 } else { 1.0 }
+            let su: f32 = if t.flat { 128.0 + (t.c.u.to_f32() - 128.0) * ha } else { peek_at(tu_plane, hs) }
+            let sv: f32 = if t.flat { 128.0 + (t.c.v.to_f32() - 128.0) * ha } else { peek_at(tv_plane, hs) }
             let du = f.px[u0 + ci].to_f32()
             let dv = f.px[v0 + ci].to_f32()
             let (tu, tv, tw) = (0.0f32, 0.0f32, 0.0f32)
             for q in 0..4u64 {
                 if cov[q] <= 0.0 && plain { continue }
                 let i = (by * 2 + (q >> 1)) * w + bx * 2 + (q & 1)
-                let sa: f32 = if t.al.len > 0 { peek(t.al, t.w, t.h, lx[q], ly[q]) / 255.0 } else { 1.0 }
+                let at = spot(t.w, t.h, lx[q], ly[q])
+                let sa: f32 = if t.al.len > 0 { peek_at(t.al, at) / 255.0 } else { 1.0 }
                 let a = sa * cov[q]
                 if a <= 0.0 && plain { continue }
-                let l: f32 = if t.flat { 16.0 + (t.c.y.to_f32() - 16.0) * sa } else { peek(t.px[0..n], t.w, t.h, lx[q], ly[q]) }
+                let l: f32 = if t.flat { 16.0 + (t.c.y.to_f32() - 16.0) * sa } else { peek_at(tl_plane, at) }
                 let d = f.px[i].to_f32()
                 if plain { f.px[i] = byte(16.0 + (d - 16.0) * (1.0 - a) + (l - 16.0) * cov[q]) }
                 else {

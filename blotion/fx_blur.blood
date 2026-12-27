@@ -35,7 +35,7 @@ fn bell(r: f64) -> Vec<Tap> {
 @overflow(wrap)
 fn add_bytes(mut t: [f32], s: [u8], k: f32) requires s.len == t.len { for i in 0..t.len { t[i] += s[i].to_f32() * k } }
 fn add_floats(mut t: [f32], s: [f32], k: f32) requires s.len == t.len { for i in 0..t.len { t[i] += s[i] * k } }
-fn give_bytes(t: [f32], mut d: [u8]) requires d.len == t.len { for i in 0..t.len { let v = t[i]; d[i] = ((if v < 0.0 { 0.0 } else if v > 255.0 { 255.0 } else { v }) + 0.5).to_i32().to_u8() } }
+fn give_bytes(t: [f32], mut d: [u8]) requires d.len == t.len { for i in 0..t.len { let v = t[i]; d[i] = floor32((if v < 0.0 { 0.0 } else if v > 255.0 { 255.0 } else { v }) + 0.5).0.to_u8() } }
 fn wipe_floats(mut t: [f32]) { for i in 0..t.len { t[i] = 0.0 } }
 
 /// The same blur all over, across, down or both. Edges go on for ever.
