@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib"
 const here = import.meta.dir, dist = `${here}/dist`, cores = `${here}/../build`, dev = process.argv.includes("--dev")
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true })
 // web/media and web/draw have no packages of their own here: they use this folder's, so there is one copy of each.
-const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny|@huggingface)(\/|$)/ }, (a) => ({ path: Bun.resolveSync(a.path, here) })) } }
+const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny|@huggingface)(\/|$)/ }, (a) => ({ path: a.path.startsWith("@huggingface") ? `${here}/node_modules/@huggingface/transformers/dist/transformers.web.js` : Bun.resolveSync(a.path, here) })) } }
 const js = async (from: string, name: string) => { const r = await Bun.build({ entrypoints: [`${here}/src/${from}`], outdir: dist, naming: name, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { DEV: String(dev), "process.env.NODE_ENV": '"production"' } }); if (!r.success) { console.error(...r.logs); process.exit(1) } }
 await js("main.ts", "main.js"); await js("stage/worker.ts", "stage.js"); await js("stage/ears.ts", "ears.js"); await js("stage/scribe.ts", "scribe.js")
 // What runs the speech model. It's fetched when somebody has words written down, and never before.

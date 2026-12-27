@@ -18,13 +18,13 @@ export const explain = (e: unknown, doing: string, name = "the file"): Problem =
   if (e instanceof Problem) return e
   const why = e instanceof StageError ? e.why : e instanceof Error && e.name === "QuotaExceededError" ? "disk full" : "broken", said = e instanceof Error ? e.message : String(e)
   switch (why) {
-    case "unreadable": return problem(`${name} can't be opened`, `${said}. Check that it plays elsewhere, or choose another file.`)
+    case "unreadable": console.error(`${name}: ${said}`); return problem(`${name} can't be opened`, "It's damaged, or made in a way this browser doesn't know. If it plays elsewhere, save it there as an MP4 with H.264 and open that.")
     case "codec": case "decoder": return problem(`${name} can't be played`, "This browser gave up on its pictures. Close other videos and tabs, then open it again. If it happens again, save the video as H.264.")
     case "encoder": return problem("The export stopped", "This device can't write a video of this size. Choose 1080p and export again.", "export")
     case "disk full": return problem("There's no room on this device", "Delete something, then export again. What's finished is kept and goes on from there.", "export")
     case "disk": return problem("This browser can't save here", "It doesn't let pages keep files, as in a private window. Open Scar in a normal window.")
     case "stopped": return problem("Stopped", "What's finished is kept. Export again to go on from there.", "export")
-    case "model": return problem("The speech model didn't load", "Check your connection and try again. Your cuts are saved.")
+    case "model": console.error(said); return problem("The speech model didn't load", "Check your connection and try again. Your cuts are saved.")
     case "broken": console.error(`${doing}: ${said}`); return problem(`Scar couldn't ${doing}`, "Load the page again and try once more. Your cuts are saved.")
   }
 }

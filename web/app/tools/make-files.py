@@ -17,7 +17,7 @@ for i, line in enumerate(SAID):
 open("l.txt", "w").write("".join(f"file '{p}'\n" for p in parts)); ff("-f", "concat", "-safe", "0", "-i", "l.txt", "-c:a", "pcm_s16le", "talk.wav")
 json.dump({"words": words}, open("ridge.json", "w")); T = dur("talk.wav")
 FONT = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, text=True).stdout
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "60"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "60", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 import math, random
 def mask(name, w, h, base, rough, seed):
     r = random.Random(seed); waves = [(rough * h / (k + 1) ** 1.1, r.uniform(0.6, 1.4) * (k + 1) * 2 * math.pi / w * 2, r.uniform(0, 6.3)) for k in range(14)]
@@ -31,7 +31,7 @@ def scene(out, w, h, secs, n, start, extra):
     g = f"gradients=s={w}x{h}:c0={sky}:c1={low}:x0=0:y0=0:x1=0:y1={int(h * 0.7)}:speed=0.00001:r=30:d={secs}[b]"; last = "b"; ins = []
     for k, c in enumerate(layers):
         ins += ["-loop", "1", "-framerate", "30", "-i", f"m{k}.pgm"]; g += f";[{k}:v]scale={W * q}:{H * q}:flags=bicubic,format=gray[a{k}];color={c}:s={W * q}x{H * q}:r=30[c{k}];[c{k}][a{k}]alphamerge[l{k}];[{last}][l{k}]overlay=x='-t*{w / 1920 * (3 + 5 * k):.2f}':y=0:shortest=1[v{k}]"; last = f"v{k}"
-    size = min(w, h) // 30; g += f";[{last}]drawtext=fontfile={FONT}:text='%{{pts\\:hms\\:{start}}}':fontsize={size}:fontcolor=white@0.8:x=w-tw-{size}:y={size}[v]"
+    size = min(w, h) // 30; g += f";[{last}]drawtext=fontfile={FONT}:text='%{{pts\\:hms\\:{start}}}':fontsize={size}:fontcolor=white@0.8:x=w-tw-{size}:y={size},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]"
     ff(*ins, "-filter_complex", g, "-map", "[v]", "-t", f"{secs:.3f}", *X264, *extra, out)
 ends = [w["end"] for i, w in enumerate(words) if i + 1 < len(words) and words[i + 1]["start"] - w["end"] > 0.35]; cuts = [0] + [round((ends[k] + 0.2) * 30) / 30 for k in (3, 6, 9)] + [round(T * 30) / 30]
 for n in range(4): scene(f"r{n}.mp4", 1920, 1080, cuts[n + 1] - cuts[n], n, round(cuts[n], 3), ["-crf", "20"])

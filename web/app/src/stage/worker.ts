@@ -202,6 +202,8 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
 
 // ---- answers
 
+let exporting: Promise<unknown> = Promise.resolve()
+
 const fit = async () => {
   if (!canvas || !core?.answer) return
   // Whole steps, so that a window being pulled larger doesn't start the core again at every pixel.
@@ -266,7 +268,8 @@ const { tell } = answer<StageCalls>({
     const p = playing = new Player(core, draw, from); await p.ready()
   },
   stop: () => { const r = playing?.stop() ?? { shown: 0, late: 0 }; playing = undefined; for (const v of files.values()) if (v.kind === "video") v.previews?.go(); return r },
-  export: exportTo,
+  // A stopped one lets go of its files first.
+  export: (a, signal, say) => { const r = exporting.then(() => exportTo(a, signal, say)); exporting = r.catch(() => {}); return r },
   unfinished: async ({ name }) => { try { const dir = await folder(), f = await (await dir.getFileHandle(`${name}.log`)).getFile(); return f.size > 0 } catch { return false } },
 }, (a) => { if ("clock" in a && playing) playing.at = a.clock })
 

@@ -1,6 +1,6 @@
 // Opens a video and keeps it: brings the files to the workers and the core, saves after every change, and tells the page what it needs to draw.
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
-import { type Answer, Core, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
+import { type Answer, Core, sumOf, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
@@ -159,7 +159,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const media = files.filter((c) => !TEXTS.test(c.file.name)), texts = files.filter((c) => TEXTS.test(c.file.name)); if (!media.length) return yield* problem("Choose the video too", "A transcript needs the recording it belongs to. Choose both files together.")
       const used: Record<string, Used> = {}, facts = new Map<string, FileFacts>(), clips: Json[] = [], audio: Json[] = []
       for (const c of media) {
-        const name = free(c.file.name, (n) => n in used), f = yield* bring(name, c.file), ref = yield* footage.add(c); used[name] = { ref, facts: f }; facts.set(name, f)
+        const ref = yield* Effect.promise(() => sumOf(c.file, c.file.name)), same = Object.entries(used).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? free(c.file.name, (n) => n in used), f = same?.[1].facts ?? (yield* bring(name, c.file)); if (!same) yield* footage.add(c); used[name] = { ref, facts: f }; facts.set(name, f)
         if (f.kind === "sound") audio.push({ id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }); else clips.push({ id: `clip-${clips.length + 1}`, src: name, ...(f.kind === "picture" ? { duration: 4 } : {}) })
       }
       if (!clips.length) return yield* problem("Choose a video or a picture", "Sound alone makes no video. Add the music once a video is open.")
@@ -171,7 +171,8 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const put = Effect.fnUntraced(function* (name: string, text: string, used: Record<string, Used>, texts: Record<string, Uint8Array>, facts: ReadonlyMap<string, FileFacts>) {
       const core = yield* coreFor(text), give = giver(core, facts, texts), a = yield* load(core, text, give)
       if (!a.ok) return yield* problem(`${name} can't be opened`, a.errors.slice(0, 2).map((e) => e.message).join(" ") || "Scar can't read it.")
-      return yield* begin({ id: crypto.randomUUID(), name, changed: Date.now(), seconds: a.seconds, timeline: core.text(), files: used, texts, at: 0 }, core, facts, [], [])
+      const id = crypto.randomUUID(); yield* locked(id)
+      return yield* begin({ id, name, changed: Date.now(), seconds: a.seconds, timeline: core.text(), files: used, texts, at: 0 }, core, facts, [], [])
     })
     const giver = (core: Core, facts: ReadonlyMap<string, FileFacts>, texts: Readonly<Record<string, Uint8Array>>) => {
       for (const [n, f] of facts) core.facts(n, f)
@@ -210,14 +211,16 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
           if (!d.edit([step.set("words", { ...d.view.doc.words, [talk]: name })], { sel: null })) return yield* problem(`${c.file.name} isn't a transcript Scar can read`, `${d.refused} It needs words with their times: JSON from Whisper or ElevenLabs, SRT or VTT.`)
           o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }; d.tell("open"); continue
         }
-        const name = free(c.file.name, (n) => n in o.project.files), f = yield* bring(name, c.file), ref = yield* footage.add(c); d.facts.set(name, f); d.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }
+        // The same file twice is one file, used twice.
+        const ref = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? free(c.file.name, (n) => n in o.project.files), f = same?.[1].facts ?? (yield* bring(name, c.file).pipe(Effect.tapError(() => footage.remove(ref).pipe(Effect.ignore))))
+        d.facts.set(name, f); d.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }
         const here = d.time, over = pieceAt(d.view, here), known = step.footage(name, ref)
         const ok = f.kind === "sound" ? d.edit([d.view.music ? step.set(`${d.view.music.address}.src`, name) : step.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }), known], { sel: { kind: "music" } })
           : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }), known])
           : d.edit([step.add("clips", { src: name }, over && over.clip.json.id ? { after: over.clip.id } : {}), known])
         if (!ok) return yield* problem(`${c.file.name} can't be added`, d.refused)
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
-        if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, ref))
+        if (!same && (f.kind === "sound" || f.sound)) yield* Effect.forkDetach(listen(o, name, ref))
       }
       later(true)
     })

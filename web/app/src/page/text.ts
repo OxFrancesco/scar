@@ -56,9 +56,15 @@ export class TextPage {
     const d = this.d, out: Part[] = [], range = d.range(), cutSel = d.sel?.kind === "cut" ? range : null, clipSel = d.chosen ? range : null; this.written = this.wanted()
     const chips = v.layers.filter((l) => l.kind === "title" || l.kind === "picture").sort((a, b) => a.start - b.start); let chip = 0, tokens: Token[] = [], print = "", first = 0, prev = -1, key = ""; const used = new Set<string>()
     const add = (t: Token, p: string) => { tokens.push(t); print += p }, end = (last: number) => { if (!tokens.length) return; let k = key; for (let n = 2; used.has(k); n++) k = `${key}#${n}`; used.add(k); out.push({ key: k, first, last, tokens, print }); tokens = []; print = "" }
+    /** The last row of the part that starts here, when nothing in it is left. */
+    const wholly = (i: number) => {
+      if (this.all || clipSel) return -1; const a = v.words[i]!, at = this.breaksOf(v, a.recording); let k = i
+      for (; k < v.words.length; k++) { const w = v.words[k]!; if (k > i && (w.recording !== a.recording || w.word !== v.words[k - 1]!.word + 1 || at.has(w.word))) break; if (w.at) return -1 }
+      return cutSel && cutSel[0] < k && cutSel[1] >= i ? -1 : k - 1
+    }
     for (let i = 0; i < v.words.length;) {
       const w = v.words[i]!, src = v.recordings[w.recording]!, p = v.words[prev], at = this.breaksOf(v, w.recording)
-      if (!p || p.recording !== w.recording || w.word < p.word || w.word > p.word + 1 && w.at || at.has(w.word)) { end(i - 1); first = i; key = `${src.src} ${w.word}` }
+      if (!p || p.recording !== w.recording || w.word < p.word || w.word > p.word + 1 && w.at || at.has(w.word) && !(tokens.length && wholly(i) >= 0)) { end(i - 1); first = i; key = `${src.src} ${w.word}` }
       if (w.at) {
         while (chip < chips.length && chips[chip]!.start < w.at.end) { const l = chips[chip++]!; add({ k: "chip", id: l.id }, `<${l.id} ${l.kind} ${l.text}>`) }
         // Two clips that meet without anything missing between them still have a cut there.
@@ -66,6 +72,8 @@ export class TextPage {
         add({ k: "word", row: i, cut: false }, `${v.keys[i]} `); prev = i++; continue
       }
       let j = i; while (j + 1 < v.words.length && !v.words[j + 1]!.at && v.words[j + 1]!.recording === w.recording && v.words[j + 1]!.word === v.words[j]!.word + 1 && !at.has(v.words[j + 1]!.word)) j++
+      // What's cut to the end of its part takes the parts after it along that are cut as a whole.
+      for (let e = j + 1; e < v.words.length && at.has(v.words[e]!.word) && (e = wholly(e)) >= 0; e++) j = e
       const open = !!cutSel && cutSel[0] <= j && cutSel[1] >= i || !!clipSel && (i === clipSel[1] + 1 || j === clipSel[0] - 1 || i > clipSel[0] && j < clipSel[1])
       if (this.all || open) for (let k = i; k <= j; k++) add({ k: "word", row: k, cut: true }, `-${v.keys[k]} `); else add({ k: "mark", a: i, b: j, open: false }, `[${v.keys[i]}-${v.keys[j]}]`)
       prev = j; i = j + 1

@@ -123,9 +123,11 @@ export class Desk {
   get canRedo() { return this.mine.redo }
   /** What can be taken back is the core's to say. Changes of others are theirs to undo. */
   count() { const all = this.core.past().filter((p) => p.who === "me"); this.mine = { undo: all.some((p) => !p.undone), redo: all.some((p) => p.undone) } }
+  /** Goes up with every change. */
+  revision = 0
   private taken(a: Answer): boolean {
     this.wants = a.wants; if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
-    this.refused = ""; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
+    this.refused = ""; this.revision++; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
     if (before.words.length !== this.view.words.length || before.recordings !== this.view.recordings) this.said = undefined
     return true
   }
