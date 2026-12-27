@@ -303,7 +303,8 @@ fn Room.shared(m: Room, all: Vec<Shown>, wide: [f64], from: u64, to: u64, tick: 
 /// Whether clip `k` is simply more of the one before, as after a split. Nobody sees a cut there.
 fn Stage.is_more(s: Stage, k: u64) -> bool {
     if k == 0 || k >= s.t.clips.len() { return false }
-    let (a, b) = (s.t.clips[k - 1], s.t.clips[k])
+    let a = s.t.clips[k - 1]
+    let b = s.t.clips[k]
     a.src == b.src && a.speed == b.speed && b.lap == 0.0 && std.f64.abs(b.from - a.to) < 0.002
 }
 
