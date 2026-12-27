@@ -39,8 +39,9 @@ def move(c, k): c.insert(k + 3, c.pop(k))
 def split(c, k): m = round((c[k]["in"] + c[k]["out"]) / 2, 1); c.insert(k + 1, dict(c[k], id="new", **{"in": m})); c[k]["out"] = m
 def put(c, k): c.insert(k, {"id": "new", "src": "b.mp4", "in": 5, "out": 6})
 bad = 0
+# Lines of the small one run across most of its cuts, so there an edit also changes the clips beside it.
 # For each timeline: the most frames an edit may cost, and how many of them captions may add to what the pictures cost alone.
-for name, t, k, most, extra in (("tight", tight, 3, 140, 15), ("small", small, 2, 260, 80), ("minute", minute, 5, 60, 20)):
+for name, t, k, most, extra in (("tight", tight, 3, 140, 5), ("small", small, 2, 260, 160), ("minute", minute, 5, 60, 5)):
     bare = copy.deepcopy(t); bare["layers"] = [l for l in bare["layers"] if l["type"] != "captions"]
     drawn = {}
     for kind, base in (("with", t), ("without", bare)):
