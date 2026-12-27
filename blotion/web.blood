@@ -103,6 +103,8 @@ pub fn Frame.html(mut f: Frame, mut w: Web, src: str) needs { Native, std.sys.Fs
 pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Native, std.sys.Fs } fails { Refused } {
     w.tidy()
     w.vouch(mut f, src)
+    // A page with footage is laid out in full, and what's drawn is noted. What moves by itself in it is noted by the time.
+    if f.plan && f.salt != 0 && src.contains("<video") && w.is_alive(src) { let _ = f.noted(32, [w.time ?? f.now]) }
     if f.plan && !src.contains("<video") {
         // The dry run only has to know whether the picture changes, and the text says that. The first page of a kind is
         // laid out all the same, which loads its fonts and pictures once for every worker.
@@ -115,6 +117,8 @@ pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Nati
     f.html_full(mut w, src, to)?
 }
 
+/// Whether a page looks different at another time although its text stays the same.
+fn Web.is_alive(mut w: Web, src: str) -> bool needs { Native, std.sys.Fs } { moves(src) || moves(w.css) || w.shows_moving(src) || w.shows_moving(w.css.clone()) }
 fn moves(t: str) -> bool { t.contains("animation") || t.contains("transition") || t.contains("<animate") || t.contains("<set") }
 
 /// A number for the text, and whether it's the first of its kind: the same text but for its numbers counts as known.
@@ -123,7 +127,7 @@ fn Web.glance(mut w: Web, f: Frame, src: str) -> (u64, bool) needs { Native, std
     let b: [u8] = src
     let all = std.hash.wyhash(b, std.hash.wyhash(std.bytes.of_str(w.css).view_of(), 7))
     // What moves by itself looks different at every moment.
-    if moves(src) || moves(w.css) || w.shows_moving(src) || w.shows_moving(w.css.clone()) { all = std.hash.wymix(all ^ 0xA076_1D64_78BD_642F, (w.time ?? f.now).to_bits() ^ 0xE703_7ED1_A0B4_28DB) }
+    if w.is_alive(src) { all = std.hash.wymix(all ^ 0xA076_1D64_78BD_642F, (w.time ?? f.now).to_bits() ^ 0xE703_7ED1_A0B4_28DB) }
     let kind: u64 = 0xCBF2_9CE4_8422_2325
     // Inside the name of a file numbers count too: picture 2 isn't picture 1.
     let until: u8 = 0

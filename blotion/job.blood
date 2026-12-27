@@ -7,7 +7,7 @@ enum Mode { Plan, Work, Still, Studio, Done }
 
 /// Frames that one worker renders in one go.
 @derive(Copy)
-struct Stretch { from: u64, to: u64, cost: u64 }
+struct Stretch { from: u64, to: u64, cost: u64, kept: bool = false }
 
 /// Asks for one frame after another until the video is done. Behind it is a dry run, then workers that draw, one encoder and one reader.
 pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, shared: i64, enc: i64, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
@@ -48,6 +48,7 @@ pub fn Cli.start(move c: Cli, move v: Video) -> Job needs { Native, std.sys.Stdi
     if c.verb == "info" { v.tell() }
     let first = c.first
     let kept = Kept.start(c)?
+    if kept.problem != "" { c.keep = "" }
     Job { video: move v, cli: move c, mode: move mode, n: first, first, last, going: false, keys: [], cues: [], cue_at: [0], sounds: [], plan: [], kept, turn: 0, shared: 0, enc: 0, lined: false, dir: "", small: [], desk: Desk { asked: .None, sound: [], ready: false } }
 }
 
@@ -160,11 +161,17 @@ fn Job.split(mut j: Job, f: Frame) needs { Native } {
 fn Job.launch(mut j: Job, mut f: Frame) -> bool needs { Native, std.sys.Stdio, std.sys.Fs } fails { Refused } {
     let kind = ending(j.cli.out)
     let only_sound = kind == "wav" || kind == "mp3" || kind == "m4a" || kind == "aac" || kind == "flac"
-    if !j.kept.on || only_sound { j.kept.on = false; j.split(f) }
-    let out = std.bytes.of_str(if j.kept.on && j.cli.keep != "" { j.cli.keep } else { j.cli.out })
     let buf: Vec<u8> = Vec.filled<u8>(4096, 0u8)
-    let k = if j.kept.on && j.cli.keep != "" { Native.keep_room(out.view_of(), mut buf.items.slice_mut(0, 4096)) } else { Native.workdir(out.view_of(), mut buf.items.slice_mut(0, 700)) }
-    if k < 0 { fail refused() }
+    if j.kept.on && !only_sound && j.cli.keep != "" {
+        let k = Native.keep_room(j.cli.keep, mut buf.items.slice_mut(0, 4096))
+        if k >= 0 { j.kept.room = std.text.from_utf8_lossy(buf.view_of()[0..k.to_u64()]) }
+        else { j.kept.problem = refused().why; if !j.cli.wish { fail Refused { why: j.kept.problem.clone() } }; j.cli.keep = ""; j.kept.on = j.cli.copying }
+    }
+    if !j.kept.on || only_sound { j.kept.on = false; j.split(f) }
+    // New pieces are made beside the video, so a cache that's full is in nobody's way.
+    let out = std.bytes.of_str(j.cli.out)
+    let k = Native.workdir(out.view_of(), mut buf.items.slice_mut(0, 700))
+    if k < 0 { let bad = refused(); if j.kept.room != "" { Native.keep_leave(j.kept.room) }; fail bad }
     j.dir = std.text.from_utf8_lossy(buf.view_of()[0..k.to_u64()])
     if j.cli.verb == "sequence" { std.sys.Fs.create_dir(j.cli.out) catch { _ => () } }
     let cores = Native.cores().to_u64()
@@ -186,15 +193,14 @@ fn Job.launch(mut j: Job, mut f: Frame) -> bool needs { Native, std.sys.Stdio, s
             }
         }
     }
-    let done = try { j.finish(only_sound)?; j.kept.tell(j.count()); Refused { why: "" } } catch { Refused { why } => Refused { why } }
+    let done = try { j.finish(only_sound)?; if j.kept.room != "" && Native.keep_lost() > 0 { j.kept.problem = refused().why }; j.kept.tell(j.count()); Refused { why: "" } } catch { Refused { why } => Refused { why } }
     for s in j.plan { let p = std.bytes.of_str(j.part(s.from)); Native.unlink(p.view_of()) }
     for s in j.kept.parts { let p = std.bytes.of_str(j.part(s.from)); Native.unlink(p.view_of()) }
-    if j.kept.on && j.cli.keep != "" { let p = std.bytes.of_str("${j.dir}/lock"); Native.unlink(p.view_of()) }
     let heard = std.bytes.of_str("${j.dir}/sound")
     Native.unlink(heard.view_of())
     let d = std.bytes.of_str(j.dir)
     Native.unlink(d.view_of())
-    if j.kept.on && j.cli.keep != "" { let _ = Native.keep_trim(std.bytes.of_str(j.cli.keep).view_of(), j.cli.keep_most.to_i64()) }
+    if j.kept.room != "" { Native.keep_leave(j.kept.room); let _ = Native.keep_trim(std.bytes.of_str(j.cli.keep).view_of(), j.cli.keep_most.to_i64()) }
     if done.why != "" { fail done }
     false
 }
@@ -224,7 +230,7 @@ fn Job.start_apart(mut j: Job, cores: u64) -> u64 needs { Native } {
     jobs = std.num.min(jobs, j.plan.len())
     if j.cli.jobs == 0 {
         // About 130 bytes for every pixel of the frame, and a decoder for every clip on screen. Where memory is short, fewer workers finish slower instead of not at all.
-        let one = (j.video.w * j.video.h).to_f64() * j.cli.scale * j.cli.scale * (if j.cli.verb == "sequence" { 25.0 } else { 130.0 }) + 15.0e6 + clips.to_f64() * 90.0e6
+        let one = j.apart_needs(clips)
         let room = Native.memory().to_f64() * 0.85 - 60.0e6
         jobs = std.num.max(1, std.num.min(jobs, std.num.max(room / one, 1.0).to_u64()))
         // The last bit: one worker with one thread.
@@ -234,6 +240,15 @@ fn Job.start_apart(mut j: Job, cores: u64) -> u64 needs { Native } {
     order.sort_by { a, b => b.cost.cmp(a.cost) }
     j.plan = move order
     jobs
+}
+
+/// What a worker with an encoder of its own takes.
+fn Job.apart_needs(j: Job, clips: u64) -> f64 { (j.video.w * j.video.h).to_f64() * j.cli.scale * j.cli.scale * (if j.cli.verb == "sequence" { 25.0 } else { 130.0 }) + 15.0e6 + clips.to_f64() * 90.0e6 }
+/// How many threads such an encoder gets when a cache wants to know before the work is shared out.
+fn Job.apart_threads(j: Job) -> u64 needs { Native } {
+    let clips: u64 = 0
+    for i in 0..j.count() { clips = std.num.max(clips, j.shown(i).len) }
+    if Native.memory().to_f64() * 0.85 - 60.0e6 < j.apart_needs(clips) * 1.6 { 1 } else { 4 }
 }
 
 fn line_needs(pixels: f64, lanes: u64, threads: u64, jobs: u64) -> f64 { pixels * (lanes.to_f64() * (75.0 + 12.0 * threads.to_f64()) + jobs.to_f64() * 10.0) + jobs.to_f64() * 5.0e6 }
@@ -254,37 +269,54 @@ fn in_parts(all: Vec<Stretch>, most: u64) -> Vec<Stretch> {
     o
 }
 
+/// The bytes of the largest decoded picture, and the most clips on one frame.
+fn Job.footage_size(j: Job, f: Frame) -> (i64, u64) needs { Native } {
+    let pic: i64 = 0
+    let most: u64 = 0
+    for i in 0..j.count() { most = std.num.max(most, j.shown(i).len) }
+    if most > 0 { for i in 0..f.feeds.len() { if f.feeds[i].h != 0 { pic = std.num.max(pic, Native.video_size(f.feeds[i].h)) } } }
+    (pic, most)
+}
+fn Job.width(j: Job, f: Frame) -> u64 { if j.cli.scale == 1.0 { f.w } else { even(f.w.to_f64() * j.cli.scale) } }
+fn Job.height(j: Job, f: Frame) -> u64 { if j.cli.scale == 1.0 { f.h } else { even(f.h.to_f64() * j.cli.scale) } }
+
+/// How many encoders, threads for each, and workers.
+@derive(Copy)
+struct Crew { lanes: u64, threads: u64, jobs: u64 }
+
+/// As many as the cores can use, or as few as the memory needs: where it's short, fewer finish slower instead of not at all. What the command
+/// line says stays. Measured: an encoder keeps about 75 bytes for every pixel and 12 more for each thread, a worker about 10, a reader about
+/// 15 decoded pictures for each clip. `coarse` takes large steps, so a cache still knows its pieces when the memory left changes a little.
+fn Job.crew(j: Job, f: Frame, cores: u64, lanes: u64, coarse: bool) -> Crew needs { Native } {
+    let (pic, most) = j.footage_size(f)
+    let one = (j.width(f) * j.height(f)).to_f64()
+    let c = Crew { lanes, threads: if j.cli.threads > 0 { j.cli.threads } else { std.num.max(1, std.num.min(cores * 3 / 4 / lanes, 12)) }, jobs: if j.cli.jobs > 0 { j.cli.jobs } else { cores } }
+    let clip = pic.to_f64() * 15.0 * most.to_f64()
+    let room = Native.memory().to_f64() * 0.85 - 40.0e6
+    let few = if j.cli.jobs > 0 { c.jobs } else { std.num.min(c.jobs, 3) }
+    // Another encoder costs more than anything else, then come threads.
+    while j.cli.encoders == 0 && c.lanes > 1 && line_needs(one, c.lanes, std.num.min(c.threads, 2), few) + clip * c.lanes.to_f64() > room { c.lanes -= 1 }
+    while j.cli.threads == 0 && c.threads > 1 && line_needs(one, c.lanes, c.threads, few) + clip * c.lanes.to_f64() > room { c.threads = if coarse { c.threads * 2 / 3 } else { c.threads - 1 } }
+    while j.cli.jobs == 0 && c.jobs > 1 && line_needs(one, c.lanes, c.threads, c.jobs) + clip * c.lanes.to_f64() > room { c.jobs -= 1 }
+    c
+}
+
 /// Workers that only draw, an encoder that takes their pictures in order, and a reader that decodes footage once for all of them.
 /// Gives the number of workers. The encoder and the reader never come back from here.
 fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, std.sys.Stdio } fails { Refused } {
     let n = j.count()
     // One encoder keeps about eight cores busy. Each more costs as much memory as all the workers together.
     let lanes = std.num.min(if j.cli.encoders > 0 { j.cli.encoders } else if j.kept.on { kept_lanes(cores) } else { std.num.max(1, (cores + 4) / 8) }, 8)
+    lanes = std.num.min(lanes, if j.kept.on { j.plan.len() } else { in_parts(j.plan, lanes).len() })
+    let c = j.crew(f, cores, lanes, j.kept.on)
+    lanes = c.lanes
     if j.kept.on { j.kept.runs = in_runs(j.plan, lanes); lanes = std.num.min(lanes, j.kept.runs.len()) } else { j.plan = in_parts(j.plan, lanes); lanes = j.plan.len() }
-    let pic: i64 = 0
-    let most: u64 = 0
-    for i in 0..n { most = std.num.max(most, j.shown(i).len) }
-    if most > 0 { for i in 0..f.feeds.len() { if f.feeds[i].h != 0 { pic = std.num.max(pic, Native.video_size(f.feeds[i].h)) } } }
-    let w = if j.cli.scale == 1.0 { f.w } else { even(f.w.to_f64() * j.cli.scale) }
-    let h = if j.cli.scale == 1.0 { f.h } else { even(f.h.to_f64() * j.cli.scale) }
-    let jobs = if j.cli.jobs > 0 { j.cli.jobs } else { cores }
-    let threads = if j.cli.threads > 0 { j.cli.threads } else { std.num.max(1, std.num.min(cores * 3 / 4 / lanes, 12)) }
-    if j.cli.jobs == 0 && j.cli.threads == 0 {
-        // Where memory is short, fewer threads and workers finish slower instead of not at all. Measured: an encoder keeps
-        // about 75 bytes for every pixel and 12 more for each thread, a worker about 10, a reader about 15 decoded pictures for each clip.
-        let room = Native.memory().to_f64() * 0.85 - 40.0e6 - pic.to_f64() * 15.0 * (most * lanes).to_f64()
-        let one = (w * h).to_f64()
-        while threads > 1 && line_needs(one, lanes, threads, jobs) > room { threads -= 1 }
-        while jobs > 1 && line_needs(one, lanes, threads, jobs) > room { jobs -= 1 }
-    } else if j.kept.on && j.cli.jobs == 0 {
-        // The number of threads is part of a piece's name, so here it stays.
-        let room = Native.memory().to_f64() * 0.85 - 40.0e6
-        let one = (w * h).to_f64()
-        while lanes > 1 && line_needs(one, lanes, threads * 2, jobs) + pic.to_f64() * 15.0 * (most * lanes).to_f64() > room { lanes -= 1 }
-        while jobs > 1 && line_needs(one, lanes, threads * 2, jobs) + pic.to_f64() * 15.0 * (most * lanes).to_f64() > room { jobs -= 1 }
-    }
+    let (pic, most) = j.footage_size(f)
+    let w = j.width(f)
+    let h = j.height(f)
+    let jobs = c.jobs
+    j.cli.threads = c.threads
     if j.kept.on { let left: u64 = 0; for s in j.plan { left += s.to - s.from }; jobs = std.num.max(1, std.num.min(jobs, left)) }
-    j.cli.threads = threads
     let slots = std.num.max(3, std.num.min(jobs / lanes + 2, 64))
     if Native.line_open(lanes.to_i32(), slots.to_i32(), n.to_i64(), bytes_of(w, h).to_i64(), std.num.min((slots + 2) * most + 2, 512).to_i32(), pic) < 0 { fail refused() }
     for i in 1..n { if j.keys[i] == j.keys[i - 1] { Native.line_same(i.to_i64()) } }
@@ -365,10 +397,11 @@ fn Job.pick_encoder(mut j: Job) needs { Native } fails { Refused } {
 /// The key=value lines that go into the file.
 fn Job.notes(j: Job) -> str { "comment=Made with Blotion\n${j.cli.notes}" }
 
-fn Job.part(j: Job, from: u64) -> str {
-    let s = "$from"
+fn Job.part(j: Job, from: u64) -> str { "${j.dir}/${nine(from)}" }
+fn nine(n: u64) -> str {
+    let s = "$n"
     while s.len() < 9 { s = "0$s" }
-    "${j.dir}/$s"
+    s
 }
 
 fn Job.finish(mut j: Job, only_sound: bool) needs { Native, std.sys.Stdio } fails { Refused } {
@@ -385,14 +418,15 @@ fn Job.finish(mut j: Job, only_sound: bool) needs { Native, std.sys.Stdio } fail
     if j.cli.verb == "sequence" { std.sys.Stdio.write_out("${j.cli.out}: $total pictures, ${j.video.w}x${j.video.h}\n") catch { _ => () }; return }
     if j.cli.apart != "" && with {
         // The sound goes into a file of its own, and the video stays silent.
-        j.write_file(j.cli.apart, "", heard)?
+        j.write_file(j.cli.apart, std.bytes.Bytes.new(), heard)?
         with = false
     }
-    let list = ""
+    let list = std.bytes.Bytes.new()
     if !only_sound {
         let s = if j.kept.on { j.kept.parts.clone() } else { j.plan.clone() }
         s.sort_by { a, b => a.from.cmp(b.from) }
-        for x in s { if list != "" { list.push("\n") }; list.push(j.part(x.from)); if j.kept.on { list.push("\t${x.from}") } }
+        // Pieces of a cache count from 0, the others from where they belong.
+        for x in s { list.push_str("${if j.kept.on { x.from } else { 0 }}\t${if x.kept { "${j.kept.room}/${nine(x.from)}" } else { j.part(x.from) }}"); list.push_byte(0) }
     }
     let n = j.write_file(j.cli.out, list, if with { heard } else { "" })?
     if !only_sound && n.to_u64() != total { fail Refused { why: "${j.cli.out} has $n frames, not $total" } }
@@ -412,16 +446,17 @@ fn Job.encode_sound(j: Job, path: str, sound: Vec<f32>) -> str needs { Native } 
         let rate = ""
         for l in j.cli.notes.split("\n") { if l.starts_with("-rate=") { rate = l.clone() } }
         key = name_of(std.hash.blake3(std.bytes.of_str("sound 1 ${j.kept.made_by[0]} ${j.kept.made_by[1]} $kind $codec ${j.cli.audio_bits} $rate $n ${Native.sound_sum(sound.view_of(), 1)} ${Native.sound_sum(sound.view_of(), 2)}").view_of()))
-        if Native.keep_take(dir.view_of(), key, part.view_of(), n) > 0 { return at }
+        let had = "${j.kept.room}/sound"
+        if Native.keep_take(dir.view_of(), key, had, n) > 0 { return had }
     }
     if Native.sound(part.view_of(), path, sound.view_of(), sound.len() / 2, 48000, codec, j.cli.audio_bits.to_i64(), j.notes()) < 0 { fail refused() }
-    if key != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), key, n) }
+    if key != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), j.kept.room, key, n) }
     at
 }
 
 /// Writes one file out of finished parts and encoded sound.
-fn Job.write_file(j: Job, path: str, parts: str, heard: str) -> i64 needs { Native } fails { Refused } {
-    let n = Native.join(path, parts, heard, j.notes())
+fn Job.write_file(j: Job, path: str, parts: std.bytes.Bytes, heard: str) -> i64 needs { Native } fails { Refused } {
+    let n = Native.join(path, parts.view_of(), heard, j.notes())
     if n < 0 { fail refused() }
     n
 }

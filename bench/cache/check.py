@@ -114,5 +114,44 @@ size = lambda: sum(os.path.getsize(kept + "/" + x) for x in os.listdir(kept))
 ok = all([x.wait() == 0 for x in two]) and size() <= 1e6; print("ok " if ok else "BAD", f"four at once with room for 1 MB: {size()} bytes are left"); ok or bad.append("small")
 render(a, base, "--cache", kept); render(a, base | {"title": "x"}, "--cache", kept); before = size(); said = render(a, base, "--cache", kept, "--cache-size", str(before - 1)); said = render(a, base, "--cache", kept)
 ok = said["reused"] == said["frames"]; print("ok " if ok else "BAD", f"what was of use longest ago goes first: {said['reused']} frames of the newest are there"); ok or bad.append("oldest")
+
+# The folder itself: what isn't the cache's own stays, whatever it's called.
+def note(name, ok, more=""): print("ok " if ok else "BAD", name + (": " + str(more) if more else ""), flush=True); ok or bad.append(name)
+shutil.rmtree(kept); os.makedirs(d + "/mine/sub"); os.makedirs(kept + "/.blotion-cache.mineAA"); os.makedirs(kept + "/.blotion-cache.goneAA")
+theirs = [d + "/mine/lock", d + "/mine/000000000", d + "/mine/precious.txt", d + "/one.txt", kept + "/.blotion-cache.mineAA/000000000", kept + "/.blotion-cache.mineAA/letter.txt", kept + "/letter.txt"]
+for x in [*theirs, kept + "/.blotion-cache.goneAA/lock", kept + "/.blotion-cache.goneAA/000000000"]: open(x, "w").write("x")
+for x in (".blotion.planted", ".blotion.plantd", ".blotion-cache.plantd"): os.symlink(d + "/mine", kept + "/" + x)
+os.symlink(d + "/one.txt", kept + "/" + "a" * 64 + ".part"); os.symlink(d + "/one.txt", kept + "/.blotion-cache.goneAA/sound")
+old = time.time() - 7200
+for x in (d + "/mine", kept + "/.blotion-cache.mineAA", kept + "/.blotion-cache.goneAA"): os.utime(x, (old, old))
+render(a, base, "--cache", kept, "--cache-size", "1")
+note("links and strangers' files in the cache folder", all(os.path.exists(x) for x in theirs) and os.path.isdir(d + "/mine/sub"), "a folder with a link in it stays as well: " + str(os.path.isdir(kept + "/.blotion-cache.goneAA")))
+os.unlink(kept + "/.blotion-cache.goneAA/sound"); os.utime(kept + "/.blotion-cache.goneAA", (old, old)); render(a, base, "--cache", kept, "--cache-size", "1")
+note("a folder that a stopped render left", not os.path.exists(kept + "/.blotion-cache.goneAA"))
+shutil.rmtree(kept); os.mkdir(kept); long = subprocess.Popen([prog, "render", kept + "/long.mp4", "--props", json.dumps(base), "--scale", "3"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
+while not (w := [x for x in os.listdir(kept) if x.startswith(".blotion.")]): time.sleep(0.01)
+os.killpg(long.pid, signal.SIGSTOP); os.utime(kept + "/" + w[0], (old, old)); render(a, base, "--cache", kept); there = os.path.isdir(kept + "/" + w[0]); os.killpg(long.pid, signal.SIGCONT)
+note("a render without a cache that writes into the cache folder", there and long.wait() == 0, long.stderr.read().strip())
+odd = d + "/a\tb\nc"; os.mkdir(odd); render(odd + "/o.mp4", base); one = pictures(odd + "/o.mp4"); render(odd + "/o.mp4", base, "--cache", odd + "/k"); said = render(odd + "/o.mp4", base, "--cache", odd + "/k")
+note("a tab and a line break in the folder's name", said["reused"] == 360 and len(one) == 360 and pictures(odd + "/o.mp4") == want)
+open(d + "/file", "w").close(); r = subprocess.run([prog, "render", a, "--props", json.dumps(base), "--cache", d + "/file/k"], capture_output=True, text=True); said = render(a, base, "--try-cache", d + "/file/k")
+note("a cache that can't be made", r.returncode != 0 and said["rendered"] == 360 and "cacheProblem" in said, f"--cache says '{r.stderr.strip()[:60]}', --try-cache goes on: {said.get('cacheProblem', '')[:60]}")
+
+# Pages that stand still cost no more than without a cache, and those that move still move. `timed` tells both the time, as the edit command does.
+still = {"w": 1280, "h": 720, "font": font, "clips": [{"file": "", "frames": 600}], "timed": True, "page": "<b style='position:absolute;left:100px;top:80px;font:700 60px Bold;color:#fff'>Still</b>"}
+last = None; step("a page that stands still for 20 s", still, "none"); render(d + "/n.mp4", still); x, y = os.path.getsize(d + "/with.mp4"), os.path.getsize(d + "/n.mp4"); note("its size", x < y * 1.2, f"{x} bytes, {y} without a cache")
+move = "<style>@keyframes go{from{left:0}to{left:600px}}</style><div style='position:absolute;top:80px;width:90px;height:90px;background:#fff;animation:go 20s linear'></div>"
+film = f"<video src='{d}/a.mp4' at='1' style='position:absolute;left:0;top:300px;width:320px;height:180px'></video>"
+for name, page in (("a page that moves", move), ("a page that moves, with footage", move + film), ("a still page with footage", still["page"] + film)):
+    step(name, still | {"page": page}, "any"); n = len(set(last)); note(name + ": different pictures", n > 300 if "moves" in name else n < 20, n)
+
+# 4 seconds of 4K where memory is short, with the kernel holding the limit.
+if subprocess.run(["sudo", "-n", "systemd-run", "--version"], capture_output=True).returncode == 0:
+    big = {"w": 3840, "h": 2160, "font": font, "title": "Large", "clips": [{"file": d + "/a.mp4", "frames": 120}]}
+    for mb in (2000, 1000, 800):
+        for name, how in (("without a cache", []), ("with an empty cache", ["--cache", f"{d}/big{mb}"]), ("with a full one", ["--cache", f"{d}/big{mb}"])):
+            t = time.time(); r = subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect", f"--uid={os.getuid()}", "-p", f"MemoryMax={mb}M", "-p", "MemorySwapMax=0", prog, "render", d + "/big.mp4", "--props", json.dumps(big), *how], capture_output=True, text=True)
+            note(f"4K in {mb} MB {name}", r.returncode == 0 and len(pictures(d + "/big.mp4")) == 120 and ("full" not in name or '"reused":120' in r.stdout), f"{time.time() - t:.1f} s {r.stderr.strip()[:80]}")
+else: print("--  no systemd-run, so nothing was tried with little memory")
 shutil.rmtree(d)
 print("everything held" if not bad else f"FAILED: {bad}"); sys.exit(bool(bad))

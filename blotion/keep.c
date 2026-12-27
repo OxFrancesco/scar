@@ -54,7 +54,7 @@ static uint32_t *spots; static size_t spot_room;           // finds a file by it
 static uint64_t *hints; static size_t hint_count, hint_room; // names that files such as SVG drawings mention
 static int noting;                                          // whether pages are being noted
 static pid_t owner;                                         // set once the workers start: from then on nothing new should be opened
-static int64_t *odd;                                        // shared: files that workers opened and the dry run knew nothing of
+static int64_t *odd;                                        // shared: files that workers opened and the dry run knew nothing of, pieces that found no room, and why
 
 static int mark_of(const char *real, Mark *m) {
   struct stat s;
@@ -287,12 +287,19 @@ int32_t blot_keep_start(int64_t *out, size_t n) {
 }
 // The workers are about to start.
 int32_t blot_keep_watch(void) {
-  odd = mmap(NULL, sizeof *odd, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  odd = mmap(NULL, 3 * sizeof *odd, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (odd == MAP_FAILED) { odd = NULL; FAIL("no shared memory: %s", strerror(errno)); }
   owner = getpid();
   return 0;
 }
 int64_t blot_keep_odd(void) { return odd ? __atomic_load_n(odd, __ATOMIC_SEQ_CST) : 0; }
+static void lost(int e) { if (odd) { __atomic_store_n(odd + 2, e, __ATOMIC_SEQ_CST); __atomic_fetch_add(odd + 1, 1, __ATOMIC_SEQ_CST); } }
+// How many pieces couldn't be put into the cache. `blot_why` then says what was in the way.
+int64_t blot_keep_lost(void) {
+  int64_t n = odd ? __atomic_load_n(odd + 1, __ATOMIC_SEQ_CST) : 0;
+  if (n) blot_say("%lld pieces don't fit into the cache: %s", (long long)n, strerror((int)odd[2]));
+  return n;
+}
 
 // ---------------------------------------------------------------- the folder
 
@@ -304,28 +311,84 @@ static int make_folders(const char *path) {
 }
 static char *text(const uint8_t *s, size_t n) { char *t = malloc(n + 1); memcpy(t, s, n); t[n] = 0; return t; }
 
-// A folder for this render inside the cache, so finished pieces can go in and out by name alone. A lock says that it's in use.
+// Every render has a folder of its own inside the cache, for pieces on their way in and out. Its name is only ours, `.blotion-cache.` and six
+// letters, because other folders of Blotion can lie beside it. A lock says that it's in use.
+#define ROOM ".blotion-cache."
+enum { ROOM_LEN = sizeof ROOM - 1 };
 int64_t blot_keep_room(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
   char *d = text(dir, n), t[PATH_MAX], lock[PATH_MAX + 8];
-  if (make_folders(d)) FAIL("cannot make the cache folder %.300s: %s", d, strerror(errno));
-  int k = snprintf(t, sizeof t, "%s/.blotion.XXXXXX", d);
+  if (make_folders(d)) { blot_say("cannot make the cache folder %.300s: %s", d, strerror(errno)); free(d); return -1; }
+  int k = snprintf(t, sizeof t, "%s/" ROOM "XXXXXX", d);
   free(d);
   if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
   if (!mkdtemp(t)) FAIL("cannot write in the cache folder: %s", strerror(errno));
   snprintf(lock, sizeof lock, "%s/lock", t);
-  busy = open(lock, O_CREAT | O_RDWR | O_CLOEXEC, 0666);
-  if (busy < 0 || flock(busy, LOCK_EX | LOCK_NB)) FAIL("cannot lock the cache folder: %s", strerror(errno));
+  busy = open(lock, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (busy < 0 || flock(busy, LOCK_EX | LOCK_NB)) {
+    blot_say("cannot write in the cache folder: %s", strerror(errno));
+    if (busy >= 0) { close(busy); busy = -1; unlink(lock); }
+    rmdir(t);
+    return -1;
+  }
   memcpy(out, t, k);
   return k;
+}
+
+static int all_of(const char *s, size_t n, int (*is)(int)) { for (size_t i = 0; i < n; i++) if (!is((unsigned char)s[i])) return 0; return 1; }
+static int is_piece(const char *s) { return strlen(s) == 69 && all_of(s, 64, isxdigit) && !strcmp(s + 64, ".part"); }
+static int is_room(const char *s) { return !strncmp(s, ROOM, ROOM_LEN) && strlen(s) == ROOM_LEN + 6 && all_of(s + ROOM_LEN, 6, isalnum); }
+// The files a render makes in its folder: the lock, pieces under the number of their first frame, the sound, and pieces on their way in.
+static int is_ours(const char *s) {
+  size_t n = strlen(s);
+  return !strcmp(s, "lock") || !strcmp(s, "sound") || (n >= 9 && all_of(s, n, isdigit)) || (n == 68 && !strncmp(s, "new-", 4) && all_of(s + 4, 64, isxdigit));
+}
+// Removes the folder `name` of the cache folder `in` when it's really one of ours, and holds nothing else. Links are never followed: everything goes
+// through the folder that was looked at, and never through a path.
+static void clear_room(int in, const char *name) {
+  struct stat top, was, s;
+  if (!is_room(name) || fstat(in, &top) || fstatat(in, name, &was, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(was.st_mode) || was.st_uid != geteuid() || was.st_dev != top.st_dev) return;
+  int at = openat(in, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (at < 0) return;
+  int lock = -1, fine = !fstat(at, &s) && s.st_ino == was.st_ino && s.st_dev == was.st_dev;
+  if (fine) {
+    lock = openat(at, "lock", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    // Between a folder and its lock lies a moment.
+    if (lock < 0) fine = errno == ENOENT && time(NULL) - was.st_mtime >= 60; else fine = !flock(lock, LOCK_EX | LOCK_NB);
+  }
+  int again = fine ? dup(at) : -1; DIR *w = again < 0 ? NULL : fdopendir(again); struct dirent *x;
+  if (again >= 0 && !w) close(again);
+  if (!w) fine = 0;
+  while (fine && (x = readdir(w))) if (strcmp(x->d_name, ".") && strcmp(x->d_name, "..") && (!is_ours(x->d_name) || fstatat(at, x->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid())) fine = 0;
+  if (fine) {
+    rewinddir(w);
+    while ((x = readdir(w))) if (is_ours(x->d_name) && strcmp(x->d_name, "lock")) unlinkat(at, x->d_name, 0);
+    unlinkat(at, "lock", 0);
+    unlinkat(in, name, AT_REMOVEDIR);
+  }
+  if (w) closedir(w);
+  if (lock >= 0) close(lock);
+  close(at);
+}
+// This render is done with its folder.
+void blot_keep_leave(const uint8_t *room, size_t n) {
+  char *t = text(room, n), *cut = strrchr(t, '/');
+  if (busy >= 0) close(busy);
+  busy = -1;
+  if (cut) {
+    *cut = 0;
+    int in = open(cut == t ? "/" : t, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (in >= 0) { clear_room(in, cut + 1); close(in); }
+  }
+  free(t);
 }
 
 #define ENDED 0x424C4F54454E44ll
 // The last record of a finished piece: how many pictures, how many bytes, and a sum over them.
 static int piece_ok(const char *path, int64_t frames) {
-  int fd = open(path, O_RDONLY | O_CLOEXEC), ok = 0; struct stat s;
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK), ok = 0; struct stat s;
   if (fd < 0) return 0;
   int64_t m[5];
-  if (!fstat(fd, &s) && s.st_size > (off_t)sizeof m) {
+  if (!fstat(fd, &s) && S_ISREG(s.st_mode) && s.st_size > (off_t)sizeof m) {
     uint8_t *b = mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
     if (b != MAP_FAILED) {
       size_t n = s.st_size - sizeof m;
@@ -338,14 +401,16 @@ static int piece_ok(const char *path, int64_t frames) {
   return ok;
 }
 static int copy_file(const char *from, const char *to) {
-  int a = open(from, O_RDONLY | O_CLOEXEC), b = a < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666), bad = b < 0;
+  int a = open(from, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK), b = a < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666), bad = b < 0;
   char *q = malloc(1 << 20); ssize_t n = 0;
   while (!bad && (n = read(a, q, 1 << 20)) > 0) for (ssize_t w, k = 0; k < n; k += w) if ((w = write(b, q + k, n - k)) <= 0) { bad = 1; break; }
   if (n < 0) bad = 1;
+  int e = errno;
   free(q);
   if (a >= 0) close(a);
-  if (b >= 0 && close(b)) bad = 1;
+  if (b >= 0 && close(b)) bad = 1, e = errno;
   if (bad && b >= 0) unlink(to);
+  errno = e;
   return bad ? -1 : 0;
 }
 static void piece_name(char *o, size_t n, const char *dir, const char *key) { snprintf(o, n, "%s/%s.part", dir, key); }
@@ -357,65 +422,52 @@ int32_t blot_keep_take(const uint8_t *dir, size_t dn, const uint8_t *key, size_t
   int ok = !link(p, t) || (errno != ENOENT && !copy_file(p, t));
   if (ok && !piece_ok(t, frames)) { unlink(t); unlink(p); ok = 0; }
   // The date says when it was last of use.
-  if (ok) utimensat(AT_FDCWD, p, (struct timespec[2]){{.tv_nsec = UTIME_NOW}, {.tv_nsec = UTIME_NOW}}, 0);
+  if (ok) utimensat(AT_FDCWD, p, (struct timespec[2]){{.tv_nsec = UTIME_NOW}, {.tv_nsec = UTIME_NOW}}, AT_SYMLINK_NOFOLLOW);
   free(d); free(k); free(t);
   return ok;
 }
 
-// Keeps the finished piece `part`. Whoever looks finds all of it or nothing. A piece isn't kept when a file changed while it was made, or a
-// worker opened one that its name knows nothing of.
-int32_t blot_keep_piece(const char *part, const char *dir, const char *key, int64_t frames) {
+// Keeps the finished piece `part`, which lies beside the video. Whoever looks finds all of it or nothing. A piece isn't kept when a file changed
+// while it was made, or a worker opened one that its name knows nothing of. A cache without room is no reason to stop.
+int32_t blot_keep_put(const uint8_t *from, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *room, size_t rn, const uint8_t *key, size_t kn, int64_t frames) {
   if (blot_keep_odd() || !all_same()) return 0;
-  char p[PATH_MAX]; struct stat s;
-  int fd = open(part, O_RDWR | O_CLOEXEC);
-  if (fd < 0 || fstat(fd, &s)) { if (fd >= 0) close(fd); return 0; }
-  uint8_t *b = mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (b == MAP_FAILED) { close(fd); return 0; }
-  int64_t m[5] = {ENDED, frames, s.st_size, (int64_t)sum_of(b, s.st_size, 11), 0};
-  munmap(b, s.st_size);
-  int ok = pwrite(fd, m, sizeof m, s.st_size) == sizeof m;
-  if (close(fd)) ok = 0;
-  if (!ok) { if (truncate(part, s.st_size)) { /* the join stops at the broken record */ } return 0; }
-  piece_name(p, sizeof p, dir, key);
-  if (!link(part, p) || errno == EEXIST) return 1;
-  // No links on this disk: a copy under another name first, then its own.
-  char t[PATH_MAX + 32]; snprintf(t, sizeof t, "%s.new-%d", part, getpid());
-  if (copy_file(part, t) || rename(t, p)) { unlink(t); return 0; }
-  return 1;
-}
-int32_t blot_keep_put(const uint8_t *part, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, int64_t frames) {
-  char *p = text(part, pn), *d = text(dir, dn), *k = text(key, kn);
-  int r = blot_keep_piece(p, d, k, frames);
-  free(p); free(d); free(k);
+  char *part = text(from, pn), *d = text(dir, dn), *w = text(room, rn), *k = text(key, kn), p[PATH_MAX], t[PATH_MAX]; struct stat s;
+  int r = 0, fd = open(part, O_RDWR | O_CLOEXEC);
+  uint8_t *b = fd < 0 || fstat(fd, &s) ? MAP_FAILED : mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (b != MAP_FAILED) {
+    int64_t m[5] = {ENDED, frames, s.st_size, (int64_t)sum_of(b, s.st_size, 11), 0};
+    munmap(b, s.st_size);
+    if (pwrite(fd, m, sizeof m, s.st_size) != sizeof m) { if (ftruncate(fd, s.st_size)) { /* the join stops at the broken record */ } }
+    else {
+      piece_name(p, sizeof p, d, k);
+      snprintf(t, sizeof t, "%s/new-%s", w, k);
+      // On another disk, or one without links: a copy in this render's folder first, then its own name.
+      if (!link(part, p) || errno == EEXIST) r = 1;
+      else if (copy_file(part, t)) lost(errno);
+      else if (rename(t, p)) { lost(errno); unlink(t); }
+      else r = 1;
+    }
+  }
+  if (fd >= 0) close(fd);
+  free(part); free(d); free(w); free(k);
   return r;
 }
 int blot_piece_ends(int64_t first) { return first == ENDED; }
 
 typedef struct { char name[80]; int64_t size, used; } Piece;
 static int by_use(const void *a, const void *b) { const Piece *x = a, *y = b; return x->used < y->used ? -1 : x->used > y->used; }
-static int is_piece(const char *s) { size_t n = strlen(s); if (n != 69 || strcmp(s + 64, ".part")) return 0; for (int i = 0; i < 64; i++) if (!isxdigit((unsigned char)s[i])) return 0; return 1; }
 
 // Takes away what was of use longest ago until no more than `most` bytes are left, and what renders left behind that were stopped half-way.
 int64_t blot_keep_trim(const uint8_t *dir, size_t n, int64_t most) {
-  char *d = text(dir, n), p[PATH_MAX]; DIR *o = opendir(d); struct dirent *e; struct stat s;
+  char *d = text(dir, n);
+  int in = open(d, O_RDONLY | O_DIRECTORY | O_CLOEXEC), again = in < 0 ? -1 : dup(in);
+  free(d);
+  DIR *o = again < 0 ? NULL : fdopendir(again); struct dirent *e; struct stat s;
   Piece *all = NULL; size_t count = 0, room = 0; int64_t sum = 0;
-  if (!o) { free(d); return 0; }
+  if (!o) { if (again >= 0) close(again); if (in >= 0) close(in); return 0; }
   while ((e = readdir(o))) {
-    snprintf(p, sizeof p, "%s/%s", d, e->d_name);
-    if (!strncmp(e->d_name, ".blotion.", 9)) {
-      if (stat(p, &s) || !S_ISDIR(s.st_mode)) continue;
-      char q[PATH_MAX + 260]; snprintf(q, sizeof q, "%s/lock", p);
-      int fd = open(q, O_RDWR | O_CLOEXEC);
-      // Between a folder and its lock lies a moment.
-      if (fd < 0 ? time(NULL) - s.st_mtime < 60 : flock(fd, LOCK_EX | LOCK_NB)) { if (fd >= 0) close(fd); continue; }
-      DIR *w = opendir(p); struct dirent *x;
-      while (w && (x = readdir(w))) if (strcmp(x->d_name, ".") && strcmp(x->d_name, "..")) { snprintf(q, sizeof q, "%s/%s", p, x->d_name); unlink(q); }
-      if (w) closedir(w);
-      rmdir(p);
-      if (fd >= 0) close(fd);
-      continue;
-    }
-    if (!is_piece(e->d_name) || stat(p, &s)) continue;
+    if (is_room(e->d_name)) { clear_room(in, e->d_name); continue; }
+    if (!is_piece(e->d_name) || fstatat(in, e->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid()) continue;
     if (count == room) all = realloc(all, (room = room ? room * 2 : 256) * sizeof *all);
     snprintf(all[count].name, sizeof all->name, "%s", e->d_name);
     all[count].size = s.st_size; all[count++].used = s.st_mtim.tv_sec * 1000000000ll + s.st_mtim.tv_nsec;
@@ -424,8 +476,8 @@ int64_t blot_keep_trim(const uint8_t *dir, size_t n, int64_t most) {
   closedir(o);
   if (sum > most) {
     qsort(all, count, sizeof *all, by_use);
-    for (size_t i = 0; i < count && sum > most; i++) { snprintf(p, sizeof p, "%s/%s", d, all[i].name); if (!unlink(p)) sum -= all[i].size; }
+    for (size_t i = 0; i < count && sum > most; i++) if (!unlinkat(in, all[i].name, 0)) sum -= all[i].size;
   }
-  free(all); free(d);
+  close(in); free(all);
   return sum;
 }

@@ -2,6 +2,7 @@
 // and the kernel for worker processes. Every picture and every decision is made in Blood.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <malloc.h>
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
@@ -547,6 +548,7 @@ int32_t blot_enc_close(int64_t h) {
   int r = enc_flush(e);
   if (fclose(e->out)) { snprintf(why, sizeof why, "cannot finish the video: %s", strerror(errno)); r = -1; }
   avcodec_free_context(&e->c); av_frame_free(&e->f); av_packet_free(&e->p); sws_freeContext(e->sws); free(e);
+  malloc_trim(0);  // the next encoder may come from the same process, and memory may be short
   return r;
 }
 
@@ -766,11 +768,10 @@ static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
     i = to;
   }
 }
-// Where in the video a part begins. Cuts that off the path.
-static int64_t part_from(char *one) { char *t = strchr(one, '\t'); if (!t) return 0; *t = 0; return atoll(t + 1); }
+// The list of parts: for each the frame it begins at, a tab, its path and a zero, because a path can hold anything else. Goes past the number.
+static int64_t part_from(char **one) { char *end; int64_t n = strtoll(*one, &end, 10); if (*end == '\t') *one = end + 1; return n; }
 
-// Joins parts (paths split by newlines, in order) and the sound (a file from `blot_sound`, or nothing) into one file.
-// A number after a path and a tab says where in the video that part begins, for parts that count from 0.
+// Joins parts (a list as `part_from` reads it, in order) and the sound (a file from `blot_sound`, or nothing) into one file.
 int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const uint8_t *heard, size_t hn, const uint8_t *comment, size_t mn) {
   char *path = text_of(out, on), *list = text_of(parts, pn), *said = text_of(heard, hn), *note = text_of(comment, mn);
   AVFormatContext *f = NULL;
@@ -786,9 +787,10 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
   if (*list) vs = avformat_new_stream(f, NULL);
   if (*list) {
     // Copied footage comes from other encoders, so look at all parts before the first is written.
-    char *all = strdup(list), *keep = NULL; uint8_t *was = NULL; int64_t bytes = -1;
-    for (char *q = strtok_r(all, "\n", &keep); q; q = strtok_r(NULL, "\n", &keep)) {
-      int64_t m[11]; part_from(q);
+    uint8_t *was = NULL; int64_t bytes = -1;
+    for (char *next = list, *q; next < list + pn;) {
+      q = next; next += strlen(next) + 1;
+      int64_t m[11]; part_from(&q);
       FILE *in = fopen(q, "rb");
       if (!in || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", q);
       uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -801,7 +803,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
       if (bytes < 0) was = x, bytes = m[6];
       else { if (m[0] != AV_CODEC_ID_H264 || (bytes == m[6] && !memcmp(was, x, bytes))) {} else uneven = 1; av_free(x); }
     }
-    av_free(was); free(all);
+    av_free(was);
   }
   if (*said) {
     if (!(sound = fopen(said, "rb"))) FAIL("the sound is missing");
@@ -813,12 +815,13 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     if (!sound_next(sound, ap)) av_packet_free(&ap);
   }
   int open = 0;
-  char *save = NULL, *one = *list ? strtok_r(list, "\n", &save) : NULL;
+  char *one = *list ? list : NULL, *after = list;
   do {
     FILE *in = NULL;
     int64_t m[11];
     if (one) {
-      shift = part_from(one);
+      after = one + strlen(one) + 1;
+      shift = part_from(&one);
       if (!(in = fopen(one, "rb")) || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", one);
       setvbuf(in, NULL, _IOFBF, 1 << 20);
       uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -877,7 +880,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
       seen++;
     }
     if (in) fclose(in);
-    one = one ? strtok_r(NULL, "\n", &save) : NULL;
+    one = one && after < list + pn ? after : NULL;
   } while (one);
   if ((e = av_write_trailer(f)) < 0) FAIL("cannot finish %.300s: %s", path, av_err2str(e));
   if (f->pb) avio_closep(&f->pb);

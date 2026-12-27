@@ -28,16 +28,18 @@ fn all_are(p: [u8], v: u8) -> bool { let any: u8 = 0; for x in p { any = any | (
 /// Whether a look changes nothing.
 fn Look.is_plain(k: Look) -> bool { k.opacity >= 1.0 && k.radius <= 0.0 && k.inside is .None && k.matrix is .None && k.blend is .Normal }
 
-/// Notes what a page depends on besides its text: its style sheet, its fonts and the files it names.
+/// Notes what a page depends on besides its text and the time: its style sheet, its fonts and the files it names. The time only counts for pages
+/// that move, and whoever draws them notes it.
 fn Web.vouch(w: Web, mut f: Frame, src: str) needs { Native } {
     if !f.plan || f.salt == 0 { return }
     Native.page(src, w.css, w.root)
     let k = std.hash.wyhash(w.css, std.hash.wyhash(w.root, 19))
     for q in w.fonts { k = std.hash.wymix(std.hash.wyhash(q.name, k) ^ std.hash.wyhash(q.path, 20), q.weight.to_bits() ^ (if q.slant { 0xE703_7ED1_A0B4_28DB } else { 0x5851_F42D_4C95_7F2D })) }
-    let _ = f.noted(19, [(k >> 32).to_f64(), (k & 0xFFFF_FFFF).to_f64(), w.time ?? -1.0, if w.time is .Some(_) { 1.0 } else { 0.0 }])
+    let _ = f.noted(19, [(k >> 32).to_f64(), (k & 0xFFFF_FFFF).to_f64()])
 }
 
 /// `custom` for a drawing that is a page and nothing else: `src` and `depends` say all there is to it, besides the files that `src` names.
+/// When something in the page moves by itself, the time has to be in `depends`.
 pub fn Frame.page_custom(mut f: Frame, w: Web, src: str, depends: [f64]) -> bool needs { Native } { w.vouch(mut f, src); f.noted(1, depends) }
 
 /// The effects that come with Blotion. Their notes hold every setting.
@@ -57,14 +59,15 @@ fn is_own_effect(name: str) -> bool { for n in EFFECTS { if n == name { return t
 // ---- pieces
 
 /// What a render with `--cache` or `--copy-footage` knows besides the rest. `parts` is the whole video in pieces, in order, and `names` what those
-/// that start at a frame are called in the cache. The job's own `plan` only has those that have to be made. `runs` are neighbours among them that one encoder makes in one go.
-struct Kept { on: bool, salt: u64, made_by: [u64; 2], bare: Vec<bool>, parts: Vec<Stretch>, names: Vec<(u64, str)>, runs: Vec<Stretch>, idle: bool, reused: u64, copied: u64, unsure: u64, began: f64, why_not: str }
+/// that start at a frame are called in the cache. The job's own `plan` only has those that have to be made. `runs` are neighbours among them that one encoder makes in one go. `room` is
+/// this render's own folder inside the cache, where the pieces lie that were there already. `problem` says why the cache couldn't be used.
+struct Kept { on: bool, salt: u64, made_by: [u64; 2], bare: Vec<bool>, parts: Vec<Stretch>, names: Vec<(u64, str)>, runs: Vec<Stretch>, room: str, problem: str, idle: bool, reused: u64, copied: u64, unsure: u64, began: f64, why_not: str }
 
 fn Kept.start(c: Cli) -> Kept needs { Native } fails { Refused } {
-    let k = Kept { on: c.verb == "render" && (c.keep != "" || c.copying), salt: 0, made_by: [0, 0], bare: [], parts: [], names: [], runs: [], idle: false, reused: 0, copied: 0, unsure: 0, began: Native.clock(), why_not: "" }
+    let k = Kept { on: c.verb == "render" && (c.keep != "" || c.copying), salt: 0, made_by: [0, 0], bare: [], parts: [], names: [], runs: [], room: "", problem: "", idle: false, reused: 0, copied: 0, unsure: 0, began: Native.clock(), why_not: "" }
     if !k.on { return k }
     let n: [i64; 3] = [0, 0, 0]
-    if Native.keep_start(mut n[0..3]) < 0 { fail refused() }
+    if Native.keep_start(mut n[0..3]) < 0 { if !c.wish { fail refused() }; k.problem = refused().why; k.on = c.copying; return k }
     k.made_by = [n[0].to_u64(), n[1].to_u64()]
     k.salt = n[2].to_u64()
     k
@@ -83,10 +86,15 @@ pub struct Reuse { pub reused: u64, pub copied: u64, pub uncacheable: u64 }
 /// `.None` for a render without a cache and without copied footage. Ask when `Job.next` has given `.None`.
 pub fn Job.reuse(j: Job) -> Option<Reuse> { if j.kept.on { .Some(Reuse { reused: j.kept.reused, copied: j.kept.copied, uncacheable: j.kept.unsure }) } else { .None } }
 
+/// Why a cache that was only a wish (`--try-cache`) wasn't used, or why new pieces couldn't be put into it. Empty when all went well. Ask when
+/// `Job.next` has given `.None`.
+pub fn Job.cache_problem(j: Job) -> str { j.kept.problem.clone() }
+
+fn said(name: str, why: str) -> str { if why == "" { return "" }; let b = std.bytes.Bytes.new(); std.json.push_str_with(mut b, why, std.json.PutStrOptions {}); ",\"$name\":${std.text.from_utf8_lossy(b.view_of())}" }
 /// One line for programs: how many frames came from where.
 fn Kept.tell(k: Kept, all: u64) needs { Native, std.sys.Stdio } {
-    if !k.on { return }
-    let why = if k.why_not == "" { "" } else { let b = std.bytes.Bytes.new(); std.json.push_str_with(mut b, k.why_not, std.json.PutStrOptions {}); ",\"notCopied\":${std.text.from_utf8_lossy(b.view_of())}" }
+    if !k.on && k.problem == "" { return }
+    let why = "${said("notCopied", k.why_not)}${said("cacheProblem", k.problem)}"
     std.sys.Stdio.write_out("{\"frames\":$all,\"rendered\":${all - k.reused - k.copied},\"reused\":${k.reused},\"copied\":${k.copied},\"uncacheable\":${k.unsure},\"seconds\":${std.f64.floor((Native.clock() - k.began) * 1000.0 + 0.5) / 1000.0}$why}\n") catch { _ => () }
 }
 
@@ -104,7 +112,8 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
     let n = j.count()
     let whole = j.cli.scale == 1.0
     let glass = f.alpha.len() > 0
-    if j.cli.threads == 0 { j.cli.threads = if j.lines_up(f) { std.num.max(1, std.num.min(cores * 3 / 4 / std.num.max(1, (cores + 4) / 8), 12)) } else { 4 } }
+    // The number of threads is part of every piece's name, so it has to be settled now, with an eye on the memory.
+    if j.cli.threads == 0 { j.cli.threads = if j.lines_up(f) { j.crew(f, cores, kept_lanes(cores), true).threads } else { j.apart_threads() } }
     let (name, pix, opts) = j.recipe(glass)
     if j.cli.copying { j.copy_footage(f, name, pix) }
     // What's left between the copies.
@@ -139,12 +148,14 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
         }
         h.update(b.view_of())
         let key = name_of(h.finish())
-        let at = std.bytes.of_str(j.part(s.from))
-        if Native.keep_take(dir.view_of(), key, at.view_of(), (s.to - s.from).to_i64()) > 0 { j.kept.reused += s.to - s.from }
+        if Native.keep_take(dir.view_of(), key, "${j.kept.room}/${nine(s.from)}", (s.to - s.from).to_i64()) > 0 {
+            j.kept.reused += s.to - s.from
+            for q in 0..j.kept.parts.len() { if j.kept.parts[q].from == s.from { j.kept.parts[q].kept = true } }
+        }
         else { made.push(s); j.kept.names.push((s.from, move key)) }
     }
     j.plan = move made
-    if j.plan.len() > 0 && Native.keep_watch() < 0 { fail refused() }
+    if Native.keep_watch() < 0 { fail refused() }
 }
 
 /// Cuts the frames `from` to `to` into pieces, onto `parts` and `plan`. Where a piece ends follows from what's shown there and not from the number
@@ -155,13 +166,17 @@ fn Job.cut(mut j: Job, f: Frame, from: u64, to: u64) needs { Native } {
     let least = std.num.max(1, (short * fps + 0.5).to_u64())
     let most = std.num.max(least + 1, (long * fps + 0.5).to_u64())
     let near = std.num.max(1, (0.4 * fps + 0.5).to_u64())
+    // A picture that stands still costs next to nothing to draw again, but every start of a piece costs a whole picture. So no piece starts in it.
+    let still = std.num.max(most, (10.0 * fps + 0.5).to_u64())
     let s = from
     while s < to {
         let end = to
         let best = std.u64.MAX
         for i in s + 1..to {
             if i - s >= near && j.is_cut(i) { end = i; break }
-            if i - s > most { break }
+            if i - s >= still { if best == std.u64.MAX { end = i }; break }
+            if j.keys[i] == j.keys[i - 1] { continue }
+            if i - s > most { if best == std.u64.MAX { end = i }; break }
             if i - s < least { continue }
             // The last piece takes what would be too short alone.
             if to - s <= most { continue }
@@ -243,7 +258,7 @@ fn Job.end_piece(j: Job, s: Stretch) needs { Native } fails { Refused } {
     let name = ""
     for q in j.kept.names { if q.0 == s.from { name = q.1.clone() } }
     if Native.enc_close(j.enc) < 0 { fail refused() }
-    if name != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), name, (s.to - s.from).to_i64()) }
+    if name != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), j.kept.room, name, (s.to - s.from).to_i64()) }
 }
 
 /// Takes footage over as it was filmed wherever nothing lies over it.
