@@ -1,27 +1,40 @@
-// How things move: springs you can catch, flings, resistance at the ends, and how fast a finger was going.
+// How things move, on the design system's motion tokens: springs you can catch, flings, resistance at the ends, and how fast a finger was going.
 export const now = () => performance.now();
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 export const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
-/** Critically damped unless told otherwise. `response` is seconds, as Apple counts it. */
-export class Spring {
+/** Something that goes from where it is to where it's told, and can be caught on the way. */
+export interface Mover { x: number; to: number; v: number; readonly still: boolean; jump(x: number): this; aim(to: number, v?: number): this; step(dt: number, eps?: number): boolean }
+
+/** The design system's one bounce (stiffness 320, damping 20), only for what a person drags, as it lands. */
+export class Spring implements Mover {
   v = 0; to: number;
-  constructor(public x: number, public response = 0.32, public damping = 1) { this.to = x; }
+  constructor(public x: number) { this.to = x; }
   jump(x: number) { this.x = this.to = x; this.v = 0; return this; }
   aim(to: number, v?: number) { this.to = to; if (v !== undefined) this.v = v; if (calm()) this.jump(to); return this; }
   get still() { return this.x === this.to && this.v === 0; }
   step(dt: number, eps = 0.01) {
     if (this.still) return false;
-    const w = (2 * Math.PI) / this.response;
-    for (let left = Math.min(dt, 0.064); left > 0; left -= 0.004) {
-      const h = Math.min(left, 0.004);
-      this.v += (-w * w * (this.x - this.to) - 2 * this.damping * w * this.v) * h;
-      this.x += this.v * h;
-    }
+    for (let left = Math.min(dt, 0.064); left > 0; left -= 0.004) { const h = Math.min(left, 0.004); this.v += (-320 * (this.x - this.to) - 20 * this.v) * h; this.x += this.v * h; }
     if (Math.abs(this.x - this.to) < eps && Math.abs(this.v) < eps * 8) { this.x = this.to; this.v = 0; }
     return true;
   }
+}
+
+/** Everything else moves on --ease-out, over --duration-ui unless it crosses the screen (300 ms, the layout's time). */
+export class Glide implements Mover {
+  v = 0; to: number; private from: number; private t = 1;
+  constructor(public x: number, private ms = 200) { this.to = this.from = x; }
+  jump(x: number) { this.x = this.to = this.from = x; this.t = 1; return this; }
+  aim(to: number) { if (to === this.to && this.t < 1) return this; this.from = this.x; this.to = to; this.t = 0; if (calm() || to === this.x) this.jump(to); return this; }
+  get still() { return this.t >= 1; }
+  step(dt: number, _eps?: number) { if (this.still) return false; this.t = Math.min(1, this.t + (dt * 1000) / this.ms); this.x = this.t >= 1 ? this.to : mix(this.from, this.to, easeOut(this.t)); return true; }
+}
+/** --ease-out, cubic-bezier(0.23, 1, 0.32, 1), as a number. */
+export function easeOut(x: number) {
+  const at = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  let lo = 0, hi = 1; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (at(0.23, 0.32, m) < x) lo = m; else hi = m; } return at(1, 1, (lo + hi) / 2);
 }
 
 /** Past the end, less and less follows. */

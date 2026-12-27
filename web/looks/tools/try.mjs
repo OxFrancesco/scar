@@ -10,7 +10,7 @@ async function drag(t, pts, { hold = 0, steps = 14, shot, ms = 14, mouse = false
   if (end) await wait(end); if (shot) await t.p.screenshot({ path: `out/try-${shot}.png` }); if (mouse) await t.p.mouse.up(); else await t.touch("touchEnd");
 }
 const tap = async (t, x, y) => { await t.touch("touchStart", x, y); await wait(40); await t.touch("touchEnd"); await wait(120); };
-const step = async (t, name, f) => { const a = await st(t.p); await f(); await wait(700); const b = await st(t.p); console.log(`  ${name}: ${diff(a, b)}`); return b; };
+const step = async (t, name, f) => { const a = await st(t.p); await f(); await wait(1100); const b = await st(t.p); console.log(`  ${name}: ${diff(a, b)}`); return b; };
 const box = (p, q) => p.locator(q).first().boundingBox();
 
 for (const f of only) for (const phone of [true, false]) {

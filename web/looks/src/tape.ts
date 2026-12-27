@@ -26,7 +26,7 @@ start("tape", (d, leave) => {
   new Overview(d, "x", all, () => [tl.at(0), tl.at(tl.cv.clientWidth)]);
   onSplit((t) => tl.splitAt(t));
   if (!phone) return h("div", { class: "app" }, topBar(d, leave), h("main", { class: "stage" }, player(d)), toolRow(d), all, host);
-  const first = (): Act[] => [{ id: "split", icon: "split", label: "Split", run: () => splitHere(d) }, { id: "add", icon: "add", label: "Add", run: () => panel(d, "add") }, { id: "sound", icon: "sound", label: "Sound", run: () => panel(d, "sound") }, { id: "ask", icon: "agent", label: "Claude", run: () => panel(d, "ask") }];
+  const first = (): Act[] => [{ id: "split", icon: "split", label: "Split", run: () => splitHere(d) }, { id: "add", icon: "add", label: "Add", run: () => panel(d, "add") }, { id: "sound", icon: "sound", label: "Sound", run: () => panel(d, "sound") }, { id: "ask", icon: "claude", label: "Claude", run: () => panel(d, "ask") }];
   void acts;
   return h("div", { class: "app" }, topBar(d, leave), player(d), underPicture(d), host, h("div", { class: "low" }, all, roller(), thumbRow(d, first)));
 }, d);

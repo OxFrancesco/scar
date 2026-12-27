@@ -231,7 +231,7 @@ function lineOfWords(s: State, clipIndex: number, src: number) {
   return b >= from ? { from, to: b, at } : null;
 }
 
-export function compose(g: G, w: number, h: number, s: State, t: number, sel: string | null): Box[] {
+export function compose(g: G, w: number, h: number, s: State, t: number, sel: string | null, edge = ["", ""]): Box[] {
   const { i, src } = toSource(s, t), c = s.clips[i], boxes: Box[] = [];
   g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
   if (!c) return boxes;
@@ -254,7 +254,7 @@ export function compose(g: G, w: number, h: number, s: State, t: number, sel: st
       for (const q of words) { const next = row ? row + " " + q : q; if (row && g.measureText(next).width > w * 0.82) { rows.push(row); row = q; } else row = next; }
       rows.push(row);
       const H = rows.length * fs * 1.06, top = l.place === "top" ? m * 1.1 : l.place === "center" ? (h - H) / 2 : h - H - m * 1.2, wide = Math.max(...rows.map((r) => g.measureText(r).width));
-      g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = fs * 0.35; g.fillStyle = "#fff3ec";
+      g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = fs * 0.35; g.fillStyle = "#fff";
       rows.forEach((r, k) => g.fillText(r, w / 2, top + fs * 0.92 + k * fs * 1.06 + (1 - e) * fs * 0.5));
       boxes.push({ id: l.id, x: w / 2 - wide / 2 - fs * 0.2, y: top - fs * 0.08, w: wide + fs * 0.4, h: H + fs * 0.16 });
     }
@@ -273,7 +273,7 @@ export function compose(g: G, w: number, h: number, s: State, t: number, sel: st
       txt.forEach((q, k) => {
         const on = r.from + k === r.at, past = r.from + k <= r.at;
         if (look === 1) { g.lineJoin = "round"; g.lineWidth = fs * 0.22; g.strokeStyle = "#0c0c0d"; g.strokeText(q, x, y); g.fillStyle = on ? "#ffd84a" : "#fff"; }
-        else if (look === 2) { if (on) { g.fillStyle = "#d9203c"; g.beginPath(); g.roundRect(x - fs * 0.16, y - fs * 0.94, ws[k]! + fs * 0.32, fs * 1.24, fs * 0.24); g.fill(); } g.fillStyle = "#fff3ec"; }
+        else if (look === 2) { if (on) { g.fillStyle = "#e8654f"; g.beginPath(); g.roundRect(x - fs * 0.16, y - fs * 0.94, ws[k]! + fs * 0.32, fs * 1.24, fs * 0.24); g.fill(); } g.fillStyle = on ? "#1d1c1a" : "#fff"; }
         else g.fillStyle = past ? "#fff" : "rgba(255,255,255,.62)";
         g.fillText(q, x, y); x += ws[k]! + sp;
       });
@@ -282,14 +282,14 @@ export function compose(g: G, w: number, h: number, s: State, t: number, sel: st
     }
   }
   const b = boxes.find((q) => q.id === sel);
-  if (b) { g.strokeStyle = "#fff3ec"; g.lineWidth = Math.max(2, h / 260); g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, h * 0.03); g.stroke(); }
+  if (b) edge.forEach((c, i) => { g.strokeStyle = c; g.lineWidth = i ? 1.5 : 4.5; g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, Math.min(10, b.h / 2)); g.stroke(); });
   return boxes;
 }
 
 /** Both sides of a cut, beside each other, while one is dragged. */
-export function pair(g: G, w: number, h: number, a: { src: number; zoom: number } | null, b: { src: number; zoom: number } | null, active: 0 | 1) {
+export function pair(g: G, w: number, h: number, a: { src: number; zoom: number } | null, b: { src: number; zoom: number } | null, active: 0 | 1, shade: string) {
   g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
   const gap = Math.round(w * 0.006), pw = (w - gap) / 2;
-  [a, b].forEach((p, i) => { if (!p) return; g.save(); g.translate(i * (pw + gap), 0); scene(g, pw, h, p.src, p.zoom * 1.0); if (i !== active) { g.fillStyle = "rgba(0,0,0,.45)"; g.fillRect(0, 0, pw, h); } g.restore(); });
+  [a, b].forEach((p, i) => { if (!p) return; g.save(); g.translate(i * (pw + gap), 0); scene(g, pw, h, p.src, p.zoom * 1.0); if (i !== active) { g.fillStyle = shade; g.fillRect(0, 0, pw, h); } g.restore(); });
 }
 export { len, starts };

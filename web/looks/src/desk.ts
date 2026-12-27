@@ -1,5 +1,5 @@
 // One open project: the edit, the playhead, what's selected, undo, and the agent that works in the same file.
-import { Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel";
+import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel";
 import * as P from "./project";
 import { WORDS, border } from "./talk";
 
@@ -8,7 +8,7 @@ type Kind = "edit" | "live" | "sel" | "agent" | "load";
 
 export class Desk {
   s: P.State = P.edited();
-  name = "Bread takes two days";
+  name = "Bakery talk";
   sel: P.Sel = null;
   past: P.State[] = []; future: P.State[] = [];
   /** Seconds into the finished video. Past either end while a finger pulls it there. */
@@ -18,12 +18,12 @@ export class Desk {
   /** A moment to show without going there, while the pointer runs over the words. */
   peek: number | null = null;
   changes: P.Change[] = [];
-  agent: { at: "off" | "work" | "done"; text: string } = { at: "off", text: "" };
+  agent: { at: "off" | "working" | "question" | "done"; text: string } = { at: "off", text: "" };
   /** How many words have been recognised so far, for a file that was just opened. */
   heard = Infinity;
   private base: P.State | null = null;
   private waiting: (() => void)[] = [];
-  private vel = 0; private spring: Spring | null = null; private held = false;
+  private vel = 0; private spring: Mover | null = null; private held = false;
   private fs = new Set<(k: Kind) => void>();
 
   constructor() {
@@ -37,7 +37,7 @@ export class Desk {
       } else if (this.vel) {
         // The same slowing down as scrolling on a phone.
         this.now += this.vel * dt; this.vel *= Math.exp(-2.1 * dt);
-        if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now, 0.4).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0; }
+        if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0; }
         else if (Math.abs(this.vel) < 0.02) this.vel = 0;
       }
       if (!this.playing && was !== this.now) this.tick(was);
@@ -56,12 +56,12 @@ export class Desk {
   let(v = 0) {
     this.held = false;
     const end = P.total(this.s);
-    if (this.now < 0 || this.now > end) this.spring = new Spring(this.now, 0.36).aim(clamp(this.now, 0, end), v);
+    if (this.now < 0 || this.now > end) this.spring = new Spring(this.now).aim(clamp(this.now, 0, end), v);
     else if (Math.abs(v) > 0.05 && !calm()) this.vel = clamp(v, -60, 60);
     this.flush(); wake();
   }
   seek(t: number) { this.stop(); const was = this.now; this.now = clamp(t, 0, P.total(this.s)); this.tick(was); wake(); }
-  glide(t: number) { this.vel = 0; this.playing = false; this.spring = new Spring(this.now, 0.42).aim(clamp(t, 0, P.total(this.s))); if (calm()) { this.now = this.spring.x; } wake(); }
+  glide(t: number) { this.vel = 0; this.playing = false; this.spring = new Glide(this.now, 300).aim(clamp(t, 0, P.total(this.s))); if (calm()) { this.now = this.spring.x; } wake(); }
   play() { this.vel = 0; this.spring = null; if (this.now >= P.total(this.s) - 0.05) this.now = 0; this.playing = !this.playing; this.tell("sel"); }
   get time() { return clamp(this.now, 0, P.total(this.s)); }
 
@@ -108,9 +108,9 @@ export class Desk {
   private whenFree(f: () => void) { if (this.held || this.base) this.waiting.push(f); else f(); }
   private flush() { const w = this.waiting; this.waiting = []; for (const f of w) setTimeout(f, 180); }
   ask(what = "") {
-    if (this.agent.at === "work") return;
+    if (this.agent.at === "working") return;
     const cuts = P.slack(this.s), titled = this.s.layers.some((l) => l.text === "Day two");
-    this.agent = { at: "work", text: "Claude is cutting pauses and fillers" }; this.tell("agent");
+    this.agent = { at: "working", text: "Claude is cutting pauses and fillers" }; this.tell("agent");
     setTimeout(() => this.whenFree(() => {
       const made: P.Change[] = cuts.map((c, i) => {
         const w = WORDS.filter((x) => x.t0 >= c.a - 0.02 && x.t1 <= c.b + 0.02);
@@ -121,9 +121,8 @@ export class Desk {
       this.everywhere((s) => { let x = s; for (const c of cuts) x = P.cut(x, c.a, c.b); if (title && !x.layers.some((l) => l.id === title.id)) x = { ...x, layers: [...x.layers, title] }; return x; });
       if (title) made.push({ id: title.id, kind: "title", a: title.at, b: title.at, text: title.text, back: false });
       this.changes = [...this.changes, ...made];
-      const n = cuts.length, f = cuts.filter((c, i) => made[i]!.text !== "pause").length;
-      const did = n ? `cut ${f === n ? `${n} ${n === 1 ? "filler" : "fillers"}` : `${n} pauses and fillers`}` : "";
-      this.agent = { at: "done", text: did || title ? `Claude ${[did, title ? "added a title" : ""].filter(Boolean).join(" and ")}` : "Claude found nothing to cut" };
+      const n = cuts.length, what = [n ? `${n} ${n === 1 ? "cut" : "cuts"}` : "", title ? "a title" : ""].filter(Boolean).join(" and ");
+      if (what) this.agent = { at: "question", text: `Keep Claude's ${what}?` }; else this.settled("Claude found nothing to cut");
       buzz(10); this.tell("agent");
     }), what ? 2200 : 3000);
   }
@@ -136,11 +135,13 @@ export class Desk {
     if (!this.changes.length) this.agent = { at: "off", text: "" };
     this.tell("agent");
   }
-  keep() { this.changes = []; this.agent = { at: "off", text: "" }; this.tell("agent"); }
+  keep() { this.changes = []; this.settled("Kept"); this.tell("agent"); }
+  /** Done is said for four seconds. */
+  private settled(text: string) { const said = { at: "done" as const, text }; this.agent = said; setTimeout(() => { if (this.agent === said) { this.agent = { at: "off", text: "" }; this.tell("agent"); } }, 4000); }
 
   // ---- opening
   load(what: "edited" | "raw") {
-    this.stop(); this.s = what === "raw" ? P.raw() : P.edited(); this.name = what === "raw" ? "talk" : "Bread takes two days";
+    this.stop(); this.s = what === "raw" ? P.raw() : P.edited(); this.name = what === "raw" ? "talk" : "Bakery talk";
     this.past = []; this.future = []; this.sel = null; this.now = 0; this.changes = []; this.agent = { at: "off", text: "" };
     this.heard = what === "raw" ? 0 : Infinity;
     this.tell("load");

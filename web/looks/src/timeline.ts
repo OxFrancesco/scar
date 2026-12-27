@@ -1,7 +1,7 @@
 // The timeline itself: one engine, drawn left to right (tape) or top to bottom (column).
 // Pull it to scrub, let go and it slides on, catch it again. Edges trim, a lifted clip makes room for itself.
 import { type Desk } from "./desk";
-import { Speed, Spring, buzz, calm, clamp, loop, mix, rubber, wake } from "./feel";
+import { Glide, type Mover, Speed, Spring, buzz, calm, clamp, loop, mix, rubber, wake } from "./feel";
 import * as P from "./project";
 import { WORDS, border, loud, tail, wordAfter } from "./talk";
 import { FONT, mini } from "./picture";
@@ -24,14 +24,20 @@ type Rect = { x: number; y: number; w: number; h: number };
 let theme: Record<string, string> = {};
 export function readTheme() {
   const c = getComputedStyle(document.documentElement);
-  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "primary", "primary-foreground", "popover", "info", "clip", "tint", "warning"]) theme[k] = c.getPropertyValue("--" + k).trim();
+  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "card", "popover", "info", "overlay"]) theme[k] = c.getPropertyValue("--" + k).trim();
   wake();
 }
-export const ink = (k: string) => theme[k] || "#888";
+export const ink = (k: string) => theme[k] ?? "";
+/** The soft shadow of things that float, from the same token as the shade behind a dialog. */
+const lift = (g: CanvasRenderingContext2D, blur: number, y: number, k = 1) => { g.shadowColor = ink("overlay"); g.shadowBlur = blur * k; g.shadowOffsetY = y * k; };
+/** Selected things take the soft fill, everything else stands on a card with a hairline. */
+const plate = (g: CanvasRenderingContext2D, on: boolean) => { g.fillStyle = ink(on ? "accent" : "card"); g.fill(); };
+const hair = (g: CanvasRenderingContext2D) => { g.strokeStyle = ink("border"); g.lineWidth = 1; g.stroke(); };
 
 /** A squircle, like the corners everywhere else. */
 export function box(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r = 10) {
-  r = Math.min(r, w / 2, h / 2); const q = Math.min(r * 1.28, w / 2, h / 2), c = q * 0.12;
+  r = Math.min(r, w / 2, h / 2); if (r < 3 || r === w / 2 || r === h / 2) { g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, r)); return; }
+  const q = Math.min(r * 1.28, w / 2, h / 2), c = q * 0.12;
   g.beginPath(); g.moveTo(x + q, y); g.lineTo(x + w - q, y); g.bezierCurveTo(x + w - c, y, x + w, y + c, x + w, y + q); g.lineTo(x + w, y + h - q); g.bezierCurveTo(x + w, y + h - c, x + w - c, y + h, x + w - q, y + h);
   g.lineTo(x + q, y + h); g.bezierCurveTo(x + c, y + h, x, y + h - c, x, y + h - q); g.lineTo(x, y + q); g.bezierCurveTo(x, y + c, x + c, y, x + q, y); g.closePath();
 }
@@ -44,12 +50,12 @@ export function fitCanvas(cv: HTMLCanvasElement) {
 
 export class Timeline {
   cv = document.createElement("canvas");
-  pps: Spring; fit = new Spring(0, 0.36); focus = new Spring(0, 0.36);
+  pps: Mover; fit = new Glide(0, 300); focus = new Glide(0, 300);
   private zoom: number;
-  private off = new Map<string, Spring>();
+  private off = new Map<string, Glide>();
   private seen: { at: Map<string, number>; now: number } | null = null;
   private L = 1; private W = 1; private H = 1;
-  private lift: { id: string; at: number; px: number; py: number; part: number; cross: number; home: Spring | null; hx: number; hy: number; scroll: number } | null = null;
+  private lift: { id: string; at: number; px: number; py: number; part: number; cross: number; home: Mover | null; hx: number; hy: number; scroll: number } | null = null;
   private slice: { p: number; from: number; to: number } | null = null;
   private over = 0; private hover: Hit | null = null;
   private trimming: { id: string; side: "in" | "out"; by: number } | null = null;
@@ -60,7 +66,7 @@ export class Timeline {
   private g!: CanvasRenderingContext2D;
 
   constructor(private d: Desk, public o: Look, host: HTMLElement) {
-    this.pps = new Spring(o.pps, 0.34); this.zoom = o.pps;
+    this.pps = new Glide(o.pps); this.zoom = o.pps;
     if (o.whole) this.fit.jump(1);
     (globalThis as { timeline?: Timeline }).timeline = this; // For tools/, which measure it.
     this.cv.className = "timeline"; this.cv.tabIndex = -1; host.append(this.cv);
@@ -113,7 +119,7 @@ export class Timeline {
       if (Math.abs(by) > 0.004 && Math.abs(by) * this.scale < this.L * 3) this.nudge(c.id, by);
     });
   }
-  private nudge(id: string, by: number) { if (calm()) return; const s = this.off.get(id) ?? new Spring(0, 0.34); s.x = by; s.to = 0; this.off.set(id, s); }
+  private nudge(id: string, by: number) { if (calm()) return; this.off.set(id, new Glide(by).aim(0)); }
   private order() { const l = this.lift; return l ? P.move(this.d.s, [l.id], l.at).clips : this.d.s.clips; }
 
   /** Opens the seconds around a moment (only for a strip that shows the whole video). */
@@ -234,7 +240,7 @@ export class Timeline {
         const l = this.lift, id = l.id, to = l.at, r = this.liftRect(); l.scroll = 0;
         this.seen = null;
         const next = P.move(d.s, [id], to), t = P.starts(next)[next.clips.findIndex((c) => c.id === id)]!;
-        l.home = new Spring(1, 0.36, 0.82).aim(0); l.hx = r.x; l.hy = r.y;
+        l.home = new Spring(1).aim(0); l.hx = r.x; l.hy = r.y;
         d.live((s) => P.move(s, [id], to)); d.commit(); buzz(8);
         if (!this.o.whole) { this.pps.aim(this.zoom); d.glide(t + 0.001); }
         if (calm()) this.lift = null;
@@ -351,22 +357,22 @@ export class Timeline {
     this.seen = { at: seen, now: d.now };
     if (o.layers[1]) for (const l of s.layers) this.drawLayer(l, z);
     this.drawFlags();
-    if (this.slice) { const q = this.slice; g.strokeStyle = ink("primary"); g.lineWidth = 3; g.lineCap = "round"; g.beginPath(); g.moveTo(q.from, q.p); g.lineTo(q.to, q.p); g.stroke(); }
+    if (this.slice) { const q = this.slice; g.strokeStyle = ink("foreground"); g.lineWidth = 3; g.lineCap = "round"; g.beginPath(); g.moveTo(q.from, q.p); g.lineTo(q.to, q.p); g.stroke(); }
     this.drawHead();
     if (this.trimming) this.drawTrim();
     if (this.lift) {
       const r = this.liftRect(), l = this.lift; let { x, y } = r, k = 1;
       if (l.home) { const i = clips.findIndex((c) => c.id === l.id), a = this.pos(st[i]!), [la] = this.lane(); x = mix(X ? a : la, l.hx, l.home.x); y = mix(X ? la : a, l.hy, l.home.x); k = Math.max(0, l.home.x); }
       const c = s.clips.find((c) => c.id === l.id)!;
-      g.save(); g.shadowColor = `rgba(0,0,0,${0.4 * k})`; g.shadowBlur = 26 * k; g.shadowOffsetY = 10 * k;
-      box(g, x, y, r.w, r.h); g.fillStyle = ink("clip"); g.fill(); g.restore();
+      g.save(); lift(g, 26, 10, clamp(k, 0, 1));
+      box(g, x, y, r.w, r.h); plate(g, true); g.restore();
       const cross = (X ? y : x) - this.lane()[0]; g.save(); if (X) g.translate(0, cross); else g.translate(cross, 0); this.drawClip(c, X ? x : y, P.len(c) * z, true); g.restore();
     }
   }
 
   private drawTime(z: number, end: number) {
     const g = this.g, o = this.o, X = o.axis === "x", step = [0.5, 1, 2, 5, 10, 15, 30, 60].find((k) => k * z > (X ? 74 : 54)) ?? 60;
-    g.font = '500 10.5px "IBM Plex Mono", monospace'; g.fillStyle = ink("meta-foreground"); g.textBaseline = "middle"; g.textAlign = X ? "center" : "right";
+    g.font = '500 11px "IBM Plex Mono", monospace'; g.fillStyle = ink("meta-foreground"); g.textBaseline = "middle"; g.textAlign = X ? "center" : "right";
     const from = Math.max(0, Math.floor(this.at(-40) / step) * step), to = Math.min(end, this.at(this.L + 40));
     for (let t = from; t <= to; t += step) { const p = this.pos(t); if (Math.abs(p - this.pos(o.whole ? -99 : this.d.now)) < (X ? 26 : 12)) continue; const txt = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}${step < 1 ? (t % 1 ? ".5" : ".0") : ""}`; if (X) g.fillText(txt, p, o.time[0] + o.time[1] / 2); else g.fillText(txt, o.time[0] + o.time[1] - 6, p + 6); }
   }
@@ -379,7 +385,7 @@ export class Timeline {
     if (tr && this.over) { if (tr.side === "in") a += this.over; else b += this.over; }
     const on = d.sel?.kind === "clip" && d.sel.id === c.id, r: Rect = X ? { x: a, y: la, w: b - a, h: lh } : { x: la, y: a, w: lh, h: b - a };
     if (r.w <= 0 || r.h <= 0) return;
-    g.save(); box(g, r.x, r.y, r.w, r.h, Math.min(10, n / 3)); g.fillStyle = ink("clip"); g.fill(); g.clip();
+    g.save(); box(g, r.x, r.y, r.w, r.h); plate(g, on || up); g.clip();
     // Pictures stay where they are in the recording, so a trimmed edge uncovers them instead of sliding them.
     const z = this.scale, ps = X ? o.pics[1] * 1.6 : o.pics[1] / 1.6, every = ps / z;
     for (let k = Math.floor(c.in / every); k * every < c.out; k++) {
@@ -397,14 +403,14 @@ export class Timeline {
     if (o.words[1] && z > (X ? 58 : 8)) this.drawWords(c, p, n, up);
     g.restore();
     const hot = !on && !up && this.hover?.k === "edge" && this.hover.id === c.id ? this.hover.side : null;
-    if (on && !up) { g.save(); box(g, r.x + 1, r.y + 1, r.w - 2, r.h - 2, Math.min(10, n / 3)); g.strokeStyle = ink("primary"); g.lineWidth = 2.5; g.stroke(); g.restore(); }
+    g.save(); box(g, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1); hair(g); g.restore();
     const cut = d.sel?.kind === "cut" ? d.sel : null, ends = cut ? [Math.abs(c.in - cut.b) < 0.02 && "in", Math.abs(c.out - cut.a) < 0.02 && "out"] : [];
     if ((on || hot || ends.some(Boolean)) && !up && this.fit.x < 0.6) for (const side of ["in", "out"] as const) {
       if ((hot && hot !== side && !ends.includes(side)) || (!on && !hot && !ends.includes(side))) continue;
       const t = Math.min(13, n * 0.3), q = side === "in" ? a : b - t;
-      g.save(); box(g, r.x, r.y, r.w, r.h, Math.min(10, n / 3)); g.clip(); g.fillStyle = ink("primary"); g.globalAlpha = hot && !ends.includes(side) ? 0.7 : 1;
+      g.save(); box(g, r.x, r.y, r.w, r.h); g.clip(); g.fillStyle = ink("foreground"); g.globalAlpha = hot && !ends.includes(side) ? 0.7 : 1;
       if (X) g.fillRect(q, r.y, t, r.h); else g.fillRect(r.x, q, r.w, t);
-      g.fillStyle = ink("primary-foreground"); g.globalAlpha = 0.95; const m = 24;
+      g.fillStyle = ink("background"); g.globalAlpha = 1; const m = 24;
       if (X) { box(g, q + t / 2 - 1.25, r.y + r.h / 2 - m / 2, 2.5, m, 1.2); } else { box(g, r.x + r.w / 2 - m / 2, q + t / 2 - 1.25, m, 2.5, 1.2); }
       g.fill(); g.restore();
     }
@@ -438,9 +444,10 @@ export class Timeline {
       const on = sel && i >= sel.a && i <= sel.b, W = WORDS[i]!, now = inHere && here >= W.t0 - 0.05 && here < (WORDS[i + 1]?.t0 ?? W.t1) - 0.05;
       const r = X ? { x: x - 3, y: o.words[0] + 3, w: on && sel!.b > i ? (max ?? w) + 3 : Math.max(8, Math.min(w, max ?? w) + 6), h: o.words[1] - 6 } : { x: x - 3, y: y - o.line * 0.76, w: w + 6, h: o.line };
       if (!up) this.words.push({ ...r, w: i, id: c.id });
-      if (on) { g.fillStyle = ink("primary"); const next = sel.b > i && !X; box(g, r.x, r.y + 1, r.w + (next ? 4 : 0), r.h - 2, sel.a < i || sel.b > i ? 3 : 6); g.fill(); }
-      else if (now) { g.fillStyle = ink("tint"); box(g, r.x, r.y + 1, r.w, r.h - 2, 6); g.fill(); }
-      g.fillStyle = on ? ink("primary-foreground") : W.filler ? ink("meta-foreground") : ink("foreground");
+      // The spoken word is where the playhead stands in the text, so it wears the same ink line.
+      if (on) { g.fillStyle = ink("accent"); const first = sel.a === i, last = sel.b === i; g.save(); g.beginPath(); g.rect(r.x - (first ? 0 : 0.5), r.y, r.w + (last ? 0 : X ? 0.5 : 4.5), r.h); g.clip(); box(g, r.x - (first ? 0 : 12), r.y + 1, r.w + (first ? 0 : 12) + (last ? 0 : 16), r.h - 2); g.fill(); g.restore(); }
+      if (now) { g.fillStyle = ink("foreground"); box(g, r.x + 3, r.y + r.h - 3, Math.max(4, r.w - 6), 2, 1); g.fill(); }
+      g.fillStyle = sel && !on ? ink("muted-foreground") : W.filler && !on ? ink("meta-foreground") : ink("foreground");
       if (i < d.heard) g.fillText(txt, x, y, X && max && w > max ? max : undefined);
     };
     if (X) {
@@ -466,23 +473,23 @@ export class Timeline {
     const g = this.g, o = this.o, X = o.axis === "x", a = this.pos(P.layerStart(this.d.s, l)), n = Math.max(6, l.dur * z), r: Rect = X ? { x: a, y: o.layers[0], w: n, h: o.layers[1] } : { x: o.layers[0], y: a, w: o.layers[1], h: n };
     if (a > this.L + 10 || a + n < -10) return;
     this.bars.push({ ...r, id: l.id }); const on = this.d.sel?.kind === "layer" && this.d.sel.id === l.id;
-    g.save(); box(g, r.x, r.y, r.w, r.h, 8); g.fillStyle = on ? ink("primary") : ink("secondary"); g.fill(); g.clip();
-    g.fillStyle = on ? ink("primary-foreground") : ink("foreground"); g.font = `560 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left";
+    g.save(); box(g, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1); plate(g, on); hair(g); g.clip();
+    g.fillStyle = ink("foreground"); g.font = `500 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left";
     const name = l.kind === "picture" ? "Loaf" : l.text;
     if (X) {
       const x = Math.max(r.x, 0) + 9, room = r.x + r.w - x > g.measureText(name).width + 6;
-      if (room || n > 120) g.fillText(name, x, r.y + r.h / 2 + 0.5); else { g.restore(); g.save(); g.font = `560 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = ink("muted-foreground"); g.fillText(name, r.x + r.w + 7, r.y + r.h / 2 + 0.5); }
+      if (room || n > 120) g.fillText(name, x, r.y + r.h / 2 + 0.5); else { g.restore(); g.save(); g.font = `500 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = ink("muted-foreground"); g.fillText(name, r.x + r.w + 7, r.y + r.h / 2 + 0.5); }
     }
     else { g.translate(r.x + r.w / 2, r.y + 9); g.rotate(Math.PI / 2); g.fillText(name, 0, 0); }
     g.restore();
-    if (on) { g.fillStyle = ink("primary-foreground"); for (const e of [5, n - 7]) { if (X) box(g, r.x + e, r.y + r.h / 2 - 6, 2, 12, 1); else box(g, r.x + r.w / 2 - 6, r.y + e, 12, 2, 1); if (n > 60 || e > 5) g.fill(); } }
+    if (on) { g.fillStyle = ink("foreground"); for (const e of [5, n - 7]) { if (X) box(g, r.x + e, r.y + r.h / 2 - 6, 2, 12, 1); else box(g, r.x + r.w / 2 - 6, r.y + e, 12, 2, 1); if (n > 60 || e > 5) g.fill(); } }
   }
 
   private drawMusic(s: P.State, z: number, end: number) {
     const g = this.g, o = this.o, X = o.axis === "x", a = Math.max(-4, this.pos(0)), b = Math.min(this.L + 4, this.pos(end)), on = this.d.sel?.kind === "music";
     if (b <= a) return;
-    g.save(); if (X) box(g, a, o.music[0], b - a, o.music[1], 8); else box(g, o.music[0], a, o.music[1], b - a, 8); g.fillStyle = on ? ink("primary") : ink("secondary"); g.fill(); g.clip();
-    g.fillStyle = on ? ink("primary-foreground") : ink("muted-foreground"); g.globalAlpha = 0.8; g.beginPath();
+    g.save(); if (X) box(g, a + 0.5, o.music[0] + 0.5, b - a - 1, o.music[1] - 1); else box(g, o.music[0] + 0.5, a + 0.5, o.music[1] - 1, b - a - 1); plate(g, on); hair(g); g.clip();
+    g.fillStyle = ink(on ? "foreground" : "muted-foreground"); g.globalAlpha = 0.8; g.beginPath();
     const mid = o.music[0] + o.music[1] / 2, k0 = Math.floor(this.at(a) * z / 3), k1 = this.at(b) * z / 3; let low = 0;
     for (let k = k0; k < k1; k++) {
       const t = k * 3 / z; if (t < 0) continue; const src = P.toSource(s, t).src, w = WORDS[wordAfter(src - 0.2)], speaks = !!w && w.t0 < src + 0.2;
@@ -495,11 +502,11 @@ export class Timeline {
 
   private drawFlags() {
     const g = this.g, o = this.o, X = o.axis === "x"; if (this.fit.x > 0.5) return;
-    g.font = `560 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left";
+    g.font = `500 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left";
     for (const c of this.d.changes) {
       if (c.kind !== "cut") continue; const at = P.toTime(this.d.s, c.a), p = this.pos(at.t); if (p < -60 || p > this.L + 60 || at.there) continue;
       const w = g.measureText(c.text).width + 18, h = 22, [la, lh] = this.lane(), r: Rect = X ? { x: p - w / 2, y: la - 13, w, h } : { x: la + lh - w - 8, y: p - h / 2, w, h };
-      g.save(); g.shadowColor = "rgba(0,0,0,.28)"; g.shadowBlur = 8; g.shadowOffsetY = 2; box(g, r.x, r.y, r.w, r.h, 8); g.fillStyle = ink("popover"); g.fill(); g.restore();
+      g.save(); lift(g, 8, 2); box(g, r.x, r.y, r.w, r.h); g.fillStyle = ink("popover"); g.fill(); g.restore(); box(g, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1); hair(g);
       g.fillStyle = ink("info"); g.fillText(c.text, r.x + 9, r.y + h / 2 + 0.5); g.fillRect(r.x + 7, r.y + h / 2 + 1, w - 14, 1.5);
       this.flags.push({ ...r, c });
     }
@@ -508,10 +515,13 @@ export class Timeline {
   private drawHead() {
     const g = this.g, X = this.o.axis === "x", p = this.pos(this.o.whole ? this.d.time : this.d.now), [la, lh] = this.lane();
     const a = this.o.whole ? la - 5 : X ? this.o.time[0] + this.o.time[1] - 4 : 0, b = this.o.whole ? la + lh + 5 : X ? this.H : this.W;
-    g.save(); g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 3; g.fillStyle = ink("primary");
-    if (X) { box(g, p - 1.25, a, 2.5, b - a, 1.2); g.fill(); if (!this.o.whole) drop(g, p, a - 2, 1); } else {
-      // It stops at the words, where the spoken one is marked instead. A line across them would look like a strike.
-      const c = this.o.words[0]; box(g, a, p - 1.25, c - a, 2.5, 1.2); g.fill(); box(g, c + this.o.words[1] + 4, p - 1.25, b - c - this.o.words[1] - 4, 2.5, 1.2); g.fill();
+    const c = this.o.words[0], e = c + this.o.words[1];
+    // A thin edge in the page's colour keeps the ink line readable over dark footage.
+    g.save(); g.fillStyle = ink("foreground"); g.shadowColor = ink("background"); g.shadowBlur = 2;
+    // It stops at the words, where the spoken one has the line under it instead.
+    if (X && this.o.words[1] && this.pps.x > 58) { box(g, p - 1.25, a, 2.5, c - a, 1.25); g.fill(); box(g, p - 1.25, e, 2.5, b - e, 1.25); g.fill(); box(g, p - 5, a - 9, 10, 16, 5); g.fill(); }
+    else if (X) { box(g, p - 1.25, a, 2.5, b - a, 1.25); g.fill(); if (!this.o.whole) { box(g, p - 5, a - 9, 10, 16, 5); g.fill(); } } else {
+      box(g, a, p - 1.25, c - a, 2.5, 1.2); g.fill(); box(g, c + this.o.words[1] + 4, p - 1.25, b - c - this.o.words[1] - 4, 2.5, 1.2); g.fill();
     }
     g.restore();
   }
@@ -523,14 +533,9 @@ export class Timeline {
     const txt = `${change < 0 ? "−" : "+"}${Math.abs(change).toFixed(2)} s`;
     g.save(); g.font = '500 13px "IBM Plex Mono", monospace'; const w = g.measureText(txt).width + 20, h = 28, [la, lh] = this.lane();
     const x = X ? clamp(p - w / 2, 4, this.W - w - 4) : la + lh / 2 - w / 2, y = X ? Math.max(2, la - h - 8) : t.side === "in" ? p - h - 8 : p + 8;
-    g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 12; g.shadowOffsetY = 3; box(g, x, y, w, h); g.fillStyle = ink("foreground"); g.fill(); g.shadowColor = "transparent";
+    lift(g, 12, 3); box(g, x, y, w, h); g.fillStyle = ink("foreground"); g.fill(); g.shadowColor = "transparent";
     g.fillStyle = ink("background"); g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(txt, x + 10, y + h / 2 + 0.5); g.restore();
   }
-}
-
-/** Scar's drop, tip down. */
-export function drop(g: CanvasRenderingContext2D, x: number, y: number, k: number) {
-  g.beginPath(); g.moveTo(x, y + 11 * k); g.bezierCurveTo(x - 1.5 * k, y + 7 * k, x - 7 * k, y + 5 * k, x - 7 * k, y - 1 * k); g.bezierCurveTo(x - 7 * k, y - 9.5 * k, x + 7 * k, y - 9.5 * k, x + 7 * k, y - 1 * k); g.bezierCurveTo(x + 7 * k, y + 5 * k, x + 1.5 * k, y + 7 * k, x, y + 11 * k); g.fill();
 }
 
 /** The whole video at once. Touch anywhere to go there. */
@@ -548,16 +553,16 @@ export class Overview {
   draw() {
     const { g, w, h } = fitCanvas(this.cv), s = this.d.s, X = this.axis === "x", L = X ? w : h, C = X ? h : w, end = Math.max(0.1, P.total(s)), k = L / end, st = P.starts(s);
     if (!w || !h) return;
-    g.save(); box(g, 0, 0, w, h, 8); g.clip();
+    g.save(); box(g, 0, 0, w, h); g.clip();
     s.clips.forEach((c, i) => {
       const a = st[i]! * k, n = P.len(c) * k, on = this.d.sel?.kind === "clip" && this.d.sel.id === c.id;
-      g.fillStyle = on ? ink("primary") : ink("input"); if (X) g.fillRect(a + 0.5, 0, Math.max(1, n - 1), C); else g.fillRect(0, a + 0.5, C, Math.max(1, n - 1));
+      g.fillStyle = ink(on ? "meta-foreground" : "input"); if (X) g.fillRect(a + 0.5, 0, Math.max(1, n - 1), C); else g.fillRect(0, a + 0.5, C, Math.max(1, n - 1));
     });
     g.restore();
     for (const l of s.layers) { const a = P.layerStart(s, l) * k, n = Math.max(3, l.dur * k); g.fillStyle = ink("muted-foreground"); if (X) { box(g, a, 3, n, 4, 2); } else { box(g, 3, a, 4, n, 2); } g.fill(); }
     for (const c of this.d.changes) { const a = P.toTime(s, c.a).t * k; g.fillStyle = ink("info"); if (X) box(g, a - 1.5, C - 9, 3, 9, 1); else box(g, C - 9, a - 1.5, 9, 3, 1); g.fill(); }
     const [a, b] = this.view(), p = clamp(a, 0, end) * k, n = (clamp(b, 0, end) - clamp(a, 0, end)) * k;
-    g.strokeStyle = ink("foreground"); g.lineWidth = 2; if (X) box(g, p + 1, 1, Math.max(6, n - 2), C - 2, 7); else box(g, 1, p + 1, C - 2, Math.max(6, n - 2), 7); g.stroke();
-    g.fillStyle = ink("primary"); const q = clamp(this.d.time * k, 1.5, L - 1.5); if (X) g.fillRect(q - 1.25, 0, 2.5, C); else g.fillRect(0, q - 1.25, C, 2.5);
+    g.strokeStyle = ink("foreground"); g.lineWidth = 2; if (X) box(g, p + 1, 1, Math.max(6, n - 2), C - 2); else box(g, 1, p + 1, C - 2, Math.max(6, n - 2)); g.stroke();
+    g.fillStyle = ink("foreground"); const q = clamp(this.d.time * k, 1.5, L - 1.5); if (X) g.fillRect(q - 1.25, 0, 2.5, C); else g.fillRect(0, q - 1.25, C, 2.5);
   }
 }

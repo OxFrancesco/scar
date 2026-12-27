@@ -1,0 +1,5 @@
+// A sheet follows the finger: a short pull comes back, a long one or a flick closes it.
+import { open } from "./drive.mjs";
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), t = await open("tape", { phone: true }), p = t.p, y = () => p.evaluate(() => { const e = document.querySelector(".sheet"); return e && Math.round(e.getBoundingClientRect().top); });
+const pull = async (by, ms) => { const b = await p.locator(".pull").boundingBox(), x = b.x + 50, y0 = b.y + 4; await t.touch("touchStart", x, y0); for (let i = 1; i <= 10; i++) { await t.touch("touchMove", x, y0 + (by * i) / 10); await wait(ms); } const at = await y(); await t.touch("touchEnd"); return at; };
+await p.getByText("Sound", { exact: true }).tap(); await wait(400); const top = await y(), mid = await pull(60, 25); await wait(700); console.log("open at", top, "| pulled 60 px stands at", mid, "| let go", await y()); await pull(150, 20); await wait(350); console.log("pulled 150 px:", (await y()) ?? "closed"); await t.done();
