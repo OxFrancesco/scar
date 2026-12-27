@@ -550,31 +550,6 @@ int32_t blot_enc_close(int64_t h) {
   return r;
 }
 
-// Ending an encoder means waiting for the pictures it still holds. That happens beside the next piece, and the finished one goes into the cache.
-typedef struct { int64_t h, frames; char *part, *dir, *key, why[sizeof why]; int bad; } Ending;
-static Ending ending; static pthread_t ender; static int ending_now;
-static void *end_piece(void *o) {
-  Ending *e = o;
-  if (blot_enc_close(e->h) < 0) { e->bad = 1; memcpy(e->why, why, sizeof why); }
-  else if (*e->key) blot_keep_piece(e->part, e->dir, e->key, e->frames);
-  free(e->part); free(e->dir); free(e->key);
-  return NULL;
-}
-// Waits for the last piece that was ended.
-int32_t blot_enc_settle(void) {
-  if (!ending_now) return 0;
-  pthread_join(ender, NULL); ending_now = 0;
-  if (ending.bad) { memcpy(why, ending.why, sizeof why); return -1; }
-  return 0;
-}
-int32_t blot_enc_end(int64_t h, const uint8_t *part, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, int64_t frames) {
-  if (blot_enc_settle() < 0) return -1;
-  ending = (Ending){h, frames, text_of(part, pn), text_of(dir, dn), text_of(key, kn), "", 0};
-  if (pthread_create(&ender, NULL, end_piece, &ending)) { end_piece(&ending); if (ending.bad) { memcpy(why, ending.why, sizeof why); return -1; } return 0; }
-  ending_now = 1;
-  return 0;
-}
-
 // The number of pictures a piece keeps back before it gives out the first, which its first packet tells.
 static int64_t held_back(FILE *in) {
   int64_t q[5]; long at = ftell(in);
@@ -587,13 +562,14 @@ static int64_t held_back(FILE *in) {
 
 // Encoded sound waits in a file of its own until the video is done, so both can be made at the same time.
 typedef struct { int64_t id, tag, format, bits, coded, raw, profile, level, rate, align, frame, before, after, roll, extra; } Said;
+static int sound_put(const AVPacket *p, FILE *o) {
+  int64_t q[6] = {p->pts, p->dts, p->flags, p->size, p->duration, p->side_data_elems};
+  if (fwrite(q, sizeof q, 1, o) != 1 || fwrite(p->data, 1, p->size, o) != (size_t)p->size) return -1;
+  for (int i = 0; i < p->side_data_elems; i++) { int64_t d[2] = {p->side_data[i].type, p->side_data[i].size}; if (fwrite(d, sizeof d, 1, o) != 1 || fwrite(p->side_data[i].data, 1, d[1], o) != (size_t)d[1]) return -1; }
+  return 0;
+}
 static int sound_flush(AVCodecContext *a, AVPacket *p, FILE *o) {
-  while (avcodec_receive_packet(a, p) == 0) {
-    int64_t q[6] = {p->pts, p->dts, p->flags, p->size, p->duration, p->side_data_elems};
-    if (fwrite(q, sizeof q, 1, o) != 1 || fwrite(p->data, 1, p->size, o) != (size_t)p->size) return -1;
-    for (int i = 0; i < p->side_data_elems; i++) { int64_t d[2] = {p->side_data[i].type, p->side_data[i].size}; if (fwrite(d, sizeof d, 1, o) != 1 || fwrite(p->side_data[i].data, 1, d[1], o) != (size_t)d[1]) return -1; }
-    av_packet_unref(p);
-  }
+  while (avcodec_receive_packet(a, p) == 0) { int r = sound_put(p, o); av_packet_unref(p); if (r < 0) return -1; }
   return 0;
 }
 static int sound_says(FILE *in, AVCodecParameters *c) {
@@ -614,6 +590,93 @@ static int sound_next(FILE *in, AVPacket *p) {
   for (int64_t i = 0; i < q[5]; i++) { if (fread(d, sizeof d, 1, in) != 1) return 0; uint8_t *x = av_packet_new_side_data(p, d[0], d[1]); if (!x || fread(x, 1, d[1], in) != (size_t)d[1]) return 0; }
   return 1;
 }
+// Hands the encoder the samples from `at` on, as many as it takes at once. `zero` is where its own time starts. How many they were.
+static int sound_feed(AVCodecContext *a, const float *audio, size_t samples, size_t at, size_t zero) {
+  int want = a->frame_size ? a->frame_size : 1024;
+  size_t left = samples - at;
+  AVFrame *af = av_frame_alloc();
+  af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = a->sample_rate;
+  av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
+  av_frame_get_buffer(af, 0);
+  for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
+    float s = audio[(at + i) * 2 + c];
+    s = s > 1 ? 1 : s < -1 ? -1 : s;
+    switch (a->sample_fmt) {
+      case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
+      case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
+      case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
+      case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
+      case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
+      case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
+      default: av_frame_free(&af); return -1;
+    }
+  }
+  af->pts = at - zero;
+  int n = af->nb_samples, r = avcodec_send_frame(a, af);
+  av_frame_free(&af);
+  return r < 0 ? -1 : n;
+}
+
+// ffmpeg's AAC encoder is slow and works on one core, so long sounds are encoded in spans side by side. Each packet overlaps with the one before,
+// and both have to bend their edges the same way. So a span starts a little early, and takes over at the first packet where that's so.
+enum { SPAN = 256, EARLY = 24 };
+typedef struct { AVPacket **p; int64_t first; int n, bad; } Spanned;
+typedef struct { const AVCodecContext *like; const float *audio; size_t samples; int spans, next; Spanned *out; } Spans;
+static void span_encode(Spans *w, int k) {
+  Spanned *o = &w->out[k];
+  // Packet `i` starts 1024 samples before sample `i * 1024`.
+  int64_t from = k ? (int64_t)k * SPAN - EARLY : 0, all = (w->samples + 1023) / 1024 + 1, to = k + 1 < w->spans ? (int64_t)(k + 1) * SPAN : all + 1;
+  AVCodecContext *a = avcodec_alloc_context3(w->like->codec);
+  a->sample_rate = w->like->sample_rate; a->bit_rate = w->like->bit_rate; a->sample_fmt = w->like->sample_fmt; a->time_base = w->like->time_base; a->flags = w->like->flags; a->strict_std_compliance = w->like->strict_std_compliance;
+  av_channel_layout_copy(&a->ch_layout, &w->like->ch_layout);
+  o->p = calloc(to - from + 4, sizeof *o->p); o->first = from;
+  if (avcodec_open2(a, w->like->codec, NULL) < 0) { o->bad = 1; avcodec_free_context(&a); return; }
+  AVPacket *p = av_packet_alloc();
+  size_t at = from * 1024, zero = at; int ended = 0;
+  while (!o->bad && o->n < to - from) {
+    int r = avcodec_receive_packet(a, p);
+    if (r == 0) { p->pts += zero; p->dts += zero; o->p[o->n++] = p; p = av_packet_alloc(); continue; }
+    if (r != AVERROR(EAGAIN)) { if (r != AVERROR_EOF) o->bad = 1; break; }
+    if (at < w->samples) { int n = sound_feed(a, w->audio, w->samples, at, zero); if (n < 0) o->bad = 1; at += n > 0 ? n : 0; }
+    else if (!ended) ended = 1, avcodec_send_frame(a, NULL); else break;
+  }
+  av_packet_free(&p); avcodec_free_context(&a);
+}
+static void *span_worker(void *o) { Spans *w = o; int k; while ((k = __atomic_fetch_add(&w->next, 1, __ATOMIC_SEQ_CST)) < w->spans) span_encode(w, k); return NULL; }
+// The window of a packet, which both channels share, or -1 when each has its own.
+static int window_of(const AVPacket *p) { if (p->size < 2 || p->data[0] >> 5 != 1 || !(p->data[0] & 1)) return -1; return p->data[1] >> 4 & 7; }
+// 1 when the sound is in `f`, 0 when it has to be done in one go after all, -1 when it can't be written.
+static int sound_side_by_side(const AVCodecContext *like, const float *audio, size_t samples, FILE *f) {
+  Spans w = {like, audio, samples, (int)(((samples + 1023) / 1024 + SPAN - 1) / SPAN), 0, NULL};
+  w.out = calloc(w.spans, sizeof *w.out);
+  pthread_t t[16]; int many = 0, ok = 1;
+  long cores = sysconf(_SC_NPROCESSORS_ONLN);
+  while (many < 15 && many + 1 < w.spans && many + 1 < cores && !pthread_create(&t[many], NULL, span_worker, &w)) many++;
+  span_worker(&w);
+  for (int i = 0; i < many; i++) pthread_join(t[i], NULL);
+  int *begin = calloc(w.spans + 1, sizeof *begin);
+  for (int k = 0; k < w.spans; k++) if (w.out[k].bad || !w.out[k].n) ok = 0;
+  for (int k = 1; ok && k < w.spans; k++) {
+    // The packet before the change has to have the same window in both spans, and by then the later one has settled.
+    Spanned *l = &w.out[k - 1], *r = &w.out[k]; int found = 0;
+    for (int i = 8; i < r->n && !found; i++) {
+      int64_t q = r->first + i - 1 - l->first;
+      if (q < 0 || q >= l->n) break;
+      int x = window_of(r->p[i - 1]);
+      if (x >= 0 && x == window_of(l->p[q]) && r->p[i - 1]->pts == l->p[q]->pts) found = i;
+    }
+    if (!found) ok = 0;
+    begin[k] = found;
+  }
+  for (int k = 0; ok > 0 && k < w.spans; k++) {
+    int end = k + 1 < w.spans ? (int)(w.out[k + 1].first + begin[k + 1] - w.out[k].first) : w.out[k].n;
+    for (int i = begin[k]; i < end; i++) if (sound_put(w.out[k].p[i], f) < 0) { ok = -1; break; }
+  }
+  for (int k = 0; k < w.spans; k++) { for (int i = 0; i < w.out[k].n; i++) av_packet_free(&w.out[k].p[i]); free(w.out[k].p); }
+  free(w.out); free(begin);
+  return ok;
+}
+
 // A number for a sound, to know it by.
 int64_t blot_sound_sum(const float *audio, size_t n, int32_t seed) { return blot_sum(audio, n * sizeof *audio, seed) >> 1; }
 
@@ -658,40 +721,27 @@ int64_t blot_sound(const uint8_t *part, size_t tn, const uint8_t *out, size_t on
   if (!to || to->flags & AVFMT_GLOBALHEADER) a->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
   a->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
   if ((e = avcodec_open2(a, k, NULL)) < 0) FAIL("the sound encoder would not start: %s", av_err2str(e));
-  AVFrame *af = av_frame_alloc(); AVPacket *p = av_packet_alloc();
   AVCodecParameters *c = avcodec_parameters_alloc();
   avcodec_parameters_from_context(c, a);
   FILE *o = fopen(at_path, "wb");
   if (!o) FAIL("cannot write %.300s: %s", at_path, strerror(errno));
   Said s = {c->codec_id, c->codec_tag, c->format, c->bit_rate, c->bits_per_coded_sample, c->bits_per_raw_sample, c->profile, c->level, c->sample_rate, c->block_align, c->frame_size, c->initial_padding, c->trailing_padding, c->seek_preroll, c->extradata_size};
   int bad = fwrite(&s, sizeof s, 1, o) != 1 || (s.extra && fwrite(c->extradata, 1, s.extra, o) != (size_t)s.extra);
-  for (size_t at = 0; at < samples && !bad;) {
-    int want = a->frame_size ? a->frame_size : 1024;
-    size_t left = samples - at;
-    av_frame_unref(af);
-    af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = rate;
-    av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
-    av_frame_get_buffer(af, 0);
-    for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
-      float s = audio[(at + i) * 2 + c];
-      s = s > 1 ? 1 : s < -1 ? -1 : s;
-      switch (a->sample_fmt) {
-        case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
-        case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
-        case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
-        case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
-        case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
-        case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
-        default: FAIL("the sound encoder wants an unusual format");
-      }
+  int split = !strcmp(k->name, "aac") && a->frame_size == 1024 && samples > 2 * SPAN * 1024 ? sound_side_by_side(a, audio, samples, o) : 0;
+  if (split < 0) bad = 1;
+  if (!split && !bad) {
+    AVPacket *p = av_packet_alloc();
+    for (size_t at = 0; at < samples && !bad;) {
+      int n = sound_feed(a, audio, samples, at, 0);
+      if (n < 0) FAIL("the sound could not be encoded");
+      at += n;
+      if (at >= samples) avcodec_send_frame(a, NULL);
+      bad = sound_flush(a, p, o) < 0;
     }
-    af->pts = at; at += af->nb_samples;
-    if (avcodec_send_frame(a, af) < 0) FAIL("the sound could not be encoded");
-    if (at >= samples) avcodec_send_frame(a, NULL);
-    bad = sound_flush(a, p, o) < 0;
+    av_packet_free(&p);
   }
   if (fclose(o) || bad) FAIL("cannot write the sound: %s", strerror(errno));
-  avcodec_parameters_free(&c); av_packet_free(&p); av_frame_free(&af); avcodec_free_context(&a);
+  avcodec_parameters_free(&c); avcodec_free_context(&a);
   free(path); free(ac); free(note); free(at_path); free(made);
   return samples;
 }

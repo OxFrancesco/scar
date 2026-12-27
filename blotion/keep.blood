@@ -215,7 +215,7 @@ fn in_runs(all: Vec<Stretch>, lanes: u64) -> Vec<Stretch> {
 fn Job.encode_pieces(mut j: Job, l: i32, w: u64, h: u64) needs { Native } fails { Refused } {
     loop {
         let t = Native.add(j.shared, 0, 1).to_u64()
-        if t >= j.kept.runs.len() { let _ = Native.line_close(l); if Native.enc_settle() < 0 { fail refused() }; return }
+        if t >= j.kept.runs.len() { let _ = Native.line_close(l); return }
         let run = j.kept.runs[t]
         let _ = Native.line_begin(l, run.from.to_i64(), run.to.to_i64())
         for i in 0..j.plan.len() {
@@ -236,7 +236,8 @@ fn Job.end_piece(j: Job, s: Stretch) needs { Native } fails { Refused } {
     let dir = std.bytes.of_str(j.cli.keep)
     let name = ""
     for q in j.kept.names { if q.0 == s.from { name = q.1.clone() } }
-    if Native.enc_end(j.enc, part.view_of(), dir.view_of(), name, (s.to - s.from).to_i64()) < 0 { fail refused() }
+    if Native.enc_close(j.enc) < 0 { fail refused() }
+    if name != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), name, (s.to - s.from).to_i64()) }
 }
 
 /// Takes footage over as it was filmed wherever nothing lies over it.

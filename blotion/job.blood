@@ -450,7 +450,7 @@ fn Job.step(mut j: Job, mut f: Frame) -> u64 needs { Native, std.sys.Stdio } fai
         if j.going && j.n < j.plan[j.turn].to { return j.n }
         if j.enc != 0 { if j.kept.on { j.end_piece(j.plan[j.turn])? } else if Native.enc_close(j.enc) < 0 { fail refused() }; j.enc = 0 }
         j.turn = Native.add(j.shared, 0, 1).to_u64()
-        if j.turn >= j.plan.len() { if Native.enc_settle() < 0 { fail refused() }; Native.leave(0) }
+        if j.turn >= j.plan.len() { Native.leave(0) }
         j.n = j.plan[j.turn].from
         j.going = true
         if j.cli.verb != "sequence" {
@@ -554,7 +554,6 @@ fn Frame.whole(f: Frame) -> Vec<u8> {
 pub fn write_still(f: Frame, path: str, kind: str, quality: u64) needs { Native } fails { Refused } {
     let p = std.bytes.of_str(path)
     let k = std.bytes.of_str(kind)
-    let none: Vec<u8> = []
     let mem: Vec<u8> = []
     let px: Vec<u8> = if f.alpha.len() > 0 { f.whole() } else { [] }
     let r = Native.still(p.view_of(), k.view_of(), if px.len() > 0 { px.view_of() } else { f.px.view_of() }, f.alpha.view_of(), f.w.to_i32(), f.h.to_i32(), quality.to_i32(), mut mem.items.slice_mut(0, 0))
