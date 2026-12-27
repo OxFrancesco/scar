@@ -1,0 +1,475 @@
+namespace edit
+
+// `scar edit`: the web editor on this computer. The page gets its timelines and footage from here and hands exports and transcripts to the programs here.
+// Only the page this program opened may ask for anything: every question carries a key that only that page got, comes from this very address, and is about
+// files that a timeline here names or that somebody chose.
+
+extern service Door {
+    fn serve(port: u32) -> i32 = "edit_serve"
+    fn next(ms: u32, mut out: [u8]) -> i64 = "edit_next"
+    fn body(id: i64, mut out: [u8]) = "edit_body"
+    fn answer(id: i64, status: [u8], more: [u8], body: [u8]) -> i32 = "edit_answer"
+    fn send(id: i64, status: [u8], more: [u8], path: [u8], from: i64, to: i64) -> i32 = "edit_send"
+    fn mark(path: [u8]) -> u64 = "edit_mark"
+    fn run(words: [u8], whole: i32) -> i32 = "edit_run"
+    fn job(j: i32, mut out: [i64]) = "edit_job"
+    fn job_said(j: i32, mut out: [u8]) = "edit_job_said"
+    fn job_tail(j: i32, mut out: [u8]) -> u64 = "edit_job_tail"
+    fn job_stop(j: i32) = "edit_job_stop"
+    fn job_free(j: i32) = "edit_job_free"
+    fn jobs_end() = "edit_jobs_end"
+}
+
+/// A request. `match_` is the mark somebody last saw of what they want to change.
+struct Request { id: i64, method: str, target: str, host: str, origin: str, key: str, range: str, match_: str, site: str, type: str, long: u64 }
+/// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it.
+struct Allowed { real: str, src: str }
+/// Something that runs beside: `kind` is export, words or choose. `ask` waits for its end, and `done` is the answer once it's over.
+struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str }
+/// A page that wants to know when a timeline changes.
+struct Wait { ask: Request, path: str, mark: u64, until: f64 }
+/// `one` is the only timeline when a file was opened and not a folder.
+struct Pc { dir: str, one: str, port: u32, key: str, root: str, app: str, files: Vec<Allowed>, tasks: Vec<Task>, waits: Vec<Wait> }
+
+fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+fn mark_of(path: str) -> u64 needs { Door } { let p = bytes(path); Door.mark(p.view_of()) }
+fn start(words: Vec<str>, whole: bool) -> i32 needs { Door } { let w = bytes(std.text.join(words, "\n")); Door.run(w.view_of(), if whole { 1 } else { 0 }) }
+/// How a timeline in `dir` names a file: from there when it lies inside, and with its whole path otherwise.
+fn named_from(dir: str, real: str) -> str { if real.starts_with("$dir/") { "${real[dir.len() + 1..]}" } else { real.clone() } }
+
+// ---- answers
+
+const PAGE_RULES: str = "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n"
+const ALWAYS: str = "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-store\r\n"
+
+fn reply(a: Request, status: str, kind: str, body: str) needs { Door } {
+    let (s, m, b) = (bytes(status), bytes("${ALWAYS}Content-Type: $kind\r\n"), bytes(body))
+    let _ = Door.answer(a.id, s.view_of(), m.view_of(), b.view_of())
+}
+fn give_json(a: Request, body: str) needs { Door } { reply(a, "200 OK", "application/json", body) }
+/// What went wrong, in the words of the commands.
+fn sorry(a: Request, status: str, why: str) needs { Door } { reply(a, status, "application/json", "{\"errors\":[{\"path\":\"\",\"message\":${quote(why)}}]}") }
+
+// ---- who may ask
+
+/// Compares all of both, so the time it takes says nothing.
+fn same_key(a: str, b: str) -> bool { let (x, y) = (bytes(a), bytes(b)); if x.len() != y.len() { return false }; let d: u8 = 0; for i in 0..x.len() { d = d | (x[i] ^ y[i]) }; d == 0 }
+/// Why a request is turned away, or nothing.
+fn Pc.refuses(p: Pc, a: Request) -> str {
+    // A name of somebody else's that leads here, as when a web site points its own name at this computer, isn't ours.
+    if a.host != "127.0.0.1:${p.port}" && a.host != "localhost:${p.port}" { return "this isn't the address of this editor" }
+    if a.origin != "" && a.origin != "http://${a.host}" { return "another page asked" }
+    if !a.target.starts_with("/api/") { return if a.method == "GET" { "" } else { "pages can only be read" } }
+    if a.site != "" && a.site != "same-origin" { return "another page asked" }
+    if !same_key(a.key, p.key) { return "the key is missing or wrong. Open the editor again with `scar edit`" }
+    ""
+}
+
+// ---- the program
+
+fn do_edit(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, Door, std.sys.Host } fails { Stop } {
+    let quiet = took(mut a, "--no-open")
+    let port = amount(mut a, "--port", 0.0)?
+    let app = value(mut a, "--app")?
+    if a.len() == 0 { a.push(".") }
+    plain(a, "edit", 1, 1, ["--no-open", "--port", "--app"])?
+    let at = std.sys.Fs.resolve(a[0]) catch { _ => fail stop("there's nothing at ${a[0]}") }
+    let kind = (std.sys.Fs.stat(at) catch { _ => fail stop("there's nothing at ${a[0]}. Begin with: scar new ${a[0]} VIDEO.mp4") }).kind
+    let folder_ = kind is .Dir
+    let root = std.sys.Env.var("SCAR_ROOT") ?? ""
+    let p = Pc { dir: if folder_ { at.clone() } else { folder(at) }, one: if folder_ { "" } else { leaf(at) }, port: 0, key: "", root: root.clone(), app: app ?? (std.sys.Env.var("SCAR_APP") ?? "$root/web/app/dist"), files: [], tasks: [], waits: [] }
+    if !folder_ { let _ = read_json(at)? }
+    p.app = std.sys.Fs.resolve(p.app) catch { _ => p.app.clone() }
+    if !(std.sys.Fs.exists("${p.app}/index.html") catch { _ => false }) { fail stop("the editor's page isn't at ${p.app}. Build it in web/app, or name its folder with --app") }
+    let n = Door.serve(if port > 0.0 && port < 65536.0 { port.to_u32() } else { 0 })
+    if n < 0 { fail stop(if port > 0.0 { "port ${shown(port)} is taken" } else { "ports 7337 to 7357 are all taken. Name another one with --port" }) }
+    p.port = n.to_u32()
+    let s: Vec<u8> = Vec.filled<u8>(26, 0u8)
+    if scar.Native.secret(mut s.items.slice_mut(0, 26)) < 0 { fail stop("this computer gives no random numbers") }
+    p.key = std.text.from_utf8_lossy(s.view_of())
+    // The key stands behind the #, which browsers keep to themselves.
+    let url = "http://127.0.0.1:${p.port}/${if p.one != "" { "?project=${escaped(p.one)}" } else { "" }}#key=${p.key}"
+    let note = if quiet { "" } else { opened(url) }
+    say(url)
+    std.sys.Stdio.eprintln("The editor is open for ${if p.one != "" { p.one.clone() } else { p.dir.clone() }}. Ctrl-C ends it.")
+    p.go()
+    Door.jobs_end()
+    if note != "" { std.sys.Fs.remove(note) catch { _ => () } }
+    Reply { say: "", json: "\"port\":${p.port}", warnings: [] }
+}
+/// Opens the browser. A program's words can be seen by everybody on a computer, so the address goes into a file that only this person can read.
+fn opened(url: str) -> str needs { Door, std.sys.Host } {
+    let home = std.sys.Env.var("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache"
+    let dir = "$home/scar"
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    let at = "$dir/open-${std.sys.Process.pid()}.html"
+    std.sys.Fs.remove(at) catch { _ => () }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(at), std.sys.OpenHow.ReadWriteCreateNew, 384) catch { _ => return "" }
+    let page = bytes("<!doctype html><meta charset=utf-8><title>Scar</title><script>location.replace(${quote(url)})</script>")
+    std.sys.Fs.write_all(fd, page.view_of()) catch { _ => () }
+    std.sys.Fs.close_quiet(move fd)
+    let _ = start([if (std.sys.Fs.exists("/usr/bin/open") catch { _ => false }) && !(std.sys.Fs.exists("/usr/bin/xdg-open") catch { _ => false }) { "open" } else { "xdg-open" }, at.clone()], true)
+    at
+}
+fn escaped(s: str) -> str { let o = ""; for c in bytes(s) { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' { o.push(std.text.from_utf8_lossy([c])) } else { let h = "0123456789ABCDEF"; let (x, y) = ((c / 16).to_u64(), (c % 16).to_u64()); o.push("%${h[x..x + 1]}${h[y..y + 1]}") } }; o }
+fn unescaped(s: str) -> str {
+    let b = bytes(s)
+    let o = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '%' && i + 2 < b.len() { if hex(b[i + 1]) is .Some(x) { if hex(b[i + 2]) is .Some(y) { o.push_byte(x * 16 + y); i += 3; continue } } }
+        o.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(o.view_of())
+}
+fn hex(c: u8) -> Option<u8> { if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None } }
+
+fn Pc.go(mut p: Pc) needs { scar.Native, Probe, Door, std.sys.Host } {
+    let b: Vec<u8> = Vec.filled<u8>(16384, 0u8)
+    loop {
+        let n = Door.next(200, mut b.items.slice_mut(0, 16384))
+        if n < 0 { return }
+        if n > 0 {
+            let l = std.text.from_utf8_lossy(b.view_of()[0..n.to_u64()]).split("\n")
+            if l.len() == 11 {
+                let a = Request { id: std.num.parse_i64(l[0]) catch { _ => 0i64 }, method: l[1].clone(), target: l[2].clone(), host: l[3].clone(), origin: l[4].clone(), key: l[5].clone(), range: l[6].clone(), match_: l[7].replace("\"", ""), site: l[8].clone(), type: l[9].clone(), long: std.num.parse_u64(l[10]) catch { _ => 0u64 } }
+                let no = p.refuses(a)
+                if no != "" { sorry(a, "403 Forbidden", no) } else { p.serve(a) catch { Stop { problems, warnings, .. } => reply(a, "422 Unprocessable Content", "application/json", "{\"errors\":[${listed(problems)}],\"warnings\":[${listed(warnings)}]}") } }
+            }
+        }
+        p.look_around()
+    }
+}
+/// What has happened meanwhile: timelines that changed, and programs that ended.
+fn Pc.look_around(mut p: Pc) needs { scar.Native, Probe, Door, std.sys.Host } {
+    let now = scar.Native.clock()
+    let left: Vec<Wait> = []
+    for w in p.waits {
+        let m = mark_of(w.path)
+        if m != w.mark { give_json(w.ask, "{\"mark\":\"$m\"}") } else if now > w.until { reply(w.ask, "204 No Content", "text/plain", "") } else { left.push(w.clone()) }
+    }
+    p.waits = move left
+    for i in 0..p.tasks.len() { if p.tasks[i].done == "" {
+        let s: [i64; 4] = [0, 0, 0, 0]
+        Door.job(p.tasks[i].job, mut s)
+        if s[0] == 1 { continue }
+        let done = p.over(p.tasks[i].clone(), s)
+        Door.job_free(p.tasks[i].job)
+        if p.tasks[i].ask is .Some(a) { give_json(a, done) }
+        p.tasks[i].ask = .None
+        p.tasks[i].done = move done
+    } }
+}
+fn read_body(a: Request) -> str needs { Door } fails { Stop } {
+    let b: Vec<u8> = Vec.filled<u8>(a.long, 0u8)
+    Door.body(a.id, mut b.items.slice_mut(0, a.long))
+    std.text.from_utf8(b) catch { _ => fail stop("that isn't text") }
+}
+fn read_ask(a: Request) -> std.json.Value needs { Door } fails { Stop } { std.json.Value.parse(read_body(a)?) catch { _ => fail stop("that isn't JSON") } }
+
+/// Answers a request that may ask, sooner or later.
+fn Pc.serve(mut p: Pc, a: Request) needs { scar.Native, Probe, Door, std.sys.Host } fails { Stop } {
+    let cut = a.target.find("?") catch { _ => a.target.len() }
+    let path = "${a.target[0..cut]}"
+    let query = "${a.target[std.num.min(cut + 1, a.target.len())..]}"
+    if !path.starts_with("/api/") { p.page(a, path); return }
+    let w = [unescaped(x) for x in "${path[5..]}".split("/")]
+    let (get, post) = (a.method == "GET", a.method == "POST")
+    if w[0] == "projects" && w.len() == 1 && get { p.projects(a); return }
+    if w[0] == "projects" && w.len() >= 2 {
+        let at = p.project(w[1])?
+        if w.len() == 2 && get { p.open_project(a, at)?; return }
+        if w.len() == 2 && a.method == "PUT" { p.save_project(a, at)?; return }
+        if w.len() == 3 && w[2] == "changed" && get {
+            let m = std.num.parse_u64(query.replace("after=", "")) catch { _ => 0u64 }
+            p.waits.push(Wait { ask: a.clone(), path: at, mark: m, until: scar.Native.clock() + 25.0 })
+            return
+        }
+        if w.len() == 3 && w[2] == "past" { p.past(a, at)?; return }
+    }
+    if w[0] == "find" && post { p.find(a, read_ask(a)?)?; return }
+    if w[0] == "choose" && post { p.choose(a, read_ask(a)?)?; return }
+    if w[0] == "bytes" && w.len() == 2 && get { p.bytes_of(a, w[1])?; return }
+    if w[0] == "export" && post { p.export(a, read_ask(a)?)?; return }
+    if w[0] == "words" && get { p.models(a); return }
+    if w[0] == "words" && post { p.write_down(a, read_ask(a)?)?; return }
+    if w[0] == "jobs" && w.len() == 2 {
+        let i = std.num.parse_u64(w[1]) catch { _ => p.tasks.len() }
+        if i >= p.tasks.len() { sorry(a, "404 Not Found", "there's no such job"); return }
+        if a.method == "DELETE" { if p.tasks[i].done == "" { Door.job_stop(p.tasks[i].job) }; give_json(a, "{}"); return }
+        if get {
+            if p.tasks[i].done != "" { give_json(a, p.tasks[i].done); return }
+            let s: [i64; 4] = [0, 0, 0, 0]
+            Door.job(p.tasks[i].job, mut s)
+            give_json(a, "{\"state\":\"running\",\"part\":${if s[1] < 0 { "null" } else { shown(s[1].to_f64() / 100.0) }}}")
+            return
+        }
+    }
+    sorry(a, "404 Not Found", "there's nothing at $path")
+}
+
+/// The page itself, out of the app's folder and nowhere else.
+fn Pc.page(p: Pc, a: Request, path: str) needs { Door, std.sys.Fs } {
+    let name = if path == "/" { "/index.html" } else { unescaped(path) }
+    let at = std.sys.Fs.resolve("${p.app}$name") catch { _ => "" }
+    if !at.starts_with("${p.app}/") || name.contains("/.") { sorry(a, "404 Not Found", "there's nothing at $path"); return }
+    let size = if (try std.sys.Fs.stat(at)) is .Ok(x) { x.len } else { 0 }
+    let end = lower(at).split(".")
+    let e = end[end.len() - 1]
+    let kind: str = if e == "html" { "text/html; charset=utf-8" } else if e == "js" || e == "mjs" { "text/javascript" } else if e == "css" { "text/css" } else if e == "wasm" { "application/wasm" } else if e == "svg" { "image/svg+xml" } else if e == "png" { "image/png" } else if e == "webp" { "image/webp" } else if e == "woff2" { "font/woff2" } else if e == "ttf" { "font/ttf" } else if e == "json" || e == "map" { "application/json" } else if e == "webmanifest" { "application/manifest+json" } else { "application/octet-stream" }
+    let (s, m, f) = (bytes("200 OK"), bytes("$ALWAYS${PAGE_RULES}Content-Type: $kind\r\n"), bytes(at))
+    if Door.send(a.id, s.view_of(), m.view_of(), f.view_of(), 0, size.to_i64()) < 0 { sorry(a, "404 Not Found", "there's nothing at $path") }
+}
+
+// ---- projects: the timelines in the folder
+
+/// The path of a timeline by its name. A name is only a name, and with a single file open it's that one.
+fn Pc.project(p: Pc, name: str) -> str fails { Stop } {
+    if name.contains("/") || name.contains("\\") || name.starts_with(".") || !name.ends_with(".json") || name.len() > 200 { fail stop("$name isn't the name of a timeline. It has to end in .json") }
+    if p.one != "" && name != p.one { fail stop("only ${p.one} is open. `scar edit` with a folder opens all of its timelines") }
+    "${p.dir}/$name"
+}
+fn Pc.projects(p: Pc, a: Request) needs { Door, std.sys.Fs } {
+    let o = ""
+    for e in std.sys.Fs.list(p.dir) catch { _ => [] } {
+        if !e.name.ends_with(".json") || e.name.starts_with(".") || p.one != "" && e.name != p.one { continue }
+        let at = "${p.dir}/${e.name}"
+        let .Ok(s) = (try std.sys.Fs.stat(at)) else { continue }
+        if s.len > 20000000 { continue }
+        let v = std.json.Value.parse(std.sys.Fs.read_text(at) catch { _ => "" }) catch { _ => continue }
+        if !(v.get_view("clips") is .Some(_)) { continue }
+        if o != "" { o.push(",") }
+        o.push("{\"name\":${quote(e.name)},\"changed\":${shown(std.f64.floor(s.modified.ns.to_f64() / 1.0e6))},\"clips\":${many(v, "clips")}}")
+    }
+    give_json(a, "{\"folder\":${quote(leaf(p.dir))},\"projects\":[$o]}")
+}
+/// Keeps a file for the page to read, and gives its number.
+fn Pc.allow(mut p: Pc, path: str, src: str) -> Option<u64> needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { _ => return .None }
+    if !((std.sys.Fs.stat(real) catch { _ => return .None }).kind is .File) { return .None }
+    for i in 0..p.files.len() { if p.files[i].real == real && p.files[i].src == src { return .Some(i) } }
+    p.files.push(Allowed { real, src: src.clone() })
+    .Some(p.files.len() - 1)
+}
+/// What the page learns about a file. `facts` is what `scar probe` says of footage.
+fn Pc.told(p: Pc, i: u64, facts: bool) -> str needs { Door, Probe, std.sys.Fs } {
+    let f = p.files[i]
+    let (sum, size) = sum_of(f.real) catch { _ => ("", 0u64) }
+    let said = if facts { let x = File.open(f.src, f.real, true); if x.why != "" { "null" } else { x.told() } } else { "null" }
+    "{\"id\":$i,\"src\":${quote(f.src)},\"name\":${quote(leaf(f.real))},\"size\":$size,\"sum\":${quote(sum)},\"facts\":$said}"
+}
+fn Pc.open_project(mut p: Pc, a: Request, at: str) needs { Probe, Door, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let mark = mark_of(at)
+    let doc = std.sys.Fs.read_text(at) catch { _ => fail stop("there's no timeline called ${leaf(at)}") }
+    let v = read_json(at)?
+    let (d, _) = load(v, p.dir)
+    let list = ""
+    for f in d.files {
+        if list != "" { list.push(",") }
+        let i: Option<u64> = if f.why == "" { p.allow(f.path, f.name) } else { .None }
+        list.push(if i is .Some(k) { p.told(k, true) } else { "{\"id\":null,\"src\":${quote(f.name)},\"why\":${quote(f.why)}}" })
+    }
+    give_json(a, "{\"name\":${quote(leaf(at))},\"mark\":\"$mark\",\"text\":${quote(doc)},\"files\":[$list],\"errors\":[${listed(d.problems)}],\"warnings\":[${listed(d.warnings)}]}")
+}
+/// Whether a timeline may name this file: when the one on the disk does, when somebody chose it, or when it's a font of this computer.
+fn Pc.may_name(p: Pc, path: str, before: Vec<str>) -> bool needs { std.sys.Fs } {
+    if before.contains(path) { return true }
+    let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
+    for f in p.files { if f.real == real { return true } }
+    for x in before { if (std.sys.Fs.resolve(x) catch { _ => "" }) == real { return true } }
+    is_font_here(real)
+}
+fn is_font_here(path: str) -> bool { let l = lower(path); (l.ends_with(".ttf") || l.ends_with(".otf") || l.ends_with(".ttc")) && (path.starts_with("/usr/share/fonts/") || path.starts_with("/usr/local/share/fonts/") || path.contains("/.local/share/fonts/") || path.contains("/.fonts/")) }
+
+fn Pc.save_project(p: Pc, a: Request, at: str) needs { scar.Native, Probe, Door, std.sys.Host } fails { Stop } {
+    let doc = read_body(a)?
+    hold(at)?
+    defer Probe.let_go()
+    let mark = mark_of(at)
+    let new = a.match_ == "new"
+    if new && mark != 0 { sorry(a, "409 Conflict", "${leaf(at)} is there already"); return }
+    // Somebody else was quicker. The page gets what's there now, to put both together.
+    if !new && "$mark" != a.match_ { reply(a, "409 Conflict", "application/json", "{\"mark\":\"$mark\",\"text\":${quote(std.sys.Fs.read_text(at) catch { _ => "" })},\"errors\":[{\"path\":\"\",\"message\":${quote("${leaf(at)} has been changed by somebody else")}}]}"); return }
+    let v = std.json.Value.parse(doc) catch { _ => fail stop("the timeline isn't JSON") }
+    let before: Vec<str> = []
+    let known: Vec<str> = []
+    if !new { let old = read_json(at)?; let (d, _) = load(old, p.dir); before = d.named.clone(); known = [gist(old, q, false) for q in d.problems] }
+    let (d, _) = load(v, p.dir)
+    for x in d.named { if !p.may_name(x, before) { fail stop("${leaf(x)} wasn't opened here. Choose it in the editor first") } }
+    // A file that's missing keeps nobody from working on the rest.
+    let fresh = [q.clone() for q in d.problems if !known.contains(gist(v, q, false))]
+    if fresh.len() > 0 { fail Stop { code: 1, problems: fresh, warnings: d.warnings } }
+    save(at, v)?
+    give_json(a, "{\"mark\":\"${mark_of(at)}\",\"warnings\":[${listed(d.warnings)}]}")
+}
+/// What was done to a timeline before, so undo works after opening it again. It isn't part of it, so it lies with this program's own things.
+fn Pc.past(p: Pc, a: Request, at: str) needs { Door, std.sys.Host } fails { Stop } {
+    let home = std.sys.Env.var("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.local/state"
+    let dir = "$home/scar/past"
+    let file = "$dir/${std.hash.wyhash(at, 5)}.json"
+    if a.method == "GET" { give_json(a, std.sys.Fs.read_text(file) catch { _ => "[]" }); return }
+    if a.method != "PUT" { sorry(a, "405 Method Not Allowed", "the past can be read and written"); return }
+    let doc = read_body(a)?
+    let _ = std.json.Value.parse(doc) catch { _ => fail stop("that isn't JSON") }
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail stop("$dir can't be made") }
+    let b = bytes(doc)
+    std.sys.Fs.write_atomic(file, b.view_of()) catch { _ => fail stop("$file can't be written") }
+    give_json(a, "{}")
+}
+
+// ---- footage
+
+/// Finds a file for the page. By the name that a timeline uses, or `fc-match …` for a font, as the core asks for them. Or by its content, for one that
+/// somebody chose in the browser, which tells no paths: then it has to lie in the project's folder or in one where videos usually are.
+fn Pc.find(mut p: Pc, a: Request, v: std.json.Value) needs { Door, Probe, std.sys.Host } fails { Stop } {
+    let name = text(v, "name")
+    let sum = text(v, "sum")
+    if sum != "" {
+        let k = Known { name: name.clone(), sum: sum.clone(), size: std.num.max(num(v, "size") ?? 0.0, 0.0).to_u64(), called: name.clone() }
+        let home = std.sys.Env.var("HOME") ?? "/nowhere"
+        for dir in [p.dir.clone(), "$home/Videos", "$home/Movies", "$home/Downloads", "$home/Desktop", "$home/Pictures", "$home/Music", "$home/Documents"] {
+            let left: u64 = 20000
+            let at = like_this(dir, k, 4, mut left)
+            if at == "" { continue }
+            if p.allow(at, named_from(p.dir, std.sys.Fs.resolve(at) catch { _ => at.clone() })) is .Some(i) { give_json(a, p.told(i, true)); return }
+        }
+        sorry(a, "404 Not Found", "$name isn't in the project's folder or in Videos, Downloads, Desktop, Pictures, Music or Documents. Choose it with the computer's own dialog, or put it there")
+        return
+    }
+    if name.starts_with("fc-match ") {
+        let c = std.sys.command("fc-match")
+        for x in ["-f", "%{family}\n%{file}", "--"] { c.args.push(x.clone()) }
+        c.args.push("${name[9..]}")
+        let o = std.sys.Process.run_status(c) catch { _ => fail stop("this computer can't look fonts up") }
+        let l = o.stdout.split("\n")
+        if l.len() < 2 { fail stop("there's no such font") }
+        if p.allow(l[1], l[1]) is .Some(i) { give_json(a, "{\"family\":${quote(l[0])},\"file\":${p.told(i, false)}}"); return }
+    }
+    // What the timelines on the disk name, and the fonts of this computer.
+    let path = full_path(p.dir, name)
+    let ok = is_font_here(std.sys.Fs.resolve(path) catch { _ => path.clone() })
+    let project = text(v, "project")
+    if !ok && project != "" { let at = p.project(project)?; if std.sys.Fs.exists(at) catch { _ => false } { let (d, _) = load(read_json(at)?, p.dir); for f in d.files { if f.name == name && f.why == "" { path = f.path.clone() } }; ok = d.named.contains(path) } }
+    for f in p.files { if f.src == name { ok = true; path = f.real.clone() } }
+    if ok { if p.allow(path, name) is .Some(i) { give_json(a, p.told(i, true)); return } }
+    sorry(a, "404 Not Found", "there's no file at $path that this timeline names")
+}
+/// The computer's own dialog for choosing files. The answer comes once somebody has chosen.
+fn Pc.choose(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Host } fails { Stop } {
+    for t in p.tasks { if t.kind == "choose" && t.done == "" { fail stop("a dialog is open already") } }
+    let title = "Scar"
+    let words: Vec<str> = []
+    let kind = text(v, "kind")
+    let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
+    if program("zenity") { words = ["zenity", "--file-selection", "--multiple", "--separator=\t", "--title=$title", "--filename=${p.dir}/", "--file-filter=$ends"] }
+    else if program("kdialog") { words = ["kdialog", "--title", title.clone(), "--multiple", "--separate-output", "--getopenfilename", p.dir.clone(), ends.clone()] }
+    else { sorry(a, "501 Not Implemented", "this computer has no dialog for files that Scar knows. Install zenity or kdialog, or choose the file in the browser"); return }
+    let j = start(words, true)
+    if j < 0 { fail stop("the dialog can't be opened") }
+    p.tasks.push(Task { job: j, kind: "choose", out: "", src: "", model: "", ask: .Some(a.clone()), done: "" })
+}
+fn program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d != "" && (std.sys.Fs.exists("$d/$name") catch { _ => false }) { return true } }; false }
+
+/// A file's bytes, or the part that `Range` asks for.
+fn Pc.bytes_of(p: Pc, a: Request, which: str) needs { Door, std.sys.Fs } fails { Stop } {
+    let i = std.num.parse_u64(which) catch { _ => p.files.len() }
+    if i >= p.files.len() { sorry(a, "404 Not Found", "there's no such file"); return }
+    let at = p.files[i].real
+    // It may have become a link to something else since it was chosen.
+    let size = if (try std.sys.Fs.stat(at)) is .Ok(x) { if x.kind is .File { x.len } else { 0 } } else { sorry(a, "410 Gone", "${leaf(at)} isn't there any more"); return }
+    let (from, to, part) = (0u64, size, false)
+    if a.range.starts_with("bytes=") && !a.range.contains(",") {
+        let r = "${a.range[6..]}".split("-")
+        if r.len() == 2 {
+            let x: Option<u64> = try std.num.parse_u64(r[0].trim())
+            let y: Option<u64> = try std.num.parse_u64(r[1].trim())
+            if x is .Some(q) { from = q; if y is .Some(z) { to = std.num.min(z + 1, size) }; part = true } else if y is .Some(z) { from = size - std.num.min(z, size); part = true }
+        }
+        if part && (from >= size || to <= from) { let (s, m, none) = (bytes("416 Range Not Satisfiable"), bytes("${ALWAYS}Content-Range: bytes */$size\r\n"), bytes("")); let _ = Door.answer(a.id, s.view_of(), m.view_of(), none.view_of()); return }
+    }
+    let more = "${ALWAYS}Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n${if part { "Content-Range: bytes $from-${to - 1}/$size\r\n" } else { "" }}"
+    let (s, m, f) = (bytes(if part { "206 Partial Content" } else { "200 OK" }), bytes(more), bytes(at))
+    if Door.send(a.id, s.view_of(), m.view_of(), f.view_of(), from.to_i64(), to.to_i64()) < 0 { sorry(a, "410 Gone", "${leaf(at)} can't be read any more") }
+}
+
+// ---- exports and transcripts, by the commands themselves
+
+/// A name in the project's folder that nothing has yet.
+fn Pc.free_name(p: Pc, stem: str, end: str) -> str needs { std.sys.Fs } {
+    let o = "${p.dir}/$stem$end"
+    let k: u64 = 2
+    while std.sys.Fs.exists(o) catch { _ => false } { o = "${p.dir}/$stem-$k$end"; k += 1 }
+    o
+}
+fn stem_of(name: str) -> str { let p = leaf(name).split("."); if p.len() < 2 { p[0].clone() } else { std.text.join(p.slice(0, p.len() - 1), ".") } }
+fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Host } fails { Stop } {
+    let at = p.project(text(v, "project"))?
+    let end = text(v, "kind")
+    if end == "" { end = "mp4" }
+    if !["mp4", "mov", "webm", "mkv", "wav", "mp3"].to_vec().contains(end) { fail stop("exports are mp4, mov, webm, mkv, wav or mp3, not $end") }
+    for t in p.tasks { if t.kind == "export" && t.done == "" { fail stop("an export is running already") } }
+    let out = p.free_name(stem_of(at), ".$end")
+    let words: Vec<str> = [if p.root != "" { "${p.root}/edit/scar" } else { "scar" }, "render", at, out.clone(), "--progress", "--json"]
+    if flag(v, "draft") { words.push("--draft") }
+    if num(v, "crf") is .Some(x) { if x >= 0.0 && x <= 51.0 { words.push("--crf"); words.push(shown(std.f64.floor(x))) } }
+    let j = start(words, false)
+    if j < 0 { fail stop("the export can't be started") }
+    p.tasks.push(Task { job: j, kind: "export", out, src: "", model: "", ask: .None, done: "" })
+    give_json(a, "{\"job\":${p.tasks.len() - 1}}")
+}
+const MODELS: [str; 9] = ["tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo"]
+fn Pc.models(p: Pc, a: Request) needs { Door, std.sys.Host } {
+    let at = std.sys.Env.var("WHISPER") ?? "${p.root}/out/whisper.cpp"
+    let here = [m.clone() for m in MODELS if std.sys.Fs.exists("$at/models/ggml-$m.bin") catch { _ => false }]
+    let ready = std.sys.Fs.exists("$at/build/bin/whisper-cli") catch { _ => false }
+    give_json(a, "{\"ready\":$ready,\"can\":${ready || program("cmake") && program("git")},\"here\":[${std.text.join([quote(m) for m in here], ",")}],\"models\":[${std.text.join([quote(m) for m in MODELS], ",")}]}")
+}
+fn Pc.write_down(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Host } fails { Stop } {
+    let i = (num(v, "id") ?? -1.0)
+    if i < 0.0 || i >= p.files.len().to_f64() { fail stop("there's no such file") }
+    let model = text(v, "model")
+    if model == "" { model = "base" }
+    if !MODELS.to_vec().contains(model) { fail stop("there's no model called $model${instead(model, MODELS.to_vec())}") }
+    let language = text(v, "language")
+    for c in bytes(language) { if !(c >= 'a' && c <= 'z') { fail stop("a language is two or three small letters, such as it") } }
+    for t in p.tasks { if t.kind == "words" && t.done == "" { fail stop("a transcript is being made already") } }
+    let f = p.files[i.to_u64()]
+    let out = p.free_name("${stem_of(f.real)}.words", ".json")
+    let words: Vec<str> = ["env", "WHISPER_PROGRESS=1", "LANGUAGE_CODE=${if language == "" { "auto" } else { language.clone() }}", "bash", "${p.root}/tools/whisper.sh", f.real.clone(), out.clone(), model.clone()]
+    let j = start(words, true)
+    if j < 0 { fail stop("the transcript can't be started") }
+    p.tasks.push(Task { job: j, kind: "words", out, src: f.src.clone(), model, ask: .None, done: "" })
+    give_json(a, "{\"job\":${p.tasks.len() - 1}}")
+}
+/// What came of a program that ended.
+fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { Door, Probe, std.sys.Fs } {
+    if s[0] == 3 { return "{\"state\":\"stopped\"}" }
+    let b: Vec<u8> = Vec.filled<u8>(s[3].to_u64(), 0u8)
+    Door.job_said(t.job, mut b.items.slice_mut(0, b.len()))
+    let said = std.text.from_utf8_lossy(b.view_of())
+    let k: Vec<u8> = Vec.filled<u8>(2000, 0u8)
+    let n = Door.job_tail(t.job, mut k.items.slice_mut(0, 2000))
+    let tail = std.text.from_utf8_lossy(k.view_of()[0..n]).trim()
+    if t.kind == "choose" {
+        let o = ""
+        for x in said.replace("\t", "\n").split("\n") { let f = x.trim(); if f.starts_with("/") { if p.allow(f, named_from(p.dir, std.sys.Fs.resolve(f) catch { _ => f.clone() })) is .Some(i) { if o != "" { o.push(",") }; o.push(p.told(i, true)) } } }
+        return "{\"files\":[$o]}"
+    }
+    if t.kind == "export" {
+        let v = std.json.Value.parse(said) catch { _ => .Null }
+        if s[2] == 0 && flag(v, "ok") { return "{\"state\":\"done\",\"file\":${quote(leaf(t.out))},\"folder\":${quote(p.dir)},\"result\":${said.trim()}}" }
+        if v.get_view("errors") is .Some(e) { return "{\"state\":\"failed\",\"errors\":${e.encode()}}" }
+        return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(if tail == "" { "the export ended with code ${s[2]}" } else { "$tail" })}}]}"
+    }
+    if s[2] != 0 { let l = tail.split("\n"); return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(l[l.len() - 1].replace("scar: ", ""))}}]}" }
+    // Who made it goes along with the words.
+    try {
+        let words = words_in(std.sys.Fs.read_text(t.out)?)?
+        let list = std.text.join(["{\"text\":${quote("${w.text.trim()}")},\"start\":${shown(w.startMs / 1000.0)},\"end\":${shown(w.endMs / 1000.0)}}" for w in words], ",\n")
+        let doc = bytes("{\"madeBy\": ${quote("whisper.cpp, ${t.model}")}, \"words\": [\n$list\n]}\n")
+        std.sys.Fs.write_atomic(t.out, doc.view_of())?
+        let .Some(i) = p.allow(t.out, named_from(p.dir, t.out)) else { return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":\"the transcript is gone\"}]}" }
+        "{\"state\":\"done\",\"of\":${quote(t.src)},\"words\":${words.len()},\"file\":${p.told(i, false)}}"
+    } catch { _ => "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":\"the transcript can't be read\"}]}" }
+}

@@ -1,0 +1,90 @@
+// The page's line to `scar edit`, when that's what serves it: the timelines in a folder of this computer, their footage, and the native engine. Everything
+// stays on the computer. `edit/pc.blood` answers.
+import type { Facts, Happened, Problem } from "./core"
+
+/** A file of this computer that the page may read. `src` is how the timeline names it. */
+export interface PcFile { readonly id: number; readonly src: string; readonly name: string; readonly size: number; readonly sum: string; readonly facts: Facts | null }
+export interface PcProject {
+  readonly name: string
+  /** Another one after every change of the file. Saving needs the one that was seen last. */
+  readonly mark: string
+  readonly text: string
+  /** Footage, with `why` for what can't be read. */
+  readonly files: ReadonlyArray<PcFile | { readonly id: null; readonly src: string; readonly why: string }>
+  readonly errors: ReadonlyArray<Problem>
+  readonly warnings: ReadonlyArray<Problem>
+}
+export type Saved = { readonly mark: string } | { readonly conflict: { readonly mark: string; readonly text: string } }
+export type Job =
+  | { readonly state: "running"; /** From 0 to 1, or nothing while it isn't known. */ readonly part: number | null }
+  | { readonly state: "stopped" }
+  | { readonly state: "failed"; readonly errors: ReadonlyArray<Problem> }
+  | { readonly state: "done"; /** What `scar render --json` said. */ readonly file: string; readonly folder: string; readonly result: { readonly seconds: number; readonly size?: number } }
+/** The same for a transcript: `of` is the recording's `src`. */
+export type WordsJob = Exclude<Job, { state: "done" }> | { readonly state: "done"; readonly of: string; readonly words: number; readonly file: PcFile }
+
+/** Something that `scar edit` refused, in words for the person. */
+export class PcError extends Error { constructor(readonly status: number, readonly errors: ReadonlyArray<Problem>) { super(errors.map((e) => e.message).join(" ") || `the computer answered ${status}`) } }
+
+export class Pc {
+  private constructor(private readonly key: string) {}
+  /** The line, or nothing when the page comes from somewhere else. Takes the key out of the address, and keeps it for a reload of this tab. */
+  static connect(): Pc | undefined {
+    const at = /^#key=([a-z2-7]{26})$/.exec(location.hash)
+    try {
+      if (at) { sessionStorage.setItem("scar-key", at[1]!); history.replaceState(null, "", location.pathname + location.search) }
+      const key = at?.[1] ?? sessionStorage.getItem("scar-key")
+      return key ? new Pc(key) : undefined
+    } catch { return at ? new Pc(at[1]!) : undefined }
+  }
+  /** The timeline the person asked for, when it was one and not a folder. */
+  static asked() { return new URLSearchParams(location.search).get("project") ?? undefined }
+
+  private async ask(method: string, path: string, body?: string, more: Record<string, string> = {}, signal?: AbortSignal) {
+    return fetch(`/api/${path}`, { method, headers: { "x-scar-key": this.key, ...more }, ...(body === undefined ? {} : { body }), ...(signal ? { signal } : {}) })
+  }
+  private async json<A>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<A> {
+    const r = await this.ask(method, path, body === undefined ? undefined : JSON.stringify(body), {}, signal), a = await r.json()
+    if (!r.ok) throw new PcError(r.status, a.errors ?? [])
+    return a as A
+  }
+
+  projects() { return this.json<{ folder: string; projects: ReadonlyArray<{ name: string; changed: number; clips: number }> }>("GET", "projects") }
+  open(name: string) { return this.json<PcProject>("GET", `projects/${encodeURIComponent(name)}`) }
+  /** Writes a timeline. `mark` is the one of the last `open` or `save`, or "new". With somebody else's change in between nothing is written. */
+  async save(name: string, text: string, mark: string): Promise<Saved> {
+    const r = await this.ask("PUT", `projects/${encodeURIComponent(name)}`, text, { "if-match": mark }), a = await r.json()
+    if (r.status === 409 && a.text !== undefined) return { conflict: { mark: a.mark, text: a.text } }
+    if (!r.ok) throw new PcError(r.status, a.errors ?? [])
+    return { mark: a.mark }
+  }
+  /** Waits until the file on the disk is another one than `mark`, as when an agent changed it. */
+  async changed(name: string, mark: string, signal?: AbortSignal): Promise<string> {
+    for (;;) {
+      const r = await this.ask("GET", `projects/${encodeURIComponent(name)}/changed?after=${mark}`, undefined, {}, signal)
+      if (r.status === 200) return (await r.json() as { mark: string }).mark
+      if (r.status !== 204) throw new PcError(r.status, [])
+    }
+  }
+  past(name: string) { return this.json<ReadonlyArray<Happened>>("GET", `projects/${encodeURIComponent(name)}/past`) }
+  keepPast(name: string, log: ReadonlyArray<Happened>) { return this.json<unknown>("PUT", `projects/${encodeURIComponent(name)}/past`, log) }
+
+  /** A file by the name the core wants, such as a transcript or a font. Nothing when there's none. */
+  async find(project: string, name: string) { return this.none(this.json<PcFile | { family: string; file: PcFile }>("POST", "find", { project, name })) }
+  /** The computer's own file for one that was chosen in the browser, by its content. Then nothing has to be copied. */
+  async findBy(known: { readonly name: string; readonly size: number; readonly sum: string }) { return this.none(this.json<PcFile>("POST", "find", known)) }
+  private none<A>(p: Promise<A>) { return p.catch((e) => { if (e instanceof PcError && e.status === 404) return undefined; throw e }) }
+  /** Opens the computer's own dialog. Empty when nothing was chosen. */
+  async choose(kind?: "words" | "sound") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
+  /** Where a file's bytes are, for whoever reads them in parts with `Range`. */
+  source(id: number) { return { url: `/api/bytes/${id}`, headers: { "x-scar-key": this.key } } }
+  async bytes(id: number) { const r = await this.ask("GET", `bytes/${id}`); if (!r.ok) throw new PcError(r.status, []); return new Uint8Array(await r.arrayBuffer()) }
+
+  /** Renders the saved timeline with the native engine, into the project's folder. */
+  async export(project: string, how: { readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "mp3"; readonly draft?: boolean; readonly crf?: number } = {}) { return (await this.json<{ job: number }>("POST", "export", { project, ...how })).job }
+  /** Which whisper models are here already, and which can be fetched. Fetching one is the only thing here that needs the internet. */
+  models() { return this.json<{ ready: boolean; can: boolean; here: ReadonlyArray<string>; models: ReadonlyArray<string> }>("GET", "words") }
+  async writeDown(file: number, how: { readonly model?: string; readonly language?: string } = {}) { return (await this.json<{ job: number }>("POST", "words", { id: file, ...how })).job }
+  job<J extends Job | WordsJob = Job>(n: number) { return this.json<J>("GET", `jobs/${n}`) }
+  stop(n: number) { return this.json<unknown>("DELETE", `jobs/${n}`) }
+}

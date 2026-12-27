@@ -54,6 +54,17 @@ fn like_it(path: str) -> str needs { std.sys.Fs } {
     let s = instead(parts[parts.len() - 1], [e.name.clone() for e in there])
     if s.starts_with(". Did") { s } else { "" }
 }
+fn File.kind(f: File) -> str { if f.picture { "picture" } else if f.video { "video" } else { "sound" } }
+/// What `probe` says of it, as JSON.
+fn File.told(f: File) -> str {
+    let o = "{\"file\":${quote(f.name)},\"kind\":\"${f.kind()}\""
+    if f.video { o.push(",\"width\":${f.w},\"height\":${f.h},\"rotation\":${f.turn},\"codec\":${quote(f.codec)},\"alpha\":${f.clear},\"hdr\":${f.hdr}") }
+    if !f.picture { o.push(",\"seconds\":${shown(f.length())}") }
+    if f.video && !f.picture { o.push(",\"fps\":${shown(f.fps)},\"variable\":${f.finest > f.fps * 1.02},\"offset\":${shown(f.offset)}") }
+    o.push(if f.sound { ",\"sound\":{\"codec\":${quote(f.sound_codec)},\"channels\":${f.channels},\"rate\":${f.rate},\"seconds\":${shown(f.sound_seconds)}}" } else { ",\"sound\":null" })
+    o.push("}")
+    o
+}
 /// The longest of its pictures and its sound.
 fn File.length(f: File) -> f64 { if f.video && !f.picture { f.seconds } else { f.sound_seconds } }
 

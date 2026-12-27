@@ -374,14 +374,12 @@ fn do_probe(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
         let f = File.open(name, name, true)
         if f.why != "" { bad.push(Problem { path: name.clone(), message: f.why.clone() }); continue }
         if list != "" { list.push(","); say.push("\n") }
-        let kind = if f.picture { "picture" } else if f.video { "video" } else { "sound" }
-        list.push("{\"file\":${quote(name)},\"kind\":\"$kind\"")
-        say.push("$name: $kind")
-        if f.video { list.push(",\"width\":${f.w},\"height\":${f.h},\"rotation\":${f.turn},\"codec\":${quote(f.codec)},\"alpha\":${f.clear},\"hdr\":${f.hdr}"); say.push(", ${f.w}x${f.h}") }
-        if !f.picture { list.push(",\"seconds\":${shown(f.length())}"); say.push(", ${shown(f.length())} s") }
-        if f.video && !f.picture { let uneven = f.finest > f.fps * 1.02; list.push(",\"fps\":${shown(f.fps)},\"variable\":$uneven"); say.push(", ${shown(f.fps)} fps${if uneven { " on average" } else { "" }}, ${f.codec}${if f.turn > 0 { ", turned ${f.turn} degrees" } else { "" }}${if f.hdr { ", HDR" } else { "" }}") }
-        if f.sound { list.push(",\"sound\":{\"codec\":${quote(f.sound_codec)},\"channels\":${f.channels},\"rate\":${f.rate},\"seconds\":${shown(f.sound_seconds)}}"); say.push(", sound ${f.sound_codec} ${f.channels} channels ${f.rate} Hz") } else { list.push(",\"sound\":null"); if !f.picture { say.push(", no sound") } }
-        list.push("}")
+        list.push(f.told())
+        say.push("$name: ${f.kind()}")
+        if f.video { say.push(", ${f.w}x${f.h}") }
+        if !f.picture { say.push(", ${shown(f.length())} s") }
+        if f.video && !f.picture { say.push(", ${shown(f.fps)} fps${if f.finest > f.fps * 1.02 { " on average" } else { "" }}, ${f.codec}${if f.turn > 0 { ", turned ${f.turn} degrees" } else { "" }}${if f.hdr { ", HDR" } else { "" }}") }
+        if f.sound { say.push(", sound ${f.sound_codec} ${f.channels} channels ${f.rate} Hz") } else if !f.picture { say.push(", no sound") }
     }
     if bad.len() > 0 { fail Stop { code: 1, problems: bad, warnings: [] } }
     Reply { say, json: "\"files\":[$list]", warnings: [] }
@@ -659,10 +657,10 @@ fn do_split(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
 
 // ---- the program
 
-fn run(verb: str, mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
+fn run(verb: str, mut a: Vec<str>) -> Reply needs { scar.Native, Probe, Door, std.sys.Host } fails { Stop } {
     if verb == "render" { do_render(mut a)? } else if verb == "still" { do_still(mut a)? } else if verb == "sheet" { do_sheet(mut a)? } else if verb == "check" { do_check(a)? }
     else if verb == "probe" { do_probe(a)? } else if verb == "silences" { do_silences(mut a)? } else if verb == "new" { do_new(mut a)? } else if verb == "cut" { do_cut(mut a)? }
-    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "words" { do_words(mut a)? } else if verb == "files" { do_files(mut a)? }
+    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "words" { do_words(mut a)? } else if verb == "files" { do_files(mut a)? } else if verb == "edit" { do_edit(mut a)? }
     else if verb == "strike" { do_strike(mut a, true)? } else if verb == "restore" { do_strike(mut a, false)? } else if verb == "move" { do_move(mut a)? } else if verb == "schema" { fail misuse("schema takes nothing else") }
     else { fail misuse("there's no command $verb${instead(verb, VERBS.to_vec())}") }
 }
@@ -679,8 +677,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let verb = a.remove(0) catch { _ => "" }
     if (took(mut a, "--help") || took(mut a, "-h")) && help_for(verb) != "" { helped(help_for(verb), json); return 0 }
     if verb == "schema" && a.len() == 0 { say(if json { "{\"ok\":true,\"command\":\"schema\",\"schema\":$SCHEMA,\"errors\":[],\"warnings\":[]}" } else { "$SCHEMA" }); return 0 }
-    provide { scar.Native, Probe } {
+    provide { scar.Native, Probe, Door } {
         try {
+            if verb == "edit" && json { fail misuse("edit stays open and prints its address first, so it has no --json") }
             let r = run(verb, mut a)?
             for w in r.warnings { std.sys.Stdio.eprintln("warning: ${w.message}") }
             say(if json { "{\"ok\":true,\"command\":\"$verb\",${r.json},\"errors\":[],\"warnings\":[${listed(r.warnings)}]}" } else { r.say })

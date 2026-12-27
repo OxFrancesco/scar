@@ -40,6 +40,10 @@ Numbers are those of the recording and never change, so several edits can be pla
 
 Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. A pause that's cut keeps what's natural between two words, and in the text it stands in brackets too. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
 
+## Together with a person
+
+`scar edit film.json` opens the editor in the browser and runs until it's stopped, so start it in the background. Commands can change the same file meanwhile: the page takes them over, as your changes, and the person can undo theirs without undoing yours.
+
 ## More
 
 `still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `scar COMMAND --help` has the options, and `scar schema` prints every setting with its meaning.
