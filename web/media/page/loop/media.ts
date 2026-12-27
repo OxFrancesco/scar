@@ -130,7 +130,7 @@ export class Media {
   get playing() { return this.#playing !== undefined }
 
   /** Writes the finished video on the device under `name`. After `stop`, or when the page was closed, the same call goes on where it was. */
-  export(name: string, doc: string, options: Omit<Options, "onProgress"> = {}, on?: (p: Progress & { readonly frames: number }) => void) { return this.eyes.start<Exported>("export", { name, doc, options }, [], on) }
+  export(name: string, doc: string, options: Omit<Options, "onProgress"> & { readonly copy?: boolean } = {}, on?: (p: Progress & { readonly frames: number }) => void) { return this.eyes.start<Exported>("export", { name, doc, options, copy: !!options.copy }, [], on) }
   /** An exported file, to save or share. Nothing of it is in memory. */
   static async exported(name: string): Promise<File> { return (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile() }
 

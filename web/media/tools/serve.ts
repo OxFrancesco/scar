@@ -15,7 +15,7 @@ const server = Bun.serve({
     }
     const file = Bun.file(root + (path === "/" ? "index.html" : path.slice(1).replaceAll("..", "")))
     if (!await file.exists()) return new Response("Not found", { status: 404 })
-    return new Response(file, { headers: { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cache-control": "no-store" } })
+    return new Response(file, { headers: process.env["PLAIN"] ? { "cache-control": "no-store" } : { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp", "cache-control": "no-store" } })
   }
 })
 console.log(`http://localhost:${server.port}`)

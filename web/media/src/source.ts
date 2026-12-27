@@ -6,6 +6,7 @@ import { type Footage, nameOf, stream } from "./bytes.ts"
 import { colours } from "./colour.ts"
 import { attempt, fail, MediaError } from "./errors.ts"
 import { type SoundInfo, type Heard, soundOf } from "./heard.ts"
+import { Original, settings } from "./copy.ts"
 import { drop, Reader } from "./reader.ts"
 
 export interface Facts {
@@ -49,6 +50,8 @@ export interface Source {
   readonly codec: string | null
   /** What the decoder for single pictures went through. */
   readonly trouble: () => { readonly jumps: number; readonly refused: number; readonly lost: number }
+  /** Its groups of pictures for an export that takes them over as they are. Only for upright H.264 in the usual colours. */
+  readonly original: Original | undefined
   /** Bytes read from the file so far. */
   readonly read: () => number
 }
@@ -114,8 +117,13 @@ export const open = (file: Footage): Effect.Effect<Source, MediaError, Scope.Sco
   const { origin } = known, reader = (ahead: number) => new Reader(v, codec, known.config, origin, ahead)
   const packets = new EncodedPacketSink(v)
   const still = yield* Effect.acquireRelease(Effect.sync(() => reader(1)), (r) => Effect.sync(() => r.close()))
+  const { facts: f, config } = known, d = config.description, avcc = d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))
+  const sets = codec === "avc" && avcc && f.rotation === 0 && !f.hdr ? settings(avcc) : undefined, c = config.colorSpace
+  // High profile at most, so 8 bits and colours at half size. A file with several settings changes them on the way.
+  const usual = sets?.sets.length === 1 && [66, 77, 88, 100].includes(sets.profile) && !c?.fullRange && c?.matrix === "bt709" && (!c.primaries || c.primaries === "bt709") && (!c.transfer || c.transfer === "bt709")
+  const original = usual && avcc ? new Original(packets, origin, sets, avcc, f.width, f.height) : undefined
   return {
-    read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
+    original, read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
     key: async (t, which) => {
       const p = await packets.getKeyPacket(t + origin + 1e-4, which === "time" ? { metadataOnly: true } : { verifyKeyPackets: which === "real" })
       return p && p.clone({ timestamp: p.timestamp - origin })

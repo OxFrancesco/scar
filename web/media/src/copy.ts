@@ -69,11 +69,12 @@ export const settings = (d: Uint8Array): Settings | undefined => {
   const [sets, next] = take(6, d[5]! & 31), [pictures] = take(next + 1, d[next]!)
   return { profile: d[1]!, level: d[3]!, sets, pictures, size: (d[4]! & 3) + 1 }
 }
-/** One avcC for the encoder's own pictures and every kind of footage. */
-export const together = (own: Uint8Array, kinds: ReadonlyArray<Settings>): Uint8Array => {
-  const mine = settings(own)!, all = kinds.map((k, i) => ({ sets: k.sets.map((u) => renumber(u, i)!), pictures: k.pictures.map((u) => renumber(u, i)!) }))
+/** One avcC for the encoder's own pictures, when there are any, and every kind of footage. */
+export const together = (own: Uint8Array | undefined, footage: ReadonlyArray<Uint8Array>): Uint8Array => {
+  if (own && !footage.length) return own
+  const kinds = footage.map((f) => settings(f)!), mine = own ? settings(own)! : { sets: [], pictures: [], profile: 0, level: 0 }, all = kinds.map((k, i) => ({ sets: k.sets.map((u) => renumber(u, i)!), pictures: k.pictures.map((u) => renumber(u, i)!) }))
   const sets = [...mine.sets, ...all.flatMap((a) => a.sets)], pictures = [...mine.pictures, ...all.flatMap((a) => a.pictures)]
-  const profile = Math.max(mine.profile, ...kinds.map((k) => k.profile)), parts: number[] = [1, profile, profile === mine.profile && !kinds.length ? own[2]! : 0, Math.max(mine.level, ...kinds.map((k) => k.level)), 0xff, 0xe0 | sets.length]
+  const profile = Math.max(mine.profile, ...kinds.map((k) => k.profile)), parts: number[] = [1, profile, 0, Math.max(mine.level, ...kinds.map((k) => k.level)), 0xff, 0xe0 | sets.length]
   for (const u of sets) parts.push(u.length >> 8, u.length & 255, ...u)
   parts.push(pictures.length)
   for (const u of pictures) parts.push(u.length >> 8, u.length & 255, ...u)
@@ -94,7 +95,7 @@ export interface Piece { readonly first: number; readonly count: number; readonl
 
 /** One H.264 file whose groups can be copied. */
 export class Original {
-  constructor(private readonly sink: EncodedPacketSink, private readonly origin: number, readonly settings: Settings) {}
+  constructor(private readonly sink: EncodedPacketSink, private readonly origin: number, readonly settings: Settings, /** Its settings as they stand in the file. */ readonly avcc: Uint8Array, readonly width: number, readonly height: number) {}
 
   async #starts(p: EncodedPacket) { const full = p.isMetadataOnly ? await this.sink.getPacket(p.timestamp) : p; return !!full && !!units(full.data, this.settings.size)?.some((u) => (u[0]! & 31) === 5) }
 
