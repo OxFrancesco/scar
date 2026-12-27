@@ -2,11 +2,11 @@
 import { Effect } from "effect"
 import { type Problem, problem } from "./Problem.ts"
 
-const STORES = ["projects", "footage", "levels", "past"] as const
+const STORES = ["projects", "footage", "levels", "past", "heard"] as const
 export type StoreName = (typeof STORES)[number]
 let opened: Promise<IDBDatabase> | undefined
 const base = () => opened ??= new Promise((done, failed) => {
-  const r = indexedDB.open("scar", 2); r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: s === "projects" ? "id" : s === "past" ? ["id", "n"] : "sum" }) }
+  const r = indexedDB.open("scar", 3); r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: s === "projects" ? "id" : s === "past" ? ["id", "n"] : "sum" }) }
   r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); opened = undefined }; done(r.result) }; r.onerror = () => { opened = undefined; failed(r.error) }
 })
 const run = <A>(store: StoreName, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<A>): Effect.Effect<A, Problem> => Effect.tryPromise({

@@ -1,6 +1,6 @@
 // The worker for pictures: turns the core's draw lists into what's on screen, at a standstill, under a finger, while playing, and for the export.
 import { Effect, Exit, Scope } from "effect"
-import { Core, type Facts, type Place } from "../../../core/core.ts"
+import { CLEAR, Core, type Facts, type Place, SOURCE } from "../../../core/core.ts"
 import { Draw, type Picture } from "../../../draw/draw.ts"
 import { fail } from "../../../media/src/errors.ts"
 import type { Disk } from "../../../media/src/mp4.ts"
@@ -129,7 +129,7 @@ class Player {
     const c = this.core, now = this.now(), fps = c.answer!.fps, n = Math.floor(now * fps + 1e-4)
     for (const l of [...this.lanes.values()]) if (now > l.end + 1) this.end(l)
     for (const s of this.all) { if (s.start > now + READY) break; if (s.end > now && !this.lanes.has(s.id)) { const l = this.lane(s, s.from + Math.max(0, now - s.start) * s.rate); if (l) void this.start(l) } }
-    if (n === this.n || n >= c.answer!.frames || this.draw.behind) return
+    if (n === this.n || n >= c.answer!.frames ) return
     this.n = n
     const list = Float64Array.from(c.frame(n)); let late = false
     for (const s of Draw.sources(list)) {
@@ -139,6 +139,8 @@ class Player {
       if (!l.shown || !l.playing.ended() && us - l.shown.timestamp - (l.shown.duration ?? 33e3) > 2000) late = true
     }
     if (late) this.late++
+    // The graphics chip is still at an earlier frame. The decoders went on, so the next one is on time.
+    if (this.draw.behind) return void this.late++
     this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown) : undefined })
     this.shown++
   }
@@ -147,6 +149,20 @@ class Player {
 
 // ---- the export
 
+/** The file and second a frame shows when it's one whole picture and nothing else, so the file's own can take its place. */
+const plain = (list: Float64Array, width: number, height: number): Need | undefined => {
+  let found: Need | undefined
+  for (let i = 0; i < list.length; i += 2 + list[i + 1]!) {
+    if (list[i] === CLEAR && !found) continue
+    if (list[i] !== SOURCE || found) return undefined
+    const at = (k: number) => list[i + 2 + k]!
+    if (Math.abs(at(2)) > 0.01 || Math.abs(at(3)) > 0.01 || Math.abs(at(4) - width) > 0.01 || Math.abs(at(5) - height) > 0.01) return undefined
+    if (at(10) >= 0 && (at(8) > 0 || at(9) > 0 || at(8) + at(10) < width || at(9) + at(11) < height)) return undefined
+    if (at(6) < 1 || at(7) !== 0 || [1, 0, 0, 0, 1, 0, 0, 0, 1].some((m, k) => at(12 + k) !== m) || at(21) !== 0 || at(23) !== 0 || at(24) !== 0 || at(25) !== 0) return undefined
+    found = { file: at(0), t: at(1) }
+  }
+  return found
+}
 const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("exports", { create: true })
 const EVEN = (x: number) => Math.round(x / 2) * 2
 
@@ -172,10 +188,11 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
         } finally { for (const f of got.values()) drop(f) }
         return adopt(new VideoFrame(sheet, { timestamp: Math.round(n / a.fps * 1e6), duration: Math.round(1e6 / a.fps) }))
       },
+      original: (n) => { const p = plain(mine.frame(n), width, tall), v = p && files.get(nameOf(mine, p.file)); return v?.kind === "video" ? { source: v.source, t: p!.t } : undefined },
       ...(plays.length ? { sound: async (from: number, count: number, rate: number): Promise<[Float32Array, Float32Array]> => { const m = await mix(plays, (f) => sounds.get(a.files[f]!), a.fps, from, count, rate); return [m.left, m.right] } } : {}),
     }, data, log, { onProgress: (p) => { if (first < 0) first = p.frame; say({ part: p.frame / a.frames, bytes: p.bytes, speed: (p.frame - first) / a.fps / Math.max(0.001, (performance.now() - began) / 1000) }) } }), { signal })
     await dir.removeEntry(`${o.name}.log`).catch(() => {})
-    return { name: o.name, bytes: r.bytes, seconds: a.seconds }
+    return { name: o.name, bytes: r.bytes, seconds: a.seconds, copied: r.copied, frames: a.frames }
   } finally {
     for (const x of readers.values()) x.close()
     for (const s of sounds.values()) s?.close()
@@ -241,6 +258,7 @@ const { tell } = answer<StageCalls>({
     const [x, y] = await Promise.all([one(a, "a"), one(b, "b")]); return x || y ? { a: x, b: y } : null
   },
   small: async ({ file, t }) => { const h = files.get(file); return h?.kind === "picture" ? { picture: await createImageBitmap(h.image), time: t } : h?.kind === "video" ? await near(h, t) ?? null : null },
+  rest: ({ on }) => { for (const v of files.values()) if (v.kind === "video") { if (on) { v.previews?.pause(); v.pair.a?.close(); v.pair.b?.close(); v.pair = {} } else v.previews?.go() } },
   poster: async ({ width }) => { if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
   play: async ({ from }) => {
     playing?.stop(); playing = undefined; if (!core?.answer || !draw) return

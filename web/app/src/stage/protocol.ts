@@ -1,14 +1,16 @@
 // What the page and its two workers say to each other. Every question has a number and gets one answer, or an error in words.
 import type { Facts, Play } from "../../../core/core.ts"
+import type { Part } from "../../../words/src/make.ts"
+import type { ModelId } from "../../../words/src/models.ts"
 
-export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full" | "disk" | "stopped" | "broken"
+export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full" | "disk" | "stopped" | "model" | "broken"
 
 /** What's in a file somebody chose, and whether this browser can show it. */
 export interface Known { readonly facts: Facts; readonly playable: boolean; readonly codec: string }
 export interface Side { readonly file: string; readonly t: number }
 export interface ExportOptions { readonly name: string; readonly height: number; readonly print: string }
 export interface ExportProgress { readonly part: number; readonly bytes: number; readonly speed: number }
-export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number }
+export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number; /** Pictures taken over as they were filmed, of how many. */ readonly copied: number; readonly frames: number }
 
 /** The worker for pictures. */
 export interface StageCalls {
@@ -24,6 +26,8 @@ export interface StageCalls {
   show: { args: { t: number; moving: boolean }; done: void }
   sides: { args: { a: Side | null; b: Side | null; width: number }; done: { a: ImageBitmap | null; b: ImageBitmap | null } | null }
   small: { args: { file: string; t: number }; done: { picture: ImageBitmap; time: number } | null }
+  /** While something else needs the memory: no pictures are made ahead. */
+  rest: { args: { on: boolean }; done: void }
   poster: { args: { width: number }; done: Blob | null }
   play: { args: { from: number }; done: void }
   stop: { args: null; done: { shown: number; late: number } }
@@ -39,6 +43,11 @@ export interface EarsCalls {
   plays: { args: { plays: ReadonlyArray<Play>; files: ReadonlyArray<string>; fps: number }; done: void }
   block: { args: { first: number; count: number; rate: number }; done: { left: Float32Array; right: Float32Array } }
 }
+/** The worker that writes down what's said. It lives only while it does. */
+export interface ScribeCalls {
+  /** Goes on after the last of `parts`. */
+  write: { args: { file: Blob; model: ModelId; parts: ReadonlyArray<Part> }; done: { length: number }; say: { readonly loading: { readonly bytes: number; readonly of: number } } | { readonly part: Part; readonly length: number } }
+}
 /** Said without being asked. `clock` is the moment that's heard at `now`, on the clock both sides share. */
 export type Aside = { readonly clock: { readonly audible: number; readonly now: number } } | { readonly cancel: number }
 export type Event = { readonly missing: ReadonlyArray<string> } | { readonly trouble: string }
@@ -53,7 +62,7 @@ export type Work<C> = { readonly [K in keyof C]: (args: Args<C, K>, signal: Abor
 
 const reasonOf = (e: unknown): Reason => {
   const said = typeof e === "object" && e !== null && "reason" in e ? String(e.reason) : e instanceof Error ? e.name : ""
-  if (["codec", "decoder", "encoder", "disk full", "disk", "stopped", "unreadable"].includes(said)) return said as Reason
+  if (["codec", "decoder", "encoder", "disk full", "disk", "stopped", "unreadable", "model"].includes(said)) return said as Reason
   return said === "no picture track" ? "unreadable" : said === "AbortError" ? "stopped" : said === "QuotaExceededError" ? "disk full" : "broken"
 }
 /** The worker's end: answers questions with `work`, several at once, and stops one when the page no longer wants it. */

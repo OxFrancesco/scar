@@ -14,28 +14,29 @@ import { Fix, Problem, size as bytesOf } from "../services/Problem.ts"
 import { type Project, Projects, ProjectsHere } from "../services/Projects.ts"
 import { Stage } from "../services/Stage.ts"
 import { type Facts, Studio } from "../services/Studio.ts"
-import { WordsNone } from "../services/Words.ts"
+import { Words, WordsHere } from "../services/Words.ts"
 import { type Icon, IconOf, iconText } from "./icons.ts"
 import { Button, Field, Pick, Place, Slider, Switch } from "./kit.ts"
 
 // ---- what the page knows
 
 const Spot = Schema.Literals(["top", "center", "bottom"])
+const Voice = Schema.Literals(["fast", "better"]), Fetching = Schema.NullOr(Schema.Struct({ bytes: Schema.Number, of: Schema.Number }))
 const FactsModel = Schema.Struct({
   id: Schema.String, name: Schema.String, speech: Schema.Boolean, seconds: Schema.Number, sel: Schema.Literals(["none", "clip", "layer", "music", "words", "cut"]), word: Schema.String, single: Schema.Boolean, clips: Schema.Number, zoomed: Schema.Boolean,
   playing: Schema.Boolean, canUndo: Schema.Boolean, canRedo: Schema.Boolean, layer: Schema.NullOr(Schema.Struct({ id: Schema.String, kind: Schema.Literals(["title", "picture", "captions", "other"]), text: Schema.String, at: Spot, seconds: Schema.Number })),
-  voice: Schema.Number, music: Schema.Number, song: Schema.String, duck: Schema.Boolean, captions: Schema.Boolean, look: Schema.Number, place: Spot, canCaption: Schema.Boolean, missing: Schema.Array(Schema.String), asks: Schema.Boolean, width: Schema.Number, height: Schema.Number, fps: Schema.Number, refused: Schema.String, saved: Schema.Boolean,
+  voice: Schema.Number, music: Schema.Number, song: Schema.String, duck: Schema.Boolean, captions: Schema.Boolean, look: Schema.Number, place: Spot, canCaption: Schema.Boolean, missing: Schema.Array(Schema.String), asks: Schema.Boolean, width: Schema.Number, height: Schema.Number, fps: Schema.Number, refused: Schema.String, saved: Schema.Boolean, canWrite: Schema.Boolean, unwritten: Schema.NullOr(Schema.Struct({ model: Voice, until: Schema.Number })),
 })
 const Video = Schema.Struct({ id: Schema.String, name: Schema.String, when: Schema.String, seconds: Schema.Number, poster: Schema.String })
 const Notice = Schema.Struct({ title: Schema.String, words: Schema.String, fix: Fix, undo: Schema.Boolean })
-const Panel = Schema.Literals(["add", "sound", "captions", "layer", "export"])
+const Panel = Schema.Literals(["add", "sound", "captions", "words", "layer", "export"])
 type Panel = typeof Panel.Type
 const Making = UiSchema.TaggedEnum({ Choosing: {}, Running: { part: Schema.Number, speed: Schema.Number }, Finished: { bytes: Schema.Number, name: Schema.String } })
 const Model = Schema.Struct({
   screen: Schema.Literals(["videos", "opening", "gathering", "editor"]), videos: Schema.NullOr(Schema.Array(Video)), facts: Schema.NullOr(FactsModel), size: Schema.Literals(["phone", "fold", "wide"]),
   panel: Schema.NullOr(Panel), all: Schema.Boolean, lanes: Schema.Boolean, float: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })), notice: Schema.NullOr(Notice), gathering: Schema.NullOr(Schema.Struct({ name: Schema.String, missing: Schema.Array(Schema.String) })),
   /** A title was just made: its panel opens as soon as it's chosen. */
-  naming: Schema.Boolean, height: Schema.Number, making: Making, sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
+  naming: Schema.Boolean, height: Schema.Number, making: Making, models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean })), voice: Voice, /** What's said is being written down. */ writing: Schema.NullOr(Schema.Struct({ loading: Fetching, part: Schema.Number })), sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
 })
 type Model = typeof Model.Type
 
@@ -45,6 +46,7 @@ const Message = UiSchema.TaggedEnum({
   Opened: { id: Schema.String }, NeedsFiles: { name: Schema.String, missing: Schema.Array(Schema.String) }, ChoseNothing: {}, Failed: { title: Schema.String, words: Schema.String, fix: Fix }, FailedOpen: { title: Schema.String, words: Schema.String, fix: Fix }, Removed: { name: Schema.String },
   Acted: { act: Act }, OpenedPanel: { panel: Panel }, ClosedPanel: {}, PressedAdd: { kind: Schema.Literals(["video", "music", "picture", "transcript"]) }, ToggledCuts: {}, ToggledLanes: { open: Schema.Boolean }, Floated: { at: Model.fields.float },
   Slid: { of: Schema.Literals(["voice", "music"]), at: Schema.Number, done: Schema.Boolean }, PickedHeight: { height: Schema.Number }, PressedExport: {}, Progressed: { part: Schema.Number, speed: Schema.Number }, Exported: { bytes: Schema.Number, name: Schema.String }, PressedStop: {}, PressedSave: {}, PressedShare: {},
+  LoadedModels: { models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean })) }, PickedVoice: { voice: Voice }, PressedWrite: { voice: Voice }, HeardMore: { loading: Fetching, part: Schema.Number }, HeardAll: {}, PressedQuiet: {},
   PressedFix: {}, ClosedNotice: {}, Did: {},
 })
 type Message = typeof Message.Type
@@ -112,6 +114,15 @@ class RunExport extends Command.Service<RunExport>()("scar/RunExport", { args: {
     }))
   }))
 }
+class LoadModels extends Command.Service<LoadModels>()("scar/LoadModels", { success: Message }) {
+  static readonly layer = this.toLayer(Effect.gen(function* () { const words = yield* Words; return () => words.models.pipe(Effect.map((models) => Message.LoadedModels({ models }))) }))
+}
+class RunWrite extends Command.Service<RunWrite>()("scar/RunWrite", { args: { voice: Voice }, success: Message, mode: "switch", stream: true }) {
+  static readonly layer = this.toLayer(Effect.gen(function* () {
+    const studio = yield* Studio
+    return ({ voice }) => studio.write(voice).pipe(Stream.map((h): Message => "loading" in h ? Message.HeardMore({ loading: h.loading, part: 0 }) : Message.HeardMore({ loading: null, part: h.part })), Stream.concat(Stream.succeed<Message>(Message.HeardAll())), Stream.catch((p) => Stream.succeed<Message>(failed(p))))
+  }))
+}
 class HandOver extends Command.Service<HandOver>()("scar/HandOver", { args: { share: Schema.Boolean }, success: Message }) {
   static readonly layer = this.toLayer(Effect.gen(function* () { const out = yield* Export; return ({ share }) => (ready ? share ? out.share(ready) : out.save(ready) : Effect.void).pipe(Effect.as(Message.Did())) }))
 }
@@ -164,7 +175,7 @@ const toolsFor = (f: Facts): ReadonlyArray<Tool> => {
     case "cut": return [{ id: "restore", icon: "restore", label: "Put back", keys: "Del", press: says(Act.Erase()) }, hear]
     case "layer": return [{ id: "edit", icon: "edit", label: "Edit", press: opens("layer") }, bin()]
     case "music": return [{ id: "sound", icon: "sound", label: "Sound", press: opens("sound") }, bin()]
-    default: return [split, { id: "add", icon: "add", label: "Add", press: opens("add") }, ...(f.canCaption ? [{ id: "captions", icon: "captions", label: "Captions", press: opens("captions") } as Tool] : []), { id: "sound", icon: "sound", label: "Sound", press: opens("sound") }]
+    default: return [split, { id: "add", icon: "add", label: "Add", press: opens("add") }, ...(f.canCaption ? [{ id: "captions", icon: "captions", label: "Captions", press: opens("captions") } as Tool] : f.canWrite ? [{ id: "words", icon: "words", label: "Words", press: opens("words") } as Tool] : []), { id: "sound", icon: "sound", label: "Sound", press: opens("sound") }]
   }
 }
 const DONE: Tool = { id: "done", icon: "done", label: "Done", keys: "Esc", press: says(Act.Done()) }
@@ -173,7 +184,7 @@ const play = (h: H, f: Facts, hand: boolean) => Button(h, { label: f.playing ? "
 /** Under the thumb: play stays in the middle, half of what can be done on each side of it. */
 const thumb = (h: H, f: Facts, m: Model) => {
   const cuts: Tool = { id: "cuts", icon: "cut", label: "Cuts", on: m.all, press: Message.ToggledCuts() }, t = toolsFor(f), by = (id: string) => t.find((x) => x.id === id)!, folds = m.size === "phone" && f.speech
-  const idle = (): ReadonlyArray<Tool> => folds ? [by("add"), m.lanes ? by("split") : cuts, by("captions"), by("sound")] : f.speech ? [by("split"), by("add"), cuts, by("captions"), by("sound")] : [by("split"), by("add"), by("sound")], places = f.speech && !folds ? 6 : 4
+  const idle = (): ReadonlyArray<Tool> => folds ? [by("add"), m.lanes ? by("split") : cuts, by("captions"), by("sound")] : f.speech ? [by("split"), by("add"), cuts, by("captions"), by("sound")] : [by("split"), by("add"), ...(f.canWrite ? [by("words")] : []), by("sound")], places = f.speech && !folds ? 6 : 4
   const all: Array<Tool | undefined> = f.sel === "none" ? [...idle()] : [...t], last = f.sel === "none" ? undefined : DONE; while (all.length < places - (last ? 1 : 0)) all.push(undefined); if (last) all.push(last)
   const cell = (x: Tool | undefined, i: number) => x ? h.div.key(x.id).children(Place(h, x)) : h.i.key(`none ${i}`), half = Math.ceil(all.length / 2)
   return h.nav.class("bar").style({ "--places": String(all.length + 1) }).children(...all.slice(0, half).map(cell), h.div.key("play").children(play(h, f, true)), ...all.slice(half).map((x, i) => cell(x, i + half)))
@@ -192,6 +203,10 @@ const panelOf = (h: H, f: Facts, m: Model, out: { readonly bytes: number; readon
     case "sound": { const at = (of: "voice" | "music", v: number) => m.sliding?.of === of ? m.sliding.at : Math.round(Math.min(1, v) * 100), slide = (of: "voice" | "music", label: string, v: number) => Slider(h, { key: of, label, value: at(of, v), says: at(of, v) ? String(at(of, v)) : "Off", move: (at) => Message.Slid({ of, at, done: false }), done: (at) => Message.Slid({ of, at, done: true }) })
       return [slide("voice", f.speech ? "Voice" : "Video", f.voice), f.song ? slide("music", "Music", f.music) : Button(h, { label: "Add music", icon: "music", kind: "secondary", press: Message.PressedAdd({ kind: "music" }) }), f.song ? Switch(h, { label: "Quieter while someone speaks", on: f.duck, toggle: (on) => says(Act.Duck({ on })) }) : null] }
     case "captions": return [Switch(h, { label: "Captions", on: f.captions, toggle: (on) => says(Act.Captions({ on })) }), ...(f.captions ? [h.div.class("looks").attrs({ role: "radiogroup", "aria-label": "Look" }).children(...LOOKS.map((n, i) => h.button.key(n).attrs({ type: "button", role: "radio", "aria-checked": f.look === i ? "true" : "false" }).on("click", says(Act.Look({ look: i }))).children(h.span.class(`sample look-${i}`).children(h.span("Fold"), h.b("it")), h.span(n)))), Pick(h, { key: "place", label: "Place", value: f.place, items: SPOTS, pick: (v) => says(Act.CaptionsAt({ at: spotOf(v) })) })] : [])]
+    case "words": return m.writing ? [progress(h, m.writing), Button(h, { label: "Stop", kind: "secondary", press: Message.PressedQuiet() })] : [
+      h.p.class("quiet").children("Scar can write down what's said, so you cut the video by its words. The sound stays on this device."),
+      h.div.class("choices").attrs({ role: "radiogroup", "aria-label": "How" }).children(...m.models.map((x) => h.button.key(x.id).attrs({ type: "button", role: "radio", "aria-checked": m.voice === x.id ? "true" : "false" }).on("click", Message.PickedVoice({ voice: x.id })).children(h.b(x.id === "fast" ? "Quick" : "More exact"), h.span(x.id === "fast" ? "A minute of talk takes 8 to 20 seconds." : "A minute of talk takes about 30 seconds. Gets more names and filler words right, and needs a newer device."), h.small(x.here ? "Already on this device" : `Fetches ${bytesOf(x.bytes)} once, from huggingface.co`)))),
+      Button(h, { label: "Write down the words", kind: "default", press: Message.PressedWrite({ voice: m.voice }) }), Button(h, { label: "Open a transcript", kind: "secondary", press: Message.PressedAdd({ kind: "transcript" }) })]
     case "layer": { const l = f.layer; if (!l) return []; return l.kind === "title" ? [Field(h, { mount: Whole({}), label: "Title", value: l.text === " " ? "" : l.text, update: (text) => says(Act.Text({ text })), enter: Message.ClosedPanel() }), Pick(h, { key: "place", label: "Place", value: l.at, items: SPOTS, pick: (v) => says(Act.Place({ at: spotOf(v) })) })] : [h.div.class("row").children(h.span(l.text), h.span.class("num").children(`${l.seconds.toFixed(1)} s`)), Button(h, { label: "Delete", icon: "bin", kind: "secondary", remove: true, press: says(Act.Erase()) })] }
     case "export": return Making.match(m.making, {
       Choosing: () => [h.div.class("row").children(h.span(out.name), h.span.class("num").children(`about ${bytesOf(out.bytes)}`)), Pick(h, { key: "height", label: "Size", value: String(heightFor(m, f)), items: heights(f), pick: (v) => Message.PickedHeight({ height: Number(v) }) }), Button(h, { label: "Export", kind: "default", press: Message.PressedExport() })],
@@ -201,12 +216,13 @@ const panelOf = (h: H, f: Facts, m: Model, out: { readonly bytes: number; readon
     default: return []
   }
 }
+const progress = (h: H, w: NonNullable<Model["writing"]>) => { const { loading: l, part } = w, at = l ? l.bytes / l.of : part; return h.div.class("going").children(h.div.class("row").children(h.span(l ? "Fetching the speech model" : part ? "Writing down the words" : "Listening"), h.span.class("num").children(l ? `${bytesOf(l.bytes)} of ${bytesOf(l.of)}` : part ? `${Math.floor(part * 100)}%` : "")), h.div.class("meter").attrs({ role: "progressbar", "aria-label": "Words", "aria-valuenow": String(Math.floor(at * 100)) }).children(h.i.style({ transform: `scaleX(${at.toFixed(4)})` }))) }
 const left = (s: number) => s < 50 ? "Less than a minute left" : s < 5400 ? `About ${Math.round(s / 60)} ${Math.round(s / 60) === 1 ? "minute" : "minutes"} left` : `About ${(s / 3600).toFixed(1)} hours left`
 const heights = (f: Facts): ReadonlyArray<readonly [string, string]> => { const short = Math.min(f.width, f.height), k = f.height / short, all = [short, 1080, 720].filter((x, i, a) => x <= short && a.indexOf(x) === i); return all.map((x) => [String(Math.round(x * k)), x >= 2160 ? "4K" : `${x}p`]) }
 /** Without a choice: the video's own size where it's Full HD or less, Full HD on a phone, or else all there is. */
 const heightFor = (m: Model, f: Facts) => { const all = heights(f).map(([v]) => Number(v)); return all.includes(m.height) ? m.height : m.size !== "wide" && all.length > 1 && Math.min(f.width, f.height) > 1080 ? all[1]! : all[0]! }
 
-const PANEL_AT: Record<Panel, string> = { add: "tool-add", sound: "tool-sound", captions: "tool-captions", layer: "tool-edit", export: "go-export" }, NAMES: Record<Panel, string> = { add: "Add", sound: "Sound", captions: "Captions", layer: "Title", export: "Export" }
+const PANEL_AT: Record<Panel, string> = { add: "tool-add", sound: "tool-sound", captions: "tool-captions", words: "tool-words", layer: "tool-edit", export: "go-export" }, NAMES: Record<Panel, string> = { add: "Add", sound: "Sound", captions: "Captions", words: "Words", layer: "Title", export: "Export" }
 const panels = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) => {
   const open = m.panel !== null, name = NAMES[m.panel ?? "add"], close = () => Message.ClosedPanel(), inside = () => h.div.class("body").children(...panelOf(h, f, m, out) as never[])
   if (m.size === "wide") return Popover(h, { key: "pop", props: { open, anchor: PANEL_AT[m.panel ?? "add"], side: m.panel === "export" ? "bottom" : "top", sideOffset: 8, initialFocus: m.panel === "layer" }, onEmit: { RequestedOpen: () => undefined, RequestedClose: close, Settled: () => undefined }, view: (p) => h.div.class("contents").children(p.portal(h.div)?.children(p.positioner(h.div.class("at")).children(p.popup(h.div.class("pop").attr("aria-label", name)).children(inside())))) })
@@ -219,7 +235,7 @@ const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
   const wide = m.size === "wide", args = { size: m.size, speech: f.speech }, part = (p: Part) => h.div.class(p).key(`${p} ${m.size} ${f.speech}`).onMount(MountPart({ part: p, ...args })), some = f.missing.length === 1 ? f.missing[0]! : `${f.missing.length} files`
   return h.div.key(`editor ${f.id}`).class(`app ${wide ? "wide" : "hand"} ${m.size} ${f.speech ? "speech" : "mute"} ${f.height > f.width ? "upright" : ""}`).style({ "--shape": String(f.width / f.height) }).children(
     h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(f.name)), h.div(wide && history(h, f), h.span.attr("id", "go-export").children(Button(h, { label: "Export", kind: "default", press: opens("export") })))),
-    f.speech && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f).map((t) => h.span.key(t.id).children(Button(h, t))))),
+    f.speech && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`The words end at ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Go on", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f).map((t) => h.span.key(t.id).children(Button(h, t))))),
     h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.missing.length > 0 && h.div.class("lost").children(h.b(f.asks ? `Your browser asks before it opens ${some} again` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Open it" : "Choose the file", kind: "secondary", press: Message.PressedFix() })))),
     wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),
     m.size === "phone" && f.speech && h.button.class("handle").key("handle").attrs({ type: "button", "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
@@ -239,7 +255,7 @@ const outOf = (f: Facts, m: Model) => { const height = heightFor(m, f), width = 
 
 const AppParts = Html.component({ name: "App", model: Model, message: Message }).make({
   init: ($) => {
-    const id = decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, making: Making.Choosing(), sliding: null, over: false }
+    const id = decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, making: Making.Choosing(), models: [], voice: "fast", writing: null, sliding: null, over: false }
     return $.set(m).run(LoadVideos.make()).run(...(id ? [OpenVideo.make({ id })] : []))
   },
   update: {
@@ -247,15 +263,17 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     ChangedFacts: ($, { facts }) => { const named = $.model.naming && facts.sel === "layer"; return $.evolve({ facts, ...(named ? { naming: false, panel: "layer" as const } : facts.sel !== "layer" && $.model.panel === "layer" ? { panel: null } : {}) }) },
     PressedOpen: ($) => $.evolve({ notice: null }).run(OpenFiles.make({ files: null, more: $.model.screen === "gathering" })),
     DroppedFiles: ($, { files }) => $.model.screen === "editor" ? $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files, found: ($.model.facts?.missing.length ?? 0) > 0 })) : $.evolve({ notice: null, ...($.model.screen === "videos" ? { screen: "opening" as const } : {}) }).run(OpenFiles.make({ files, more: $.model.screen === "gathering" })),
+    LoadedModels: ($, { models }) => $.evolve({ models, voice: models.find((x) => x.here)?.id ?? $.model.voice }), PickedVoice: ($, { voice }) => $.evolve({ voice }), PressedWrite: ($, { voice }) => $.evolve({ writing: { loading: null, part: 0 }, notice: null }).run(RunWrite.make({ voice })),
+    HeardMore: ($, h) => $.model.writing ? $.evolve({ writing: h, ...(h.part && $.model.panel === "words" ? { panel: null } : {}) }) : $.model, HeardAll: ($) => $.evolve({ writing: null, panel: $.model.panel === "words" ? null : $.model.panel }), PressedQuiet: ($) => $.evolve({ writing: null, panel: $.model.panel === "words" ? null : $.model.panel }).run(Command.interrupt(RunWrite)),
     PressedVideo: ($, { id }) => $.evolve({ screen: "opening", notice: null }).run(OpenVideo.make({ id })),
     Opened: ($, { id }) => $.evolve({ screen: "editor", gathering: null, panel: null, all: false, making: Making.Choosing(), height: 0 }).run(Address.make({ id })),
     NeedsFiles: ($, g) => $.evolve({ screen: "gathering", gathering: { name: g.name, missing: g.missing } }), ChoseNothing: ($) => $.evolve({ screen: $.model.screen === "opening" ? "videos" : $.model.screen }),
-    Failed: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, making: Making.Choosing(), panel: $.model.panel === "export" ? null : $.model.panel }),
+    Failed: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, making: Making.Choosing(), writing: null, panel: $.model.panel === "export" ? null : $.model.panel }),
     FailedOpen: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, screen: $.model.screen === "gathering" ? "gathering" : "videos" }).run(Address.make({ id: null }), LoadVideos.make()),
-    PressedBack: ($) => $.evolve({ screen: "videos", gathering: null, panel: null, notice: null }).run(CloseVideo.make(), Address.make({ id: null })),
+    PressedBack: ($) => $.evolve({ screen: "videos", gathering: null, panel: null, notice: null, writing: null }).run(Command.interrupt(RunWrite), CloseVideo.make(), Address.make({ id: null })),
     PressedRemove: ($, { id, name }) => $.run(RemoveVideo.make({ id, name, back: false })), Removed: ($, { name }) => $.evolve({ notice: { title: `${name} is deleted`, words: "The file itself stays where it is.", fix: "none", undo: true } }).run(LoadVideos.make()),
     Acted: ($, { act }) => $.evolve({ naming: act._tag === "Title", panel: act._tag === "Title" || act._tag === "Erase" || act._tag === "Done" ? null : $.model.panel }).run(DoAct.make({ act })),
-    OpenedPanel: ($, { panel }) => $.evolve({ panel: $.model.panel === panel ? null : panel }), ClosedPanel: ($) => $.evolve({ panel: null, ...($.model.making._tag === "Finished" ? { making: Making.Choosing() } : {}) }),
+    OpenedPanel: ($, { panel }) => { const n = $.evolve({ panel: $.model.panel === panel ? null : panel }); return panel === "words" ? n.run(LoadModels.make()) : n }, ClosedPanel: ($) => $.evolve({ panel: null, ...($.model.making._tag === "Finished" ? { making: Making.Choosing() } : {}) }),
     PressedAdd: ($, { kind }) => $.evolve({ panel: null, notice: null }).run(AddFiles.make({ kind, files: null, found: false })),
     ToggledCuts: ($) => $.evolve({ all: (a) => !a }), ToggledLanes: ($, { open }) => $.evolve({ lanes: open }), Floated: ($, { at }) => $.evolve({ float: at }),
     Slid: ($, { of, at, done }) => $.evolve({ sliding: done ? null : { of, at } }).run(DoAct.make({ act: of === "voice" ? Act.Voice({ to: at, done }) : Act.Music({ to: at, done }) })),
@@ -279,6 +297,6 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
 void IconOf
 
 /** Everything answers from this device. A cloud answer to one of these takes its place here, and nowhere else. */
-const Here = Layer.mergeAll(ProjectsHere, FootageHere, WordsNone, Nobody)
+const Here = Layer.mergeAll(ProjectsHere, FootageHere, WordsHere, Nobody)
 const Machine = Studio.layer.pipe(Layer.provideMerge(ExportHere), Layer.provideMerge(Stage.layer), Layer.provideMerge(Here))
-export const App = AppParts.pipe(Component.provide(Layer.mergeAll(LoadVideos.layer, OpenFiles.layer, OpenVideo.layer, CloseVideo.layer, RemoveVideo.layer, AddFiles.layer, AllowFiles.layer, DoAct.layer, RunExport.layer, HandOver.layer).pipe(Layer.provideMerge(Machine))))
+export const App = AppParts.pipe(Component.provide(Layer.mergeAll(LoadVideos.layer, OpenFiles.layer, OpenVideo.layer, CloseVideo.layer, RemoveVideo.layer, AddFiles.layer, AllowFiles.layer, DoAct.layer, RunExport.layer, HandOver.layer, LoadModels.layer, RunWrite.layer).pipe(Layer.provideMerge(Machine))))

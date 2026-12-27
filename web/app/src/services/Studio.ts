@@ -10,6 +10,8 @@ import { type Order, Export, type Ready } from "./Export.ts"
 import { type Chosen, Footage, type Ref } from "./Footage.ts"
 import { type Problem, explain, problem, unplayable } from "./Problem.ts"
 import { type Project, Projects, type Used } from "./Projects.ts"
+import { type Heard, type ModelId, Words } from "./Words.ts"
+import { MODELS } from "../../../words/src/models.ts"
 import { Stage } from "./Stage.ts"
 import * as Store from "./Store.ts"
 
@@ -23,7 +25,7 @@ export interface Facts {
   readonly captions: boolean; readonly look: number; readonly place: Spot; readonly canCaption: boolean
   /** Files that aren't here, and whether a yes to the browser is all that's missing. */
   readonly missing: ReadonlyArray<string>; readonly asks: boolean
-  readonly width: number; readonly height: number; readonly fps: number; readonly refused: string; readonly saved: boolean
+  readonly width: number; readonly height: number; readonly fps: number; readonly refused: string; readonly saved: boolean; /** Nobody has written down yet what's said here. */ readonly canWrite: boolean; /** Seconds that a stopped writing got to. */ readonly unwritten: { readonly model: ModelId; readonly until: number } | null
 }
 /** A timeline somebody opened whose files have to be shown to the page first. */
 export interface Gathering { readonly name: string; readonly missing: ReadonlyArray<string> }
@@ -47,13 +49,15 @@ interface Shape {
   /** The files that are missing, shown again. */
   readonly found: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
   readonly allow: Effect.Effect<void, Problem>
+  /** Writes down what's said, and puts the words into the text as they come. */
+  readonly write: (model: ModelId) => Stream.Stream<Heard, Problem>
   readonly rename: (name: string) => Effect.Effect<void>
   readonly order: (height: number) => Order | undefined
   readonly export: (height: number, on: (p: ExportProgress) => void) => Effect.Effect<Ready, Problem>
 }
 export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
   static readonly layer = Layer.effect(Studio, Effect.gen(function* () {
-    const stage = yield* Stage, footage = yield* Footage, projects = yield* Projects, exporter = yield* Export, news = yield* PubSub.unbounded<Facts>({ replay: 1 })
+    const stage = yield* Stage, footage = yield* Footage, projects = yield* Projects, exporter = yield* Export, words = yield* Words, news = yield* PubSub.unbounded<Facts>({ replay: 1 })
     let open: Open | undefined, waiting: { name: string; text: string; files: Array<Chosen> } | undefined, timer = 0, saved = true, told = ""
 
     // ---- the core
@@ -77,12 +81,25 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       return a
     })
 
+    // ---- words
+    const here = new Map<string, File>(), read = new WeakMap<Uint8Array, { by?: string; until?: number; done?: boolean } | null>()
+    /** The recording somebody speaks in: the one under the playhead, or else the first. */
+    const talkOf = (o: Open) => { const speaks = (n: string) => { const f = o.project.files[n]?.facts; return f?.kind === "video" && !!f.sound }, src = pieceAt(o.desk.view, o.desk.time)?.clip.src; return src && speaks(src) ? src : Object.keys(o.project.files).find(speaks) }
+    const textOf = (o: Open, talk: string) => o.desk.view.doc.words?.[talk] ?? o.desk.view.layers.map((l) => l.json).find((j) => j.type === "captions" && j.of === talk)?.src as string | undefined
+    /** Who wrote a transcript, and how far. Nothing for one that came as a file. */
+    const madeOf = (bytes: Uint8Array | undefined) => { if (!bytes) return null; let m = read.get(bytes); if (m === undefined) { try { m = (JSON.parse(new TextDecoder().decode(bytes)) as { made?: { by?: string } }).made ?? null } catch { m = null } read.set(bytes, m) } return m }
+    const take = (o: Open, talk: string, json: string, said: number) => {
+      if (open !== o || !said) return; const d = o.desk, name = textOf(o, talk) ?? `${stem(talk)}.words.json`, bytes = new TextEncoder().encode(json)
+      d.core.file(name, bytes); stage.pictures.tell("give", { name, bytes }); o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }
+      if (textOf(o, talk) === undefined) d.edit([step.set("words", { ...d.view.doc.words, [talk]: name })], { sel: null }); else { d.reload(); d.again() } d.tell("open"); later(true)
+    }
+
     // ---- opening
     const failing = (name: string) => (e: { reason: string }) => explain(e, `open ${name}`, name)
     /** Hands a file to both workers and says what's in it. */
     const bring = Effect.fnUntraced(function* (name: string, file: File) {
       const known = yield* stage.pictures.ask("add", { name, file }).pipe(Effect.mapError(failing(name)))
-      if (!known.playable) return yield* unplayable(name, known.codec)
+      here.set(name, file); if (!known.playable) return yield* unplayable(name, known.codec)
       if (known.facts.kind === "sound" || known.facts.sound) yield* stage.ears.ask("add", { name, file }).pipe(Effect.mapError(failing(name)))
       return known.facts
     })
@@ -118,12 +135,13 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const closeNow: Effect.Effect<void> = Effect.gen(function* () { if (!open) return; yield* save.pipe(Effect.ignore); const o = open; open = undefined; o.release(); for (const n of Object.keys(o.project.files)) { stage.pictures.tell("drop", { name: n }); stage.ears.tell("drop", { name: n }) } })
 
     // ---- what the page hears
+    const wordsOf = (o: Open): Pick<Facts, "canWrite" | "unwritten"> => { const talk = talkOf(o); if (!talk || o.desk.missing.has(talk)) return { canWrite: false, unwritten: null }; const name = textOf(o, talk), m = name ? madeOf(o.project.texts[name]) : null; return { canWrite: !name, unwritten: m && !m.done ? { model: m.by === MODELS[1]!.name ? "better" : "fast", until: m.until ?? 0 } : null } }
     const tell = () => {
       const o = open; if (!o) return; const d = o.desk, v = d.view, s = d.sel, r = d.range(), l = s?.kind === "layer" ? d.layer(s.id) : undefined, c = v.layers.find((l) => l.kind === "captions"), a = d.core.answer!
       const f: Facts = {
         id: o.project.id, name: o.project.name, speech: v.words.length > 0, seconds: v.seconds, sel: s?.kind ?? "none", word: s?.kind === "words" && r && r[0] === r[1] ? v.words[r[0]]!.text : "", single: !!r && r[0] === r[1], clips: v.clips.length, zoomed: (d.chosen?.zoom ?? 1) > 1,
         playing: d.player.on, canUndo: d.canUndo, canRedo: d.canRedo, layer: l ? { id: l.id, kind: l.kind, text: l.text, at: l.at, seconds: l.end - l.start } : null,
-        voice: v.voice, music: v.music?.volume ?? 0, song: v.music ? base(String(v.music.json.src)) : "", duck: v.music?.duck ?? true, captions: !!c, look: c?.json.plate ? 2 : c?.json.outline ? 1 : 0, place: c?.at ?? "bottom", canCaption: v.words.length > 0,
+        voice: v.voice, music: v.music?.volume ?? 0, song: v.music ? base(String(v.music.json.src)) : "", duck: v.music?.duck ?? true, captions: !!c, look: c?.json.plate ? 2 : c?.json.outline ? 1 : 0, place: c?.at ?? "bottom", canCaption: v.words.length > 0, ...wordsOf(o),
         missing: [...d.missing], asks: o.asks.length > 0, width: a.width, height: a.height, fps: a.fps, refused: d.refused, saved,
       }
       const key = JSON.stringify(f); if (key === told) return; told = key; PubSub.publishUnsafe(news, f)
@@ -223,6 +241,12 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         after(o)
       }),
       allow: Effect.gen(function* () { const o = open; if (!o) return; yield* footage.allow(o.asks); for (const n of [...o.desk.missing]) { const u = o.project.files[n]!, f = yield* footage.find(u.ref); if (f.at === "here") yield* back(o, n, f.file); else if (f.at === "gone") o.asks = o.asks.filter((r) => r.sum !== u.ref.sum) } after(o) }),
+      write: (model) => Stream.unwrap(Effect.gen(function* () {
+        const o = open, talk = o && talkOf(o), file = talk && here.get(talk); if (!o || !talk || !file) return Stream.fail(problem("There's nothing to listen to", "Open a video with sound first."))
+        // The small pictures wait, so that the speech model has the memory and the processor.
+        stage.pictures.tell("rest", { on: true })
+        return words.make({ file, ref: o.project.files[talk]!.ref }, model).pipe(Stream.tap((h) => "loading" in h ? Effect.void : Effect.sync(() => take(o, talk, h.json, h.said))), Stream.ensuring(Effect.sync(() => { stage.pictures.tell("rest", { on: false }); if (open === o) tell() })))
+      })),
       rename: (name) => Effect.sync(() => { if (open && name.trim()) { open.project = { ...open.project, name: name.trim() }; tell(); later(true) } }),
       export: Effect.fn("Studio.export")(function* (height, on) { const o = order(height); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find"); open.desk.halt(); return yield* exporter.run(o, on) }),
     })

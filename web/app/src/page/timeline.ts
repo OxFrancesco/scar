@@ -56,6 +56,8 @@ const rowsOf = (v: View, p: Piece) => {
   return all.get(p.key);
 };
 
+/** Pixels a second below which an edge can't be set by hand. */
+const FINE = 24;
 export class Timeline {
   readonly cv = document.createElement("canvas");
   /** 0 to 1: how much of the lanes that come with opening can be seen. */
@@ -86,10 +88,10 @@ export class Timeline {
   /** What the timeline shows, in seconds. */
   range(): [number, number] { return [this.at(0), this.at(this.W)]; }
 
-  /** A chosen clip has both its ends on the screen, or there would be nothing to trim it by. */
+  /** A chosen clip has both its ends on the screen, or there would be nothing to trim it by. When that's too small for a finger, the nearer end has to do. */
   private reach() {
     if (this.lift || this.W < 2) return; let z = this.zoom; const p = this.held();
-    if (p) { const t = this.d.time, H = this.W / 2; if (t >= p.start - 0.01 && t <= p.end + 0.01) z = Math.max(this.o.min, Math.min(z, (H - 30) / Math.max(0.01, t - p.start), (H - 30) / Math.max(0.01, p.end - t))); }
+    if (p) { const t = this.d.time, H = this.W / 2; if (t >= p.start - 0.01 && t <= p.end + 0.01) { const a = (H - 30) / Math.max(0.01, t - p.start), b = (H - 30) / Math.max(0.01, p.end - t), fit = [Math.min(a, b), Math.max(a, b)].find((x) => x >= FINE); if (fit) z = Math.min(z, fit); } }
     if (Math.abs(this.pps.to - z) > 0.01) this.pps.aim(z);
   }
   /** The piece of the chosen clip that the playhead is on, or its first. */

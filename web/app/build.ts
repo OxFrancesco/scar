@@ -1,12 +1,14 @@
 // bun web/app/build.ts: writes the page into web/app/dist, as files any web server can hand out. The cores come from web/core/build.sh.
-import { cp, mkdir, rm } from "node:fs/promises"
+import { cp, mkdir, readdir, rm } from "node:fs/promises"
 import { gzipSync } from "node:zlib"
 const here = import.meta.dir, dist = `${here}/dist`, cores = `${here}/../build`, dev = process.argv.includes("--dev")
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true })
 // web/media and web/draw have no packages of their own here: they use this folder's, so there is one copy of each.
-const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny)(\/|$)/ }, (a) => ({ path: Bun.resolveSync(a.path, here) })) } }
+const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny|@huggingface)(\/|$)/ }, (a) => ({ path: Bun.resolveSync(a.path, here) })) } }
 const js = async (from: string, name: string) => { const r = await Bun.build({ entrypoints: [`${here}/src/${from}`], outdir: dist, naming: name, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { DEV: String(dev), "process.env.NODE_ENV": '"production"' } }); if (!r.success) { console.error(...r.logs); process.exit(1) } }
-await js("main.ts", "main.js"); await js("stage/worker.ts", "stage.js"); await js("stage/ears.ts", "ears.js")
+await js("main.ts", "main.js"); await js("stage/worker.ts", "stage.js"); await js("stage/ears.ts", "ears.js"); await js("stage/scribe.ts", "scribe.js")
+// What runs the speech model. It's fetched when somebody has words written down, and never before.
+const ort = `${here}/node_modules/onnxruntime-web/dist`; await mkdir(`${dist}/ort`); for (const f of await readdir(ort)) if (/^ort-wasm-simd-threaded(\.asyncify|\.jsep)?\.(wasm|mjs)$/.test(f)) await cp(`${ort}/${f}`, `${dist}/ort/${f}`)
 const tokens = await Bun.file(`${here}/src/ui/ttheme.tokens.css`).text(), paper = [...tokens.matchAll(/--background: ([^;]+);/g)].map((m) => m[1]!)
 await Bun.write(`${dist}/style.css`, tokens + await Bun.file(`${here}/src/ui/style.css`).text())
 await Bun.write(`${dist}/index.html`, (await Bun.file(`${here}/index.html`).text()).replace("LIGHT", paper[0]!).replace("DARK", paper[1]!))
@@ -16,7 +18,7 @@ await cp(`${here}/fonts/Inter-Variable.ttf`, `${dist}/inter.ttf`); await cp(`${h
 await cp(`${here}/../../docs/icon.svg`, `${dist}/icon.svg`); await cp(`${here}/icons`, dist, { recursive: true })
 await Bun.write(`${dist}/scar.webmanifest`, JSON.stringify({ name: "Scar", short_name: "Scar", start_url: "./", scope: "./", display: "standalone", background_color: paper[0], theme_color: paper[0], icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml" }, { src: "icon-192.png", sizes: "192x192", type: "image/png" }, { src: "icon-512.png", sizes: "512x512", type: "image/png" }, { src: "icon-full-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }] }))
 for (const f of ["core-small.wasm", "core.wasm"]) await cp(`${cores}/${f}`, `${dist}/${f}`)
-// The page needs nothing from anywhere else, so it isn't allowed to ask. Static hosts read this file; others need the same lines.
-export const HEADERS = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; manifest-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
+// The page needs nothing from anywhere else but the speech model, which comes from huggingface.co, so it isn't allowed to ask. Static hosts read this file; others need the same lines.
+export const HEADERS = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; manifest-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: data: https://huggingface.co https://*.hf.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
 await Bun.write(`${dist}/_headers`, `/*\n${Object.entries(HEADERS).map(([k, v]) => `  ${k}: ${v}`).join("\n")}\n  Cache-Control: no-cache\n`)
 let all = 0; for (const f of ["index.html", "style.css", "main.js", "stage.js", "ears.js", "inter.woff2", "plex-mono.woff2", "core-small.wasm", "inter.ttf", "core.wasm"]) { const b = await Bun.file(`${dist}/${f}`).bytes(), z = /woff2$/.test(f) ? b.length : gzipSync(b).length; all += f === "core.wasm" ? 0 : z; console.log(f.padEnd(18), String(b.length).padStart(9), String(z).padStart(9)) } console.log("the first load, sent small".padEnd(28), String(all).padStart(9))

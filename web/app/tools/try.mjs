@@ -22,7 +22,7 @@ for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide
   try {
     // ---- open
     await s.choose(() => press("Open a video"), ["Ridge walk.mp4", "ridge.json"]); ok("a video and its transcript open", await until(() => p.locator(".app .doc section").count()))
-    ok("as long as the file", near(await total(), 48, 1), await p.locator(".clock").innerText().then((t) => t.replace(/\s+/g, " ")))
+    ok("as long as the file", near(await total(), 64, 1), await p.locator(".clock").innerText().then((t) => t.replace(/\s+/g, " ")))
     ok("the picture is drawn", await until(async () => (await state()).drawn > 0)); await wait(800); await s.shot(`${size}-open`)
     // ---- scrub
     const [px, py] = await mid(p.locator(".picture")), one = await picture(); await drag([[px - 60, py], [px + 60, py]], { still: 60 }); await wait(700); const t1 = await now(), two = await picture(); ok("a drag over the picture goes through the video", t1 > 1, `${t1} s`); ok("and shows another picture", one !== two)
@@ -35,7 +35,7 @@ for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide
     // Several words at once.
     await tap(word("take", 0)); await wait(150)
     if (wide) { const x = await mid(word("take", 0)), y = await mid(word("each\\.", 0)); await drag([x, y]) } else { const g = await until(() => p.locator(".grip-drop.to.on").boundingBox()), y = await mid(word("each\\.", 0)); if (g) await drag([[g.x, g.y + 24], [y[0] + 20, y[1] + 16]]) }
-    await wait(200); a = await state(); ok("a line of words is chosen", a.sel === "words" && a.range >= 3, `${a.range} words`); const s0 = a.seconds; await press("Cut"); await wait(300); a = await state(); ok("the line is cut", a.seconds < s0 - 0.6, `${(a.seconds - s0).toFixed(2)} s`)
+    await wait(500); a = await state(); ok("a line of words is chosen", a.sel === "words" && a.range >= 3, `${a.range} words`); const s0 = a.seconds; await press("Cut"); await wait(300); a = await state(); await s.shot(`${size}-line`); ok("the line is cut", a.seconds < s0 - 0.6, `${(a.seconds - s0).toFixed(2)} s ${a.sel} ${a.range} ${a.refused}`)
     // ---- the timeline
     if (size === "phone") { await tap(p.locator(".handle")); await wait(500); ok("the timeline opens under the thumb", (await p.locator(".track").boundingBox()).height > 150) }
     await press("Done").catch(() => {}); const track = await p.locator(".track").boundingBox(), cx = track.x + track.width / 2; await wait(300)
