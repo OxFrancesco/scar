@@ -97,13 +97,28 @@ Save this as `edit.json` beside two videos and a song of your own. Times are sec
 ```sh
 scar probe talk.mp4 screen.mp4                       # size, length, frame rate, sound
 scar check edit.json                                 # every mistake at once
+scar words edit.json                                 # transcript with word numbers and repeated-take hints
+scar strike edit.json 12-18 "um" --pauses 0.8        # cut words and long pauses in the quiet beside them
 scar sheet edit.json sheet.png                       # one picture of the frames around cuts and titles
 scar render edit.json draft.mp4 --draft              # half size
 scar set edit.json hook.out 4.2 title.text "Nine cuts"
 scar render edit.json out.mp4 --crf 18
 ```
 
-`scar new edit.json talk.mp4@1.2-8.5 screen.mp4` writes a first timeline for you. `scar --help` lists the other commands.
+`scar new edit.json talk.mp4@1.2-8.5 screen.mp4` writes a first timeline for you. `scar restore` brings struck words back, and `scar --help` lists the other commands.
+
+## Browser editor
+
+`scar edit edit.json` (or `scar edit .`) opens a visual editor in your browser on the same JSON timeline. You strike out words like text with a synced timeline underneath, scrub footage straight from disk, add titles, captions and music, and export with the native engine. Commands run by an agent on the same file appear live in the page, and undo keeps your changes separate from the agent's.
+
+Build the browser app once with Bun before running `scar edit`:
+
+```sh
+./web/core/build.sh
+cd web/app && bun install && bun run build
+```
+
+`web/app/dist` is also a standalone static web app. It runs Scar's timeline engine in WebAssembly, decodes and exports with WebCodecs, transcribes speech on the device with Whisper, and keeps files local without an account.
 
 A render keeps its finished pieces in `~/.cache/scar`, 2 GB at most, and the next one draws and encodes only what changed. `--no-cache` turns that off, and `--cache-size 5G` allows more.
 
