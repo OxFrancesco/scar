@@ -93,12 +93,14 @@ Below it, what may be worth striking: fillers, words said twice, and lines that 
 Transcripts are those of the captions, or the ones that `words` in the timeline names. --each lists every word with --json.
   scar words edit.json
 """ } else if verb == "strike" || verb == "restore" { """
-scar strike TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
-scar restore TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
+scar strike TIMELINE WORDS... [--pauses S] [--of FILE] [--clip ID] [--json]
+scar restore TIMELINE WORDS... [--pauses S] [--of FILE] [--clip ID] [--json]
 Cuts words out of the video, or brings them back. WORDS are numbers from `scar words`, words as they're said, or the first and
-the last ones with … or ... between them. Cuts go into the quiet beside a word. What hangs on a clip and its captions follow.
+the last ones with … or ... between them. 12/13 is the pause between two words, which gets as short as between any others, and
+--pauses S means all of S seconds or more. Cuts go into the quiet beside a word. What hangs on a clip and its captions follow.
 A recording that's used twice loses them in both places, unless --clip says which.
-  scar strike edit.json 12-18 40 "you know"
+  scar strike edit.json 12-18 40 "you know" 52/53
+  scar strike edit.json --pauses 0.8
   scar restore edit.json "so this ... anyway"
 """ } else if verb == "move" { """
 scar move TIMELINE WORDS --before WORDS | --after WORDS [--of FILE] [--clip ID] [--json]

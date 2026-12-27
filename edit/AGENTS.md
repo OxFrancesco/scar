@@ -31,13 +31,14 @@ A recording with a transcript can be edited like a text.
 scar words edit.json                           # the text with word numbers. [Struck words] stand in brackets
 scar strike edit.json 12-18 40 "you know"      # cuts words out
 scar strike edit.json "so this … anyway"       # from the first of these words to the last
+scar strike edit.json 52/53 --pauses 0.8       # shortens the pause between two words, and all of 0.8 s or more
 scar restore edit.json 12-18                   # brings them back, and the file is as it was before
 scar move edit.json 120-164 --before 12
 ```
 
 Numbers are those of the recording and never change, so several edits can be planned from one `words`. Below the text, `words` lists what may be worth striking: `filler`, `maybe` (words such as "like" that sometimes matter), `broken` words, `noise`, words `doubled` in a row, and a `take` that was said again, with where. It strikes nothing itself. Read around each one, and keep the last complete take. After a round of edits, read `words` once more from start to end, without the brackets.
 
-Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
+Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. A pause that's cut keeps what's natural between two words, and in the text it stands in brackets too. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
 
 ## More
 

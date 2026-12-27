@@ -3,7 +3,7 @@
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 const [root, out, less] = process.argv.slice(2)
 const small = less === "--no-html"
-const own = { "core.blood": "core.blood", "past.blood": "past.blood", "levels.blood": "levels.blood", ...(small ? { "page.blood": "no-page.blood" } : { "core_page.blood": "page.blood" }) }
+const own = { "core.blood": "core.blood", "past.blood": "past.blood", "boxes.blood": "boxes.blood", "levels.blood": "levels.blood", ...(small ? { "page.blood": "no-page.blood" } : { "core_page.blood": "page.blood" }) }
 rmSync(out, { recursive: true, force: true })
 for (const p of ["scar", "edit"]) {
   mkdirSync(`${out}/${p}`, { recursive: true })

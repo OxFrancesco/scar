@@ -165,7 +165,7 @@ fn meant(s: str, q: Said, fits: Vec<bool>, what: str) -> (u64, u64) fails { Stop
     if good.len() == 0 { fail stop("\"$s\" is $what already, at ${std.text.join([span(r) for r in all], ", ")}") }
     fail stop("\"$s\" is said ${good.len()} times: ${std.text.join([span(r) for r in good], ", ")}. Say which one by its numbers")
 }
-fn span(r: (u64, u64)) -> str { if r.1 == r.0 + 1 { "${r.0}" } else { "${r.0}-${r.1 - 1}" } }
+fn span(r: (u64, u64)) -> str { if r.1 == r.0 { "${if r.0 > 0 { "${r.0 - 1}" } else { "" }}/${r.0}" } else if r.1 == r.0 + 1 { "${r.0}" } else { "${r.0}-${r.1 - 1}" } }
 /// Every place where these words are said in a row, sounds between them aside.
 fn said_at(s: str, b: Vec<str>, at: Vec<u64>) -> Vec<(u64, u64)> {
     let p = [bare(w) for w in s.split(" ") if bare(w) != ""]

@@ -44,7 +44,7 @@ const r = await tab.evaluate(async ([doc, said]) => {
     const w = (i * 1471) % 8900, span: [number, number] = [w, w + i % 9]
     if (spans.some(([x, y]) => span[0] <= y + 1 && span[1] >= x - 1)) continue
     spans.push(span)
-    const [ms, x] = time(() => { const x = core.strike("talk.mp4", [span]); core.frame(5000); return x })
+    const [ms, x] = time(() => { const x = core.do([page.step.strike("talk.mp4", [span])]); core.frame(5000); return x })
     if (!x.ok) return { errors: x.errors }
     strike.push(ms); read.push(time(() => core.words())[0])
   }
@@ -54,7 +54,7 @@ const r = await tab.evaluate(async ([doc, said]) => {
   const undone = core.text() === begun
   for (let i = 0; i < spans.length; i++) core.redo()
   const redone = core.text() === struck
-  for (const s of spans) restore.push(time(() => { core.restore("talk.mp4", [s]); core.frame(5000) })[0])
+  for (const s of spans) restore.push(time(() => { core.do([page.step.restore("talk.mp4", [s])]); core.frame(5000) })[0])
   return { words: t.length, clips: core.places().clips.length, load: `${first.toFixed(0)} ms`, "all words the first time": `${text.toFixed(1)} ms`, "all words again": again, finds: `${finds.length} in ${look.toFixed(1)} ms`,
     strikes: spans.length, strike: stats(strike), "words after a strike": stats(read), undo: stats(undo), restore: stats(restore), undone, redone, restored: core.text() === begun, memoryMB: +(core.memory / 1048576).toFixed(1) }
 }, [doc, JSON.stringify({ words: said })] as const)

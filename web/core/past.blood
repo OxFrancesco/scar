@@ -116,30 +116,24 @@ fn settled(now: std.json.Value, from: std.json.Value, to: std.json.Value) -> std
     o
 }
 fn parts_of(v: std.json.Value) -> Vec<(f64, f64)> { let o: Vec<(f64, f64)> = []; for i in 0..many(v, "struck") { if nth(v, "struck", i) is .List { items } { if items.len() == 2 { o.push((as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0)) } } }; o }
-fn has_part(all: Vec<(f64, f64)>, r: (f64, f64)) -> bool { for x in all { if x.0 == r.0 && x.1 == r.1 { return true } }; false }
-fn without(all: Vec<(f64, f64)>, r: (f64, f64)) -> Vec<(f64, f64)> {
-    let o: Vec<(f64, f64)> = []
-    for x in all { for y in [(x.0, std.num.min(x.1, r.0)), (std.num.max(x.0, r.1), x.1)] { if y.1 - y.0 > 0.02 && !has_part(o, y) { o.push(y) } } }
-    o
-}
 
-/// Takes in a changed timeline and remembers the change, unless there's a mistake in it.
-fn Core.make(mut c: Core, v: std.json.Value, who: str, what: str, together: str, doubts: Vec<str>) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
-    let was = c.v.clone()
-    if !c.take(v, doubts) { return }
+/// Takes in a changed timeline and remembers the change from `was`, unless there's a mistake in it.
+fn Core.make(mut c: Core, was: std.json.Value, v: std.json.Value, who: str, what: str, together: str, doubts: Vec<str>) -> bool needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
+    if !c.take(v, doubts) { return false }
     let n = c.past.changes.len()
     if together != "" && n > 0 { if c.past.changes[n - 1].together == together && c.past.changes[n - 1].who == who && !c.past.changes[n - 1].undone {
         c.past.changes[n - 1].hunks = differences(c.past.base, v)
-        return
+        return true
     } }
     let hunks = differences(was, v)
-    if hunks.len() == 0 { return }
+    if hunks.len() == 0 { return true }
     // What this person has undone can't come back over a new change of theirs.
     let kept: Vec<Change> = []
     for x in c.past.changes { if !(x.undone && x.who == who) { kept.push(x.clone()) } }
     kept.push(Change { who: who.clone(), what: what.clone(), together: together.clone(), hunks: move hunks, undone: false })
     c.past.changes = if kept.len() > REMEMBERED { kept.slice(kept.len() - REMEMBERED, kept.len()) } else { move kept }
-    c.past.base = move was
+    c.past.base = was.clone()
+    true
 }
 /// Takes back the last change that `who` made, or makes the last one again that they took back.
 fn Core.step_back(mut c: Core, who: str, redo: bool) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { Stop } {
