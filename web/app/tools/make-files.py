@@ -6,10 +6,14 @@ def dur(f): return float(subprocess.run(["ffprobe", "-v", "error", "-show_entrie
 SAID = ["We walked the ridge in four days, and this is what we carried.", "Um, the first day is short, so you can start after lunch.", "Water is the thing people get wrong.", "There is one spring on the second day, and it was dry when we came.", "So take three litres each.", "Um, take three litres each from the village.",
   "The path climbs through the pines, and then there are no trees at all.", "You sleep at the pass, where the wind never stops.", "On the third morning the whole valley was under cloud.", "We waited an hour, and then it opened.", "That view is why you come here.", "The last day is all downhill, and your knees will know it.", "Bring poles, bring a hat, and start early.", "That is the whole walk."]
 words, t, parts = [], 0.0, []
-for i, s in enumerate(SAID):
-    ff("-f", "lavfi", "-i", f"flite=voice=slt:text='{s}'", "-ar", "48000", "-ac", "1", f"s{i}.wav"); d = dur(f"s{i}.wav"); ws = s.split(); n = [len(w) + 2 + (3 if w[-1] in ",." else 0) for w in ws]; at = t + 0.05; k = (d - 0.25) / sum(n)
-    for w, m in zip(ws, n): words.append({"text": w, "start": round(at, 3), "end": round(at + m * k * (0.8 if w[-1] in ",." else 0.95), 3)}); at += m * k
-    gap = 1.6 if i in (3, 8) else 0.45; ff("-i", f"s{i}.wav", "-af", f"apad=pad_dur={gap}", f"p{i}.wav"); parts.append(f"p{i}.wav"); t += d + gap
+# Each word is spoken by itself and trimmed to its sound, so its time is exact.
+quiet = "silenceremove=start_periods=1:start_threshold=-45dB"; k = 0
+for i, line in enumerate(SAID):
+    ws = line.split()
+    for n, w in enumerate(ws):
+        gap = (1.6 if i in (3, 8) else 0.55) if n + 1 == len(ws) else 0.22 if w[-1] == "," else 0.06; f = f"w{k}.wav"; k += 1
+        ff("-f", "lavfi", "-i", f"flite=voice=slt:text='{w.strip('.,')}'", "-af", f"{quiet},areverse,{quiet},areverse,aresample=48000", "-ac", "1", f); d = dur(f)
+        words.append({"text": w, "start": round(t, 3), "end": round(t + d, 3)}); ff("-i", f, "-af", f"apad=pad_dur={gap}", "p" + f); parts.append("p" + f); t += dur("p" + f)
 open("l.txt", "w").write("".join(f"file '{p}'\n" for p in parts)); ff("-f", "concat", "-safe", "0", "-i", "l.txt", "-c:a", "pcm_s16le", "talk.wav")
 json.dump({"words": words}, open("ridge.json", "w")); T = dur("talk.wav")
 FONT = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, text=True).stdout
