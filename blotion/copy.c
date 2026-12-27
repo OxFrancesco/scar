@@ -98,7 +98,8 @@ static int source_open(Source *c, const char *path, int w, int h) {
   if (p->format != AV_PIX_FMT_YUV420P) FAIL("its pixels aren't yuv420p");
   if (p->width != w || p->height != h) FAIL("it has another size");
   if (p->color_range != AVCOL_RANGE_MPEG) FAIL("it doesn't say that its colours are in limited range");
-  if (p->color_space != AVCOL_SPC_BT709 || p->color_primaries != AVCOL_PRI_BT709 || p->color_trc != AVCOL_TRC_BT709) FAIL("it doesn't say that its colours are BT.709");
+  // Without a word on primaries or curve, what the video's own container says holds: BT.709 too.
+  if (p->color_space != AVCOL_SPC_BT709 || (p->color_primaries != AVCOL_PRI_BT709 && p->color_primaries != AVCOL_PRI_UNSPECIFIED) || (p->color_trc != AVCOL_TRC_BT709 && p->color_trc != AVCOL_TRC_UNSPECIFIED)) FAIL("it doesn't say that its colours are BT.709");
   if (p->field_order != AV_FIELD_PROGRESSIVE && p->field_order != AV_FIELD_UNKNOWN) FAIL("it's interlaced");
   if (p->sample_aspect_ratio.num && p->sample_aspect_ratio.num != p->sample_aspect_ratio.den) FAIL("its pixels aren't square");
   const AVPacketSideData *m = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
@@ -199,7 +200,7 @@ static struct { uint8_t *b; size_t n; } kinds[16]; static int kind_count;
 
 // Writes unit `u` with new numbers for its settings. Pictures say their number near the front, coded in 1 or 3 bits. The new ones take
 // exactly eight more, so everything behind moves by one byte and stays as it was. The bytes written, or 0 when that can't be done.
-static uint32_t new_number(uint32_t old, uint32_t kind) { return old == 0 ? 15 + kind : old <= 2 ? 63 + kind * 2 + (old - 1) : UINT32_MAX; }
+static uint32_t new_number(uint32_t old, uint32_t kind) { return old == 0 ? 15 + kind : old <= 2 ? 31 + kind * 2 + (old - 1) : UINT32_MAX; }
 static size_t renumber(Unit u, int kind, uint8_t *out, uint8_t *work) {
   int type = u.b[0] & 31;
   uint8_t *raw = work, *made = work + u.n + 64;
