@@ -187,6 +187,10 @@ fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Ho
 fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 3 || a[0].starts_with("--") || a[2].starts_with("--") { plain([], "still", 3, 3, [])? }
     let at = typed_number(a[1], "still takes seconds")?
+    let end = lower(a[2]).split(".")
+    let named = false
+    for x in a { if x == "--image-format" || x.starts_with("--image-format=") { named = true } }
+    if !named && !(end.len() > 1 && ["png", "jpg", "jpeg", "webp"].to_vec().contains(end[end.len() - 1])) { fail misuse("a still is a png, jpeg or webp, not ${a[2]}. Give the name one of those endings") }
     may_write(a[2])?
     let v = read_json(a[0])?
     let (s, warnings) = staged(v, folder(a[0]), 1.0, true)?

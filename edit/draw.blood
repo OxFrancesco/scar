@@ -4,8 +4,11 @@ namespace edit
 
 /// A line of text as masks: the letters, their outline and their shadow.
 struct LineArt { ink: blotion.Stamp, edge: Option<blotion.Stamp>, shade: Option<blotion.Stamp>, x: f64, y: f64 }
+/// One group of words as it's shown: from frame `first` to `last`, with times that count from frame `base`. That's the first frame of the clip it's
+/// said in, so a group looks the same to a cache wherever its clip goes.
+struct Line { first: u64, last: u64, base: u64, art: blotion.Captions }
 /// What a layer needs besides its numbers.
-struct Art { lines: Vec<LineArt>, plate: Option<blotion.Place>, pic: Option<u64>, said: Option<blotion.Captions>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
+struct Art { lines: Vec<LineArt>, plate: Option<blotion.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets.
 struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web, art: bool, named: Vec<str> }
@@ -31,7 +34,7 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
     let pages = false
     for i in 0..s.t.layers.len() {
         let l = s.t.layers[i].clone()
-        let a = Art { lines: [], plate: .None, pic: .None, said: .None, quiet: [], lut: s.lut_of(l.grade.clone())? }
+        let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: s.lut_of(l.grade.clone())? }
         if l.kind == "image" { a.pic = s.picture_of(l.file, l.shot.clone())? }
         if l.kind == "html" { pages = true }
         if (l.kind == "text" || l.kind == "captions") && l.type.font != "" {
@@ -107,8 +110,8 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u
     else if x < z.x - 1.0 || y < z.y - 1.0 || x + bw > z.x + z.w + 1.0 || y + bh > z.y + z.h + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
 
-/// The words of a caption file on the video's clock, in milliseconds.
-fn Stage.words_of(s: Stage, l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs } fails { blotion.Refused } {
+/// The words of a caption file, by its own clock in milliseconds.
+fn words_of(l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs } fails { blotion.Refused } {
     let doc = std.sys.Fs.read_text(l.src) catch { _ => fail blotion.Refused { why: "cannot read ${l.src}" } }
     let t = doc.trim()
     let cues = false
@@ -131,78 +134,194 @@ fn Stage.words_of(s: Stage, l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs
             at = to
         }
     }
-    if l.of == "" { return words }
-    let o: Vec<blotion.Caption> = []
-    for c in s.t.clips {
-        if c.src != l.of { continue }
-        let begin = c.first.to_f64() / s.t.fps.to_f64()
-        for w in words {
-            // A word belongs to the clip its middle is in.
-            let mid = (w.startMs + w.endMs) / 2000.0
-            if mid < c.from || mid >= c.to { continue }
-            let a = std.num.max(w.startMs / 1000.0, c.from)
-            let b = std.num.min(w.endMs / 1000.0, c.to)
-            o.push(blotion.Caption { text: w.text.clone(), startMs: (begin + (a - c.from) / c.speed) * 1000.0, endMs: (begin + (b - c.from) / c.speed) * 1000.0, timestampMs: .None, confidence: .None })
-        }
+    words
+}
+
+/// What fits into a group of words. Widths are at full size, times in milliseconds of the video.
+@derive(Copy)
+struct Room { width: f64, gap: f64, lines: u64, hold: f64 }
+/// A pause this long, in milliseconds, ends a group.
+const PAUSE: f64 = 700.0
+
+/// How full the words `from` to `to` make a group, 1 being all of it, or `.None` when they don't fit.
+fn Room.fill(m: Room, wide: [f64], from: u64, to: u64) -> Option<f64> {
+    let row: u64 = 1
+    let used: f64 = 0.0
+    let sum: f64 = 0.0
+    for i in from..to {
+        let more = if used > 0.0 { m.gap + wide[i] } else { wide[i] }
+        if used > 0.0 && used + more > m.width { row += 1; more = wide[i]; used = 0.0 }
+        used += more
+        sum += more
+    }
+    // A single word is shown however wide it is.
+    if row > m.lines && to - from > 1 { .None } else { .Some(std.num.min(sum / (m.width * m.lines.to_f64()), 1.0)) }
+}
+/// A short word by itself reads badly.
+fn Room.is_lonely(m: Room, wide: [f64], from: u64, to: u64) -> bool { to - from == 1 && wide[from] < m.width * 0.4 }
+/// How badly a group reads, or `.None` when it doesn't fit: empty room counts, and more so the more of it there is in one place.
+fn Room.cost(m: Room, wide: [f64], from: u64, to: u64) -> Option<f64> {
+    let .Some(f) = m.fill(wide, from, to) else { return .None }
+    .Some((1.0 - f) * (1.0 - f) + if m.is_lonely(wide, from, to) { 1.0 } else { 0.0 })
+}
+fn ends_sentence(w: str) -> bool { let t = w.replace("\"", "").replace("”", "").replace("’", "").replace(")", ""); t.ends_with(".") || t.ends_with("?") || t.ends_with("!") || t.ends_with("…") }
+
+/// Groups the words of a recording as if all of it were shown, and gives each word the number of its group. Nothing here knows about cuts, so
+/// they can't move the groups of words they don't touch. Between pauses and ends of sentences the words are spread evenly.
+fn groups(words: Vec<blotion.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<u64> {
+    let n = words.len()
+    let o: Vec<u64> = Vec.filled<u64>(n, 0u64)
+    let count: u64 = 0
+    let a: u64 = 0
+    while a < n {
+        let b = a + 1
+        while b < n && !ends_sentence(words[b - 1].text) && (words[b].startMs - words[b - 1].endMs) / speed <= PAUSE { b += 1 }
+        // The cheapest way to each word, from the start on.
+        let best: Vec<f64> = Vec.filled<f64>(b - a + 1, 1.0e18f64)
+        let back: Vec<u64> = Vec.filled<u64>(b - a + 1, 0u64)
+        best[0] = 0.0
+        for i in a..b { for j in i + 1..b + 1 {
+            if j > i + 1 && (words[j - 1].endMs - words[i].startMs) / speed > m.hold { break }
+            let .Some(c) = m.cost(wide, i, j) else { break }
+            if best[i - a] + c < best[j - a] - 1.0e-9 { best[j - a] = best[i - a] + c; back[j - a] = i - a }
+        } }
+        let at = b - a
+        while at > 0 { for q in back[at]..at { o[a + q] = count + at }; at = back[at] }
+        count += b - a + 1
+        a = b
     }
     o
 }
 
-fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
-    let words = s.words_of(l) catch { blotion.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
-    let whole = l.type.font_at(slot, 1.0)
-    let gap = type.width(" ", whole)?
-    let pages: Vec<blotion.Page> = []
-    let used: f64 = 0.0
-    let row: u64 = 1
-    let last = ""
-    let end: f64 = 0.0
-    for w in words {
-        if w.startMs / 1000.0 >= l.end || w.endMs / 1000.0 <= l.start { continue }
-        let wide = type.width(w.text, whole)?
-        let fresh = pages.len() == 0
-        if !fresh {
-            // A new group after a pause, at the end of a sentence, when it has been up for long enough, or when the lines are full.
-            let p = pages[pages.len() - 1]
-            let full = used + gap + wide > l.width
-            if full && row < l.lines { row += 1; used = 0.0 - gap; full = false }
-            fresh = full || w.startMs - end > 700.0 || w.endMs - p.start > l.hold * 1000.0 || last.ends_with(".") || last.ends_with("?") || last.ends_with("!")
+/// A word that's shown: which one of the recording, and when, in milliseconds from frame `base`.
+@derive(Copy)
+struct Shown { word: u64, group: u64, clip: u64, base: u64, from: f64, to: f64 }
+
+/// The words that are left after the cuts, in the order they're heard.
+fn Stage.heard(s: Stage, l: Layer, words: Vec<blotion.Caption>, wide: [f64], m: Room) -> Vec<Shown> {
+    let o: Vec<Shown> = []
+    let tick = 1000.0 / s.t.fps.to_f64()
+    if l.of == "" {
+        let g = groups(words, wide, m, 1.0)
+        for i in 0..words.len() { if words[i].startMs / 1000.0 < l.end && words[i].endMs / 1000.0 > l.start { o.push(Shown { word: i, group: g[i], clip: 0, base: 0, from: words[i].startMs, to: words[i].endMs }) } }
+        return o
+    }
+    let speeds: Vec<(f64, Vec<u64>)> = []
+    for k in 0..s.t.clips.len() {
+        let c = s.t.clips[k]
+        if c.src != l.of { continue }
+        let q = speeds.len()
+        for i in 0..speeds.len() { if speeds[i].0 == c.speed { q = i } }
+        if q == speeds.len() { speeds.push((c.speed, groups(words, wide, m, c.speed))) }
+        for i in 0..words.len() {
+            // A word belongs to the clip its middle is in.
+            let mid = (words[i].startMs + words[i].endMs) / 2000.0
+            if mid < c.from || mid >= c.to { continue }
+            let w = Shown { word: i, group: speeds[q].1[i], clip: k, base: c.first, from: (std.num.max(words[i].startMs / 1000.0, c.from) - c.from) / c.speed * 1000.0, to: (std.num.min(words[i].endMs / 1000.0, c.to) - c.from) / c.speed * 1000.0 }
+            let at = c.first.to_f64() * tick
+            if (at + w.from) / 1000.0 < l.end && (at + w.to) / 1000.0 > l.start { o.push(w) }
         }
-        let token = blotion.Token { text: w.text.clone(), from: w.startMs, to: w.endMs }
-        if fresh { pages.push(blotion.Page { text: w.text.clone(), start: w.startMs, len: w.endMs - w.startMs, tokens: [move token] }); used = wide; row = 1 }
-        else { let q = pages.len() - 1; pages[q].tokens.push(move token); pages[q].len = w.endMs - pages[q].start; used += gap + wide }
-        last = w.text.clone()
-        end = w.endMs
     }
-    if pages.len() == 0 { d.warn(path, if words.len() == 0 && l.of != "" { "$path shows nothing: none of its words fall inside the clips of ${l.of}" } else { "$path shows nothing: it has no words between ${shown(l.start)} and ${shown(l.end)} s" }); return }
-    // A group stays until the next one, or for a moment after its last word.
-    for i in 0..pages.len() {
-        let end = pages[i].start + pages[i].len
-        let stop = end + 350.0
-        if i + 1 < pages.len() && pages[i + 1].start <= stop { stop = pages[i + 1].start }
-        else if l.of != "" { for c in s.t.clips { let cut = (c.at + c.len) * 1000.0; if cut >= end - 1.0 && cut < stop && c.at * 1000.0 < end { stop = cut } } }
-        pages[i].len = stop - pages[i].start
-        // Between two words of a group the first one stays lit.
-        for q in 1..pages[i].tokens.len() { if pages[i].tokens[q].from - pages[i].tokens[q - 1].to < 250.0 { let to = pages[i].tokens[q].from; pages[i].tokens[q - 1].to = to } }
+    o
+}
+/// When `b` starts or ends, on the clock of `a`. Exact to the last digit as long as the clips between them stay as long as they are.
+fn Shown.starts(a: Shown, b: Shown, tick: f64) -> f64 { if a.base == b.base { b.from } else { (b.base.to_f64() - a.base.to_f64()) * tick + b.from } }
+fn Shown.ends(a: Shown, b: Shown, tick: f64) -> f64 { if a.base == b.base { b.to } else { (b.base.to_f64() - a.base.to_f64()) * tick + b.to } }
+
+/// Whether `b` can stand in one group with `a` just before it: the recording goes on there, give or take a word that was cut out, and there's no
+/// pause and no end of a sentence between them.
+fn goes_on(words: Vec<blotion.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
+    if b.word <= a.word || b.word - a.word > 3 { return false }
+    if b.word - a.word > 1 && words[b.word].startMs - words[a.word].endMs > 1200.0 { return false }
+    a.starts(b, tick) - a.to <= PAUSE && !ends_sentence(words[a.word].text)
+}
+
+/// The groups to show, as from and to in `all`. They're the recording's own, less what was cut out. Where that leaves a short word by itself, it
+/// joins the group beside it, or the two share their words. Nothing further away changes.
+fn lines_of(words: Vec<blotion.Caption>, all: Vec<Shown>, wide: [f64], m: Room, tick: f64) -> Vec<(u64, u64)> {
+    let raw: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let n = raw.len()
+        if n > 0 && all[i].group == all[i - 1].group && goes_on(words, all[i - 1], all[i], tick) && m.fill(wide, raw[n - 1].0, i + 1) is .Some(_) { raw[n - 1] = (raw[n - 1].0, i + 1) } else { raw.push((i, i + 1)) }
     }
+    let o: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        let g = raw[i]
+        if !m.is_lonely(wide, g.0, g.1) { o.push(g); i += 1; continue }
+        let next = i + 1 < raw.len() && goes_on(words, all[g.1 - 1], all[raw[i + 1].0], tick)
+        let last = o.len() > 0 && goes_on(words, all[o[o.len() - 1].1 - 1], all[g.0], tick)
+        let ahead: Vec<(u64, u64)> = if next { m.shared(all, wide, g.0, raw[i + 1].1, tick) } else { [] }
+        let behind: Vec<(u64, u64)> = if last { m.shared(all, wide, o[o.len() - 1].0, g.1, tick) } else { [] }
+        // One group is better than two, and otherwise the side it leads into.
+        if ahead.len() > 0 && (ahead.len() == 1 || behind.len() != 1) { for q in ahead { o.push(q) }; i += 2; continue }
+        if behind.len() > 0 { o.truncate(o.len() - 1); for q in behind { o.push(q) } } else { o.push(g) }
+        i += 1
+    }
+    o
+}
+/// The words `from` to `to` as one group, or as the two that read best. Empty when neither leaves every short word in company.
+fn Room.shared(m: Room, all: Vec<Shown>, wide: [f64], from: u64, to: u64, tick: f64) -> Vec<(u64, u64)> {
+    let fits = m.fill(wide, from, to) is .Some(_) && all[from].ends(all[to - 1], tick) - all[from].from <= m.hold
+    if fits { return [(from, to)] }
+    let best: f64 = 1.0
+    let at: u64 = 0
+    for k in from + 1..to {
+        let .Some(a) = m.cost(wide, from, k) else { continue }
+        let .Some(b) = m.cost(wide, k, to) else { continue }
+        if all[from].ends(all[k - 1], tick) - all[from].from > m.hold || all[k].ends(all[to - 1], tick) - all[k].from > m.hold { continue }
+        if a + b < best { best = a + b; at = k }
+    }
+    if at == 0 { [] } else { [(from, at), (at, to)] }
+}
+
+fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+    let words = words_of(l) catch { blotion.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
+    let whole = l.type.font_at(slot, 1.0)
+    let m = Room { width: l.width, gap: type.width(" ", whole)?, lines: l.lines, hold: l.hold * 1000.0 }
+    let widths: Vec<f64> = []
+    for w in words { widths.push(type.width(w.text, whole)?) }
+    let tick = 1000.0 / s.t.fps.to_f64()
+    let all = s.heard(l, words, widths.view_of(), m)
+    if all.len() == 0 { d.warn(path, if l.of != "" { "$path shows nothing: none of its words fall inside the clips of ${l.of}" } else { "$path shows nothing: it has no words between ${shown(l.start)} and ${shown(l.end)} s" }); return }
+    let wide = [widths[w.word] for w in all]
+    let lines = lines_of(words, all, wide.view_of(), m, tick)
     for o in s.t.layers { if l.hide.contains(o.id) && o.id != "" { a.quiet.push((o.start * 1000.0, o.end * 1000.0)) } }
-    let shown_pages: Vec<blotion.Page> = []
-    for p in pages {
-        // Groups said mostly under a headline go, and the others wait for it, so none flashes up.
-        let q = p.clone()
-        let keep = for h in a.quiet {
-            let (x, y) = (std.num.max(q.start, h.0), std.num.min(q.start + q.len, h.1))
-            if y <= x { continue }
-            if (y - x) * 2.0 > q.len || q.len - (y - x) < 400.0 { break false }
-            if x <= q.start { q.len = q.start + q.len - y; q.start = y } else { q.len = x - q.start }
-        } else { true }
-        if keep { shown_pages.push(move q) }
-    }
     let step = l.type.size * l.type.line
     let high = step * l.lines.to_f64()
     let (x, y) = l.spot.corner(s.t.w, s.t.h, l.width, high)
     let k = s.ky
-    if s.art { a.said = .Some(type.captions(shown_pages, blotion.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop })?) }
+    let style = blotion.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop }
+    for i in 0..lines.len() {
+        if !s.art { break }
+        let head = all[lines[i].0]
+        let tail = all[lines[i].1 - 1]
+        // A group stays until the next one, or for a moment after its last word, but not into a clip where nobody speaks.
+        let end = head.ends(tail, tick)
+        let stop = end + 350.0
+        if i + 1 < lines.len() && head.starts(all[lines[i + 1].0], tick) <= stop { stop = std.num.max(head.starts(all[lines[i + 1].0], tick), head.from) }
+        else if l.of != "" { let c = s.t.clips[tail.clip]; stop = std.num.min(stop, std.num.max(((c.first + c.frames).to_f64() - head.base.to_f64()) * tick, end)) }
+        let p = blotion.Page { text: "", start: head.from, len: stop - head.from, tokens: [] }
+        for q in lines[i].0..lines[i].1 {
+            let to = head.ends(all[q], tick)
+            // Between two words of a group the first one stays lit.
+            if q + 1 < lines[i].1 { let next = head.starts(all[q + 1], tick); if next - to < 250.0 { to = next } }
+            p.tokens.push(blotion.Token { text: words[all[q].word].text.clone(), from: head.starts(all[q], tick), to })
+        }
+        // Groups said mostly under a headline go, and the others wait for it, so none flashes up.
+        let zero = head.base.to_f64() * tick
+        let keep = for h in a.quiet {
+            let (from, to) = (std.num.max(p.start, h.0 - zero), std.num.min(p.start + p.len, h.1 - zero))
+            if to <= from { continue }
+            if (to - from) * 2.0 > p.len || p.len - (to - from) < 400.0 { break false }
+            if from <= p.start { p.len = p.start + p.len - to; p.start = to } else { p.len = from - p.start }
+        } else { true }
+        if !keep { continue }
+        // The frames whose middle it covers, and one more at each end that may.
+        let first = std.f64.floor(p.start / tick).to_u64()
+        let last = std.f64.ceil((p.start + p.len) / tick).to_u64() + 1
+        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: type.captions([move p], style)? })
+    }
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
@@ -344,10 +463,11 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
         return
     }
     if s.t.layers[i].kind == "captions" {
-        let ms = n.to_f64() / fps * 1000.0 + 500.0 / fps
-        if s.arts[i].said is .Some(c) {
-            if opacity >= 1.0 && dx == 0.0 && dy == 0.0 { f.captions(c, ms) }
-            else { let g = f.open(); g.captions(c, ms); f.close(move g, blotion.Look { opacity, matrix: .Some(blotion.Matrix {}.move_by(dx * s.kx, dy * s.ky)) }) }
+        for c in s.arts[i].said {
+            if n < c.first || n >= c.last { continue }
+            let ms = ((n - c.base).to_f64() + 0.5) * (1000.0 / fps)
+            if opacity >= 1.0 && dx == 0.0 && dy == 0.0 { f.captions(c.art, ms) }
+            else { let g = f.open(); g.captions(c.art, ms); f.close(move g, blotion.Look { opacity, matrix: .Some(blotion.Matrix {}.move_by(dx * s.kx, dy * s.ky)) }) }
         }
         return
     }
