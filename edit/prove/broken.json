@@ -1,0 +1,13 @@
+{
+  "clips": [
+    {"id": "a", "src": "a.mp4", "in": 1, "out": 14.2},
+    {"id": "a", "src": "tlak.mp4"},
+    {"src": "b.mp4", "speeed": 2, "transition": "slyde"}
+  ],
+  "layers": [
+    {"type": "text", "text": "x", "at": "botom"}
+  ],
+  "audio": [
+    {"src": "music.mp3", "volume": "loud", "clip": "b"}
+  ]
+}

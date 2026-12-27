@@ -175,8 +175,10 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
     if pages.len() == 0 { d.warn(path, if words.len() == 0 && l.of != "" { "$path shows nothing: none of its words fall inside the clips of ${l.of}" } else { "$path shows nothing: it has no words between ${shown(l.start)} and ${shown(l.end)} s" }); return }
     // A group stays until the next one, or for a moment after its last word.
     for i in 0..pages.len() {
-        let stop = pages[i].start + pages[i].len + 350.0
-        if i + 1 < pages.len() { stop = std.num.min(stop, pages[i + 1].start) }
+        let end = pages[i].start + pages[i].len
+        let stop = end + 350.0
+        if i + 1 < pages.len() && pages[i + 1].start <= stop { stop = pages[i + 1].start }
+        else if l.of != "" { for c in s.t.clips { let cut = (c.at + c.len) * 1000.0; if cut >= end - 1.0 && cut < stop && c.at * 1000.0 < end { stop = cut } } }
         pages[i].len = stop - pages[i].start
         // Between two words of a group the first one stays lit.
         for q in 1..pages[i].tokens.len() { if pages[i].tokens[q].from - pages[i].tokens[q - 1].to < 250.0 { let to = pages[i].tokens[q].from; pages[i].tokens[q - 1].to = to } }

@@ -29,9 +29,9 @@ fn Desk.walk(mut d: Desk, v: std.json.Value, rule: std.json.Value, root: std.jso
     let me = if path == "" { "the timeline" } else { path.clone() }
     if s.get_view("anyOf") is .Some(any) {
         if any is .List { items } {
-            for i in 0..items.len() { let one = resolved(items.get(i), root); if fits(v, one) { d.walk(v, one, root, path); return } }
+            for i in 0..items.len() { let one = resolved(items.get(i), root); if fits(v, one, root) { d.walk(v, one, root, path); return } }
             let kinds: Vec<str> = []
-            for i in 0..items.len() { let w = wanted(resolved(items.get(i), root)); if !kinds.contains(w) { kinds.push(w) } }
+            for i in 0..items.len() { for w in wanted(items.get(i), root) { if !kinds.contains(w) { kinds.push(w.clone()) } } }
             d.bad(path, "$me is ${kind_of(v)} but takes ${std.text.join(kinds, " or ")}")
         }
         return
@@ -51,7 +51,7 @@ fn Desk.walk(mut d: Desk, v: std.json.Value, rule: std.json.Value, root: std.jso
         else { d.bad("$path.type", "$path.type is \"$said\"${instead(said, names)}") }
         return
     }
-    if !fits(v, s) { d.bad(path, "$me is ${kind_of(v)} but takes ${wanted(s)}"); return }
+    if !fits(v, s, root) { d.bad(path, "$me is ${kind_of(v)} but takes ${std.text.join(wanted(s, root), " or ")}"); return }
     if as_num(v) is .Some(n) {
         let whole = text(s, "type") == "integer" && n != std.f64.floor(n)
         if whole { d.bad(path, "$me is ${shown(n)} but has to be a whole number") }
@@ -99,12 +99,20 @@ fn resolved(s: std.json.Value, root: std.json.Value) -> view std.json.Value from
 }
 fn const_of(s: std.json.Value) -> str { if s.get_view("properties") is .Some(p) { if p.get_view("type") is .Some(t) { return text(t, "const") } }; "" }
 /// Whether `v` is of the kind that `s` describes, before looking closer.
-fn fits(v: std.json.Value, s: std.json.Value) -> bool {
+fn fits(v: std.json.Value, s: std.json.Value, root: std.json.Value) -> bool {
+    if s.get_view("anyOf") is .Some(any) { if any is .List { items } { for i in 0..items.len() { if fits(v, resolved(items.get(i), root), root) { return true } } }; return false }
     if s.get_view("const") is .Some(_) { return v is .Str { .. } }
     let t = text(s, "type")
     match v { .Null => false, .Bool { .. } => t == "boolean", .Number { .. } => t == "number" || t == "integer", .Str { .. } => t == "string", .List { .. } => t == "array", .Object { .. } => t == "object" }
 }
-fn wanted(s: std.json.Value) -> str {
+/// What to call the kinds of value that `rule` takes.
+fn wanted(rule: std.json.Value, root: std.json.Value) -> Vec<str> {
+    let s = resolved(rule, root)
+    let o: Vec<str> = []
+    if s.get_view("anyOf") is .Some(any) { if any is .List { items } { for i in 0..items.len() { for w in wanted(items.get(i), root) { o.push(w.clone()) } } } } else { o.push(called(s)) }
+    o
+}
+fn called(s: std.json.Value) -> str {
     let t = text(s, "type")
     if s.get_view("enum") is .Some(e) { return "one of ${std.text.join(texts(e), ", ")}" }
     if t == "boolean" { "true or false" } else if t == "integer" { "a whole number" } else if t == "number" { "a number" } else if t == "array" { if num(s, "minItems") is .Some(n) { if n > 1.0 { return "a list of ${shown(n)}" } }; "a list" } else if t == "object" { "an object" } else { "text" }

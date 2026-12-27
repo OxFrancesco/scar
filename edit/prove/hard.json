@@ -1,0 +1,10 @@
+{
+  "fps": 30,
+  "clips": [
+    {"id": "fast", "src": "c.mp4", "in": 1.5, "out": 5.5, "speed": 1.5},
+    {"id": "late", "src": "late.mkv", "in": 2.3, "out": 5.1},
+    {"id": "slow", "src": "b.mp4", "in": 3.8, "out": 5.2, "speed": 0.5},
+    {"id": "quiet", "src": "silent.mp4", "in": 1, "out": 2.5},
+    {"id": "even", "src": "c.mp4", "in": 7.013, "out": 9.977}
+  ]
+}

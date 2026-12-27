@@ -1,0 +1,6 @@
+{
+  "clips": [
+    {"id": "p1", "src": "phone.mp4", "in": 0.5, "out": 2.4},
+    {"id": "p2", "src": "phone.mp4", "in": 4.6, "out": 6.3}
+  ]
+}

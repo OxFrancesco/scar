@@ -2,7 +2,7 @@
 # footage.sh DIR [SECONDS]: footage that can be measured. Twelve squares in the top left corner hold the frame's number in black and white, and every
 # whole second beeps for 60 ms at a pitch that says which second it is: 500 Hz and 50 more for each.
 set -euo pipefail
-d=$1; t=${2:-20}; mkdir -p "$d"
+d=$1; t=${2:-12}; mkdir -p "$d"
 squares() { local s=$1 k o; o="drawbox=x=0:y=0:w=$((s * 12)):h=$s:color=black:t=fill"; for k in 0 1 2 3 4 5 6 7 8 9 10 11; do o+=",drawbox=x=$((k * s)):y=0:w=$s:h=$s:color=white:t=fill:enable='gt(mod(floor(n/$((1 << k)))\,2)\,0)'"; done; echo "$o"; }
 beeps="aevalsrc='0.02*sin(2*PI*150*t)+if(lt(mod(t\,1)\,0.06)\,0.6*sin(2*PI*(500+50*floor(t))*mod(t\,1))\,0)':s=48000:d=$t"
 make() { # name size fps more
@@ -24,5 +24,7 @@ python3 - "$d" "$t" <<'P'
 import json, sys
 words = "Every word here is said in its own half second so the caption that is lit can be read off the clock".split()
 json.dump([{"text": (" " if i else "") + w, "startMs": 500 * i, "endMs": 500 * i + 450, "timestampMs": None, "confidence": None} for i, w in enumerate(words)], open(sys.argv[1] + "/words.json", "w"))
+words = words * 7
+json.dump([{"text": (" " if i else "") + w, "startMs": 440 * i, "endMs": 440 * i + 400} for i, w in enumerate(words)], open(sys.argv[1] + "/long.json", "w"))
 P
-rm -f "$d/lying.mp4"; ls -la "$d"
+rm -f "$d/lying.mp4"

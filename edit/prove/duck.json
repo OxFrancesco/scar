@@ -1,0 +1,8 @@
+{
+  "clips": [
+    {"id": "talk", "src": "speech.mp4"}
+  ],
+  "audio": [
+    {"id": "music", "src": "music.mp3", "volume": 0.5, "duck": "-20dB", "fadeIn": 0.5, "fadeOut": 2}
+  ]
+}
