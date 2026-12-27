@@ -94,10 +94,10 @@ pub fn Job.not_copied(j: Job) -> str { j.kept.why_not.clone() }
 
 fn said(name: str, why: str) -> str { if why == "" { return "" }; let b = std.bytes.Bytes.new(); std.json.push_str_with(mut b, why, std.json.PutStrOptions {}); ",\"$name\":${std.text.from_utf8_lossy(b.view_of())}" }
 /// One line for programs: how many frames came from where.
-fn Kept.tell(k: Kept, all: u64) needs { Native, std.sys.Stdio } {
-    if !k.on && k.problem == "" { return }
+fn Kept.tell(k: Kept, all: u64, l: Load) needs { Native, std.sys.Stdio } {
+    if !k.on && k.problem == "" && l.waited == 0.0 { return }
     let why = "${said("notCopied", k.why_not)}${said("cacheProblem", k.problem)}"
-    std.sys.Stdio.write_out("{\"frames\":$all,\"rendered\":${all - k.reused - k.copied},\"reused\":${k.reused},\"copied\":${k.copied},\"uncacheable\":${k.unsure},\"seconds\":${std.f64.floor((Native.clock() - k.began) * 1000.0 + 0.5) / 1000.0}$why}\n") catch { _ => () }
+    std.sys.Stdio.write_out("{\"frames\":$all,\"rendered\":${all - k.reused - k.copied},\"reused\":${k.reused},\"copied\":${k.copied},\"uncacheable\":${k.unsure},\"seconds\":${std.f64.floor((Native.clock() - k.began) * 1000.0 + 0.5) / 1000.0},\"waited\":${l.waited},\"cutDown\":${l.cut}$why}\n") catch { _ => () }
 }
 
 const HEX: str = "0123456789abcdef"

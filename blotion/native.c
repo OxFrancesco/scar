@@ -5,6 +5,7 @@
 #include <malloc.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -1351,7 +1352,8 @@ typedef struct {
   pthread_mutex_t mu; pthread_cond_t cv[2 * LANES], nap[WORKERS]; // for each lane's encoder and reader, and for each worker
   // The workers that wait, and how many ever drew. Each keeps buffers of its own from its first picture on, so the one that waited least is woken
   // first, and a new one only when the encoders go hungry for `hunger` nanoseconds.
-  int32_t idle[WORKERS], idles, workers, warm, enough; uint8_t asleep[WORKERS], drew[WORKERS]; int64_t hunger;
+  // Of `warm` workers that keep buffers now, `busy` ones draw, and no more than `limit` may. `joined` counts all that ever drew.
+  int32_t idle[WORKERS], idles, workers, warm, enough, busy, limit, joined; uint8_t asleep[WORKERS], drew[WORKERS]; int64_t hunger;
   int32_t dead, lanes, slots, pics, reads; int64_t count, serial; size_t frame, pic, all;
   Lane lane[LANES];
 } Line;
@@ -1381,7 +1383,7 @@ static int line_wait(pthread_cond_t *c, int64_t most) {
 #define WAIT_FOR(c, ok) while (!(ok)) if (line_wait(&line->cv[c], A_WHILE)) { OPEN; FAIL("another worker stopped"); }
 
 // How far ahead of its encoder a lane is drawn: enough for the workers that are at it.
-static int line_ahead(void) { int n = line->warm / line->lanes + 3; return n < line->slots ? n : line->slots; }
+static int line_ahead(void) { int n = (line->warm < line->limit ? line->warm : line->limit) / line->lanes + 3; return n < line->slots ? n : line->slots; }
 // The lane whose next picture is needed soonest, or -1. `open` is set when there's more to come.
 static int line_next(int *open) {
   int best = -1; int64_t near = INT64_MAX;
@@ -1397,6 +1399,7 @@ static int line_next(int *open) {
 // Fifteen milliseconds that encoders waited for pictures earn one more worker.
 #define EARNS 15000000ll
 static int line_earned(void) {
+  if (line->warm >= line->limit) return 0;
   if (line->warm < line->enough) return 1;
   int64_t sum = line->hunger, now = line_now();
   for (int l = 0; l < line->lanes; l++) if (line->lane[l].hungry) sum += now - line->lane[l].hungry;
@@ -1409,19 +1412,29 @@ static void line_joined(int id) {
     line->hunger -= EARNS;
     if (line->hunger > 4 * EARNS) line->hunger = 4 * EARNS;
   }
-  line->drew[id] = 1;
+  line->drew[id] = 1; line->joined++;
   for (int l = 0; l < line->lanes; l++) TELL(READER(l));
 }
 // Wakes a worker when there's something for it.
 static void line_wake(void) {
   int open;
-  if (!line->idles || line_next(&open) < 0) return;
+  if (!line->idles || line->busy >= line->limit || line_next(&open) < 0) return;
   int id = line->idle[line->idles - 1];
   if (!line->drew[id] && !line_earned()) return;
   line->idles--; line->asleep[id] = 0;
   pthread_cond_signal(&line->nap[id]);
 }
 static void line_wake_all(void) { while (line->idles) { int id = line->idle[--line->idles]; line->asleep[id] = 0; pthread_cond_signal(&line->nap[id]); } }
+
+// How many workers may draw from now on.
+void blot_line_limit(int32_t n) {
+  if (!line) return;
+  LOCK;
+  line->limit = n;
+  line_wake();
+  for (int l = 0; l < line->lanes; l++) TELL(READER(l));
+  OPEN;
+}
 
 // `frame` bytes for a drawn picture, `pic` for a decoded one, or 0 without footage. Memory is only taken once it's touched.
 int32_t blot_line_open(int32_t lanes, int32_t slots, int64_t count, int64_t frame, int32_t pics, int64_t pic, int32_t jobs) {
@@ -1433,7 +1446,7 @@ int32_t blot_line_open(int32_t lanes, int32_t slots, int64_t count, int64_t fram
   line->lanes = lanes; line->slots = slots; line->count = count; line->frame = frame; line->pics = pics; line->pic = pic; line->reads = pic > 0; line->all = all;
   pthread_mutexattr_t m; pthread_mutexattr_init(&m); pthread_mutexattr_setpshared(&m, PTHREAD_PROCESS_SHARED); pthread_mutex_init(&line->mu, &m);
   pthread_condattr_t c; pthread_condattr_init(&c); pthread_condattr_setpshared(&c, PTHREAD_PROCESS_SHARED); pthread_condattr_setclock(&c, CLOCK_MONOTONIC); for (int i = 0; i < 2 * LANES; i++) pthread_cond_init(&line->cv[i], &c); for (int i = 0; i < WORKERS; i++) pthread_cond_init(&line->nap[i], &c);
-  line->enough = jobs * 3 / 8 > 4 ? jobs * 3 / 8 : 4;
+  line->enough = jobs * 3 / 8 > 4 ? jobs * 3 / 8 : 4; line->limit = jobs;
   return 0;
 }
 // Picture `n` looks just like the one before.
@@ -1454,12 +1467,15 @@ int64_t blot_line_take(void) {
   if (me < 0) { if (line->workers == WORKERS) { OPEN; return -2; } me = line->workers++; }
   for (;;) {
     int open, l = line_next(&open);
-    if (l >= 0 && (line->drew[me] || line_earned())) {
+    // One too many: going away gives its memory back, as long as there are fresh ones to take its place later.
+    if (line->drew[me] && line->warm > line->limit && line->workers > line->joined) { line->warm--; line_wake(); OPEN; return -2; }
+    if (l >= 0 && line->busy < line->limit && (line->drew[me] || line_earned())) {
       if (!line->drew[me]) line_joined(me);
       Lane *a = &line->lane[l];
       lane_now = l; n_now = a->draw++;
       int at = __builtin_ctzll(~a->used);
       a->used |= 1ull << at; a->at[n_now % line->slots] = at;
+      line->busy++;
       line_wake(); OPEN;
       return n_now;
     }
@@ -1477,7 +1493,7 @@ int32_t blot_line_give(const uint8_t *px, size_t n) {
   Lane *a = &line->lane[lane_now];
   int s = n_now % line->slots;
   LOCK;
-  a->ready[s] = n_now + 1;
+  a->ready[s] = n_now + 1; line->busy--;
   if (line->reads) { for (int i = 0; i < a->shows[s]; i++) a->shot[a->shown[s][i].pic].refs--; a->shows[s] = 0; TELL(READER(lane_now)); }
   if (n_now == a->enc) TELL(ENCODER(lane_now));
   line_wake();
@@ -1576,21 +1592,27 @@ int32_t blot_line_encode(int32_t l, int64_t n, int64_t h) {
   return r;
 }
 
+// Whether a worker was stopped because the memory ran out.
+static int starved;
+int32_t blot_starved(void) { return starved; }
 // Waits for every worker. The number that failed.
 int32_t blot_gather(void) {
   int s, bad = 0;
   pid_t p;
-  while ((p = waitpid(-1, &s, 0)) > 0 || errno == EINTR) if (p > 0 && !(WIFEXITED(s) && WEXITSTATUS(s) == 0)) { bad++; if (line && bad == 1) for (int i = 0; i < helpers; i++) kill(helper[i], SIGTERM); }
+  starved = 0;
+  while ((p = waitpid(-1, &s, 0)) > 0 || errno == EINTR) if (p > 0 && !(WIFEXITED(s) && WEXITSTATUS(s) == 0)) { bad++; if (WIFSIGNALED(s) && WTERMSIG(s) == SIGKILL && blot_out_of_memory()) starved = 1; if (line && bad == 1) for (int i = 0; i < helpers; i++) kill(helper[i], SIGTERM); }
+  blot_load_rest();
   if (line) { munmap(line, line->all); line = NULL; }
   helpers = 0;
   return bad;
 }
 
-uint32_t blot_cores(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? n : 1; }
+// Those this program may use, which can be fewer than the computer has.
+uint32_t blot_cores(void) { cpu_set_t s; if (!sched_getaffinity(0, sizeof s, &s) && CPU_COUNT(&s) > 0) return CPU_COUNT(&s); long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? n : 1; }
 int64_t blot_me(void) { return getpid(); }
 double blot_clock(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
-static int64_t number_in(const char *path, const char *key) {
+int64_t blot_number_in(const char *path, const char *key) {
   char line[256];
   int64_t v = -1;
   FILE *f = fopen(path, "r");
@@ -1605,7 +1627,7 @@ static int64_t number_in(const char *path, const char *key) {
 
 // Bytes this program can still use: what the machine has free, or what its container or control group allows, whichever is less.
 int64_t blot_memory(void) {
-  int64_t least = number_in("/proc/meminfo", "MemAvailable:") * 1024;
+  int64_t least = blot_number_in("/proc/meminfo", "MemAvailable:") * 1024;
   if (least <= 0) return INT64_MAX;
   char own[400] = "";
   FILE *f = fopen("/proc/self/cgroup", "r");
@@ -1614,12 +1636,12 @@ int64_t blot_memory(void) {
   for (;;) {
     char p[520];
     snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.max", own);
-    int64_t most = number_in(p, NULL);
+    int64_t most = blot_number_in(p, NULL);
     if (most > 0 && most < INT64_MAX) {
       snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.current", own);
-      int64_t used = number_in(p, NULL);
+      int64_t used = blot_number_in(p, NULL);
       snprintf(p, sizeof p, "/sys/fs/cgroup%s/memory.stat", own);
-      int64_t files = number_in(p, "inactive_file ");
+      int64_t files = blot_number_in(p, "inactive_file ");
       int64_t left = most - (used > 0 ? used : 0) + (files > 0 ? files : 0);
       if (left < least) least = left > 0 ? left : 0;
     }
