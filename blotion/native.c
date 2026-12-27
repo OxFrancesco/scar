@@ -517,6 +517,9 @@ int32_t blot_video_frame(int64_t h, double t, uint8_t *px, size_t n, uint8_t *al
   return r <= 0 ? r : video_pixels(v, v->cur, v->c->width, v->c->height, px, n, al, an);
 }
 
+// The picture on screen at `t` seconds as it was decoded, for other parts written in C. It stays the decoder's. NULL when there's none.
+AVFrame *blot_video_at(int64_t h, double t) { Video *v = P(h); return !v->anim && video_reach(v, t > 0 ? t : 0) >= 0 ? v->cur : NULL; }
+
 void blot_video_close(int64_t h) { video_free(P(h)); }
 
 // ---------------------------------------------------------------- writing video

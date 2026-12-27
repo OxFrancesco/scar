@@ -3,6 +3,7 @@
 // then one video holds them all, and players find the right ones.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,11 +131,33 @@ static int by_time(const void *a, const void *b) { const Shown *x = a, *y = b; r
 
 static int is_start(Source *c, const AVPacket *p) { Unit u[UNITS]; int n = units(p->data, p->size, c->size, u); for (int i = 0; i < n; i++) { int k = u[i].b[0] & 31; if (k == 5) return 1; if (k == 1) return 0; } return 0; }
 
+// Goes to the last group that starts on screen at or before `from` seconds. Files are searched by when pictures are decoded, so the first
+// answer can be a group that starts a picture or two later.
+static void go_to(Source *c, double from) {
+  int st = c->s->index; double tb = av_q2d(c->s->time_base); int64_t zero = c->s->start_time == AV_NOPTS_VALUE ? 0 : c->s->start_time, to = (int64_t)(from / tb) + zero;
+  AVPacket *p = av_packet_alloc();
+  for (double back = 0.25;; back *= 2) {
+    if (to <= zero || av_seek_frame(c->f, st, to, AVSEEK_FLAG_BACKWARD) < 0) { av_seek_frame(c->f, st, zero, AVSEEK_FLAG_BACKWARD); break; }
+    int64_t landed = AV_NOPTS_VALUE; int early = 0;
+    while (av_read_frame(c->f, p) >= 0) {
+      int mine = p->stream_index == st, start = mine && is_start(c, p); double at = p->pts == AV_NOPTS_VALUE ? INFINITY : (p->pts - zero) * tb;
+      if (mine && landed == AV_NOPTS_VALUE) landed = p->dts;
+      av_packet_unref(p);
+      if (start) early = at <= from + 1e-4;
+      if (start || (mine && at > from + 1 && at < INFINITY)) break;
+    }
+    if (early) { av_seek_frame(c->f, st, to, AVSEEK_FLAG_BACKWARD); break; }
+    to = (int64_t)((from - back) / tb) + zero;
+    if (landed != AV_NOPTS_VALUE && landed <= to) to = landed - 1;
+  }
+  av_packet_free(&p);
+}
+
 // Reads the packets that hold what's on screen from `from` to `to`, in seconds, and the group after them.
 static Shot *shots(Source *c, double from, double to, size_t *count) {
   Shot *o = NULL; size_t n = 0, room = 0; AVPacket *p = av_packet_alloc();
   double tb = av_q2d(c->s->time_base); int64_t zero = c->s->start_time == AV_NOPTS_VALUE ? 0 : c->s->start_time;
-  if (av_seek_frame(c->f, c->s->index, (int64_t)(from / tb) + zero, AVSEEK_FLAG_BACKWARD) < 0) av_seek_frame(c->f, c->s->index, 0, AVSEEK_FLAG_BACKWARD);
+  go_to(c, from);
   while (av_read_frame(c->f, p) >= 0) {
     if (p->stream_index == c->s->index) {
       if (n == room) o = realloc(o, (room = room ? room * 2 : 1024) * sizeof *o);
@@ -269,7 +292,7 @@ int64_t blot_copy_part(const uint8_t *path, size_t pn, const uint8_t *part, size
     int64_t m[11] = {AV_CODEC_ID_H264, w, h, AV_PIX_FMT_YUV420P, x->profile, x->level, len, fps, 0, 0, every};
     if (fwrite(m, sizeof m, 1, f) != 1 || fwrite(sets, 1, len, f) != len) bad = 3;
     // Back to the start, once more over the same packets.
-    if (av_seek_frame(c.f, c.s->index, (int64_t)((t[0] > 0 ? t[0] : 0) / tb) + zero, AVSEEK_FLAG_BACKWARD) < 0) av_seek_frame(c.f, c.s->index, 0, AVSEEK_FLAG_BACKWARD);
+    go_to(&c, t[0] > 0 ? t[0] : 0);
   }
   int going = 0;
   while (!bad && done < n && av_read_frame(c.f, q) >= 0) {
