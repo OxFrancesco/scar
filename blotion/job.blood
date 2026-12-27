@@ -315,7 +315,7 @@ fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, s
     j.cli.threads = c.threads
     if j.kept.on { let left: u64 = 0; for s in j.plan { left += s.to - s.from }; jobs = std.num.max(1, std.num.min(jobs, left)) }
     let slots = std.num.max(3, std.num.min(jobs / lanes + 2, 64))
-    if Native.line_open(lanes.to_i32(), slots.to_i32(), n.to_i64(), bytes_of(w, h).to_i64(), std.num.min((slots + 2) * most + 2, 512).to_i32(), pic) < 0 { fail refused() }
+    if Native.line_open(lanes.to_i32(), slots.to_i32(), n.to_i64(), bytes_of(w, h).to_i64(), std.num.min((slots + 2) * most + 2, 512).to_i32(), pic, jobs.to_i32()) < 0 { fail refused() }
     for i in 1..n { if j.keys[i] == j.keys[i - 1] { Native.line_same(i.to_i64()) } }
     for l in 0..lanes {
         let p = Native.fork()
