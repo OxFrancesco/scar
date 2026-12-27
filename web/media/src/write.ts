@@ -39,6 +39,8 @@ export interface Written extends Progress { readonly resumedAt: number; readonly
 const RATE = 48000
 /** Seconds between keyframes, which is what a stop can lose. */
 const PIECE = 2
+/** Pictures the encoder may hold at once. In 4K each takes 12 to 33 MB. */
+const WAITING = 6
 
 const strings = { avc: ["avc1.640034", "avc1.640033", "avc1.4d0033", "avc1.42e033"], hevc: ["hvc1.1.6.L153.B0", "hvc1.1.6.L156.B0"], av1: ["av01.0.13M.08"] } as const
 
@@ -175,7 +177,13 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
       picture += performance.now() - t
       try { guard(); encoder.encode(f, { keyFrame: n % (film.fps * PIECE) === 0 }) } finally { drop(f) }
       t = performance.now()
-      while (encoder.encodeQueueSize > 3) { await stir.promise; guard() }
+      // Chrome counts a picture as gone from the queue once its encoder has it, however many wait there: 5 GB of them in one test. So this
+      // counts what came out. An encoder that wants to see more before it answers gets one more every half second.
+      while (encoder.encodeQueueSize > 3 || n + 1 - mp4.pictures > WAITING) {
+        const before = mp4.pictures
+        await Promise.race([stir.promise, new Promise((r) => setTimeout(r, 500))]); guard()
+        if (encoder.encodeQueueSize <= 3 && mp4.pictures === before && performance.now() - t > 500) break
+      }
       waited += performance.now() - t
       if (n % film.fps === 0) options.onProgress?.(told(n))
     }
@@ -188,7 +196,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     // What's complete stays on disk for the next time.
     try { mp4.save() } catch { /* the disk is full; the last save still counts */ }
     data.close(); log.close()
-    await sound?.stop().catch(() => {})
+    await Promise.race([sound?.stop().catch(() => {}), new Promise((r) => setTimeout(r, 2000))])
     throw e
   } finally {
     if (encoder.state !== "closed") encoder.close()

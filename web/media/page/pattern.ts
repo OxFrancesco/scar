@@ -19,7 +19,7 @@ export const paint = (g: OffscreenCanvasRenderingContext2D, n: number, fps: numb
 
 let eye: OffscreenCanvasRenderingContext2D | undefined
 /** The number in a picture, or undefined when it has none. */
-export const read = async (f: VideoFrame): Promise<number | undefined> => seen(f) ?? await copied(f)
+export const read = async (f: VideoFrame): Promise<number | undefined> => await copied(f) ?? seen(f)
 
 const number = (at: (x: number) => number, contrast: number) => {
   const white = at(250), black = at(370)
@@ -29,7 +29,7 @@ const number = (at: (x: number) => number, contrast: number) => {
   return n
 }
 
-/** Straight from the decoder's memory, for browsers that can't draw a frame, such as WebKit on Linux. */
+/** Straight from the decoder's memory. WebKit on Linux draws some frames wrong, though they are right in memory. */
 const copied = async (f: VideoFrame) => {
   if (!f.format) return undefined
   const s = f.visibleRect!.width / 3840, rect = { x: X * s, y: (Y + H / 2) * s, width: W * s, height: 2 }, deep = /P1[02]/.test(f.format), rgb = /^(RGB|BGR)/.test(f.format)

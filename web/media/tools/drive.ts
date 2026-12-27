@@ -1,14 +1,14 @@
 // Clicks through the test page in a browser on this machine and prints each answer, with the memory of the browser's processes meanwhile.
-// bun tools/drive.ts [--browser chromium|firefox|webkit] [--headed] [--query use=10] [--shots folder] FILE,REPEAT test [test ...]
+// bun tools/drive.ts [--browser chromium|firefox|webkit] [--phone] [--query use=10] [--shots folder] FILE,REPEAT test [test ...]
+// "-" instead of a file opens none, for tests that make their own.
 import { mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { chromium, firefox, webkit } from "playwright"
 
 const args = process.argv.slice(2), flag = (n: string) => { const i = args.indexOf(`--${n}`); return i < 0 ? undefined : args.splice(i, 2)[1] }
-const headed = args.includes("--headed") && !!args.splice(args.indexOf("--headed"), 1)
 const phone = args.includes("--phone") && !!args.splice(args.indexOf("--phone"), 1)
-const name = flag("browser") ?? "chromium", query = flag("query") ?? "", shots = flag("shots"), profile = flag("profile") ?? `/tmp/profile-${name}`, limit = Number(flag("limit") ?? 240)
+const name = flag("browser") ?? "chromium", query = flag("query") ?? "", shots = flag("shots"), profile = flag("profile") ?? `${process.env["HOME"]}/.cache/scar-media/${name}`, limit = Number(flag("limit") ?? 240)
 const [what, ...wanted] = args, [file, repeat] = (what ?? "").split(",")
-const options = { headless: !headed, viewport: phone ? { width: 390, height: 844 } : { width: 900, height: 1000 }, deviceScaleFactor: phone ? 2 : 1 }
+const options = { headless: true, viewport: phone ? { width: 390, height: 844 } : { width: 900, height: 1000 }, deviceScaleFactor: phone ? 2 : 1 }
 const browser = name === "chromium" ? await chromium.launchPersistentContext(profile, { ...options, executablePath: "/usr/bin/chromium", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] })
   : await (name === "firefox" ? firefox : webkit).launchPersistentContext(profile, { ...options, ...(name === "firefox" ? { firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } } : {}) })
 const page = browser.pages()[0] ?? await browser.newPage()
@@ -32,16 +32,20 @@ const weigh = () => {
 
 await page.goto(`http://localhost:${process.env["PORT"] ?? 8787}/?repeat=${repeat ?? 8}&${query}`)
 const most: Record<string, number> = {}
-const watching = setInterval(() => { for (const [k, v] of Object.entries(weigh())) most[k] = Math.max(most[k] ?? 0, v) }, 1000)
+const track: number[] = []
+const watching = setInterval(() => { const now = weigh(); track.push(now["renderer"] ?? 0); for (const [k, v] of Object.entries(now)) most[k] = Math.max(most[k] ?? 0, v) }, 1000)
 const answer = async (key: string, start: () => Promise<unknown>) => {
   for (const k of Object.keys(most)) delete most[k]
+  track.length = 0
   const began = Date.now()
   await start()
   const words = page.locator(`#said-${key}`)
+  const often = setInterval(() => void words.textContent().then((w) => console.log(`  ${Math.round((Date.now() - began) / 1000)} s: ${w}`), () => {}), 15000)
   await page.waitForFunction((k) => { const p = document.getElementById(`said-${k}`)!; return p.className !== "" || p.textContent === "Stopped." }, key, { timeout: limit * 1000 }).catch(() => console.log(`  ${key}: no answer after ${limit} s`))
-  console.log(`${key} (${((Date.now() - began) / 1000).toFixed(0)} s, ${await words.getAttribute("class")}): ${await words.textContent()}\n  ${JSON.stringify(await page.evaluate((k) => (window as unknown as { results: Record<string, { numbers?: unknown }> }).results[k]?.numbers, key))?.slice(0, 1500)}\n  memory MB ${JSON.stringify(most)}`)
+  clearInterval(often)
+  console.log(`${key} (${((Date.now() - began) / 1000).toFixed(0)} s, ${await words.getAttribute("class")}): ${await words.textContent()}\n  ${JSON.stringify(await page.evaluate((k) => (window as unknown as { results: Record<string, { numbers?: unknown }> }).results[k]?.numbers, key))?.slice(0, 1500)}\n  memory MB ${JSON.stringify(most)}${track.length > 60 ? `, the page every 20 s ${track.filter((_, i) => i % 20 === 0).join(" ")}` : ""}`)
 }
-if (file) await answer("open", () => page.locator("input[type=file]").setInputFiles(file))
+if (file && file !== "-") await answer("open", () => page.locator("input[type=file]").setInputFiles(file))
 for (const t of wanted) {
   if (t.startsWith("stop:")) {
     // Starts it, stops it after some seconds, and leaves it.

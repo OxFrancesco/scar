@@ -95,7 +95,7 @@ export class Mp4 {
   sound(data: Uint8Array) { this.#add(SOUND, data, true, this.sounds); this.sounds++ }
 
   #add(kind: number, data: Uint8Array, key: boolean, shown: number) {
-    if (this.data.write(data as Uint8Array<ArrayBuffer>, { at: this.#end }) !== data.byteLength) throw fail("disk full", "The disk is full")
+    if (this.data.write(data as Uint8Array<ArrayBuffer>, { at: this.#end }) !== data.byteLength) throw fail("disk full", "This device has no space left for the video")
     if ((this.#count + 1) * RECORD > this.#log.byteLength) {
       const more = new Uint8Array(this.#log.byteLength * 2); more.set(new Uint8Array(this.#log.buffer)); this.#log = new DataView(more.buffer)
     }
@@ -121,7 +121,7 @@ export class Mp4 {
       full("mvhd", 0, 0, u32(0), u32(0), u32(clock), u32(length), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(3)),
       this.#track(PICTURE, 1, clock, length),
       ...(sound && this.sounds ? [this.#track(SOUND, 2, clock, length)] : []))
-    if (this.data.write(moov as Uint8Array<ArrayBuffer>, { at: this.#end }) !== moov.byteLength) throw fail("disk full", "The disk is full")
+    if (this.data.write(moov as Uint8Array<ArrayBuffer>, { at: this.#end }) !== moov.byteLength) throw fail("disk full", "This device has no space left for the video")
     this.#end += moov.byteLength
     this.data.truncate(this.#end); this.data.flush(); this.data.close(); this.log.close()
   }
@@ -153,7 +153,7 @@ export class Mp4 {
       ...(isPicture ? [full("stss", 0, 0, u32(keys.length), list(keys))] : []),
       full("stsc", 0, 0, u32(chunks.length / 3), list(chunks)),
       full("stsz", 0, 0, u32(0), u32(sizes.length), list(sizes)),
-      full("co64", 0, 0, u32(offsets.length), join(...offsets.map(u64))))
+      full("co64", 0, 0, u32(offsets.length), list(offsets.flatMap((n) => [Math.floor(n / 2 ** 32), n % 2 ** 32]))))
     const skip = isPicture ? shift * 512 : sound!.skip
     return box("trak",
       full("tkhd", 0, 3, u32(0), u32(0), u32(id), u32(0), u32(length), zeros(8), u16(0), u16(0), u16(isPicture ? 0 : 0x100), u16(0), MATRIX, u32(isPicture ? width * 65536 : 0), u32(isPicture ? height * 65536 : 0)),

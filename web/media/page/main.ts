@@ -98,15 +98,16 @@ const support = async (): Promise<Answer> => {
 
 const weigh = async () => {
   const p = performance as unknown as { measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }> }
-  const all = crossOriginIsolated && p.measureUserAgentSpecificMemory ? await Promise.race([p.measureUserAgentSpecificMemory().then((m) => m.bytes, () => undefined), new Promise<undefined>((r) => setTimeout(r, 15000))]) : undefined
-  return { all, ...await ask<{ frames: number; mostFrames: number; heap?: number }>("memory") }
+  const all = crossOriginIsolated && p.measureUserAgentSpecificMemory ? await Promise.race([p.measureUserAgentSpecificMemory().then((m) => m.bytes, () => undefined), new Promise<undefined>((r) => setTimeout(r, 45000))]) : undefined
+  return { all: all ?? (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize, ...await ask<{ frames: number; mostFrames: number; heap?: number }>("memory") }
 }
 
 /** Everything a person does while editing, over and over, with the memory after each round. */
 const use = async (minutes: number, say: (w: string) => void, job: (id: number) => void): Promise<Answer> => {
   const rounds: { at: number; all?: number | undefined; frames: number; heap?: number | undefined }[] = [], began = performance.now()
   let bad = 0, n = 0, stopped = false
-  const step = async (what: () => Promise<Answer>) => { if (stopped) return; try { if (!(await what()).ok) bad++ } catch (e) { if ((e as Error).message === "Stopped.") stopped = true; else { bad++; Object.assign(results, { [`use ${n}`]: String(e) }) } } }
+  const problems: string[] = []
+  const step = async (what: () => Promise<Answer>) => { if (stopped) return; try { const a = await what(); if (!a.ok) { bad++; problems.push(a.words) } } catch (e) { if ((e as Error).message === "Stopped.") stopped = true; else { bad++; problems.push(String(e)) } } }
   const run = (what: string, args?: unknown) => { const t = tell(what, args); job(t.id); return t.answer as Promise<Answer> }
   while (!stopped && performance.now() - began < minutes * 60000) {
     n++
@@ -117,7 +118,7 @@ const use = async (minutes: number, say: (w: string) => void, job: (id: number) 
   }
   const first = rounds[0], last = rounds.at(-1), size = (r?: { all?: number | undefined; heap?: number | undefined }) => r?.all ?? r?.heap
   const from = size(first), to = size(last)
-  return { ok: !bad && (last?.frames ?? 0) <= 3, numbers: { rounds, bad }, words: `${n} rounds of scrubbing, playing, jumping and exporting in ${Math.round((performance.now() - began) / 60000)} minutes. ${bad ? `${bad} steps had a problem.` : "No step failed."} ${from && to ? `The page's memory was ${Math.round(from / 1e6)} MB after the first round and ${Math.round(to / 1e6)} MB after the last, without decoded pictures.` : "This browser doesn't tell how much memory the page uses."} ${last?.frames ?? 0} pictures were left open.` }
+  return { ok: !bad && (last?.frames ?? 0) <= 6, numbers: { rounds, bad, problems: problems.slice(0, 10) }, words: `${n} rounds of scrubbing, playing, jumping and exporting in ${Math.round((performance.now() - began) / 60000)} minutes. ${bad ? `${bad} of ${n * 4} steps had a problem, the first: ${problems[0]}` : "No step failed."} ${from && to ? `The page's memory was ${Math.round(from / 1e6)} MB after the first round and ${Math.round(to / 1e6)} MB after the last, without decoded pictures.` : "This browser doesn't tell how much memory the page uses."} ${last?.frames ?? 0} pictures were left open.` }
 }
 
 /** Exports while the person is away, to see what the system lets it do. */

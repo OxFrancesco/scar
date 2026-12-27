@@ -13,7 +13,7 @@ const PATIENCE = 24
 /** Compressed pictures waiting in the decoder. They are small, and a decoder that runs dry falls behind. */
 const QUEUE = 8
 /** Pictures a reader for single moments keeps from beyond the last one. */
-const SPARE = 4
+const SPARE = typeof navigator !== "undefined" && /Android|iPhone|iPad/.test(navigator.userAgent) ? 2 : 4
 const us = (seconds: number) => Math.round(seconds * 1e6)
 
 /** Every VideoFrame this module made and nobody closed yet. A frame left open can stop a decoder for good. */

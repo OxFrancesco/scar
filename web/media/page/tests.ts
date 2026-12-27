@@ -240,7 +240,7 @@ let sheet: Cuts | undefined
 export const prepare = async (args: { clips: number; seconds: number; blind?: boolean }): Promise<{ length: number }> => {
   const { source: s } = need(); previews?.pause()
   sheet = cuts(await edit(s, args.clips, args.seconds))
-  wrongs = 0
+  wrongs = 0; which = []
   player = new Playback(sheet, 0, (f, i, t) => {
     if (args.blind) return
     show(f)
@@ -248,12 +248,12 @@ export const prepare = async (args: { clips: number; seconds: number; blind?: bo
     // The picture drawn has to be the one of this moment, give or take the one before when it's late.
     if (!again) return
     const at = expected(s, c.in + t - c.start), own = share(f)
-    void read(own).then((n) => { if (n !== at) wrongs++; drop(own) })
+    void read(own).then((n) => { if (n !== at) { wrongs++; if (which.length < 12) which.push(`clip ${i}, ${(t - c.start).toFixed(3)} s in: ${n} instead of ${at}`) } drop(own) })
   })
   await player.ready()
   return { length: sheet.length }
 }
-let wrongs = 0
+let wrongs = 0, which: string[] = []
 
 /** The same cuts in the worker that only does sound, so drawing can never hold it up. */
 export const prepareSound = async (args: { clips: number; seconds: number }) => { sheet = cuts(await edit(need().source, args.clips, args.seconds)) }
@@ -274,7 +274,7 @@ export const run = async (_: unknown, signal: AbortSignal): Promise<Answer> => {
   player = undefined; previews?.go()
   const { shown, late, cuts: gaps, drift } = p.tally, g = spread(gaps), wanted = Math.round(p.cuts.length * need().source.facts.fps)
   const beats = spread(frames), ok = late <= wanted * 0.01 && g.worst < Math.max(34, beats.most * 1.2)
-  return { ok, numbers: { shown, wanted, late, wrongs, cuts: gaps.map((x) => +x.toFixed(1)), drift, screen: beats, mostFrames: openFrames.most - before, ahead: AHEAD },
+  return { ok, numbers: { shown, wanted, late, wrongs, which, cuts: gaps.map((x) => +x.toFixed(1)), drift, screen: beats, mostFrames: openFrames.most - before, ahead: AHEAD },
     words: `Drew ${shown} of ${wanted} pictures over ${gaps.length} cuts. ${late ? `${late} times the next picture wasn't ready, at worst ${ms(drift)} behind the sound` : "None came late"}. The first picture after a cut came ${ms(g.middle)} after its moment, at worst ${ms(g.worst)}, with the screen redrawn every ${ms(beats.middle)}. ${wrongs ? `${wrongs} pictures were off by one or more` : "Each was the picture of its moment"}. At most ${openFrames.most} decoded pictures were in memory.` }
 }
 
@@ -356,17 +356,18 @@ export const checkExport = async (_: unknown, signal: AbortSignal, say: Say): Pr
     const s = yield* open(f)
     return yield* Effect.promise(async () => {
       let wrong = 0, seen = 0
+      const which: string[] = []
       const frames = Math.round(c.length * fps), step = Math.max(1, Math.floor(frames / 600)), r = s.reader(4)
       for (let n = 0; n < frames; n += step) {
         signal.throwIfAborted()
         const p = await r.at((n + 0.5) / fps), t = (n + 0.5) / fps, x = c.clips[clipAt(c, t)]!
-        if (again && await read(p) !== expected(own, x.in + t - x.start)) wrong++
+        if (again) { const n = await read(p), m = expected(own, x.in + t - x.start); if (n !== m) { wrong++; if (which.length < 12) which.push(`clip ${c.clips.indexOf(x)}, ${(t - x.start).toFixed(3)} s in: ${n} instead of ${m}`) } }
         if (seen++ % 30 === 0) { show(p); say(`Checked ${seen} pictures`) }
         drop(p)
       }
       r.close()
       const heard = again ? await listen(c, (a, b, rate) => s.sound(a / rate, b, rate)) : undefined
-      return { ok: !wrong && !heard?.missed && Math.abs(s.facts.length - c.length) < 0.05, numbers: { seen, wrong, heard, length: s.facts.length, meant: c.length },
+      return { ok: !wrong && !heard?.missed && (heard?.middle ?? 0) < 12 && Math.abs(s.facts.length - c.length) < 0.05, numbers: { seen, wrong, which, heard, length: s.facts.length, meant: c.length },
         words: `${wrong ? `${wrong} of ${seen} pictures are wrong` : `All ${seen} pictures checked are ${again ? "the right ones" : "there"}`}. ${heard ? `${heard.want - heard.missed} of ${heard.want} beeps are where they belong, usually ${ms(heard.middle)} off and at most ${ms(heard.worst)}. ` : ""}The file is ${clock(s.facts.length)} long.` }
     })
   })))
@@ -375,7 +376,7 @@ export const checkExport = async (_: unknown, signal: AbortSignal, say: Say): Pr
 export const checkSound = async (): Promise<Answer> => {
   const { source: s } = need(), c = cuts(await edit(s, 12, 2.5)), began = performance.now()
   const h = await listen(c, (a, b, rate) => mix(c, a, b, rate)), took = (performance.now() - began) / 1000
-  return { ok: !h.missed, numbers: { ...h, speed: c.length / took }, words: `${h.want - h.missed} of ${h.want} beeps across 11 cuts are where they belong, at most ${ms(h.worst)} off. Sound is decoded at ${Math.round(c.length / took)} times real time.` }
+  return { ok: !h.missed && h.middle < 5, numbers: { ...h, speed: c.length / took }, words: `${h.want - h.missed} of ${h.want} beeps across 11 cuts are where they belong, at most ${ms(h.worst)} off. Sound is decoded at ${Math.round(c.length / took)} times real time.` }
 }
 
 export const exported = async () => written && (await (await folder()).getFileHandle(written.name)).getFile()

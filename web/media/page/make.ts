@@ -51,7 +51,7 @@ export const long = async (dir: FileSystemDirectoryHandle, name: string, minutes
       let j = 0
       pictures.forEach((p, n) => {
         mp4.picture(p.data, p.key, p.shown + i * PIECE * fps)
-        while (j < sounds.length && j / sounds.length <= n / pictures.length) mp4.sound(sounds[j++]!)
+        while (j < sounds.length && j / sounds.length < (n + 1) / pictures.length) mp4.sound(sounds[j++]!)
       })
       if (i % 10 === 0) { say(`Writing minute ${Math.round(i * PIECE / 60)} of ${minutes}`); await new Promise((r) => setTimeout(r)) }
     }
