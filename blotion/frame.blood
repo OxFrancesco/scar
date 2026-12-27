@@ -74,6 +74,12 @@ pub struct Frame {
     /// The number of the frame being drawn, plus one.
     turn: u64
     mark: u64
+    /// With a cache, a number no other render gets. It goes into the notes of what only this program can tell, so that is never taken from the cache.
+    salt: u64 = 0
+    /// How the notes stood when one clip covered the whole frame as it is. When they still stand so at the end, nothing lies over it.
+    bare: u64 = 0
+    /// Whether something went into the notes that only this program can tell.
+    odd: bool = false
     cues: Vec<Cue>
     sounds: Vec<Heard>
     feeds: Vec<Feed>
@@ -109,7 +115,8 @@ fn Frame.noted(mut f: Frame, what: u64, n: [f64]) -> bool {
 }
 
 /// For your own drawing straight into `px`: `Frame.custom(n)` says what this frame's result depends on, and is true when there's nothing to draw yet.
-pub fn Frame.custom(mut f: Frame, depends: [f64]) -> bool { f.noted(1, depends) }
+/// A cache can't know what else that code reads, so `--cache` draws these frames every time.
+pub fn Frame.custom(mut f: Frame, depends: [f64]) -> bool { f.unseen(); f.noted(1, depends) }
 
 fn look_notes(k: Look) -> [f64; 20] {
     let m = k.matrix ?? Matrix {}

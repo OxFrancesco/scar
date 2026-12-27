@@ -5,6 +5,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
@@ -40,8 +41,11 @@
 #include <hb-ft.h>
 #include <hb.h>
 
+#include "keep.h"
+
 static _Thread_local char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
+void blot_say(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(why, sizeof why, f, a); va_end(a); }
 #define P(h) ((void *)(intptr_t)(h))
 #define H(p) ((int64_t)(intptr_t)(p))
 
@@ -58,11 +62,13 @@ int (*blot_gate)(const char *path, int font, char *real);
 // file to the check and another to the library that reads it.
 static char *checked(const char *p, int font) {
   char real[PATH_MAX];
-  if (!blot_gate) return strdup(p);
-  if (blot_gate(p, font, real)) return strdup(real);
+  if (!blot_gate) { blot_saw(p, font); return strdup(p); }
+  if (blot_gate(p, font, real)) { blot_saw(real, font); return strdup(real); }
   snprintf(why, sizeof why, "the project may not open %.300s", p);
   return NULL;
 }
+char *blot_checked(const char *p) { return checked(p, 0); }
+void blot_look(const char *p) { char was[sizeof why]; memcpy(was, why, sizeof why); free(checked(p, 0)); memcpy(why, was, sizeof why); }
 static char *checked_text(const uint8_t *path, size_t n, int font) { char *p = text_of(path, n), *r = checked(p, font); free(p); return r; }
 // The same for Blood: how long the path is, or -1.
 int64_t blot_may_open(const uint8_t *path, size_t n, uint8_t *out, size_t room) {
@@ -441,7 +447,7 @@ int32_t blot_enc_works(const uint8_t *name, size_t n, const uint8_t *pix, size_t
   return e >= 0;
 }
 
-typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; uint8_t *held; } Enc;
+typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; int64_t base; } Enc;
 
 static void put_nothing(void *o, uint8_t *d) { (void)o; (void)d; }
 
@@ -524,7 +530,7 @@ int32_t blot_enc_frame(int64_t h, const uint8_t *px, size_t n, const uint8_t *al
     // x264 and x265 copy the picture before they return. Everyone else is handed a copy by ffmpeg.
     if (!strncmp(e->c->codec->name, "libx26", 6)) f->buf[0] = av_buffer_create(d[0], a * 3 / 2, put_nothing, NULL, AV_BUFFER_FLAG_READONLY);
   }
-  f->pts = pts;
+  f->pts = pts - e->base;
   f->pict_type = AV_PICTURE_TYPE_NONE;
   int r = avcodec_send_frame(e->c, f);
   if (!e->sws) av_buffer_unref(&f->buf[0]);
@@ -532,19 +538,152 @@ int32_t blot_enc_frame(int64_t h, const uint8_t *px, size_t n, const uint8_t *al
   return enc_flush(e);
 }
 
+// Counts pictures from `n` on, so a piece is the same wherever it goes in the video.
+void blot_enc_base(int64_t h, int64_t n) { ((Enc *)P(h))->base = n; }
+
 int32_t blot_enc_close(int64_t h) {
   Enc *e = P(h);
   avcodec_send_frame(e->c, NULL);
   int r = enc_flush(e);
   if (fclose(e->out)) { snprintf(why, sizeof why, "cannot finish the video: %s", strerror(errno)); r = -1; }
-  avcodec_free_context(&e->c); av_frame_free(&e->f); av_packet_free(&e->p); sws_freeContext(e->sws); free(e->held); free(e);
+  avcodec_free_context(&e->c); av_frame_free(&e->f); av_packet_free(&e->p); sws_freeContext(e->sws); free(e);
   return r;
 }
 
-// Joins parts (paths split by newlines, in order) and the sound into one file. `audio` is stereo floats at `rate`.
-int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const float *audio, size_t an, uint64_t samples, int32_t rate, const uint8_t *acodec, size_t kn, int64_t abits, const uint8_t *comment, size_t mn) {
+// The number of pictures a piece keeps back before it gives out the first, which its first packet tells.
+static int64_t held_back(FILE *in) {
+  int64_t q[5]; long at = ftell(in);
+  int64_t r = fread(q, sizeof q, 1, in) == 1 && !blot_piece_ends(q[0]) ? q[0] - q[1] : 0;
+  fseek(in, at, SEEK_SET);
+  return r;
+}
+
+// ---------------------------------------------------------------- writing sound
+
+// Encoded sound waits in a file of its own until the video is done, so both can be made at the same time.
+typedef struct { int64_t id, tag, format, bits, coded, raw, profile, level, rate, align, frame, before, after, roll, extra; } Said;
+static int sound_put(const AVPacket *p, FILE *o) {
+  int64_t q[6] = {p->pts, p->dts, p->flags, p->size, p->duration, p->side_data_elems};
+  if (fwrite(q, sizeof q, 1, o) != 1 || fwrite(p->data, 1, p->size, o) != (size_t)p->size) return -1;
+  for (int i = 0; i < p->side_data_elems; i++) { int64_t d[2] = {p->side_data[i].type, p->side_data[i].size}; if (fwrite(d, sizeof d, 1, o) != 1 || fwrite(p->side_data[i].data, 1, d[1], o) != (size_t)d[1]) return -1; }
+  return 0;
+}
+static int sound_flush(AVCodecContext *a, AVPacket *p, FILE *o) {
+  while (avcodec_receive_packet(a, p) == 0) { int r = sound_put(p, o); av_packet_unref(p); if (r < 0) return -1; }
+  return 0;
+}
+static int sound_says(FILE *in, AVCodecParameters *c) {
+  Said s;
+  if (fread(&s, sizeof s, 1, in) != 1) return -1;
+  c->codec_type = AVMEDIA_TYPE_AUDIO; c->codec_id = s.id; c->codec_tag = s.tag; c->format = s.format; c->bit_rate = s.bits; c->bits_per_coded_sample = s.coded; c->bits_per_raw_sample = s.raw; c->profile = s.profile; c->level = s.level;
+  c->sample_rate = s.rate; c->block_align = s.align; c->frame_size = s.frame; c->initial_padding = s.before; c->trailing_padding = s.after; c->seek_preroll = s.roll;
+  av_channel_layout_default(&c->ch_layout, 2);
+  if (s.extra) { c->extradata = av_mallocz(s.extra + AV_INPUT_BUFFER_PADDING_SIZE); c->extradata_size = s.extra; if (fread(c->extradata, 1, s.extra, in) != (size_t)s.extra) return -1; }
+  return 0;
+}
+// 1 with the next packet, 0 behind the last.
+static int sound_next(FILE *in, AVPacket *p) {
+  int64_t q[6], d[2];
+  if (fread(q, sizeof *q * 5, 1, in) != 1 || blot_piece_ends(q[0]) || fread(q + 5, sizeof *q, 1, in) != 1) return 0;
+  if (av_new_packet(p, q[3]) < 0 || fread(p->data, 1, q[3], in) != (size_t)q[3]) return 0;
+  p->pts = q[0]; p->dts = q[1]; p->flags = q[2]; p->duration = q[4];
+  for (int64_t i = 0; i < q[5]; i++) { if (fread(d, sizeof d, 1, in) != 1) return 0; uint8_t *x = av_packet_new_side_data(p, d[0], d[1]); if (!x || fread(x, 1, d[1], in) != (size_t)d[1]) return 0; }
+  return 1;
+}
+// Hands the encoder the samples from `at` on, as many as it takes at once. `zero` is where its own time starts. How many they were.
+static int sound_feed(AVCodecContext *a, const float *audio, size_t samples, size_t at, size_t zero) {
+  int want = a->frame_size ? a->frame_size : 1024;
+  size_t left = samples - at;
+  AVFrame *af = av_frame_alloc();
+  af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = a->sample_rate;
+  av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
+  av_frame_get_buffer(af, 0);
+  for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
+    float s = audio[(at + i) * 2 + c];
+    s = s > 1 ? 1 : s < -1 ? -1 : s;
+    switch (a->sample_fmt) {
+      case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
+      case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
+      case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
+      case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
+      case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
+      case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
+      default: av_frame_free(&af); return -1;
+    }
+  }
+  af->pts = at - zero;
+  int n = af->nb_samples, r = avcodec_send_frame(a, af);
+  av_frame_free(&af);
+  return r < 0 ? -1 : n;
+}
+
+// ffmpeg's AAC encoder is slow and works on one core, so long sounds are encoded in spans side by side. Each packet overlaps with the one before,
+// and both have to bend their edges the same way. So a span starts a little early, and takes over at the first packet where that's so.
+enum { SPAN = 256, EARLY = 24 };
+typedef struct { AVPacket **p; int64_t first; int n, bad; } Spanned;
+typedef struct { const AVCodecContext *like; const float *audio; size_t samples; int spans, next; Spanned *out; } Spans;
+static void span_encode(Spans *w, int k) {
+  Spanned *o = &w->out[k];
+  // Packet `i` starts 1024 samples before sample `i * 1024`.
+  int64_t from = k ? (int64_t)k * SPAN - EARLY : 0, all = (w->samples + 1023) / 1024 + 1, to = k + 1 < w->spans ? (int64_t)(k + 1) * SPAN : all + 1;
+  AVCodecContext *a = avcodec_alloc_context3(w->like->codec);
+  a->sample_rate = w->like->sample_rate; a->bit_rate = w->like->bit_rate; a->sample_fmt = w->like->sample_fmt; a->time_base = w->like->time_base; a->flags = w->like->flags; a->strict_std_compliance = w->like->strict_std_compliance;
+  av_channel_layout_copy(&a->ch_layout, &w->like->ch_layout);
+  o->p = calloc(to - from + 4, sizeof *o->p); o->first = from;
+  if (avcodec_open2(a, w->like->codec, NULL) < 0) { o->bad = 1; avcodec_free_context(&a); return; }
+  AVPacket *p = av_packet_alloc();
+  size_t at = from * 1024, zero = at; int ended = 0;
+  while (!o->bad && o->n < to - from) {
+    int r = avcodec_receive_packet(a, p);
+    if (r == 0) { p->pts += zero; p->dts += zero; o->p[o->n++] = p; p = av_packet_alloc(); continue; }
+    if (r != AVERROR(EAGAIN)) { if (r != AVERROR_EOF) o->bad = 1; break; }
+    if (at < w->samples) { int n = sound_feed(a, w->audio, w->samples, at, zero); if (n < 0) o->bad = 1; at += n > 0 ? n : 0; }
+    else if (!ended) ended = 1, avcodec_send_frame(a, NULL); else break;
+  }
+  av_packet_free(&p); avcodec_free_context(&a);
+}
+static void *span_worker(void *o) { Spans *w = o; int k; while ((k = __atomic_fetch_add(&w->next, 1, __ATOMIC_SEQ_CST)) < w->spans) span_encode(w, k); return NULL; }
+// The window of a packet, which both channels share, or -1 when each has its own.
+static int window_of(const AVPacket *p) { if (p->size < 2 || p->data[0] >> 5 != 1 || !(p->data[0] & 1)) return -1; return p->data[1] >> 4 & 7; }
+// 1 when the sound is in `f`, 0 when it has to be done in one go after all, -1 when it can't be written.
+static int sound_side_by_side(const AVCodecContext *like, const float *audio, size_t samples, FILE *f) {
+  Spans w = {like, audio, samples, (int)(((samples + 1023) / 1024 + SPAN - 1) / SPAN), 0, NULL};
+  w.out = calloc(w.spans, sizeof *w.out);
+  pthread_t t[16]; int many = 0, ok = 1;
+  long cores = sysconf(_SC_NPROCESSORS_ONLN);
+  while (many < 15 && many + 1 < w.spans && many + 1 < cores && !pthread_create(&t[many], NULL, span_worker, &w)) many++;
+  span_worker(&w);
+  for (int i = 0; i < many; i++) pthread_join(t[i], NULL);
+  int *begin = calloc(w.spans + 1, sizeof *begin);
+  for (int k = 0; k < w.spans; k++) if (w.out[k].bad || !w.out[k].n) ok = 0;
+  for (int k = 1; ok && k < w.spans; k++) {
+    // The packet before the change has to have the same window in both spans, and by then the later one has settled.
+    Spanned *l = &w.out[k - 1], *r = &w.out[k]; int found = 0;
+    for (int i = 8; i < r->n && !found; i++) {
+      int64_t q = r->first + i - 1 - l->first;
+      if (q < 0 || q >= l->n) break;
+      int x = window_of(r->p[i - 1]);
+      if (x >= 0 && x == window_of(l->p[q]) && r->p[i - 1]->pts == l->p[q]->pts) found = i;
+    }
+    if (!found) ok = 0;
+    begin[k] = found;
+  }
+  for (int k = 0; ok > 0 && k < w.spans; k++) {
+    int end = k + 1 < w.spans ? (int)(w.out[k + 1].first + begin[k + 1] - w.out[k].first) : w.out[k].n;
+    for (int i = begin[k]; i < end; i++) if (sound_put(w.out[k].p[i], f) < 0) { ok = -1; break; }
+  }
+  for (int k = 0; k < w.spans; k++) { for (int i = 0; i < w.out[k].n; i++) av_packet_free(&w.out[k].p[i]); free(w.out[k].p); }
+  free(w.out); free(begin);
+  return ok;
+}
+
+// A number for a sound, to know it by.
+int64_t blot_sound_sum(const float *audio, size_t n, int32_t seed) { return blot_sum(audio, n * sizeof *audio, seed) >> 1; }
+
+// Encodes stereo floats at `rate` for the file `out`, into `part`. The number of packets' worth of samples it took.
+int64_t blot_sound(const uint8_t *part, size_t tn, const uint8_t *out, size_t on, const float *audio, size_t an, uint64_t samples, int32_t rate, const uint8_t *acodec, size_t kn, int64_t abits, const uint8_t *comment, size_t mn) {
   if (an < samples * 2) FAIL("the sound is shorter than it says");
-  char *path = text_of(out, on), *list = text_of(parts, pn), *ac = text_of(acodec, kn), *note = text_of(comment, mn);
+  char *path = text_of(out, on), *ac = text_of(acodec, kn), *note = text_of(comment, mn), *at_path = text_of(part, tn);
   float *made = NULL;
   const char *hz = strstr(note, "-rate=");
   if (hz && samples && atoi(hz + 6) > 0 && atoi(hz + 6) != rate) {
@@ -563,39 +702,115 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     swr_free(&s);
     audio = made; samples = got; rate = to;
   }
+  const AVOutputFormat *to = av_guess_format(NULL, path, NULL);
+  AVCodecContext *a = NULL;
+  int e;
+  const AVCodec *k = avcodec_find_encoder_by_name(ac);
+  if (!k) FAIL("this ffmpeg has no encoder called %.60s", ac);
+  a = avcodec_alloc_context3(k);
+  a->sample_rate = rate; a->bit_rate = abits;
+  const enum AVSampleFormat *fm = NULL;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+  avcodec_get_supported_config(a, k, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, (const void **)&fm, NULL);
+#else
+  fm = k->sample_fmts; // ffmpeg before 7.1, such as Ubuntu 24.04's
+#endif
+  a->sample_fmt = fm ? fm[0] : AV_SAMPLE_FMT_FLTP;
+  av_channel_layout_default(&a->ch_layout, 2);
+  a->time_base = (AVRational){1, rate};
+  if (!to || to->flags & AVFMT_GLOBALHEADER) a->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  a->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+  if ((e = avcodec_open2(a, k, NULL)) < 0) FAIL("the sound encoder would not start: %s", av_err2str(e));
+  AVCodecParameters *c = avcodec_parameters_alloc();
+  avcodec_parameters_from_context(c, a);
+  FILE *o = fopen(at_path, "wb");
+  if (!o) FAIL("cannot write %.300s: %s", at_path, strerror(errno));
+  Said s = {c->codec_id, c->codec_tag, c->format, c->bit_rate, c->bits_per_coded_sample, c->bits_per_raw_sample, c->profile, c->level, c->sample_rate, c->block_align, c->frame_size, c->initial_padding, c->trailing_padding, c->seek_preroll, c->extradata_size};
+  int bad = fwrite(&s, sizeof s, 1, o) != 1 || (s.extra && fwrite(c->extradata, 1, s.extra, o) != (size_t)s.extra);
+  int split = !strcmp(k->name, "aac") && a->frame_size == 1024 && samples > 2 * SPAN * 1024 ? sound_side_by_side(a, audio, samples, o) : 0;
+  if (split < 0) bad = 1;
+  if (!split && !bad) {
+    AVPacket *p = av_packet_alloc();
+    for (size_t at = 0; at < samples && !bad;) {
+      int n = sound_feed(a, audio, samples, at, 0);
+      if (n < 0) FAIL("the sound could not be encoded");
+      at += n;
+      if (at >= samples) avcodec_send_frame(a, NULL);
+      bad = sound_flush(a, p, o) < 0;
+    }
+    av_packet_free(&p);
+  }
+  if (fclose(o) || bad) FAIL("cannot write the sound: %s", strerror(errno));
+  avcodec_parameters_free(&c); avcodec_free_context(&a);
+  free(path); free(ac); free(note); free(at_path); free(made);
+  return samples;
+}
+
+// Adds the parameter sets of `x` (H.264 with start codes) that `o` doesn't have yet.
+static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
+  for (size_t i = 0; i + 4 < len;) {
+    if (x[i] || x[i + 1] || x[i + 2] != 1) { i++; continue; }
+    size_t from = i + 3, to = from;
+    while (to < len && !(to + 2 < len && !x[to] && !x[to + 1] && x[to + 2] <= 1)) to++;
+    size_t k = to - from; int kind = x[from] & 31, had = 0;
+    for (size_t q = 0; q + 4 + k <= *n && !had; q++) had = !memcmp(*o + q, "\0\0\0\1", 4) && !memcmp(*o + q + 4, x + from, k) && (q + 4 + k == *n || !memcmp(*o + q + 4 + k, "\0\0\0\1", 4));
+    if ((kind == 7 || kind == 8) && !had) {
+      // The set that asks most of a player goes first, because that one names the file's level.
+      int first = kind == 7 && *n > 8 && k > 3 && x[from + 3] > (*o)[7];
+      *o = av_realloc(*o, *n + 4 + k + AV_INPUT_BUFFER_PADDING_SIZE);
+      if (first) memmove(*o + 4 + k, *o, *n);
+      uint8_t *at = first ? *o : *o + *n;
+      memcpy(at, "\0\0\0\1", 4); memcpy(at + 4, x + from, k);
+      *n += 4 + k; memset(*o + *n, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+    }
+    i = to;
+  }
+}
+// Where in the video a part begins. Cuts that off the path.
+static int64_t part_from(char *one) { char *t = strchr(one, '\t'); if (!t) return 0; *t = 0; return atoll(t + 1); }
+
+// Joins parts (paths split by newlines, in order) and the sound (a file from `blot_sound`, or nothing) into one file.
+// A number after a path and a tab says where in the video that part begins, for parts that count from 0.
+int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const uint8_t *heard, size_t hn, const uint8_t *comment, size_t mn) {
+  char *path = text_of(out, on), *list = text_of(parts, pn), *said = text_of(heard, hn), *note = text_of(comment, mn);
   AVFormatContext *f = NULL;
   int e = avformat_alloc_output_context2(&f, NULL, NULL, path);
   if (e < 0) FAIL("cannot tell what kind of file %.300s should be", path);
   AVStream *vs = NULL, *as = NULL;
-  AVCodecContext *a = NULL;
-  AVPacket *p = av_packet_alloc();
-  AVFrame *af = NULL;
-  size_t at = 0;
-  int64_t shift = 0, seen = 0, vend = 0;
+  FILE *sound = NULL;
+  AVPacket *p = av_packet_alloc(), *ap = NULL;
+  int64_t shift = 0, seen = 0, vend = 0, hold = 0;
+  int rate = 1, uneven = 0; uint8_t *sets = NULL; size_t set_bytes = 0;  // whether parts keep back different numbers of pictures, and all their parameter sets
   double fps = 1;
   AVRational tick = {1, 1};
   if (*list) vs = avformat_new_stream(f, NULL);
-  if (samples) {
-    const AVCodec *k = avcodec_find_encoder_by_name(ac);
-    if (!k) FAIL("this ffmpeg has no encoder called %.60s", ac);
-    a = avcodec_alloc_context3(k);
-    a->sample_rate = rate; a->bit_rate = abits;
-    const enum AVSampleFormat *fm = NULL;
-#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
-    avcodec_get_supported_config(a, k, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, (const void **)&fm, NULL);
-#else
-    fm = k->sample_fmts; // ffmpeg before 7.1, such as Ubuntu 24.04's
-#endif
-    a->sample_fmt = fm ? fm[0] : AV_SAMPLE_FMT_FLTP;
-    av_channel_layout_default(&a->ch_layout, 2);
-    a->time_base = (AVRational){1, rate};
-    if (f->oformat->flags & AVFMT_GLOBALHEADER) a->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    a->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-    if ((e = avcodec_open2(a, k, NULL)) < 0) FAIL("the sound encoder would not start: %s", av_err2str(e));
+  if (*list) {
+    // Copied footage comes from other encoders, so look at all parts before the first is written.
+    char *all = strdup(list), *keep = NULL; uint8_t *was = NULL; int64_t bytes = -1;
+    for (char *q = strtok_r(all, "\n", &keep); q; q = strtok_r(NULL, "\n", &keep)) {
+      int64_t m[11]; part_from(q);
+      FILE *in = fopen(q, "rb");
+      if (!in || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", q);
+      uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
+      if (m[6] && fread(x, 1, m[6], in) != (size_t)m[6]) FAIL("a part of the video is cut short");
+      int64_t back = held_back(in);
+      fclose(in);
+      if (bytes >= 0 && back != hold) uneven = 1;
+      if (back > hold) hold = back;
+      if (m[0] == AV_CODEC_ID_H264 && (bytes < 0 || bytes != m[6] || memcmp(was, x, bytes))) add_sets(&sets, &set_bytes, x, m[6]);
+      if (bytes < 0) was = x, bytes = m[6];
+      else { if (m[0] != AV_CODEC_ID_H264 || (bytes == m[6] && !memcmp(was, x, bytes))) {} else uneven = 1; av_free(x); }
+    }
+    av_free(was); free(all);
+  }
+  if (*said) {
+    if (!(sound = fopen(said, "rb"))) FAIL("the sound is missing");
+    setvbuf(sound, NULL, _IOFBF, 1 << 18);
     as = avformat_new_stream(f, NULL);
-    as->time_base = a->time_base;
-    avcodec_parameters_from_context(as->codecpar, a);
-    af = av_frame_alloc();
+    if (sound_says(sound, as->codecpar) < 0) FAIL("the sound is cut short");
+    rate = as->codecpar->sample_rate; as->time_base = (AVRational){1, rate};
+    ap = av_packet_alloc();
+    if (!sound_next(sound, ap)) av_packet_free(&ap);
   }
   int open = 0;
   char *save = NULL, *one = *list ? strtok_r(list, "\n", &save) : NULL;
@@ -603,6 +818,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     FILE *in = NULL;
     int64_t m[11];
     if (one) {
+      shift = part_from(one);
       if (!(in = fopen(one, "rb")) || fread(m, sizeof m, 1, in) != 1) FAIL("a part of the video is missing: %.300s", one);
       setvbuf(in, NULL, _IOFBF, 1 << 20);
       uint8_t *x = av_mallocz(m[6] + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -615,6 +831,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
         c->bits_per_coded_sample = m[9];
         int rgb = (av_pix_fmt_desc_get(m[3])->flags & AV_PIX_FMT_FLAG_RGB) != 0;
         c->color_space = space_tag(rgb); c->color_primaries = AVCOL_PRI_BT709; c->color_trc = AVCOL_TRC_BT709; c->color_range = rgb ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+        if (uneven && set_bytes) { av_free(x); x = sets; m[6] = set_bytes; sets = NULL; }
         c->extradata = x; c->extradata_size = m[6];
         tick = (AVRational){(int)m[10], (int)m[7]};
         fps = av_q2d(av_inv_q(tick));
@@ -640,37 +857,15 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     }
     for (;;) {
       int64_t q[5];
-      int got = in && fread(q, sizeof q, 1, in) == 1;
-      double vt = got ? (double)(q[1] + shift) / fps : in ? (double)vend / fps : 1e18;
+      int got = in && fread(q, sizeof q, 1, in) == 1 && !blot_piece_ends(q[0]);
+      if (got) { q[0] += shift; q[1] = uneven ? seen - hold : q[1] + shift; }
+      double vt = got ? (double)q[1] / fps : in ? (double)vend / fps : 1e18;
       // Sound goes in just ahead of the pictures it belongs to.
-      while (a && at < samples && (double)at / rate <= vt + .5) {
-        int want = a->frame_size ? a->frame_size : 1024;
-        size_t left = samples - at;
-        av_frame_unref(af);
-        af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = rate;
-        av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
-        av_frame_get_buffer(af, 0);
-        for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
-          float s = audio[(at + i) * 2 + c];
-          s = s > 1 ? 1 : s < -1 ? -1 : s;
-          switch (a->sample_fmt) {
-            case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
-            case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
-            case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
-            case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
-            case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
-            case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
-            default: FAIL("the sound encoder wants an unusual format");
-          }
-        }
-        af->pts = at; at += af->nb_samples;
-        if (avcodec_send_frame(a, af) < 0) FAIL("the sound could not be encoded");
-        if (at >= samples) avcodec_send_frame(a, NULL);
-        while (avcodec_receive_packet(a, p) == 0) {
-          p->stream_index = as->index;
-          av_packet_rescale_ts(p, a->time_base, as->time_base);
-          if ((e = av_interleaved_write_frame(f, p)) < 0) FAIL("cannot write the sound: %s", av_err2str(e));
-        }
+      while (ap && (double)ap->pts / rate <= vt + .5) {
+        ap->stream_index = as->index;
+        av_packet_rescale_ts(ap, (AVRational){1, rate}, as->time_base);
+        if ((e = av_interleaved_write_frame(f, ap)) < 0) FAIL("cannot write the sound: %s", av_err2str(e));
+        if (!sound_next(sound, ap)) av_packet_free(&ap);
       }
       if (!got) break;
       if (av_new_packet(p, q[3]) < 0 || fread(p->data, 1, q[3], in) != (size_t)q[3]) FAIL("a part of the video is cut short");
@@ -686,8 +881,9 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
   } while (one);
   if ((e = av_write_trailer(f)) < 0) FAIL("cannot finish %.300s: %s", path, av_err2str(e));
   if (f->pb) avio_closep(&f->pb);
-  avformat_free_context(f); av_packet_free(&p); av_frame_free(&af); avcodec_free_context(&a);
-  free(path); free(list); free(ac); free(note); free(made);
+  avformat_free_context(f); av_packet_free(&p); av_packet_free(&ap);
+  if (sound) fclose(sound);
+  free(path); free(list); free(said); free(note); av_free(sets);
   return seen;
 }
 
@@ -1201,11 +1397,12 @@ int32_t blot_line_encode(int32_t l, int64_t n, int64_t h) {
   Enc *e = P(h); Lane *a = &line->lane[l];
   size_t size = (size_t)e->w * e->h * 3 / 2;
   const uint8_t *same = line_same(), *px;
-  if (n > a->from && same[n]) px = e->held;
+  static uint8_t *held;  // the encoder can change between two pictures that look the same
+  if (n > a->from && same[n]) px = held;
   else {
     LOCK; WAIT_FOR(ENCODER(l), a->ready[n % line->slots] == n + 1); OPEN;
     px = line_slot(l, n);
-    if (n + 1 < a->to && same[n + 1]) { if (!e->held && !(e->held = malloc(size))) FAIL("out of memory"); memcpy(e->held, px, size); }
+    if (n + 1 < a->to && same[n + 1]) { if (!held && !(held = malloc(size))) FAIL("out of memory"); memcpy(held, px, size); }
   }
   int r = blot_enc_frame(h, px, size, NULL, 0, n);
   LOCK; a->enc = n + 1; TELL(DRAWERS); if (line->reads) TELL(READER(l)); OPEN;

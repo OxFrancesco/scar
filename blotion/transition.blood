@@ -20,10 +20,13 @@ fn step_of(d: From) -> (f64, f64) {
 }
 fn from_tag(d: From) -> f64 { let (x, y) = step_of(d); x * 3.0 + y }
 
+/// Several settings as one number.
+fn told(n: [f64]) -> f64 { key_of(33, n).to_f64() }
+
 fn Transition.tag(t: Transition) -> (f64, f64) {
     match t {
-        .None => (0.0, 0.0), .Fade => (1.0, 0.0), .Slide(d) => (2.0, from_tag(d)), .Wipe(d) => (3.0, from_tag(d)), .Flip(o) => (4.0, from_tag(o.direction) + o.perspective * 10.0), .ClockWipe => (5.0, 0.0), .Iris => (6.0, 0.0), .Cube(o) => (7.0, from_tag(o.direction) + o.perspective * 10.0),
-        .Dissolve(o) => (8.0, o.lineWidth + o.spreadColor.to_f64() * 3.0 + o.hotColor.to_f64() * 5.0 + o.pow * 7.0 + o.intensity * 11.0), .Crosswarp => (9.0, 0.0), .Ripple(o) => (10.0, o.amplitude * 3.0 + o.speed), .LinearBlur(o) => (11.0, o.intensity), .ZoomBlur(o) => (12.0, o.rotation), .ZoomInOut => (13.0, 0.0), .PushCut(o) => (14.0, o.cutProgress + o.outgoingScale * 3.0 + o.incomingStartScale * 5.0 + o.incomingEndScale * 7.0 + o.originX * 11.0 + o.originY * 13.0 + o.flashColor.to_f64() * 17.0 + o.flashOpacity * 19.0 + o.flashFrames * 23.0 + o.frames * 29.0), .BlurSlide(o) => (15.0, from_tag(o.direction) * 10.0 + o.blur), .Swap(o) => (16.0, o.reflection + o.perspective * 3.0 + o.depth * 7.0), .CrossZoom(o) => (17.0, o.strength), .DreamyZoom(o) => (18.0, o.rotation + o.scale * 7.0), .BookFlip => (19.0, 0.0), .FilmBurn(o) => (20.0, o.seed),
+        .None => (0.0, 0.0), .Fade => (1.0, 0.0), .Slide(d) => (2.0, from_tag(d)), .Wipe(d) => (3.0, from_tag(d)), .Flip(o) => (4.0, told([from_tag(o.direction), o.perspective])), .ClockWipe => (5.0, 0.0), .Iris => (6.0, 0.0), .Cube(o) => (7.0, told([from_tag(o.direction), o.perspective])),
+        .Dissolve(o) => (8.0, told([o.lineWidth, o.spreadColor.to_f64(), o.hotColor.to_f64(), o.pow, o.intensity])), .Crosswarp => (9.0, 0.0), .Ripple(o) => (10.0, told([o.amplitude, o.speed])), .LinearBlur(o) => (11.0, o.intensity), .ZoomBlur(o) => (12.0, o.rotation), .ZoomInOut => (13.0, 0.0), .PushCut(o) => (14.0, told([o.cutProgress, o.outgoingScale, o.incomingStartScale, o.incomingEndScale, o.originX, o.originY, o.flashColor.to_f64(), o.flashOpacity, o.flashFrames, o.frames])), .BlurSlide(o) => (15.0, told([from_tag(o.direction), o.blur])), .Swap(o) => (16.0, told([o.reflection, o.perspective, o.depth])), .CrossZoom(o) => (17.0, o.strength), .DreamyZoom(o) => (18.0, told([o.rotation, o.scale])), .BookFlip => (19.0, 0.0), .FilmBurn(o) => (20.0, o.seed),
     }
 }
 
@@ -140,7 +143,7 @@ fn Frame.shove(mut f: Frame, next: Frame, d: From, p: f64) {
 
 /// Another frame seen through a shape.
 pub fn Frame.reveal(mut f: Frame, next: Frame, p: Path) {
-    if f.plan { let b = p.bounds(); let _ = f.noted(15, [b.x, b.y, b.w, b.h, p.length(), next.mark.to_f64()]); return }
+    if f.plan { f.meet(next); let b = std.bytes.of_str(p.to_d()); let _ = f.noted(15, [std.hash.wyhash(b.view_of(), 15).to_f64(), next.mark.to_f64()]); return }
     let s = cover(p.d, false, 0.0, 0.0, f.w, f.h)
     if s.w != f.w || s.h != f.h { return }
     let n = f.w * f.h

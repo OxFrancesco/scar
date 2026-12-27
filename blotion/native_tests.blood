@@ -68,8 +68,11 @@ fn sample(path: str) needs { Native } fails { Refused } {
     if Native.enc_close(e) < 0 { fail refused() }
     let s: Vec<f32> = []
     for i in 0..144000u64 { let v: f32 = if i < 24000 { 0.0 } else { (0.5 * std.f64.sin(i.to_f64() * 2.0 * PI * 440.0 / 48000.0)).to_f32() }; s.push(v); s.push(v) }
-    if Native.join(bytes(path).view_of(), bytes(part).view_of(), s.view_of(), 144000, 48000, bytes("aac").view_of(), 192000, bytes("test").view_of()) != 90 { fail refused() }
+    let heard = "$path.sound"
+    if Native.sound(bytes(heard).view_of(), bytes(path).view_of(), s.view_of(), 144000, 48000, bytes("aac").view_of(), 192000, bytes("test").view_of()) < 0 { fail refused() }
+    if Native.join(bytes(path).view_of(), bytes(part).view_of(), bytes(heard).view_of(), bytes("test").view_of()) != 90 { fail refused() }
     Native.unlink(bytes(part).view_of())
+    Native.unlink(bytes(heard).view_of())
 }
 
 test "a file written by Blotion shows the right picture at any moment, in any order" {

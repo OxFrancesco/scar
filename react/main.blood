@@ -191,7 +191,8 @@ fn run() needs { Js, blotion.Native, std.sys.Host } fails { blotion.Refused, std
             // Pages that read the same look the same, unless a drawing on them moves by itself. Only footage has to be known ahead.
             if !s.contains("<video") {
                 let h = std.hash.wyhash(std.bytes.of_str(s).view_of()[cut..s.len()], 1)
-                f.custom([(h >> 32).to_f64(), (h & 0xFFFF_FFFF).to_f64(), if web.stirs(s) { n.to_f64() } else { -1.0 }])
+                let when = if web.stirs(s) { n.to_f64() } else { -1.0 }
+                f.page_custom(web, "${s[cut..s.len()]}", [(h >> 32).to_f64(), (h & 0xFFFF_FFFF).to_f64(), when])
                 continue
             }
         }

@@ -1,7 +1,7 @@
 namespace blotion
 
 /// A decoder and the picture it last gave. Opened again in every worker.
-struct Feed { path: str, h: i64, w: u64, hh: u64, clear: bool, sound: bool, seconds: f64, fps: f64, px: Vec<u8>, al: Vec<u8>, soft: Vec<u8>, small: Vec<Frame>, small_ok: bool, at: f64, turn: u64 }
+struct Feed { path: str, name: f64 = 0.0, h: i64, w: u64, hh: u64, clear: bool, sound: bool, seconds: f64, fps: f64, px: Vec<u8>, al: Vec<u8>, soft: Vec<u8>, small: Vec<Frame>, small_ok: bool, at: f64, turn: u64 }
 
 /// Footage a frame shows, noted on the dry run.
 @derive(Copy)
@@ -39,7 +39,7 @@ fn Frame.add_feed(mut f: Frame, path: str) -> u64 needs { Native } fails { Refus
     let h = open_video(path)?
     let n: Vec<i64> = Vec.filled<i64>(6, 0i64)
     let _ = Native.video_info(h, mut n.items.slice_mut(0, 6))
-    f.feeds.push(Feed { path: path.clone(), h, w: n[0].to_u64(), hh: n[1].to_u64(), clear: n[2] != 0, sound: n[3] != 0, seconds: n[4].to_f64() / 1.0e6, fps: n[5].to_f64() / 1000.0, px: [], al: [], soft: [], small: [], small_ok: false, at: -1.0, turn: 0 })
+    f.feeds.push(Feed { path: path.clone(), name: std.hash.wyhash(path, 6).to_f64(), h, w: n[0].to_u64(), hh: n[1].to_u64(), clear: n[2] != 0, sound: n[3] != 0, seconds: n[4].to_f64() / 1.0e6, fps: n[5].to_f64() / 1000.0, px: [], al: [], soft: [], small: [], small_ok: false, at: -1.0, turn: 0 })
     f.feeds.len() - 1
 }
 
@@ -62,8 +62,10 @@ pub fn Frame.video(mut f: Frame, path: str, at: f64, to: Place, look: Look) need
     let i = f.feed(path)?
     let read = false
     if !f.plan { read = f.feeds[i].take(i, at)?; if !read { i = f.feed_at(path, at)? } }
-    if f.noted(6, [i.to_f64(), at, to.x, to.y, to.w, to.h]) {
+    if f.noted(6, [f.feeds[i].name, std.f64.floor(at * 1.0e6 + 0.5), to.x, to.y, to.w, to.h]) {
+        // Its name and not its number, because that changes when another clip comes in before it. Times that differ by a rounding error are the same.
         let _ = f.noted(5, look_notes(look))
+        if to.x == 0.0 && to.y == 0.0 && to.w == f.w.to_f64() && to.h == f.h.to_f64() && f.feeds[i].w == f.w && f.feeds[i].hh == f.h && !f.feeds[i].clear && look.is_plain() { f.bare = f.mark }
         f.cues.push(Cue { feed: i, at })
         return
     }

@@ -173,7 +173,7 @@ pub fn Lottie.font(mut l: Lottie, name: str, path: str) needs { Native } fails {
     let r = t.reach(f)
     let base = std.f64.floor(r.up + 0.5)
     let p = std.bytes.of_str(path)
-    l.key = std.hash.wyhash(p.view_of(), l.key)
+    l.key = std.hash.wymix(std.hash.wyhash(p.view_of(), l.key) ^ 0xA076_1D64_78BD_642F, Native.file_mark(p.view_of()) ^ 0xE703_7ED1_A0B4_28DB)
     for k in 0..l.faces.len() {
         if l.faces[k].name != name && l.faces[k].family != name { continue }
         for c in 0..l.comps.len() { for y in 0..l.comps[c].layers.len() {

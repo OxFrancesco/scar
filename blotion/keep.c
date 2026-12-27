@@ -1,0 +1,431 @@
+// What a render keeps for the next one. Finished pieces of video lie in a folder, each under a name made from everything that shaped it.
+// This half knows files: which ones a render opened, whether they changed, and how a piece gets in and out of the folder whole.
+// job.blood decides what a piece is and makes its name.
+#define _GNU_SOURCE
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <link.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <libavcodec/avcodec.h>
+#include <libavutil/cpu.h>
+
+#include "keep.h"
+
+#define FAIL(...) do { blot_say(__VA_ARGS__); return -1; } while (0)
+
+// ---------------------------------------------------------------- numbers for things
+
+static uint64_t fold(uint64_t a, uint64_t b) { __uint128_t p = (__uint128_t)(a ^ 0x9E3779B97F4A7C15u) * (b ^ 0xD6E8FEB86659FD93u); return (uint64_t)p ^ (uint64_t)(p >> 64) ^ a; }
+static uint64_t sum_of(const void *at, size_t n, uint64_t k) {
+  const uint8_t *s = at; uint64_t v;
+  k = fold(k, n);
+  if (n >= 64) {
+    // Four at a time, because one after the other waits for each.
+    uint64_t q[4] = {k, ~k, k ^ 0xA0761D6478BD642Fu, k ^ 0xE7037ED1A0B428DBu}, w[4];
+    for (; n >= 32; s += 32, n -= 32) { memcpy(w, s, 32); for (int i = 0; i < 4; i++) q[i] = fold(q[i], w[i]); }
+    k = fold(fold(q[0], q[1]), fold(q[2], q[3]));
+  }
+  for (; n >= 8; s += 8, n -= 8) { memcpy(&v, s, 8); k = fold(k, v); }
+  if (n) { v = 0; memcpy(&v, s, n); k = fold(k, v); }
+  return k;
+}
+uint64_t blot_sum(const void *at, size_t n, uint64_t seed) { return sum_of(at, n, seed); }
+static uint64_t sum_text(const char *s, uint64_t k) { return sum_of(s, strlen(s), k); }
+
+// ---------------------------------------------------------------- the files a render reads
+
+// Size and times alone would miss a file that was swapped for another with its old date, but the kernel's own change time doesn't.
+typedef struct { uint64_t dev, ino, size, mtime, ctime; } Mark;
+typedef struct { char *real; uint64_t base, id; Mark mark; int font; } Known;
+static Known *known; static size_t knowns, known_room;
+static uint32_t *spots; static size_t spot_room;           // finds a file by its path
+static uint64_t *hints; static size_t hint_count, hint_room; // names that files such as SVG drawings mention
+static int noting;                                          // whether pages are being noted
+static pid_t owner;                                         // set once the workers start: from then on nothing new should be opened
+static int64_t *odd;                                        // shared: files that workers opened and the dry run knew nothing of
+
+static int mark_of(const char *real, Mark *m) {
+  struct stat s;
+  if (stat(real, &s) || !S_ISREG(s.st_mode)) return 0;
+  *m = (Mark){s.st_dev, s.st_ino, s.st_size, s.st_mtim.tv_sec * 1000000000ull + s.st_mtim.tv_nsec, s.st_ctim.tv_sec * 1000000000ull + s.st_ctim.tv_nsec};
+  return 1;
+}
+
+static int in_name(unsigned char c) { return isalnum(c) || c == '.' || c == '_' || c == '-' || c == '@' || c == '+' || c == '~'; }
+// Whether this looks like the plain name of a file: `logo.png`, and not `0.5` or `12.5px`.
+static int is_name(const char *s, size_t n) {
+  size_t dot = n;
+  while (dot && s[dot - 1] != '.') dot--;
+  if (dot < 2 || n - dot < 2 || n - dot > 6 || !isalpha((unsigned char)s[dot])) return 0;
+  for (size_t i = 0; i < n; i++) if (!in_name(s[i])) return 0;
+  return 1;
+}
+
+static Known *find(const char *real) {
+  if (!spot_room) return NULL;
+  for (size_t i = sum_text(real, 1) & (spot_room - 1);; i = (i + 1) & (spot_room - 1)) {
+    if (!spots[i]) return NULL;
+    if (!strcmp(known[spots[i] - 1].real, real)) return &known[spots[i] - 1];
+  }
+}
+static void spot(size_t k) { size_t i = sum_text(known[k].real, 1) & (spot_room - 1); while (spots[i]) i = (i + 1) & (spot_room - 1); spots[i] = k + 1; }
+
+static void push(uint64_t **v, size_t *n, size_t *room, uint64_t x) {
+  if (*n == *room) { *room = *room ? *room * 2 : 256; *v = realloc(*v, *room * sizeof **v); }
+  (*v)[(*n)++] = x;
+}
+
+static void look_through(const char *s, size_t n, const char *folder, uint64_t **names, size_t *count, size_t *room, int *any);
+
+// A drawing or an animation can name more files.
+static int hint_any;
+static void study(const char *path, uint64_t size) {
+  char real[PATH_MAX]; snprintf(real, sizeof real, "%s", path);
+  const char *dot = strrchr(real, '.'); char *cut = strrchr(real, '/');
+  if (!dot || !cut || (strcasecmp(dot, ".svg") && strcasecmp(dot, ".json") && strcasecmp(dot, ".css"))) return;
+  FILE *f = size < 64u << 20 ? fopen(real, "rb") : NULL; char *b = f ? malloc(size + 1) : NULL;
+  *cut = 0;
+  if (b) look_through(b, fread(b, 1, size, f), real, &hints, &hint_count, &hint_room, &hint_any); else hint_any = 1;
+  if (f) fclose(f);
+  free(b);
+}
+
+// native.c tells of every file here, just before it opens it.
+void blot_saw(const char *path, int font) {
+  char real[PATH_MAX]; Mark m; Known *old;
+  int e = errno;
+  if (!realpath(path, real)) { errno = e; return; }
+  old = find(real);
+  if (owner && getpid() != owner) { if (!old && odd) __atomic_fetch_add(odd, 1, __ATOMIC_SEQ_CST); errno = e; return; }
+  if (old) { old->font |= font; errno = e; return; }
+  if (!mark_of(real, &m)) { errno = e; return; }
+  if (knowns == known_room) known = realloc(known, (known_room = known_room ? known_room * 2 : 64) * sizeof *known);
+  const char *cut = strrchr(real, '/'), *base = cut ? cut + 1 : real;
+  size_t bn = strlen(base);
+  Known k = {strdup(real), is_name(base, bn) ? sum_of(base, bn, 2) : 0, sum_of(&m, sizeof m, sum_text(real, 3)), m, font};
+  known[knowns++] = k;
+  if (knowns * 2 > spot_room) { spot_room = spot_room ? spot_room * 2 : 256; free(spots); spots = calloc(spot_room, sizeof *spots); for (size_t i = 0; i < knowns; i++) spot(i); }
+  else spot(knowns - 1);
+  if (noting) study(real, m.size);
+  errno = e;
+}
+
+// A number for a file as it was when it was first opened. 0 for one that has no number, such as a web address.
+uint64_t blot_file_mark(const uint8_t *path, size_t n) {
+  char p[PATH_MAX], real[PATH_MAX];
+  if (n >= sizeof p) return 0;
+  memcpy(p, path, n); p[n] = 0;
+  if (!realpath(p, real)) return 0;
+  if (!find(real)) blot_saw(real, 0);
+  Known *k = find(real);
+  return k ? k->id : 0;
+}
+
+// Whether every file is still what it was when the render first looked.
+static int all_same(void) {
+  for (size_t i = 0; i < knowns; i++) { Mark m; if (!mark_of(known[i].real, &m) || memcmp(&m, &known[i].mark, sizeof m)) return 0; }
+  return 1;
+}
+
+// ---------------------------------------------------------------- the files a page names
+
+typedef struct { size_t from, count; int any, page; } Page;
+static Page *pages, page_now; static size_t page_count, page_room;
+static uint64_t *names; static size_t name_count, name_room;
+static uint64_t *tried; static size_t tried_count, tried_room;  // a set of what was looked up already
+
+static int first_time(uint64_t k) {
+  if (!k) k = 1;
+  if (tried_count * 2 >= tried_room) {
+    size_t was = tried_room; uint64_t *old = tried;
+    tried_room = was ? was * 2 : 4096; tried = calloc(tried_room, sizeof *tried);
+    for (size_t i = 0; i < was; i++) if (old[i]) { size_t q = old[i] & (tried_room - 1); while (tried[q]) q = (q + 1) & (tried_room - 1); tried[q] = old[i]; }
+    free(old);
+  }
+  size_t q = k & (tried_room - 1);
+  for (; tried[q]; q = (q + 1) & (tried_room - 1)) if (tried[q] == k) return 0;
+  tried[q] = k; tried_count++;
+  return 1;
+}
+
+// Looks a possible path up, so that a file counts as known before any worker opens it.
+static void try_path(const char *s, size_t n, const char *folder) {
+  while (n && (*s == ' ' || *s == '\n' || *s == '\t')) s++, n--;
+  while (n && (s[n - 1] == ' ' || s[n - 1] == '\n' || s[n - 1] == '\t')) n--;
+  size_t dot = n;
+  while (dot && s[dot - 1] != '.' && s[dot - 1] != '/') dot--;
+  if (dot < 2 || n - dot < 2 || n - dot > 6 || s[dot - 1] != '.' || !isalpha((unsigned char)s[dot]) || n > 1000 || !strncmp(s, "data:", n < 5 ? n : 5)) return;
+  if (!first_time(sum_of(s, n, sum_text(folder, 4)))) return;
+  char p[PATH_MAX]; size_t k = 0;
+  if (*s != '/' && *folder) k = snprintf(p, sizeof p, "%s/", folder);
+  if (k + n + 1 >= sizeof p) return;
+  for (size_t i = 0; i < n; i++) { p[k++] = s[i]; if (s[i] == '&' && n - i > 4 && !memcmp(s + i, "&amp;", 5)) i += 4; }
+  p[k] = 0;
+  Mark m;
+  if (mark_of(p, &m)) blot_look(p);
+}
+
+// Goes through a text for names of files. `any` is set when a name may be spelled in a way that can't be compared.
+static void look_through(const char *s, size_t n, const char *folder, uint64_t **o, size_t *count, size_t *room, int *any) {
+  size_t word = 0, piece = 0;
+  for (size_t i = 0; i <= n; i++) {
+    unsigned char c = i < n ? s[i] : 0;
+    if (i == n || !in_name(c)) { if (i - word > 3 && is_name(s + word, i - word)) push(o, count, room, sum_of(s + word, i - word, 2)); word = i + 1; }
+    if (i == n || c == '"' || c == '\'' || c == '(' || c == ')' || c == '<' || c == '>' || c == '=') {
+      if (i - piece > 3 && memchr(s + piece, '.', i - piece)) {
+        try_path(s + piece, i - piece, folder);
+        // Several in one, as in `srcset`.
+        if (i - piece < 4000 && (memchr(s + piece, ',', i - piece) || memchr(s + piece, ' ', i - piece)))
+          for (size_t a = piece, b = piece; b <= i; b++) if (b == i || s[b] == ' ' || s[b] == ',') { if (b - a > 3) try_path(s + a, b - a, folder); a = b + 1; }
+      }
+      piece = i + 1;
+    }
+    if ((c == '\\' && i + 1 < n && !strchr("\"'/\\n", s[i + 1])) || (c == '&' && i + 1 < n && s[i + 1] == '#') || (c == '%' && i + 2 < n && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2]))) *any = 1;
+  }
+}
+
+// The frame being noted shows a page with this text and this style sheet.
+void blot_page(const uint8_t *src, size_t n, const uint8_t *css, size_t cn, const uint8_t *root, size_t rn) {
+  char folder[PATH_MAX];
+  snprintf(folder, sizeof folder, "%.*s", (int)rn, (const char *)root);
+  if (!page_now.page) page_now = (Page){name_count, 0, 0, 1};
+  look_through((const char *)src, n, folder, &names, &name_count, &name_room, &page_now.any);
+  look_through((const char *)css, cn, folder, &names, &name_count, &name_room, &page_now.any);
+  page_now.count = name_count - page_now.from;
+}
+// The next frame starts.
+void blot_page_done(void) {
+  if (page_count == page_room) pages = realloc(pages, (page_room = page_room ? page_room * 2 : 1024) * sizeof *pages);
+  // Following frames mostly name the same files.
+  if (page_now.page && page_count) {
+    Page *b = &pages[page_count - 1];
+    if (b->page && b->count == page_now.count && !memcmp(names + b->from, names + page_now.from, b->count * sizeof *names)) { name_count = page_now.from; page_now.from = b->from; }
+  }
+  pages[page_count++] = page_now;
+  page_now = (Page){0};
+}
+
+static int by_number(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
+typedef struct { uint64_t base, sum; } Named;
+static int by_base(const void *a, const void *b) { return by_number(&((const Named *)a)->base, &((const Named *)b)->base); }
+
+// A number for the files behind each noted frame, 0 for frames without pages. A page depends on the files it names, on those that drawings name,
+// and on every font. Where a name can't be told, or the page spells names in an unusual way, it depends on all of them.
+void blot_page_marks(int64_t *out, size_t n) {
+  uint64_t always = 5, all = 6; size_t k = 0;
+  Named *own = malloc((knowns + 1) * sizeof *own);
+  qsort(hints, hint_count, sizeof *hints, by_number);
+  for (size_t i = 0; i < knowns; i++) {
+    uint64_t v = fold(known[i].id, 7);
+    all += v;
+    if (hint_any || known[i].font || !known[i].base || (hint_count && bsearch(&known[i].base, hints, hint_count, sizeof *hints, by_number))) always += v;
+    else own[k++] = (Named){known[i].base, v};
+  }
+  qsort(own, k, sizeof *own, by_base);
+  size_t m = 0;
+  for (size_t i = 0; i < k; i++) if (m && own[m - 1].base == own[i].base) own[m - 1].sum += own[i].sum; else own[m++] = own[i];
+  for (size_t i = 0; i < n; i++) {
+    uint64_t v = 0;
+    if (i < page_count && pages[i].page) {
+      if (i && pages[i - 1].page && pages[i].from == pages[i - 1].from && pages[i].count == pages[i - 1].count && pages[i].any == pages[i - 1].any) { out[i] = out[i - 1]; continue; }
+      v = pages[i].any ? all : always;
+      if (!pages[i].any && m) for (size_t q = 0; q < pages[i].count; q++) {
+        Named key = {names[pages[i].from + q], 0}, *f = bsearch(&key, own, m, sizeof *own, by_base);
+        int again = 0;
+        if (f) for (size_t r = 0; r < q && !again; r++) again = names[pages[i].from + r] == key.base;
+        if (f && !again) v += f->sum;
+      }
+      v = fold(v, 8) >> 1 | 1;
+    }
+    out[i] = (int64_t)v;
+  }
+  free(own);
+}
+
+// ---------------------------------------------------------------- what made the pictures
+
+static int add_library(struct dl_phdr_info *i, size_t n, void *sum) {
+  (void)n; struct stat s; uint64_t *k = sum;
+  if (i->dlpi_name && *i->dlpi_name == '/' && !stat(i->dlpi_name, &s)) {
+    uint64_t v[3] = {s.st_size, s.st_mtim.tv_sec, s.st_mtim.tv_nsec};
+    *k += sum_of(v, sizeof v, sum_text(i->dlpi_name, 9));
+  }
+  return 0;
+}
+// Starts noting. Gives numbers for the program itself, byte for byte, for every library it's linked with, and one that no other run gets.
+int32_t blot_keep_start(int64_t *out, size_t n) {
+  if (n < 3) return -1;
+  uint64_t libs = fold(avcodec_version(), av_get_cpu_flags()), me = 0;
+  dl_iterate_phdr(add_library, &libs);
+  int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC); struct stat s;
+  if (fd < 0 || fstat(fd, &s)) FAIL("cannot read the program itself: %s", strerror(errno));
+  void *at = mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  close(fd);
+  if (at == MAP_FAILED) FAIL("cannot read the program itself: %s", strerror(errno));
+  me = sum_of(at, s.st_size, 10);
+  munmap(at, s.st_size);
+  struct timespec t; clock_gettime(CLOCK_REALTIME, &t);
+  uint64_t one = 0;
+  if (getentropy(&one, sizeof one)) one = 0;
+  one = fold(fold(one, t.tv_sec), fold(t.tv_nsec, getpid())) | 1;
+  out[0] = me >> 1; out[1] = libs >> 1; out[2] = one >> 1 | 1;
+  noting = 1;
+  for (size_t i = 0; i < knowns; i++) study(known[i].real, known[i].mark.size);
+  return 0;
+}
+// The workers are about to start.
+int32_t blot_keep_watch(void) {
+  odd = mmap(NULL, sizeof *odd, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (odd == MAP_FAILED) { odd = NULL; FAIL("no shared memory: %s", strerror(errno)); }
+  owner = getpid();
+  return 0;
+}
+int64_t blot_keep_odd(void) { return odd ? __atomic_load_n(odd, __ATOMIC_SEQ_CST) : 0; }
+
+// ---------------------------------------------------------------- the folder
+
+static int busy = -1;
+static int make_folders(const char *path) {
+  char p[PATH_MAX]; snprintf(p, sizeof p, "%s", path);
+  for (char *c = p + 1; *c; c++) if (*c == '/') { *c = 0; if (mkdir(p, 0777) && errno != EEXIST) return -1; *c = '/'; }
+  return mkdir(p, 0777) && errno != EEXIST ? -1 : 0;
+}
+static char *text(const uint8_t *s, size_t n) { char *t = malloc(n + 1); memcpy(t, s, n); t[n] = 0; return t; }
+
+// A folder for this render inside the cache, so finished pieces can go in and out by name alone. A lock says that it's in use.
+int64_t blot_keep_room(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
+  char *d = text(dir, n), t[PATH_MAX], lock[PATH_MAX + 8];
+  if (make_folders(d)) FAIL("cannot make the cache folder %.300s: %s", d, strerror(errno));
+  int k = snprintf(t, sizeof t, "%s/.blotion.XXXXXX", d);
+  free(d);
+  if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
+  if (!mkdtemp(t)) FAIL("cannot write in the cache folder: %s", strerror(errno));
+  snprintf(lock, sizeof lock, "%s/lock", t);
+  busy = open(lock, O_CREAT | O_RDWR | O_CLOEXEC, 0666);
+  if (busy < 0 || flock(busy, LOCK_EX | LOCK_NB)) FAIL("cannot lock the cache folder: %s", strerror(errno));
+  memcpy(out, t, k);
+  return k;
+}
+
+#define ENDED 0x424C4F54454E44ll
+// The last record of a finished piece: how many pictures, how many bytes, and a sum over them.
+static int piece_ok(const char *path, int64_t frames) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC), ok = 0; struct stat s;
+  if (fd < 0) return 0;
+  int64_t m[5];
+  if (!fstat(fd, &s) && s.st_size > (off_t)sizeof m) {
+    uint8_t *b = mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
+    if (b != MAP_FAILED) {
+      size_t n = s.st_size - sizeof m;
+      memcpy(m, b + n, sizeof m);
+      ok = m[0] == ENDED && m[1] == frames && (size_t)m[2] == n && (uint64_t)m[3] == sum_of(b, n, 11);
+      munmap(b, s.st_size);
+    }
+  }
+  close(fd);
+  return ok;
+}
+static int copy_file(const char *from, const char *to) {
+  int a = open(from, O_RDONLY | O_CLOEXEC), b = a < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666), bad = b < 0;
+  char *q = malloc(1 << 20); ssize_t n = 0;
+  while (!bad && (n = read(a, q, 1 << 20)) > 0) for (ssize_t w, k = 0; k < n; k += w) if ((w = write(b, q + k, n - k)) <= 0) { bad = 1; break; }
+  if (n < 0) bad = 1;
+  free(q);
+  if (a >= 0) close(a);
+  if (b >= 0 && close(b)) bad = 1;
+  if (bad && b >= 0) unlink(to);
+  return bad ? -1 : 0;
+}
+static void piece_name(char *o, size_t n, const char *dir, const char *key) { snprintf(o, n, "%s/%s.part", dir, key); }
+
+// Brings a kept piece to `to`. 1 when it was there and whole. From then on it's this render's own, whoever empties the cache.
+int32_t blot_keep_take(const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, const uint8_t *to, size_t tn, int64_t frames) {
+  char *d = text(dir, dn), *k = text(key, kn), *t = text(to, tn), p[PATH_MAX];
+  piece_name(p, sizeof p, d, k);
+  int ok = !link(p, t) || (errno != ENOENT && !copy_file(p, t));
+  if (ok && !piece_ok(t, frames)) { unlink(t); unlink(p); ok = 0; }
+  // The date says when it was last of use.
+  if (ok) utimensat(AT_FDCWD, p, (struct timespec[2]){{.tv_nsec = UTIME_NOW}, {.tv_nsec = UTIME_NOW}}, 0);
+  free(d); free(k); free(t);
+  return ok;
+}
+
+// Keeps the finished piece `part`. Whoever looks finds all of it or nothing. A piece isn't kept when a file changed while it was made, or a
+// worker opened one that its name knows nothing of.
+int32_t blot_keep_piece(const char *part, const char *dir, const char *key, int64_t frames) {
+  if (blot_keep_odd() || !all_same()) return 0;
+  char p[PATH_MAX]; struct stat s;
+  int fd = open(part, O_RDWR | O_CLOEXEC);
+  if (fd < 0 || fstat(fd, &s)) { if (fd >= 0) close(fd); return 0; }
+  uint8_t *b = mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (b == MAP_FAILED) { close(fd); return 0; }
+  int64_t m[5] = {ENDED, frames, s.st_size, (int64_t)sum_of(b, s.st_size, 11), 0};
+  munmap(b, s.st_size);
+  int ok = pwrite(fd, m, sizeof m, s.st_size) == sizeof m;
+  if (close(fd)) ok = 0;
+  if (!ok) { if (truncate(part, s.st_size)) { /* the join stops at the broken record */ } return 0; }
+  piece_name(p, sizeof p, dir, key);
+  if (!link(part, p) || errno == EEXIST) return 1;
+  // No links on this disk: a copy under another name first, then its own.
+  char t[PATH_MAX + 32]; snprintf(t, sizeof t, "%s.new-%d", part, getpid());
+  if (copy_file(part, t) || rename(t, p)) { unlink(t); return 0; }
+  return 1;
+}
+int32_t blot_keep_put(const uint8_t *part, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, int64_t frames) {
+  char *p = text(part, pn), *d = text(dir, dn), *k = text(key, kn);
+  int r = blot_keep_piece(p, d, k, frames);
+  free(p); free(d); free(k);
+  return r;
+}
+int blot_piece_ends(int64_t first) { return first == ENDED; }
+
+typedef struct { char name[80]; int64_t size, used; } Piece;
+static int by_use(const void *a, const void *b) { const Piece *x = a, *y = b; return x->used < y->used ? -1 : x->used > y->used; }
+static int is_piece(const char *s) { size_t n = strlen(s); if (n != 69 || strcmp(s + 64, ".part")) return 0; for (int i = 0; i < 64; i++) if (!isxdigit((unsigned char)s[i])) return 0; return 1; }
+
+// Takes away what was of use longest ago until no more than `most` bytes are left, and what renders left behind that were stopped half-way.
+int64_t blot_keep_trim(const uint8_t *dir, size_t n, int64_t most) {
+  char *d = text(dir, n), p[PATH_MAX]; DIR *o = opendir(d); struct dirent *e; struct stat s;
+  Piece *all = NULL; size_t count = 0, room = 0; int64_t sum = 0;
+  if (!o) { free(d); return 0; }
+  while ((e = readdir(o))) {
+    snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+    if (!strncmp(e->d_name, ".blotion.", 9)) {
+      if (stat(p, &s) || !S_ISDIR(s.st_mode)) continue;
+      char q[PATH_MAX + 260]; snprintf(q, sizeof q, "%s/lock", p);
+      int fd = open(q, O_RDWR | O_CLOEXEC);
+      // Between a folder and its lock lies a moment.
+      if (fd < 0 ? time(NULL) - s.st_mtime < 60 : flock(fd, LOCK_EX | LOCK_NB)) { if (fd >= 0) close(fd); continue; }
+      DIR *w = opendir(p); struct dirent *x;
+      while (w && (x = readdir(w))) if (strcmp(x->d_name, ".") && strcmp(x->d_name, "..")) { snprintf(q, sizeof q, "%s/%s", p, x->d_name); unlink(q); }
+      if (w) closedir(w);
+      rmdir(p);
+      if (fd >= 0) close(fd);
+      continue;
+    }
+    if (!is_piece(e->d_name) || stat(p, &s)) continue;
+    if (count == room) all = realloc(all, (room = room ? room * 2 : 256) * sizeof *all);
+    snprintf(all[count].name, sizeof all->name, "%s", e->d_name);
+    all[count].size = s.st_size; all[count++].used = s.st_mtim.tv_sec * 1000000000ll + s.st_mtim.tv_nsec;
+    sum += s.st_size;
+  }
+  closedir(o);
+  if (sum > most) {
+    qsort(all, count, sizeof *all, by_use);
+    for (size_t i = 0; i < count && sum > most; i++) { snprintf(p, sizeof p, "%s/%s", d, all[i].name); if (!unlink(p)) sum -= all[i].size; }
+  }
+  free(all); free(d);
+  return sum;
+}

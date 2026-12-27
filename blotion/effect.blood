@@ -4,7 +4,8 @@ namespace blotion
 
 /// Moves pixels: `f` gets a place on the frame, from 0 to 1 both ways, and says where to read it from.
 /// `depends` holds the numbers `f` uses, so repeated frames can be recognised.
-pub fn Frame.bend(mut f: Frame, depends: [f64], how: (f64, f64) -> (f64, f64)) {
+pub fn Frame.bend(mut f: Frame, depends: [f64], how: (f64, f64) -> (f64, f64)) { f.unseen(); f.bent(depends, how) }
+fn Frame.bent(mut f: Frame, depends: [f64], how: (f64, f64) -> (f64, f64)) {
     if f.noted(20, depends) { return }
     let from = f.px.clone()
     let al = f.alpha.clone()
@@ -32,15 +33,15 @@ pub fn Frame.bend(mut f: Frame, depends: [f64], how: (f64, f64) -> (f64, f64)) {
 }
 
 /// `wave`: rows sway by `far` parts of the width, `count` waves down the frame, moved on by `shift` turns.
-pub fn Frame.sway(mut f: Frame, far: f64, count: f64, shift: f64) { f.bend([1.0, far, count, shift]) { x, y => (x + far * std.f64.sin((y * count + shift) * 2.0 * PI), y) } }
+pub fn Frame.sway(mut f: Frame, far: f64, count: f64, shift: f64) { f.bent([1.0, far, count, shift]) { x, y => (x + far * std.f64.sin((y * count + shift) * 2.0 * PI), y) } }
 /// `barrel-distortion` above 0, a pinch below.
-pub fn Frame.barrel(mut f: Frame, k: f64) { f.bend([2.0, k]) { x, y => { let dx = x - 0.5; let dy = y - 0.5; let r = (1.0 + k * (dx * dx + dy * dy) * 4.0) / (1.0 + k); (0.5 + dx * r, 0.5 + dy * r) } } }
+pub fn Frame.barrel(mut f: Frame, k: f64) { f.bent([2.0, k]) { x, y => { let dx = x - 0.5; let dy = y - 0.5; let r = (1.0 + k * (dx * dx + dy * dy) * 4.0) / (1.0 + k); (0.5 + dx * r, 0.5 + dy * r) } } }
 /// `mirror`: the left half again on the right, or the top half below.
-pub fn Frame.mirror(mut f: Frame, down: bool) { f.bend([3.0, if down { 1.0 } else { 0.0 }]) { x, y => if down { (x, if y > 0.5 { 1.0 - y } else { y }) } else { (if x > 0.5 { 1.0 - x } else { x }, y) } } }
+pub fn Frame.mirror(mut f: Frame, down: bool) { f.bent([3.0, if down { 1.0 } else { 0.0 }]) { x, y => if down { (x, if y > 0.5 { 1.0 - y } else { y }) } else { (if x > 0.5 { 1.0 - x } else { x }, y) } } }
 /// `tile`: the frame `across` times beside and `down` times below itself.
-pub fn Frame.tile(mut f: Frame, across: f64, down: f64) { f.bend([4.0, across, down]) { x, y => { let u = x * across; let v = y * down; (u - std.f64.floor(u), v - std.f64.floor(v)) } } }
+pub fn Frame.tile(mut f: Frame, across: f64, down: f64) { f.bent([4.0, across, down]) { x, y => { let u = x * across; let v = y * down; (u - std.f64.floor(u), v - std.f64.floor(v)) } } }
 /// `turbulent-displace`: pushes pixels about by smooth noise, up to `far` parts of the frame.
-pub fn Frame.churn(mut f: Frame, far: f64, size: f64, time: f64, seed: u32) { f.bend([5.0, far, size, time, seed.to_f64()]) { x, y => (x + far * wander(seed, x / size, y / size, time), y + far * wander(seed + 7, x / size, y / size, time)) } }
+pub fn Frame.churn(mut f: Frame, far: f64, size: f64, time: f64, seed: u32) { f.bent([5.0, far, size, time, seed.to_f64()]) { x, y => (x + far * wander(seed, x / size, y / size, time), y + far * wander(seed + 7, x / size, y / size, time)) } }
 
 /// `pixelate`: squares of `size` pixels, an even number.
 pub fn Frame.pixelate(mut f: Frame, size: u64) {
