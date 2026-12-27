@@ -1,5 +1,5 @@
 // Scenes that ../test/run.sh draws. Each fills the frame with white when all is well.
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {AbsoluteFill, Composition, continueRender, delayRender, Img, registerRoot, staticFile, useCurrentFrame} from 'remotion';
 import {Lottie} from '@remotion/lottie';
 
@@ -13,4 +13,11 @@ const art = {v: '5.9.0', fr: 30, ip: 0, op: 30, w: 64, h: 64, assets: [{id: 'i',
 const Art = () => h(Lottie, {animationData: art, assetsPath: staticFile('art/')});
 const Card = () => h(Img, {src: staticFile('cards/card.svg'), style: {width: 64, height: 64}});
 const Moving = () => { useCurrentFrame(); return h(AbsoluteFill, {style: {backgroundImage: `url(${staticFile('cards/moving.svg')})`}}); };
-registerRoot(() => Object.entries({Every, Loop, Late, Never, Art, Card, Moving}).map(([id, component]) => h(Composition, {key: id, id, component, width: 64, height: 64, fps: 30, durationInFrames: 60})));
+// Jumps through a clip to pictures just before its keyframes, 60 and 120, and draws them on a canvas. `AllKeys` has the same pictures, each a keyframe.
+const Jumps = ({file}) => {
+  const f = useCurrentFrame(), v = useRef(null), c = useRef(null);
+  useLayoutEffect(() => { v.current.currentTime = [119, 10, 59, 118, 60, 119, 121, 58][f % 8] / 30; const x = c.current.getContext('2d'); x.clearRect(0, 0, 64, 64); x.drawImage(v.current, 0, 0, 64, 64); }, [f]);
+  return h(AbsoluteFill, null, h('video', {ref: v, src: staticFile(file), width: 64, height: 36, style: {display: 'none'}}), h('canvas', {ref: c, width: 64, height: 64}));
+};
+const Near = () => h(Jumps, {file: 'near.mp4'}), AllKeys = () => h(Jumps, {file: 'keys.mp4'});
+registerRoot(() => Object.entries({Every, Loop, Late, Never, Art, Card, Moving, Near, AllKeys}).map(([id, component]) => h(Composition, {key: id, id, component, width: 64, height: 64, fps: 30, durationInFrames: 60})));
