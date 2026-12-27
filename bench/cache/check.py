@@ -4,7 +4,7 @@
 Every render with the cache is compared, picture by picture, with one that starts with an empty cache (they have to be the same) and with one
 that has no cache at all (SSIM, the worst picture counts). PROGRAM is this folder's main, built. CLIPS is what bench/clips.sh made.
 """
-import hashlib, json, os, random, re, shutil, signal, subprocess, sys, tempfile, time
+import json, os, random, re, shutil, signal, subprocess, sys, tempfile, time
 
 prog, clips = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else "out/clips")
 here = os.path.dirname(os.path.abspath(__file__))
@@ -136,6 +136,46 @@ odd = d + "/a\tb\nc"; os.mkdir(odd); render(odd + "/o.mp4", base); one = picture
 note("a tab and a line break in the folder's name", said["reused"] == 360 and len(one) == 360 and pictures(odd + "/o.mp4") == want)
 open(d + "/file", "w").close(); r = subprocess.run([prog, "render", a, "--props", json.dumps(base), "--cache", d + "/file/k"], capture_output=True, text=True); said = render(a, base, "--try-cache", d + "/file/k")
 note("a cache that can't be made", r.returncode != 0 and said["rendered"] == 360 and "cacheProblem" in said, f"--cache says '{r.stderr.strip()[:60]}', --try-cache goes on: {said.get('cacheProblem', '')[:60]}")
+
+# Stopped at any moment, in any way, a render leaves neither folders, processes nor half a video.
+stop = d + "/stop"; os.mkdir(stop); left = lambda: [x for x in os.listdir(stop) if x != "o.mp4"]
+def running():
+    n = 0
+    for p in os.listdir("/proc"):
+        try: n += p.isdigit() and stop.encode() in open(f"/proc/{p}/cmdline", "rb").read()
+        except OSError: pass
+    return n
+def begin(*more, name="o.mp4"): return subprocess.Popen([prog, "render", f"{stop}/{name}", "--props", json.dumps(base), *more], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+t = time.time(); begin().wait(); whole = time.time() - t; render(a, base, "--cache", d + "/stopkeep")
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL):
+    worst_wait, wrong = 0, []
+    for i in range(24):
+        for x in os.listdir(stop): os.unlink(stop + "/" + x)
+        # Every other one takes its pictures from a cache, so that writing the video is most of the work.
+        q = begin(*(["--cache", d + "/stopkeep"] if i % 2 else [])); time.sleep(random.random() * (0.12 if i % 2 else whole)); q.send_signal(sig); q.communicate(); t = time.time()
+        while (left() or running()) and time.time() - t < 5: time.sleep(0.005)
+        worst_wait = max(worst_wait, time.time() - t)
+        if left() or running() or (os.path.exists(stop + "/o.mp4") and len(pictures(stop + "/o.mp4")) != 360) or [x for x in os.listdir(d + "/stopkeep") if x.startswith(".")]: wrong.append((i, left(), running(), os.listdir(stop)))
+    note(f"24 renders stopped with {sig.name}", not wrong, f"all gone {worst_wait * 1000:.0f} ms later at most" if not wrong else wrong[:2])
+for x in os.listdir(stop): os.unlink(stop + "/" + x)
+# Everything killed at once, the process that tidies up as well. The next render in the folder finds what's left, and only that.
+def kill_all(sig, more=lambda p: True):
+    for p in os.listdir("/proc"):
+        try:
+            if p.isdigit() and stop.encode() in open(f"/proc/{p}/cmdline", "rb").read() and more(p): os.kill(int(p), sig)
+        except OSError: pass
+q = begin("--scale", "3"); time.sleep(whole / 2); kill_all(signal.SIGSTOP); kill_all(signal.SIGKILL); q.communicate(); time.sleep(0.1); dead = left()
+live = begin("--scale", "3", name="live.mp4")
+while len(left()) < 1 or not (now := [x for x in left() if x not in dead and x.startswith(".")]): time.sleep(0.002)
+kill_all(signal.SIGSTOP); swept = not [x for x in dead if x in left()]
+os.symlink(d + "/mine", stop + "/.blotion.linked"); os.mkdir(stop + "/.blotion.other1"); os.mkdir(stop + "/.blotion.nolock")
+for x in ("other1/lock", "other1/letter.txt", "nolock/000000000"): open(stop + "/.blotion." + x, "w").close()
+for x in [*now, ".blotion.other1", ".blotion.nolock"]: os.utime(stop + "/" + x, (old, old))
+subprocess.run([prog, "render", stop + "/next.mp4", "--props", json.dumps(base)], capture_output=True, check=True)
+stay = all(os.path.lexists(stop + "/" + x) for x in [*now, ".blotion.linked", ".blotion.other1/letter.txt", ".blotion.nolock/000000000"]) and os.path.exists(d + "/mine/precious.txt")
+kill_all(signal.SIGCONT); live.communicate()
+note("after everything was killed at once", len(dead) == 1 and swept, f"{len(dead)} folder left, gone with the next render")
+note("a paused render, links, strangers' files and folders without a lock", stay and live.returncode == 0 and len(pictures(stop + "/live.mp4")) == 360 and not os.path.exists(stop + "/" + now[0]))
 
 # Pages that stand still cost no more than without a cache, and those that move still move. `timed` tells both the time, as the edit command does.
 still = {"w": 1280, "h": 720, "font": font, "clips": [{"file": "", "frames": 600}], "timed": True, "page": "<b style='position:absolute;left:100px;top:80px;font:700 60px Bold;color:#fff'>Still</b>"}

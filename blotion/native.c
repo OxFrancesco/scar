@@ -905,6 +905,7 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
         if (*q != '-') av_dict_set(&f->metadata, q, v + 1, 0);
       }
       if (!(f->oformat->flags & AVFMT_NOFILE) && (e = avio_open(&f->pb, path, AVIO_FLAG_WRITE)) < 0) FAIL("cannot write %.300s: %s", path, av_err2str(e));
+      blot_begun(path);
       AVDictionary *d = NULL;
       if (!strcmp(f->oformat->name, "mp4") || !strcmp(f->oformat->name, "mov")) av_dict_set(&d, "movflags", "+faststart+use_metadata_tags", 0);
       if ((e = avformat_write_header(f, &d)) < 0) FAIL("%.300s can't hold this video: %s", path, av_err2str(e));
@@ -1522,18 +1523,6 @@ int64_t blot_memory(void) {
   return least;
 }
 
-// A new directory for the parts, next to the output so nothing big lands in memory.
-int64_t blot_workdir(const uint8_t *near, size_t n, uint8_t *out, size_t cap) {
-  char *p = text_of(near, n), *cut = strrchr(p, '/'), t[600];
-  if (cut) *cut = 0;
-  snprintf(t, sizeof t, "%.500s/.blotion.XXXXXX", cut ? (*p ? p : "/") : ".");
-  free(p);
-  if (!mkdtemp(t)) FAIL("cannot make %.300s: %s", t, strerror(errno));
-  size_t k = strlen(t);
-  if (k > cap) FAIL("the path is too long");
-  memcpy(out, t, k);
-  return k;
-}
 void blot_unlink(const uint8_t *path, size_t n) { char *p = text_of(path, n); if (remove(p)) { /* already gone */ } free(p); }
 
 // ---------------------------------------------------------------- preview server, for this computer only

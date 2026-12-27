@@ -8,13 +8,16 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <link.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -303,7 +306,6 @@ int64_t blot_keep_lost(void) {
 
 // ---------------------------------------------------------------- the folder
 
-static int busy = -1;
 static int make_folders(const char *path) {
   char p[PATH_MAX]; snprintf(p, sizeof p, "%s", path);
   for (char *c = p + 1; *c; c++) if (*c == '/') { *c = 0; if (mkdir(p, 0777) && errno != EEXIST) return -1; *c = '/'; }
@@ -311,49 +313,34 @@ static int make_folders(const char *path) {
 }
 static char *text(const uint8_t *s, size_t n) { char *t = malloc(n + 1); memcpy(t, s, n); t[n] = 0; return t; }
 
-// Every render has a folder of its own inside the cache, for pieces on their way in and out. Its name is only ours, `.blotion-cache.` and six
-// letters, because other folders of Blotion can lie beside it. A lock says that it's in use.
-#define ROOM ".blotion-cache."
-enum { ROOM_LEN = sizeof ROOM - 1 };
-int64_t blot_keep_room(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
-  char *d = text(dir, n), t[PATH_MAX], lock[PATH_MAX + 8];
-  if (make_folders(d)) { blot_say("cannot make the cache folder %.300s: %s", d, strerror(errno)); free(d); return -1; }
-  int k = snprintf(t, sizeof t, "%s/" ROOM "XXXXXX", d);
-  free(d);
-  if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
-  if (!mkdtemp(t)) FAIL("cannot write in the cache folder: %s", strerror(errno));
-  snprintf(lock, sizeof lock, "%s/lock", t);
-  busy = open(lock, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
-  if (busy < 0 || flock(busy, LOCK_EX | LOCK_NB)) {
-    blot_say("cannot write in the cache folder: %s", strerror(errno));
-    if (busy >= 0) { close(busy); busy = -1; unlink(lock); }
-    rmdir(t);
-    return -1;
-  }
-  memcpy(out, t, k);
-  return k;
-}
-
 static int all_of(const char *s, size_t n, int (*is)(int)) { for (size_t i = 0; i < n; i++) if (!is((unsigned char)s[i])) return 0; return 1; }
 static int is_piece(const char *s) { return strlen(s) == 69 && all_of(s, 64, isxdigit) && !strcmp(s + 64, ".part"); }
-static int is_room(const char *s) { return !strncmp(s, ROOM, ROOM_LEN) && strlen(s) == ROOM_LEN + 6 && all_of(s + ROOM_LEN, 6, isalnum); }
+
+// A render works in up to two folders of its own: one beside the video for what it makes, and one inside the cache for pieces on their way in and
+// out. Their names are only ours, one of these and six letters. A lock in each says that somebody is still there, for as long as any process of
+// that render lives.
+static const char *const ROOMS[2] = {".blotion.", ".blotion-cache."};
+typedef struct { int in, lock; char name[32]; } Room;
+static Room rooms[2] = {{-1, -1, ""}, {-1, -1, ""}};
+static int is_room(const char *s, int kind) { size_t n = strlen(ROOMS[kind]); return !strncmp(s, ROOMS[kind], n) && strlen(s) == n + 6 && all_of(s + n, 6, isalnum); }
 // The files a render makes in its folder: the lock, pieces under the number of their first frame, the sound, and pieces on their way in.
 static int is_ours(const char *s) {
   size_t n = strlen(s);
   return !strcmp(s, "lock") || !strcmp(s, "sound") || (n >= 9 && all_of(s, n, isdigit)) || (n == 68 && !strncmp(s, "new-", 4) && all_of(s + 4, 64, isxdigit));
 }
-// Removes the folder `name` of the cache folder `in` when it's really one of ours, and holds nothing else. Links are never followed: everything goes
-// through the folder that was looked at, and never through a path.
-static void clear_room(int in, const char *name) {
+// Removes the folder `name` inside `in` when it's really one of ours, holds nothing else, and nobody is there any more, however long that takes to
+// find out. Without a lock there's no telling, so it stays. Links are never followed: everything goes through the folder that was looked at, and
+// never through a path. `patience` is how many hundredths of a second to wait for the lock.
+static void clear_room(int in, const char *name, int kind, int patience) {
   struct stat top, was, s;
-  if (!is_room(name) || fstat(in, &top) || fstatat(in, name, &was, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(was.st_mode) || was.st_uid != geteuid() || was.st_dev != top.st_dev) return;
+  if (!is_room(name, kind) || fstat(in, &top) || fstatat(in, name, &was, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(was.st_mode) || was.st_uid != geteuid() || was.st_dev != top.st_dev) return;
   int at = openat(in, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (at < 0) return;
   int lock = -1, fine = !fstat(at, &s) && s.st_ino == was.st_ino && s.st_dev == was.st_dev;
   if (fine) {
     lock = openat(at, "lock", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    // Between a folder and its lock lies a moment.
-    if (lock < 0) fine = errno == ENOENT && time(NULL) - was.st_mtime >= 60; else fine = !flock(lock, LOCK_EX | LOCK_NB);
+    fine = lock >= 0 && !fstat(lock, &s) && S_ISREG(s.st_mode) && s.st_uid == geteuid();
+    while (fine && flock(lock, LOCK_EX | LOCK_NB)) if (patience-- > 0) usleep(10000); else fine = 0;
   }
   int again = fine ? dup(at) : -1; DIR *w = again < 0 ? NULL : fdopendir(again); struct dirent *x;
   if (again >= 0 && !w) close(again);
@@ -369,17 +356,117 @@ static void clear_room(int in, const char *name) {
   if (lock >= 0) close(lock);
   close(at);
 }
-// This render is done with its folder.
-void blot_keep_leave(const uint8_t *room, size_t n) {
-  char *t = text(room, n), *cut = strrchr(t, '/');
-  if (busy >= 0) close(busy);
-  busy = -1;
-  if (cut) {
-    *cut = 0;
-    int in = open(cut == t ? "/" : t, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (in >= 0) { clear_room(in, cut + 1); close(in); }
+static void clear_rooms(int in, int kind) {
+  int again = dup(in); DIR *o = again < 0 ? NULL : fdopendir(again); struct dirent *e;
+  if (!o) { if (again >= 0) close(again); return; }
+  while ((e = readdir(o))) if (is_room(e->d_name, kind)) clear_room(in, e->d_name, kind, 0);
+  closedir(o);
+}
+// A new folder inside `d`. Its lock gets its name when it's held already, so nobody ever finds one that's free by chance.
+static int64_t make_room(const char *d, int kind, uint8_t *out, size_t cap) {
+  char t[PATH_MAX]; Room *r = &rooms[kind];
+  int k = snprintf(t, sizeof t, "%s%s%sXXXXXX", d, *d && d[strlen(d) - 1] == '/' ? "" : "/", ROOMS[kind]);
+  if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
+  if (!mkdtemp(t)) FAIL("cannot write in %.300s: %s", d, strerror(errno));
+  r->in = open(d, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int at = open(t, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  r->lock = at < 0 ? -1 : openat(at, "new", O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (r->in < 0 || r->lock < 0 || flock(r->lock, LOCK_EX | LOCK_NB) || renameat(at, "new", at, "lock")) {
+    blot_say("cannot write in %.300s: %s", d, strerror(errno));
+    if (at >= 0) { unlinkat(at, "new", 0); close(at); }
+    if (r->lock >= 0) close(r->lock);
+    if (r->in >= 0) close(r->in);
+    *r = (Room){-1, -1, ""};
+    rmdir(t);
+    return -1;
   }
-  free(t);
+  close(at);
+  snprintf(r->name, sizeof r->name, "%s", strrchr(t, '/') + 1);
+  memcpy(out, t, k);
+  return k;
+}
+// The folder for what a render makes, next to the output so nothing big lands in memory. What renders that were killed left there goes first.
+int64_t blot_workdir(const uint8_t *near, size_t n, uint8_t *out, size_t cap) {
+  char *p = text(near, n), *cut = strrchr(p, '/');
+  if (cut) *cut = 0;
+  const char *d = cut ? (*p ? p : "/") : ".";
+  int in = open(d, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (in >= 0) { clear_rooms(in, 0); close(in); }
+  int64_t r = make_room(d, 0, out, cap);
+  free(p);
+  return r;
+}
+int64_t blot_keep_room(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
+  char *d = text(dir, n); int64_t r = -1;
+  if (make_folders(d)) blot_say("cannot make the cache folder %.300s: %s", d, strerror(errno)); else r = make_room(d, 1, out, cap);
+  free(d);
+  return r;
+}
+
+// ---- when a render is stopped
+
+// The files a render writes at the end. Until all of them are done, none of them is worth keeping.
+typedef struct { int32_t count; struct { uint64_t dev, ino; char path[PATH_MAX]; } out[4]; } Unfinished;
+static Unfinished *unfinished;
+static int alive = -1;  // open in every process of this render
+void blot_begun(const char *path) {
+  struct stat s;
+  if (!unfinished || unfinished->count >= 4 || lstat(path, &s) || !S_ISREG(s.st_mode) || !realpath(path, unfinished->out[unfinished->count].path)) return;
+  unfinished->out[unfinished->count].dev = s.st_dev; unfinished->out[unfinished->count].ino = s.st_ino;
+  __atomic_fetch_add(&unfinished->count, 1, __ATOMIC_SEQ_CST);
+}
+// Everything is written.
+void blot_done(void) { if (unfinished) __atomic_store_n(&unfinished->count, 0, __ATOMIC_SEQ_CST); }
+
+static void leave_rooms(int patience) {
+  for (int i = 0; i < 2; i++) {
+    if (rooms[i].in < 0) continue;
+    if (rooms[i].lock >= 0) close(rooms[i].lock);
+    clear_room(rooms[i].in, rooms[i].name, i, patience);
+    close(rooms[i].in);
+    rooms[i] = (Room){-1, -1, ""};
+  }
+}
+// This render is over, one way or the other.
+void blot_leave_rooms(void) {
+  leave_rooms(0);
+  if (alive >= 0) close(alive);
+  alive = -1;
+  if (unfinished) munmap(unfinished, sizeof *unfinished);
+  unfinished = NULL;
+}
+
+// Starts a small process that outlives this one and tidies up behind it, however it ends: by a signal, a crash or a mistake in the program.
+// It isn't a child, so nobody waits for it, and it belongs to no terminal. It wakes up when the last process of the render is gone.
+void blot_tidy_after(void) {
+  int p[2], n; char c;
+  unfinished = mmap(NULL, sizeof *unfinished, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (unfinished == MAP_FAILED) { unfinished = NULL; return; }
+  if (pipe2(p, O_CLOEXEC)) return;
+  fflush(NULL);
+  pid_t kid = fork();
+  if (kid < 0) { close(p[0]); close(p[1]); return; }
+  if (kid > 0) { close(p[0]); alive = p[1]; while (waitpid(kid, NULL, 0) < 0 && errno == EINTR) {} return; }
+  if (setsid() < 0 || fork()) _exit(0);
+  for (int s = 1; s < 32; s++) if (s != SIGKILL && s != SIGSTOP && s != SIGSEGV && s != SIGBUS && s != SIGFPE && s != SIGILL && s != SIGABRT) signal(s, SIG_IGN);
+  prctl(PR_SET_NAME, "blotion-tidy");
+  // It keeps nothing open that belongs to others: no pipe somebody reads until its end, no lock.
+  int keep[3] = {p[0], rooms[0].in, rooms[1].in};
+  int nul = open("/dev/null", O_RDWR);
+  for (int i = 0; i < 3 && nul >= 0; i++) dup2(nul, i);
+  long most = sysconf(_SC_OPEN_MAX);
+  DIR *fds = opendir("/proc/self/fd"); struct dirent *e; int open_now[4096], many = 0;
+  while (fds && (e = readdir(fds)) && many < 4096) if (isdigit((unsigned char)*e->d_name)) open_now[many++] = atoi(e->d_name);
+  if (fds) closedir(fds); else for (int i = 0; i < most && many < 4096; i++) open_now[many++] = i;
+  for (int i = 0; i < many; i++) if (open_now[i] > 2 && open_now[i] != keep[0] && open_now[i] != keep[1] && open_now[i] != keep[2]) close(open_now[i]);
+  rooms[0].lock = rooms[1].lock = -1;
+  while ((n = read(p[0], &c, 1)) > 0 || (n < 0 && errno == EINTR)) {}
+  leave_rooms(500);
+  for (int i = 0; i < unfinished->count && i < 4; i++) {
+    struct stat s;
+    if (!lstat(unfinished->out[i].path, &s) && S_ISREG(s.st_mode) && s.st_dev == unfinished->out[i].dev && s.st_ino == unfinished->out[i].ino) unlink(unfinished->out[i].path);
+  }
+  _exit(0);
 }
 
 #define ENDED 0x424C4F54454E44ll
@@ -466,7 +553,7 @@ int64_t blot_keep_trim(const uint8_t *dir, size_t n, int64_t most) {
   Piece *all = NULL; size_t count = 0, room = 0; int64_t sum = 0;
   if (!o) { if (again >= 0) close(again); if (in >= 0) close(in); return 0; }
   while ((e = readdir(o))) {
-    if (is_room(e->d_name)) { clear_room(in, e->d_name); continue; }
+    if (is_room(e->d_name, 1)) { clear_room(in, e->d_name, 1, 0); continue; }
     if (!is_piece(e->d_name) || fstatat(in, e->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid()) continue;
     if (count == room) all = realloc(all, (room = room ? room * 2 : 256) * sizeof *all);
     snprintf(all[count].name, sizeof all->name, "%s", e->d_name);
