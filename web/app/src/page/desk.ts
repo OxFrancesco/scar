@@ -1,0 +1,164 @@
+// One open project on the page: the core with its timeline, the playhead, what's chosen, and the workers kept up to date.
+// The canvases and the text read it many times a second. The rest of the page hears `Facts` when something in them changed.
+import { Effect } from "effect"
+import type { Answer, Core, Facts as FileFacts } from "../../../core/core.ts"
+import type { Line } from "../services/Stage.ts"
+import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
+import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel.ts"
+import { Player } from "./player.ts"
+import { type Clip, type Json, type Layer, type Piece, type View, fileTime, pieceAt, spoken, stretchesOf, timeOf, viewOf } from "./view.ts"
+
+export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music" }
+  /** Rows of the text, first and last. `cut` are struck ones, side by side. */
+  | { readonly kind: "words" | "cut"; readonly a: string; readonly b: string } | null
+export type News = "edit" | "live" | "sel" | "files" | "open" | "time"
+export interface Bitmaps { readonly a: ImageBitmap | null; readonly b: ImageBitmap | null; readonly active: 0 | 1 }
+
+export class Desk {
+  view!: View
+  sel: Sel = null
+  /** Seconds into the video. Past either end while a finger pulls it there. */
+  now = 0
+  /** A moment to show without going there, while the pointer runs over the words. */
+  peek: number | null = null
+  /** Both sides of a cut, while one is dragged. */
+  pair: Bitmaps | null = null
+  readonly player: Player
+  /** How loud each file is, every 10 ms. */
+  readonly levels = new Map<string, Float32Array>()
+  readonly facts = new Map<string, FileFacts>()
+  /** Files the timeline names that aren't here. */
+  readonly missing = new Set<string>()
+  /** What went wrong with the last change, in the core's words. */
+  refused = ""
+  private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private step = 0; private steps = 0; private undone = 0
+  private readonly ears = new Set<(k: News) => void>(); private readonly off: () => void; private said: Map<string, ReturnType<typeof spoken> extends Map<string, infer A> ? A : never> | undefined
+  private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
+
+  constructor(readonly core: Core, private readonly pictures: Line<StageCalls>, private readonly sound: Line<EarsCalls>) {
+    this.player = new Player(sound, pictures); this.view = viewOf(core, (src) => this.facts.get(src)?.seconds ?? 0)
+    this.off = loop((dt) => {
+      const end = this.view.seconds, was = this.now
+      if (this.player.on) { this.now = this.player.now(); if (this.now >= end - 0.01) { this.now = end; this.stop(); this.tell("sel") } }
+      else if (this.spring) { if (!this.spring.step(dt, 0.001)) this.spring = null; else this.now = this.spring.x }
+      else if (this.vel) {
+        // The same slowing down as scrolling on a phone.
+        this.now += this.vel * dt; this.vel *= Math.exp(-2.1 * dt)
+        if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0 } else if (Math.abs(this.vel) < 0.02) this.vel = 0
+      }
+      if (this.dirty) { this.dirty = false; this.send() }
+      if (!this.player.on) { if (was !== this.now) this.tick(was); this.picture() }
+      return this.player.on || !!this.spring || !!this.vel
+    }, true)
+  }
+  on(f: (k: News) => void) { this.ears.add(f); return () => void this.ears.delete(f) }
+  tell(k: News) { for (const f of [...this.ears]) f(k); wake() }
+  close() { this.off(); this.player.close(); this.ears.clear() }
+
+  // ---- the picture
+  /** Something is held, by a finger on the text, the picture or the timeline. */
+  get busy() { return this.hold !== "" }
+  get moving() { return this.held || !!this.spring || !!this.vel }
+  private held = false
+  private picture() {
+    const t = clamp(this.peek ?? this.now, 0, this.view.seconds), moving = this.moving || this.peek !== null
+    if (this.asked && Math.abs(this.asked.t - t) < 1e-4 && this.asked.moving === moving) return
+    this.asked = { t, moving }; this.pictures.tell("show", { t, moving })
+  }
+  private send() { const text = this.core.text(); if (text === this.sent) return; this.sent = text; this.pictures.tell("timeline", { text }); this.asked = undefined }
+  /** Both sides of the cut at the end of piece `p`, or before it. The newest question wins. */
+  sides(a: { src: string; t: number } | null, b: { src: string; t: number } | null, active: 0 | 1, width = 640) {
+    const turn = ++this.sideTurn, go = () => {
+      this.sideBusy = true
+      Effect.runPromise(this.pictures.ask("sides", { a: a && { file: a.src, t: a.t }, b: b && { file: b.src, t: b.t }, width })).then((x) => { if (this.hold && x) { this.pair?.a?.close(); this.pair?.b?.close(); this.pair = { ...x, active }; wake() } }, () => {}).finally(() => { this.sideBusy = false; const n = this.sideNext; this.sideNext = undefined; n?.() })
+    }
+    if (this.sideBusy) this.sideNext = () => { if (turn === this.sideTurn) go() }; else go()
+  }
+
+  // ---- playhead
+  private tick(was: number) { const v = this.view; if (pieceAt(v, was) !== pieceAt(v, this.now)) buzz(4) }
+  halt() { this.vel = 0; this.spring = null; this.stop() }
+  private stop() { if (this.player.on) { this.now = clamp(this.player.now(), 0, this.view.seconds); this.player.stop(); this.asked = undefined } }
+  /** The finger is on it now: everything that was moving stops where it is. */
+  grab() { const was = this.player.on; this.halt(); this.held = true; if (was) this.tell("sel"); return this.now }
+  drag(t: number, size: number) { const end = this.view.seconds, was = this.now; this.now = t < 0 ? rubber(t, size) : t > end ? end + rubber(t - end, size) : t; this.tick(was); wake() }
+  let(v = 0) {
+    this.held = false; const end = this.view.seconds
+    if (this.now < 0 || this.now > end) this.spring = new Spring(this.now).aim(clamp(this.now, 0, end), v); else if (Math.abs(v) > 0.05 && !calm()) this.vel = clamp(v, -60, 60)
+    this.tell("time")
+  }
+  seek(t: number) { this.halt(); const was = this.now; this.now = clamp(t, 0, this.view.seconds); this.tick(was); this.tell("time") }
+  glide(t: number) { this.halt(); this.spring = new Glide(this.now, 300).aim(clamp(t, 0, this.view.seconds)); if (calm()) this.now = this.spring.x; wake() }
+  play() {
+    if (this.player.on) { this.stop(); return this.tell("sel") }
+    this.vel = 0; this.spring = null; if (this.now >= this.view.seconds - 0.05) this.now = 0
+    this.player.wake(); this.sound.tell("plays", { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps }); if (this.dirty) { this.dirty = false; this.send() }
+    void this.player.play(this.now, this.view.seconds); this.tell("sel")
+  }
+  get time() { return clamp(this.now, 0, this.view.seconds) }
+
+  // ---- what's chosen
+  select(sel: Sel) { this.sel = sel; this.tell("sel") }
+  clip(id: string): Clip | undefined { return this.view.clips.find((c) => c.id === id) }
+  layer(id: string): Layer | undefined { return this.view.layers.find((l) => l.id === id) }
+  get chosen(): Clip | undefined { const s = this.sel; return s?.kind === "clip" ? this.clip(s.id) : undefined }
+  /** The rows of the text that are chosen. Those of a clip when a clip is. */
+  range(): readonly [number, number] | null {
+    const s = this.sel, v = this.view
+    if (s?.kind === "words" || s?.kind === "cut") { const a = v.rows.get(s.a), b = v.rows.get(s.b); return a === undefined || b === undefined ? null : [Math.min(a, b), Math.max(a, b)] }
+    const c = this.chosen; if (!c) return null
+    let a = -1, b = -1; for (let i = 0; i < v.words.length; i++) { const w = v.words[i]!; if (w.clip === c.index && w.at) { if (a < 0) a = i; b = i } }
+    return a < 0 ? null : [a, b]
+  }
+  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.view.music || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
+  /** The words of each recording as they were said. They only change with a transcript, not with an edit. */
+  spoken(src: string) { return (this.said ??= spoken(this.view)).get(src) }
+
+  // ---- changing things
+  get canUndo() { return this.steps > 0 }
+  get canRedo() { return this.undone > 0 }
+  private taken(a: Answer, live: boolean): boolean {
+    if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
+    this.refused = ""; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
+    if (before.words.length !== this.view.words.length || before.recordings !== this.view.recordings) this.said = undefined
+    void live; return true
+  }
+  /** Makes a change and keeps the playhead on the same picture. False when the core refused it. */
+  edit(f: (core: Core, together: string) => Answer, o: { sel?: Sel; at?: number } = {}): boolean {
+    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = f(this.core, this.hold || `s${++this.step}`)
+    if (!this.taken(a, false)) { this.tell("sel"); return false }
+    this.steps++; this.undone = 0; this.now = clamp(o.at ?? (here ? timeOf(this.view, here.src, here.t, t) : t), 0, this.view.seconds)
+    if (o.sel !== undefined) this.sel = o.sel
+    this.check(); this.tell("edit"); return true
+  }
+  /** While something is held, all its changes count as one. `live` makes the next one, `commit` lets go. */
+  begin() { this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  private changedNow = false
+  live(f: (core: Core, together: string) => Answer, at?: (v: View) => number): boolean {
+    if (!this.taken(f(this.core, this.hold), true)) return false
+    this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.tell("live"); return true
+  }
+  commit() {
+    if (this.changedNow) { this.steps++; this.undone = 0 }
+    this.hold = ""; this.changedNow = false; this.pair?.a?.close(); this.pair?.b?.close(); this.pair = null; this.now = clamp(this.now, 0, this.view.seconds); this.asked = undefined; this.check(); this.let(0); this.tell("edit")
+  }
+  cancel() { if (this.changedNow) this.taken(this.core.undo(), false); this.changedNow = false; this.commit() }
+  private back(redo: boolean) {
+    this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a, false)) return
+    this.steps += redo ? 1 : -1; this.undone += redo ? -1 : 1; this.now = clamp(here ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
+  }
+  undo() { if (this.canUndo) this.back(false) }
+  redo() { if (this.canRedo) this.back(true) }
+
+  strike(a: number, b: number, together: string, core = this.core) { return this.each(a, b, (x) => core.strike(x.src, x.words, { together, clip: x.clip }), (w) => !!w.at) }
+  restore(a: number, b: number, together: string, core = this.core) { return this.each(a, b, (x) => core.restore(x.src, x.words, { together, clip: x.clip }), (w) => !w.at) }
+  private each(a: number, b: number, f: (x: ReturnType<typeof stretchesOf>[number]) => Answer, which: (w: View["words"][number]) => boolean): Answer {
+    const rows: number[] = []; for (let i = a; i <= b; i++) if (which(this.view.words[i]!)) rows.push(i)
+    let last = this.core.answer!; for (const x of stretchesOf(this.view, rows)) { last = f(x); if (!last.ok) return last } return last
+  }
+  /** Puts a clip elsewhere in the row. What hangs on it goes with it. */
+  move(core: Core, id: string, to: number, together: string) { const all = this.view.doc.clips.slice(), i = this.view.clips.findIndex((c) => c.id === id), [c] = all.splice(i, 1); all.splice(to, 0, c as Json); return core.set("clips", all, { together }) }
+  remove(core: Core, c: Clip, together: string) { return core.remove([c.address, ...this.view.layers.filter((l) => l.json.clip === c.id).map((l) => l.address)], { together }) }
+  splitHere() { return this.edit((core, together) => core.split(this.time, { together })) }
+  piece(p: Piece) { return this.view.pieces.find((q) => q.key === p.key) }
+}

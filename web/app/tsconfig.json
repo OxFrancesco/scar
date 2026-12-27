@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "ESNext", "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable", "WebWorker"],
+    "types": ["bun"],
+    "strict": true, "exactOptionalPropertyTypes": true, "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true, "skipLibCheck": true, "noEmit": true,
+    "paths": { "effect": ["./node_modules/effect/dist/index.d.ts"], "effect/*": ["./node_modules/effect/dist/*/index.d.ts"], "mediabunny": ["./node_modules/mediabunny"], "@mediabunny/aac-encoder": ["./node_modules/@mediabunny/aac-encoder"] }
+  },
+  "include": ["src", "build.ts", "serve.ts"]
+}

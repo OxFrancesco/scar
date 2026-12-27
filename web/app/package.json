@@ -1,0 +1,19 @@
+{
+  "name": "scar-web-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "serve": "bun serve.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mediabunny/aac-encoder": "1.66.8",
+    "effect": "4.2.2",
+    "mediabunny": "1.66.8"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

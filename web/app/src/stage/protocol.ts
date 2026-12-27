@@ -1,0 +1,81 @@
+// What the page and its two workers say to each other. Every question has a number and gets one answer, or an error in words.
+import type { Facts, Play } from "../../../core/core.ts"
+
+export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full" | "disk" | "stopped" | "broken"
+
+/** What's in a file somebody chose, and whether this browser can show it. */
+export interface Known { readonly facts: Facts; readonly playable: boolean; readonly codec: string }
+export interface Side { readonly file: string; readonly t: number }
+export interface ExportOptions { readonly name: string; readonly height: number; readonly print: string }
+export interface ExportProgress { readonly part: number; readonly bytes: number; readonly speed: number }
+export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number }
+
+/** The worker for pictures. */
+export interface StageCalls {
+  screen: { args: { canvas: OffscreenCanvas; height: number }; done: void }
+  size: { args: { height: number }; done: void }
+  add: { args: { name: string; file: Blob }; done: Known }
+  drop: { args: { name: string }; done: void }
+  /** A whole small file for the core: a transcript, a font. */
+  give: { args: { name: string; bytes: Uint8Array }; done: void }
+  /** What the page's core was told about a file that isn't here now. */
+  facts: { args: { name: string; facts: Facts | string }; done: void }
+  timeline: { args: { text: string }; done: void }
+  show: { args: { t: number; moving: boolean }; done: void }
+  sides: { args: { a: Side | null; b: Side | null; width: number }; done: { a: ImageBitmap | null; b: ImageBitmap | null } | null }
+  small: { args: { file: string; t: number }; done: { picture: ImageBitmap; time: number } | null }
+  poster: { args: { width: number }; done: Blob | null }
+  play: { args: { from: number }; done: void }
+  stop: { args: null; done: { shown: number; late: number } }
+  export: { args: ExportOptions; done: Exported; say: ExportProgress }
+  /** An export that was stopped and can go on. */
+  unfinished: { args: { name: string; print: string }; done: boolean }
+}
+/** The worker for sound. */
+export interface EarsCalls {
+  add: { args: { name: string; file: Blob }; done: Known }
+  drop: { args: { name: string }; done: void }
+  levels: { args: { name: string }; done: Float32Array; say: number }
+  plays: { args: { plays: ReadonlyArray<Play>; files: ReadonlyArray<string>; fps: number }; done: void }
+  block: { args: { first: number; count: number; rate: number }; done: { left: Float32Array; right: Float32Array } }
+}
+/** Said without being asked. `clock` is the moment that's heard at `now`, on the clock both sides share. */
+export type Aside = { readonly clock: { readonly audible: number; readonly now: number } } | { readonly cancel: number }
+export type Event = { readonly missing: ReadonlyArray<string> } | { readonly trouble: string }
+
+export interface Ask { readonly id: number; readonly do: string; readonly args: unknown }
+export type Answer = { readonly id: number; readonly done: unknown } | { readonly id: number; readonly error: { reason: Reason; message: string } } | { readonly id: number; readonly say: unknown } | { readonly event: Event }
+
+export type Args<C, K extends keyof C> = C[K] extends { args: infer A } ? A : never
+export type Done<C, K extends keyof C> = C[K] extends { done: infer A } ? A : never
+export type Say<C, K extends keyof C> = C[K] extends { say: infer A } ? A : never
+export type Work<C> = { readonly [K in keyof C]: (args: Args<C, K>, signal: AbortSignal, say: (s: Say<C, K>) => void) => Promise<Done<C, K>> | Done<C, K> }
+
+const reasonOf = (e: unknown): Reason => {
+  const said = typeof e === "object" && e !== null && "reason" in e ? String(e.reason) : e instanceof Error ? e.name : ""
+  if (["codec", "decoder", "encoder", "disk full", "disk", "stopped", "unreadable"].includes(said)) return said as Reason
+  return said === "no picture track" ? "unreadable" : said === "AbortError" ? "stopped" : said === "QuotaExceededError" ? "disk full" : "broken"
+}
+/** The worker's end: answers questions with `work`, several at once, and stops one when the page no longer wants it. */
+export const answer = <C>(work: Work<C>, aside: (a: Aside) => void = () => {}) => {
+  const post = (m: Answer, move: ReadonlyArray<Transferable> = []) => (self as unknown as Worker).postMessage(m, [...move])
+  const running = new Map<number, AbortController>()
+  self.onmessage = async ({ data }: MessageEvent<Ask | Aside>) => {
+    if ("cancel" in data) return running.get(data.cancel)?.abort()
+    if (!("id" in data)) return aside(data)
+    const stop = new AbortController(); running.set(data.id, stop)
+    try {
+      const done: unknown = await work[data.do as keyof C](data.args as never, stop.signal, (say) => post({ id: data.id, say }))
+      post({ id: data.id, done }, movable(done))
+    } catch (e) { post({ id: data.id, error: { reason: stop.signal.aborted ? "stopped" : reasonOf(e), message: e instanceof Error ? e.message || e.name : String(e) } }) }
+    finally { running.delete(data.id) }
+  }
+  return { tell: (event: Event) => post({ event }) }
+}
+/** What can be handed over instead of copied. */
+const movable = (x: unknown): Transferable[] => {
+  if (typeof x !== "object" || x === null) return []
+  if (x instanceof ImageBitmap) return [x]
+  if (ArrayBuffer.isView(x)) return [x.buffer as ArrayBuffer]
+  return Object.getPrototypeOf(x) === Object.prototype ? Object.values(x).flatMap(movable) : []
+}
