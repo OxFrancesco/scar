@@ -34,8 +34,8 @@ const react = `./setup.sh react
 
 // Without scripts or WebGL the canvas has three cuts that are open already. They join up along lines without a width.
 const lens = ([x0, y0]: number[], [x1, y1]: number[]) => [1, -1].flatMap((side) => Array.from({ length: 17 }, (_, i) => { const p = side > 0 ? i / 16 : 1 - i / 16, u = 2 * p - 1; return [x0! + (x1! - x0!) * p + side * 3.1 * (1 - u * u) ** 1.35, y0! + (y1! - y0!) * p]; }));
-const round = [lens([78.5, 7], [68.5, 93]), lens([90, 12], [82, 95]), lens([98.5, 10], [93, 83])].flatMap((l) => [...l, l[0]!]);
-const open = `polygon(${[...round, [68.5 + 10, 7]].map(([x, y]) => `${x!.toFixed(2)}% ${y!.toFixed(2)}%`).join(",")})`;
+const three = [lens([78.5, 7], [68.5, 93]), lens([90, 12], [82, 95]), lens([98.5, 10], [93, 83])];
+const open = `polygon(${[...three.flatMap((l) => [...l, l[0]!]), three[1]![0]!, three[0]![0]!].map(([x, y]) => `${x!.toFixed(2)}% ${y!.toFixed(2)}%`).join(",")})`;
 
 const longest = Math.max(...rows.map((r) => r.remotion));
 const short = (s: number) => s < 10 ? s.toFixed(1) : String(Math.round(s));
@@ -60,7 +60,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
     <meta property="og:url" content="https://scar.buddytools.org/" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={about} />
-    <meta property="og:image" content="https://scar.buddytools.org/preview.png" />
+    <meta property="og:image" content="https://scar.buddytools.org/preview.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Make videos with code, printed on a canvas that is cut open. A pattern of coloured shapes shows through." />
@@ -71,7 +71,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   </head>
   <body>
     <header class="hero">
-      <video class="behind" style={`--open: ${open}`} muted loop playsinline preload="none" poster="/videos/reel.webp" data-src="/videos/reel.mp4" aria-hidden="true" tabindex="-1"></video>
+      <div class="under"><video class="behind" style={`--open: ${open}`} muted loop playsinline preload="none" poster="/videos/reel.webp" data-src="/videos/reel.mp4" aria-hidden="true" tabindex="-1"></video></div>
       <canvas aria-hidden="true"></canvas>
       <div class="top">
         <span class="name"><img src="/icon.svg" width="28" height="28" alt="" />Scar</span>
@@ -155,7 +155,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
         <div class="pair">
           <div class="code copy"><Code code={install} lang="sh" theme="css-variables" /><button type="button" class="button" data-copy={install}>Copy</button></div>
           <div>
-            <p class="lead first">On Debian 13 and Ubuntu 24.04, <code>setup.sh</code> installs the packages it needs. On Arch it changes nothing and prints the <code>pacman</code> command for what's missing.</p>
+            <p class="lead first">On Debian 13 and Ubuntu 24.04, <code>setup.sh</code> installs the packages it needs. On Arch it installs no packages, and prints the <code>pacman</code> command for what's missing.</p>
             <p class="lead">Debian and Ubuntu need an x86-64 processor. Arch works on ARM too. Blood is pre-alpha, so Scar is pinned to one version of it, which <code>setup.sh</code> downloads.</p>
           </div>
         </div>
@@ -188,9 +188,11 @@ const about = "Scar renders videos from code or from one JSON file, without a br
 <style>
   .hero { position: relative; height: clamp(440px, 72svh, 840px); background: var(--secondary); overflow: hidden; isolation: isolate; display: flex; flex-direction: column }
   .hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: crosshair; opacity: 0; user-select: none; -webkit-user-select: none }
-  .behind { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1 }
+  .under { position: absolute; inset: 0; z-index: -1 }
+  .behind { display: block; width: 100%; height: 100%; object-fit: cover }
   /* Without scripts or WebGL, the cuts are open already and nothing moves. */
-  html:not(.cloth) .behind { z-index: 0; clip-path: var(--open) }
+  html:not(.cloth) .under { z-index: 0; filter: drop-shadow(0 0 1px var(--foreground)) }
+  html:not(.cloth) .behind { clip-path: var(--open) }
   .js:not(.cloth):not(.flat) .behind { visibility: hidden }
   .cloth .hero { background: none }
   .cloth .hero canvas { opacity: 1 }

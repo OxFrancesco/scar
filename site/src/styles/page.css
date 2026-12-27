@@ -66,12 +66,12 @@ code { font-family: var(--font-mono); font-size: 0.88em }
 .pair > * { min-width: 0 }
 @media (min-width: 960px) { .pair { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 40px; align-items: center } }
 
-.code { position: relative; border-radius: var(--radius); corner-shape: squircle; background: var(--muted); overflow: hidden }
+.code { position: relative; border-radius: var(--radius); corner-shape: squircle; background: var(--secondary); overflow: hidden }
 .code pre { overflow-x: auto; overscroll-behavior-x: contain; padding: 20px 0; font: 400 13px/1.8 var(--font-mono); background: none !important; tab-size: 4 }
 .code pre code { display: block; width: max-content; min-width: 100%; font-size: inherit }
 .code .line { display: inline-block; min-width: 100%; padding: 0 20px }
 /* Code that goes on to the right fades out at the edge. */
-.code::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 32px; background: linear-gradient(90deg, transparent, var(--muted)); pointer-events: none }
+.code::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 32px; background: linear-gradient(90deg, transparent, var(--secondary)); pointer-events: none }
 /* The clip that is playing: a soft fill, like any selected row. */
 .code .line[data-clip] { transition: background-color var(--duration-fast) var(--ease-out) }
 .code .line.on { background: color-mix(in oklab, var(--foreground) 9%, transparent) }
@@ -79,8 +79,6 @@ code { font-family: var(--font-mono); font-size: 0.88em }
 /* One sheet with one straight cut through it. On a wide screen the two pieces lie side by side, on a narrow one under each other. */
 .sheet { --lean: 34px; --gap: 12px; display: grid; margin-top: clamp(28px, 4vw, 48px) }
 .sheet > * { min-width: 0 }
-.sheet .code { background: var(--secondary) }
-.sheet .code::after { background: linear-gradient(90deg, transparent, var(--secondary)) }
 .sheet .player { display: contents }
 .sheet .one { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--lean)), 0 100%) }
 .sheet .two { margin-top: calc(var(--gap) - var(--lean)); clip-path: polygon(0 var(--lean), 100% 0, 100% 100%, 0 100%) }
