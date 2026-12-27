@@ -1,9 +1,9 @@
 // The pictures a frame needs. A draw list names files and seconds; each stretch of a file that plays has a decoder of its own (a lane), so cuts,
 // split screens and transitions have theirs ready before they start.
 
-import type { Picture } from "../../draw/draw.ts"
-import { drop, type Reader } from "./reader.ts"
-import type { Source } from "./source.ts"
+import type { Picture } from "../../../draw/draw.ts"
+import { drop, type Reader } from "../../src/reader.ts"
+import type { Source } from "../../src/source.ts"
 
 /** `file` is the name the timeline has for it. Numbers of files change with an edit. */
 export interface Need { readonly file: string; readonly t: number }

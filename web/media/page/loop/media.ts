@@ -1,9 +1,9 @@
-// The page's side of web/media. Everything here answers with a promise and nothing works on the page's own thread.
+// The page's side of the two workers. For the test page only: web/app has its own.
 
-import type { Answer, Play } from "../../core/core.ts"
-import { fail, type MediaError, type Reason } from "./errors.ts"
+import type { Answer, Play } from "../../../core/core.ts"
+import { fail, type MediaError, type Reason } from "../../src/errors.ts"
 import type { Exported, Known } from "./worker.ts"
-import type { Options, Progress } from "./write.ts"
+import type { Options, Progress } from "../../src/write.ts"
 import type { Tally } from "./show.ts"
 
 export type { Exported, Known }

@@ -1,18 +1,18 @@
-// What runs beside the page. Two of these: one has the canvas, the pictures and the export, the other one only sound, so drawing never holds it up.
-// `page.ts` talks to them; nothing else should.
+// The test page's own way of playing and exporting a timeline, to measure the parts on a real device without the whole app. web/app has the one that
+// ships. Two of these workers run: one has the canvas, the pictures and the export, the other one only sound.
 
 import { Effect, Exit, Scope } from "effect"
-import { type Answer, Core, type Facts as CoreFacts, type Play } from "../../core/core.ts"
-import { fail, MediaError, type Reason } from "./errors.ts"
+import { type Answer, Core, type Facts as CoreFacts, type Play } from "../../../core/core.ts"
+import { fail, MediaError, type Reason } from "../../src/errors.ts"
 import { Footage, type Material } from "./footage.ts"
-import { type Heard, listen } from "./heard.ts"
+import { type Heard, listen } from "../../src/heard.ts"
 import { Mix } from "./mix.ts"
-import type { Disk } from "./mp4.ts"
-import { Previews } from "./previews.ts"
-import { adopt } from "./reader.ts"
+import type { Disk } from "../../src/mp4.ts"
+import { Previews } from "../../src/previews.ts"
+import { adopt } from "../../src/reader.ts"
 import { type Clock, Show } from "./show.ts"
-import { AHEAD, open, type Source } from "./source.ts"
-import { type Film, type Options, type Progress, write } from "./write.ts"
+import { AHEAD, open, type Source } from "../../src/source.ts"
+import { type Film, type Options, type Progress, write } from "../../src/write.ts"
 
 export interface Known { readonly facts: CoreFacts; /** A video whose jumps are slow in this browser, because it can't start at the file's keyframes. */ readonly slow: boolean; readonly bytes: number }
 export interface Exported extends Progress { readonly name: string; readonly seconds: number; readonly resumedAt: number; readonly copied: number; readonly hardware: string }
@@ -31,7 +31,7 @@ const photo = async (file: File): Promise<Material | undefined> => {
 }
 const forCore = (s: Source): CoreFacts => {
   const f = s.facts, a = f.sound
-  return { kind: "video", width: f.width, height: f.height, rotation: f.rotation, codec: f.codec, hdr: f.hdr, seconds: f.length, fps: f.fps, offset: f.offset, sound: a && { codec: a.codec, channels: a.channels, rate: a.rate, seconds: a.length } }
+  return { kind: "video", width: f.width, height: f.height, rotation: f.rotation, codec: f.codec, hdr: f.hdr, seconds: f.length, fps: f.fps, sound: a && { codec: a.codec, channels: a.channels, rate: a.rate, seconds: a.length } }
 }
 const shut = async (name: string) => {
   const t = things.get(name)
@@ -152,7 +152,7 @@ const run = async (_: unknown, say: Say, signal: AbortSignal) => {
 // ---------------------------------------------------------------- sound
 
 let mix: Mix | undefined
-const sounds = ({ plays, files, fps }: { plays: Play[]; files: string[]; fps: number }) => { mix = new Mix(plays, fps, (n, from, count, rate) => heard(files[n]!).sound(from, count, rate)) }
+const sounds = ({ plays, files, fps }: { plays: Play[]; files: string[]; fps: number }) => { mix = new Mix(plays, fps, (n, from, count, rate, speed) => heard(files[n]!).sound(from, count, rate, speed)) }
 
 // ---------------------------------------------------------------- export
 
@@ -164,7 +164,7 @@ const exportFilm = async (o: { name: string; doc: string; options: Options }, sa
     const a: Answer = s.load(o.doc)
     if (!a.ok) throw fail("encoder", a.errors[0]?.message ?? "The video has a mistake in it")
     canvas.width = a.width & ~1; canvas.height = a.height & ~1
-    const m = new Mix(s.sounds(), a.fps, (n, from, count, rate) => Effect.runPromise(ownSound(a.files[n]!)).then((h) => h.sound(from, count, rate)))
+    const m = new Mix(s.sounds(), a.fps, (n, from, count, rate, speed) => Effect.runPromise(ownSound(a.files[n]!)).then((h) => h.sound(from, count, rate, speed)))
     const film: Film = {
       print: `${o.name} ${await sum(o.doc)}`, width: canvas.width, height: canvas.height, fps: a.fps, frames: a.frames,
       picture: async (n, stop) => { await s.exact(n, stop); return adopt(new VideoFrame(canvas, { timestamp: Math.round(n / a.fps * 1e6), duration: Math.round(1e6 / a.fps) })) },

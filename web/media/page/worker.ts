@@ -1,5 +1,5 @@
 // The real worker, with the tests added to what it can be asked.
-import { jobs } from "../src/worker.ts"
+import { jobs } from "./loop/worker.ts"
 import * as tests from "./tests.ts"
 
 type Say = (x: unknown) => void

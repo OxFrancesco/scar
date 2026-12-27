@@ -5,9 +5,9 @@ import type { Place } from "../../core/core.ts"
 import { listen as openSound } from "../src/heard.ts"
 import { drop, open as openFrames, share } from "../src/reader.ts"
 import { makeRoom, Previews } from "../src/previews.ts"
-import { Show } from "../src/show.ts"
+import { Show } from "./loop/show.ts"
 import { AHEAD, open, type Source } from "../src/source.ts"
-import { show, things } from "../src/worker.ts"
+import { show, things } from "./loop/worker.ts"
 import { pictureSettings } from "../src/write.ts"
 import { long } from "./make.ts"
 import { read } from "./pattern.ts"
@@ -62,7 +62,7 @@ export const about = async (args: { repeat: number; took: number }): Promise<Ans
   const { source: s } = need(), { facts } = s, index = s.read()
   const p = await picture(s, 0); again = await read(p) === undefined ? 0 : args.repeat * Math.round(facts.fps); drop(p)
   const words = `${clock(facts.length)} of ${facts.width} by ${facts.height} at ${facts.fps.toFixed(2).replace(/\.00$/, "")} pictures a second, ${mb(facts.bytes)}, ${facts.container}, ${facts.codec}, keyframes ${Number.isFinite(facts.keyframes) ? `every ${facts.keyframes.toFixed(1)} s` : "only at the start"}${facts.startable ? "" : ", which this browser can't start at"}${facts.rotation ? `, turned ${facts.rotation} degrees` : ""}${facts.sound ? "" : ", no sound"}`
-  return { ok: true, numbers: { took: args.took, index, length: facts.length, fps: facts.fps, width: facts.width, height: facts.height, startable: facts.startable, keyframes: facts.keyframes, offset: facts.offset, bytes: facts.bytes }, words: `Shown after ${ms(args.took)}, having read ${mb(index)} of the file. ${words}.` }
+  return { ok: true, numbers: { took: args.took, index, length: facts.length, fps: facts.fps, width: facts.width, height: facts.height, startable: facts.startable, keyframes: facts.keyframes, bytes: facts.bytes }, words: `Shown after ${ms(args.took)}, having read ${mb(index)} of the file. ${words}.` }
 }
 
 /** The number that belongs to a moment. Matroska keeps times in whole milliseconds, so there a picture can start half a millisecond late. */

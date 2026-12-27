@@ -1,6 +1,8 @@
 // The page for trying this on a real device: one row for each test, and its answer in words. It uses `Media`, as the editor does.
 
-import { Media, type Progress, type Tally } from "../src/index.ts"
+import type { Progress } from "../src/write.ts"
+import { Media } from "./loop/media.ts"
+import type { Tally } from "./loop/show.ts"
 import type { Answer } from "./tests.ts"
 
 type Say = (w: string) => void

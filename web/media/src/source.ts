@@ -29,17 +29,16 @@ export interface Facts {
    *  gives the right pictures, but a jump decodes everything from the last full keyframe, which can be far back. */
   readonly startable: boolean
   readonly sound: SoundInfo | null
-  /** How much later the pictures start than the moment sound is counted from, as `scar probe` has it. */
-  readonly offset: number
 }
 
 export interface Source {
   readonly facts: Facts
   /** The picture on screen at `t` seconds after the first one, as in the native engine. Frames carry the same times. Close it with `drop`. A newer request can stop an older one through interruption. */
   readonly picture: (t: number) => Effect.Effect<VideoFrame, MediaError>
-  /** Stereo samples for [from, from + count / rate), silent where the file has none. The joints between calls can't be heard. Counted from where
-   *  the file begins, like `Play.at`: `facts.offset` seconds before the first picture. */
-  readonly sound: (from: number, count: number, rate: number) => Promise<[Float32Array, Float32Array]>
+  /** Pictures in order from `from`, by a decoder of its own. */
+  readonly play: (from: number, ahead?: number) => Playing
+  /** Stereo samples from second `from` on, silent where the file has none. The joints between calls can't be heard. See `Heard.sound`. */
+  readonly sound: (from: number, count: number, rate: number, speed?: number) => Promise<[Float32Array, Float32Array]>
   /** A decoder of its own on the same file. */
   readonly reader: (ahead: number) => Reader
   /** The last keyframe at or before `t`, with its time counted like all others. "marked" is what the file calls one, "time" the same without
@@ -51,6 +50,16 @@ export interface Source {
   readonly trouble: () => { readonly jumps: number; readonly refused: number; readonly lost: number }
   /** Bytes read from the file so far. */
   readonly read: () => number
+}
+
+export interface Playing {
+  /** Decodes the first picture and starts to work ahead. */
+  readonly first: () => Promise<VideoFrame>
+  /** The next picture if it's ready, without waiting. `hurry` is the moment it should be at. */
+  readonly take: (hurry?: number) => VideoFrame | undefined
+  readonly next: (signal?: AbortSignal) => Promise<VideoFrame | undefined>
+  readonly ended: () => boolean
+  readonly close: () => void
 }
 
 /** How many decoded 4K pictures to keep ready while playing. Phones have fewer buffers and less memory. */
@@ -65,7 +74,6 @@ const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Hea
   const first = await sink.getFirstPacket({ metadataOnly: true })
   const second = first && await sink.getNextKeyPacket(first, { metadataOnly: true })
   const origin = await v.getFirstTimestamp()
-  const zero = h?.zero ?? origin
   const last = await sink.getPacket(Infinity, { metadataOnly: true })
   let startable = true
   for (const part of [0.2, 0.4, 0.6, 0.8]) {
@@ -82,7 +90,7 @@ const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Hea
       fps: stats.averagePacketRate, codec: config.codec, startable, hdr: await v.hasHighDynamicRange(),
       playable: await v.canDecode(),
       keyframes: first && second ? second.timestamp - first.timestamp : Infinity,
-      sound: h?.info ?? null, offset: origin - zero
+      sound: h?.info ?? null
     }
   }
 }
@@ -111,8 +119,12 @@ export const open = (file: File | Blob): Effect.Effect<Source, MediaError, Scope
       const p = await packets.getKeyPacket(t + origin + 1e-4, which === "time" ? { metadataOnly: true } : { verifyKeyPackets: which === "real" })
       return p && p.clone({ timestamp: p.timestamp - origin })
     },
+    play: (from, ahead = AHEAD) => {
+      const r = reader(ahead)
+      return { first: () => r.at(from), take: (hurry) => r.take(hurry), next: (signal) => r.next(signal), ended: () => r.ended, close: () => r.close() }
+    },
     picture: (t) => attempt("decoder", (signal) => still.at(t, signal)),
-    sound: (from, count, rate) => h ? h.sound(from, count, rate) : Promise.resolve([new Float32Array(count), new Float32Array(count)])
+    sound: (from, count, rate, speed) => h ? h.sound(from, count, rate, speed) : Promise.resolve([new Float32Array(count), new Float32Array(count)])
   }
 })
 

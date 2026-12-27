@@ -3,16 +3,16 @@
 import { Effect, type Scope } from "effect"
 import { ALL_FORMATS, type AudioSample, AudioSampleSink, CustomSource, Input, type InputAudioTrack } from "mediabunny"
 import { attempt, fail, type MediaError } from "./errors.ts"
+import { Paced } from "./paced.ts"
 
 export interface SoundInfo { readonly codec: string; readonly rate: number; readonly channels: number; readonly playable: boolean; readonly length: number }
 
 export interface Heard {
   readonly info: SoundInfo
-  /** When the file begins on its own clock. Pictures can begin earlier or later. */
-  readonly zero: number
-  /** Stereo samples for [from, from + count / rate) of the file, silent where it has none. */
-  readonly sound: (from: number, count: number, rate: number) => Promise<[Float32Array, Float32Array]>
-  /** The mean square of both sides for every 10 ms. `on` gets the whole array again and again while it fills, with the part that's new. */
+  /** Stereo samples from second `from` on, silent where the file has none. Seconds count from the first picture, or from where the sound starts in a
+   *  file without pictures. At another `speed` a voice keeps its pitch; ask for the blocks in order then, so they fit together. */
+  readonly sound: (from: number, count: number, rate: number, speed?: number) => Promise<[Float32Array, Float32Array]>
+  /** The mean square of both sides for every 10 ms, counted the same way. `on` gets the whole array again and again while it fills, with the part that's new. */
   readonly levels: (on?: (all: Float32Array, from: number, to: number) => void, signal?: AbortSignal) => Promise<Float32Array>
 }
 
@@ -21,15 +21,24 @@ const EARS = 4
 /** Seconds in a stretch. */
 const STRETCH = 60
 
-export const soundOf = async (a: InputAudioTrack, pictures = Infinity): Promise<Heard> => {
+/** `origin` is when the first picture starts. */
+export const soundOf = async (a: InputAudioTrack, origin?: number): Promise<Heard> => {
   // Sound that starts before 0 is the encoder's run-in, which nobody hears.
-  const zero = Math.min(pictures, Math.max(0, await a.getFirstTimestamp()))
+  const zero = origin ?? Math.max(0, await a.getFirstTimestamp())
   const end = await a.getDurationFromMetadata() ?? await a.computeDuration(), rate = await a.getSampleRate(), playable = await a.canDecode()
   const info: SoundInfo = { codec: await a.getCodecParameterString() ?? "unknown", rate, channels: await a.getNumberOfChannels(), playable, length: Math.max(0, end - zero) }
-  const sink = new AudioSampleSink(a)
+  const sink = new AudioSampleSink(a), paced: { speed: number; rate: number; from: number; next: number; is: Paced }[] = []
+  const plain = (from: number, count: number, out: number) => playable ? samples(sink, from + zero, count, out, rate) : Promise.resolve<[Float32Array, Float32Array]>([new Float32Array(count), new Float32Array(count)])
   return {
-    info, zero,
-    sound: (from, count, out) => playable ? samples(sink, from + zero, count, out, rate) : Promise.resolve([new Float32Array(count), new Float32Array(count)]),
+    info,
+    sound: (from, count, out, speed = 1) => {
+      if (speed === 1) return plain(from, count, out)
+      // A block that goes on where an earlier one ended belongs to the same stretch.
+      let p = paced.find((x) => x.speed === speed && x.rate === out && Math.abs((from - x.from) / speed * out - x.next) < 2)
+      if (!p) { p = { speed, rate: out, from, next: 0, is: new Paced(speed, (at, n) => plain(from + at / out, n, out)) }; paced.push(p); if (paced.length > 6) paced.shift() }
+      const at = p.next; p.next += count
+      return p.is.take(at, count)
+    },
     levels: async (on, signal) => {
       const all = new Float32Array(Math.ceil(info.length * 100)), step = rate / 100
       if (!playable) return all
@@ -61,7 +70,7 @@ export const soundOf = async (a: InputAudioTrack, pictures = Infinity): Promise<
 }
 
 /** Opens a file only for its sound, which may be all it has. */
-export const listen = (file: Blob, pictures?: number): Effect.Effect<Heard & { readonly read: () => number }, MediaError, Scope.Scope> => Effect.gen(function* () {
+export const listen = (file: Blob): Effect.Effect<Heard & { readonly read: () => number }, MediaError, Scope.Scope> => Effect.gen(function* () {
   let bytes = 0
   // Sound lies in small bits between the pictures. Reading ahead, as for pictures, would read the file twice over, and bit by bit takes 170,000
   // reads for an hour. So it reads blocks: small ones for big files, whose cameras put a second of sound together.
@@ -88,8 +97,8 @@ export const listen = (file: Blob, pictures?: number): Effect.Effect<Heard & { r
   const a = yield* attempt("unreadable", () => input.getPrimaryAudioTrack())
   if (!a) return yield* fail("unreadable", "There's no sound in this file")
   const h = yield* attempt("unreadable", async () => {
-    const v = pictures === undefined ? await input.getPrimaryVideoTrack() : null
-    return soundOf(a, pictures ?? (v ? await v.getFirstTimestamp() : Infinity))
+    const v = await input.getPrimaryVideoTrack()
+    return soundOf(a, v ? await v.getFirstTimestamp() : undefined)
   })
   return { ...h, read: () => bytes }
 })
