@@ -131,6 +131,7 @@ typedef struct {
   double tb;
   // What nobody will see needn't be decoded: `goal` is the moment asked for, `due` the latest picture sent that's on screen by then,
   // `step` how far apart the last moments were, `each` how long a picture lasts and `gone` the ones left out because no step lands on them.
+  // `thrifty` is 0 where everything is decoded.
   double goal, due, step, each, gone[64];
   int thrifty, steady, left;
   AVFilterGraph *tone;  // HDR footage goes through here
@@ -251,7 +252,10 @@ int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   v->alpha = d && (d->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
   AVRational every = av_guess_frame_rate(v->f, s, NULL);
   v->each = every.num > 0 && every.den > 0 ? av_q2d(av_inv_q(every)) : 0;
-  v->thrifty = 2 * ((s->codecpar->codec_id == AV_CODEC_ID_H264 || s->codecpar->codec_id == AV_CODEC_ID_HEVC) && (s->codecpar->field_order == AV_FIELD_UNKNOWN || s->codecpar->field_order == AV_FIELD_PROGRESSIVE));
+  // 2 also leaves out what the pace of the moments says nobody will ask for. If that turns out wrong it has to go back, which only MP4 and MOV
+  // files do exactly: their index lists every picture.
+  int mov = !strncmp(v->f->iformat->name, "mov,", 4), mkv = !strncmp(v->f->iformat->name, "matroska,", 9);
+  if ((s->codecpar->codec_id == AV_CODEC_ID_H264 || s->codecpar->codec_id == AV_CODEC_ID_HEVC) && (s->codecpar->field_order == AV_FIELD_UNKNOWN || s->codecpar->field_order == AV_FIELD_PROGRESSIVE)) v->thrifty = mov ? 2 : mkv;
   v->goal = v->due = -INFINITY;
   v->pkt = av_packet_alloc(); v->cur = av_frame_alloc(); v->next = av_frame_alloc(); v->conv = av_frame_alloc();
   return H(v);
@@ -285,8 +289,12 @@ static enum AVDiscard unseen(Video *v) {
   if (p->pts == AV_NOPTS_VALUE) v->thrifty = 0;
   if (!v->thrifty || (p->flags & AV_PKT_FLAG_DISCARD)) return AVDISCARD_DEFAULT;
   double at = (p->pts - v->start) * v->tb;
-  if (at < v->due) return AVDISCARD_NONREF;  // a later one is on screen by then
-  if (at <= v->goal) { v->due = at; return AVDISCARD_DEFAULT; }
+  int late = at < v->due;
+  if (at <= v->goal && !late) v->due = at;
+  // After a jump a decoder may need any picture until it gives its first one.
+  if (!v->have_cur) return AVDISCARD_DEFAULT;
+  if (late) return AVDISCARD_NONREF;  // a later one is on screen by then
+  if (at <= v->goal) return AVDISCARD_DEFAULT;
   // Decoders work ahead. When moments come at an even pace, the next ones are known: 60 pictures a second in a video of 30 show every other one.
   if (v->thrifty < 2 || v->steady < 3 || v->each <= 0 || v->step <= v->each || v->left >= 64) return AVDISCARD_DEFAULT;
   if (v->goal + ceil((at - v->goal) / v->step) * v->step < at + v->each) return AVDISCARD_DEFAULT;
