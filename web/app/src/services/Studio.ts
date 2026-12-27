@@ -2,6 +2,7 @@
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
 import { type Answer, Core, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
+import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
 import { Smalls } from "../page/smalls.ts"
 import type { ExportProgress } from "../stage/protocol.ts"
@@ -95,7 +96,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) } for (const n of missing) desk.missing.add(n)
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
       const off = desk.on((k) => { if (k === "edit" || k === "time") later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden") void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
-      open = { ...o, release: () => { off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
+      seen.desk = desk; open = { ...o, release: () => { off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
       told = ""; kept = 0; tell(); later(true); return { open: project.id } as Opened
     })
@@ -202,7 +203,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const o = open, a = o?.desk.core.answer; if (!o || !a) return undefined; const h = Math.min(height, a.height), text = o.desk.core.text(); let n = 5381; for (let i = 0; i < text.length; i++) n = (n * 33 ^ text.charCodeAt(i)) >>> 0
       return { name: `${o.project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "video"}.mp4`, height: h, width: Math.round(a.width * h / a.height), fps: a.fps, seconds: a.seconds, print: `${n} ${text.length} ${h} ${Object.values(o.project.files).map((u) => u.ref.sum).join(" ")}` }
     }
-    yield* Effect.addFinalizer(() => closeNow)
+    looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
       facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, start, add, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),

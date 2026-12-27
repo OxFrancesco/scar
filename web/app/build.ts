@@ -5,7 +5,7 @@ const here = import.meta.dir, dist = `${here}/dist`, cores = `${here}/../build`,
 await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive: true })
 // web/media and web/draw have no packages of their own here: they use this folder's, so there is one copy of each.
 const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny)(\/|$)/ }, (a) => ({ path: Bun.resolveSync(a.path, here) })) } }
-const js = async (from: string, name: string) => { const r = await Bun.build({ entrypoints: [`${here}/src/${from}`], outdir: dist, naming: name, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { "process.env.NODE_ENV": '"production"' } }); if (!r.success) { console.error(...r.logs); process.exit(1) } }
+const js = async (from: string, name: string) => { const r = await Bun.build({ entrypoints: [`${here}/src/${from}`], outdir: dist, naming: name, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { DEV: String(dev), "process.env.NODE_ENV": '"production"' } }); if (!r.success) { console.error(...r.logs); process.exit(1) } }
 await js("main.ts", "main.js"); await js("stage/worker.ts", "stage.js"); await js("stage/ears.ts", "ears.js")
 const tokens = await Bun.file(`${here}/src/ui/ttheme.tokens.css`).text(), paper = [...tokens.matchAll(/--background: ([^;]+);/g)].map((m) => m[1]!)
 await Bun.write(`${dist}/style.css`, tokens + await Bun.file(`${here}/src/ui/style.css`).text())

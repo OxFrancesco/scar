@@ -2,6 +2,7 @@
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
 import { Effect } from "effect"
+import { dev, seen } from "./looking.ts"
 
 const BLOCK = 0.5, AHEAD = 3
 export class Player {
@@ -27,7 +28,7 @@ export class Player {
     await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 700))]).catch(() => {})
     if (run !== this.run) return
     const rate = c.sampleRate, first = Math.round(from * rate), total = Math.ceil(seconds * rate); let next = first
-    const lay = async () => { const at = next, count = Math.min(Math.round(BLOCK * rate), total - at); next += count; if (count <= 0) return undefined; const { left, right } = await Effect.runPromise(this.ears.ask("block", { first: at, count, rate })), b = c.createBuffer(2, count, rate); b.copyToChannel(left as Float32Array<ArrayBuffer>, 0); b.copyToChannel(right as Float32Array<ArrayBuffer>, 1); return { b, at } }
+    const lay = async () => { const at = next, count = Math.min(Math.round(BLOCK * rate), total - at); next += count; if (count <= 0) return undefined; const { left, right } = await Effect.runPromise(this.ears.ask("block", { first: at, count, rate })); if (dev) seen.loud = Math.sqrt(left.reduce((n, x) => n + x * x, 0) / count); const b = c.createBuffer(2, count, rate); b.copyToChannel(left as Float32Array<ArrayBuffer>, 0); b.copyToChannel(right as Float32Array<ArrayBuffer>, 1); return { b, at } }
     const put = (x: { b: AudioBuffer; at: number } | undefined) => { if (!x) return; const n = c.createBufferSource(), at = this.start + (x.at - first) / rate; n.buffer = x.b; n.connect(c.destination); if (at >= c.currentTime) n.start(at); else if (c.currentTime - at < x.b.duration) n.start(c.currentTime, c.currentTime - at); this.nodes.add(n); n.onended = () => this.nodes.delete(n) }
     const none = () => undefined
     const [a, b] = await Promise.all([lay().catch(none), lay().catch(none), Effect.runPromise(this.pictures.ask("play", { from })).catch(none)])
@@ -41,6 +42,6 @@ export class Player {
       const x = await lay().catch(none); if (run === this.run) put(x)
     }
   }
-  stop() { this.run++; if (!this.on) return; this.on = false; for (const n of this.nodes) { n.onended = null; try { n.stop() } catch { /* it hasn't started */ } } this.nodes.clear(); this.pictures.tell("stop", null) }
+  stop() { this.run++; if (!this.on) return; this.on = false; for (const n of this.nodes) { n.onended = null; try { n.stop() } catch { /* it hasn't started */ } } this.nodes.clear(); if (dev) void Effect.runPromise(this.pictures.ask("stop", null)).then((r) => { seen.played = r }, () => {}); else this.pictures.tell("stop", null) }
   close() { this.stop(); void this.context?.close() }
 }

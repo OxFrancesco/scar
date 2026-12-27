@@ -2,6 +2,7 @@
 import type { Desk } from "./desk.ts"
 import { Glide, type Mover, Speed, Spring, buzz, calm, clamp, hold, loop, mix, rubber, wake } from "./feel.ts"
 import { type Smalls, loud } from "./smalls.ts"
+import { seen } from "./looking.ts"
 import { step } from "../../../core/core.ts"
 import { type Layer, type Piece, type View, limits, snap } from "./view.ts"
 
@@ -67,7 +68,7 @@ export class Timeline {
   private words: (Rect & { row: number; piece: Piece })[] = []; private bars: (Rect & { id: string })[] = [];
   private g!: CanvasRenderingContext2D; private readonly ends: (() => void)[] = [];
 
-  constructor(private readonly d: Desk, private readonly smalls: Smalls, public o: Look, host: HTMLElement) {
+  constructor(private readonly d: Desk, private readonly smalls: Smalls, public o: Look, host: HTMLElement) { seen.line = this;
     this.pps = new Glide(o.pps); this.zoom = o.pps; this.cv.className = "timeline"; host.append(this.cv);
     this.ends.push(d.on((k) => { if (k === "edit") this.settle(); if (k === "open") { this.off.clear(); this.seen = null; } if (k === "sel" || k === "edit") this.reach(); }));
     const size = new ResizeObserver(() => wake()); size.observe(this.cv); this.ends.push(() => size.disconnect()); this.touch();
