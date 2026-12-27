@@ -19,6 +19,8 @@ scar COMMAND ... : edits videos from one JSON timeline.
   strike TIMELINE WORDS...           cuts words out: 12-18, "you know", or "so this … anyway"
   restore TIMELINE WORDS...          brings them back, just as they were
   move TIMELINE WORDS --before WORD  puts a stretch of words somewhere else. Or --after
+  files TIMELINE                     what its footage is and where it lies. --note remembers it by its content
+  edit TIMELINE|FOLDER               opens the editor in the browser. Everything stays on this computer
   schema                             the timeline's format as JSON Schema
 
   react, font, emoji, whisper        as in scar.sh: Remotion projects, Google Fonts, emoji, transcripts
@@ -93,21 +95,36 @@ Below it, what may be worth striking: fillers, words said twice, and lines that 
 Transcripts are those of the captions, or the ones that `words` in the timeline names. --each lists every word with --json.
   scar words edit.json
 """ } else if verb == "strike" || verb == "restore" { """
-scar strike TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
-scar restore TIMELINE WORDS... [--of FILE] [--clip ID] [--json]
+scar strike TIMELINE WORDS... [--pauses S] [--of FILE] [--clip ID] [--json]
+scar restore TIMELINE WORDS... [--pauses S] [--of FILE] [--clip ID] [--json]
 Cuts words out of the video, or brings them back. WORDS are numbers from `scar words`, words as they're said, or the first and
-the last ones with … or ... between them. Cuts go into the quiet beside a word. What hangs on a clip and its captions follow.
+the last ones with … or ... between them. 12/13 is the pause between two words, which gets as short as between any others, and
+--pauses S means all of S seconds or more. Cuts go into the quiet beside a word. What hangs on a clip and its captions follow.
 A recording that's used twice loses them in both places, unless --clip says which.
-  scar strike edit.json 12-18 40 "you know"
+  scar strike edit.json 12-18 40 "you know" 52/53
+  scar strike edit.json --pauses 0.8
   scar restore edit.json "so this ... anyway"
 """ } else if verb == "move" { """
 scar move TIMELINE WORDS --before WORDS | --after WORDS [--of FILE] [--clip ID] [--json]
 Moves a stretch of the video, given by its first and last word, to another place in the text. Clips are divided where they have to be.
   scar move edit.json 120-164 --before 12
+""" } else if verb == "files" { """
+scar files TIMELINE [--note] [--json]
+The footage of a timeline: each file's size, a sum over its content, and where it lies when that isn't where its name says.
+--note writes sums and sizes into the timeline. From then on a file that was moved or renamed is found in the timeline's folder,
+and the timeline can go to another device, where footage is found by its content.
+  scar files edit.json --note
+""" } else if verb == "edit" { """
+scar edit [TIMELINE|FOLDER] [--no-open] [--port N] [--app FOLDER]
+Opens the editor for one timeline, or for all of a folder, the one you're in when none is named. It prints the address and runs
+until Ctrl-C. Only this computer can reach it, and only the page it opens knows the key in the address. It writes to the
+timelines, puts exports and transcripts beside them, and reads the footage they name and what you choose. Changes that other
+commands make meanwhile appear in the page.
+  scar edit film.json
 """ } else if verb == "schema" { """
 scar schema
 Prints the timeline's format as JSON Schema, with a line on every setting.
   scar schema > timeline.schema.json
 """ } else { "" }
 }
-const VERBS: [str; 17] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "words", "strike", "restore", "move", "schema"]
+const VERBS: [str; 19] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "words", "strike", "restore", "move", "files", "edit", "schema"]

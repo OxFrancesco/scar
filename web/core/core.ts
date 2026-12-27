@@ -1,6 +1,9 @@
 // Scar's timeline in the page: core.wasm with names and types. Nothing here waits for anything. When a timeline names a file that the core doesn't
 // have yet, `load` says so in `wants`: hand it over with `file`, `facts` or `levels` and load again.
 
+import type { Known } from "./sum"
+export { type Known, sumOf } from "./sum"
+
 interface Exports {
   readonly memory: WebAssembly.Memory
   readonly blood_alloc: (size: number, align: number) => number
@@ -12,8 +15,10 @@ interface Exports {
   readonly shelf_wants: (out: number, room: number) => number
   readonly shelf_near: (names: number, n: number) => void
   readonly core_new: (scale: number) => bigint
-  readonly core_load: (h: bigint, doc: number, n: number, who: number, wn: number) => number
-  readonly core_change: (h: bigint, words: number, n: number, who: number, wn: number, together: number, tn: number) => number
+  readonly core_load: (h: bigint, doc: number, n: number, who: number, wn: number, past: number, pn: number) => number
+  readonly core_log: (h: bigint, from: number) => number
+  readonly core_change: (h: bigint, steps: number, n: number, by: number, bn: number) => number
+  readonly core_boxes: (h: bigint, n: number) => number
   readonly core_step: (h: bigint, who: number, n: number, redo: number) => number
   readonly core_past: (h: bigint) => number
   readonly core_words: (h: bigint) => number
@@ -62,6 +67,8 @@ export interface Answer {
   readonly fps: number
   readonly frames: number
   readonly seconds: number
+  /** After a change: the ids of what was added, and of the second half of what was split. */
+  readonly made: ReadonlyArray<string>
   /** The files of the video. A `source` in a draw list is a number in here. */
   readonly files: ReadonlyArray<string>
 }
@@ -82,9 +89,50 @@ export interface Play {
 /** `item` is which clip or layer of the list. A clip with struck words has a place for each piece that's left. `from` and `to` are seconds of its file. */
 export interface Place { readonly start: number; readonly end: number; readonly first: number; readonly last: number; readonly item: number; readonly from: number; readonly to: number }
 
+/** Where a layer lies on a frame, in pixels of the finished video. `layer` is its place in the list. For captions it's the box around the words that are on. */
+export interface Box { readonly layer: number; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly opacity: number }
+
+/** One step of a change, made by `step`. */
+export type Step = ReadonlyArray<string>
+type Words = ReadonlyArray<readonly [number, number]>
+const clipOf = (clip: number | undefined) => clip === undefined ? "" : String(clip)
+/**
+ * The steps a change is made of. `core.do([step.strike(…), step.set(…)])` makes them one after another as one change: one undo, and when one of them can't be
+ * made, none is. Each sees the video as the ones before it left it. Clips are named by their place in the list and pieces by theirs in `places().clips`.
+ */
+export const step = {
+  /** `null` takes the setting out. */
+  set: (address: string, value: unknown): Step => ["set", address, JSON.stringify(value)],
+  add: (list: "clips" | "layers" | "audio", item: unknown, near: { readonly before?: string | undefined; readonly after?: string | undefined } = {}): Step => ["add", list, JSON.stringify(item), near.before ?? "", near.after ?? ""],
+  remove: (...addresses: ReadonlyArray<string>): Step => ["rm", ...addresses],
+  /** At a second of the video. */
+  split: (seconds: number): Step => ["split", String(seconds)],
+  /** Words from the first to the last, by their numbers. `clip` is for a recording that's used twice. */
+  strike: (src: string, words: Words, clip?: number): Step => ["strike", src, clipOf(clip), ...words.flat().map(String)],
+  restore: (src: string, words: Words, clip?: number): Step => ["restore", src, clipOf(clip), ...words.flat().map(String)],
+  /** For `strike` and `restore`: the pause after a word, or before the first one with -1. */
+  pauseAfter: (word: number): readonly [number, number] => [word + 1, word],
+  move: (src: string, first: number, last: number, to: { readonly before: number } | { readonly after: number }, clip?: number): Step => ["move", src, clipOf(clip), String(first), String(last), String("before" in to ? to.before : to.after), "before" in to ? "before" : "after"],
+  /** Moves an edge of a piece to a second of its file, as far as it goes. A card or a picture has only an end, and there it's how long it stays. */
+  trim: (piece: number, edge: "start" | "end", second: number): Step => ["trim", String(piece), edge, String(second)],
+  drop: (piece: number): Step => ["drop", String(piece)],
+  /** Pieces from the first to the last one go before another, or to the end when that's how many there are. */
+  carry: (first: number, last: number, before: number): Step => ["carry", String(first), String(last + 1), String(before)],
+  /** A stretch of a clip in seconds of its file goes or comes back, for footage without words. */
+  leaveOut: (clip: number, from: number, to: number): Step => ["leave", String(clip), String(from), String(to)],
+  /** Says what the file behind a name in `src` is, from `sumOf` in sum.ts, or forgets it. */
+  footage: (src: string, known: Known | null): Step => ["footage", src, JSON.stringify(known)],
+  bringBack: (clip: number, from: number, to: number): Step => ["bring", String(clip), String(from), String(to)],
+}
+
 /** Who makes a change. One person's can be undone without another's. Changes in a row with the same `together` count as one, as while dragging. */
-export interface By { readonly who?: string; readonly together?: string }
+export interface By { readonly who?: string | undefined; readonly together?: string | undefined; /** What it's called in `past()`. */ readonly what?: string | undefined }
 export interface Done { readonly who: string; readonly what: string; readonly undone: boolean }
+/** Something that happened to the timeline. `n` only grows. A change says what it took out of which list and what it put in, and an undo or a redo names a change. */
+export type Happened =
+  | { readonly n: number; readonly who: string; readonly what: string; readonly hunks: ReadonlyArray<{ readonly key: string; readonly at: number; readonly left: string; readonly old: ReadonlyArray<unknown>; readonly new: ReadonlyArray<unknown> }> }
+  | { readonly n: number; readonly who: string; readonly undo: number }
+  | { readonly n: number; readonly who: string; readonly redo: number }
 
 /** A word where it stands in the text of the video. */
 export interface Word {
@@ -100,6 +148,8 @@ export interface Word {
   readonly from: number
   readonly to: number
   readonly pause: number
+  /** How much of that pause is left in the video. */
+  readonly left: number
 }
 export interface Recording { readonly src: string; readonly transcript: string; readonly texts: ReadonlyArray<string> }
 export interface Find { readonly recording: number; readonly kind: "filler" | "maybe" | "broken" | "noise" | "doubled" | "take"; readonly first: number; readonly last: number; readonly again?: { readonly first: number; readonly last: number } }
@@ -108,15 +158,15 @@ const KINDS = ["filler", "maybe", "broken", "noise", "doubled", "take"] as const
 /** The text of the video, struck words and all. `length` words, each made when it's asked for, because a long talk has thousands. */
 export class Text {
   constructor(readonly recordings: ReadonlyArray<Recording>, private readonly rows: Float64Array) {}
-  get length() { return this.rows.length / 8 }
+  get length() { return this.rows.length / 9 }
   word(i: number): Word {
-    const r = this.rows, k = i * 8, recording = r[k]!, word = r[k + 1]!
-    return { recording, word, text: this.recordings[recording]!.texts[word]!, clip: r[k + 2]! < 0 ? undefined : r[k + 2]!, at: r[k + 3]! < 0 ? undefined : { start: r[k + 3]!, end: r[k + 4]! }, from: r[k + 5]!, to: r[k + 6]!, pause: r[k + 7]! }
+    const r = this.rows, k = i * 9, recording = r[k]!, word = r[k + 1]!
+    return { recording, word, text: this.recordings[recording]!.texts[word]!, clip: r[k + 2]! < 0 ? undefined : r[k + 2]!, at: r[k + 3]! < 0 ? undefined : { start: r[k + 3]!, end: r[k + 4]! }, from: r[k + 5]!, to: r[k + 6]!, pause: r[k + 7]!, left: r[k + 8]! }
   }
   /** Whether a word is cut, without making it. */
-  isCut(i: number) { return this.rows[i * 8 + 3]! < 0 }
+  isCut(i: number) { return this.rows[i * 9 + 3]! < 0 }
   /** The word that's said at a second of the video, or the last one before it. -1 before the first. */
-  at(seconds: number) { let best = -1, from = -1; for (let i = 0; i < this.length; i++) { const s = this.rows[i * 8 + 3]!; if (s >= 0 && s <= seconds + 1e-6 && s >= from) { best = i; from = s } } return best }
+  at(seconds: number) { let best = -1, from = -1; for (let i = 0; i < this.length; i++) { const s = this.rows[i * 9 + 3]!; if (s >= 0 && s <= seconds + 1e-6 && s >= from) { best = i; from = s } } return best }
 }
 
 /** What the entries of a draw list are. `web/core/core.blood` has their numbers. */
@@ -213,40 +263,32 @@ export class Core {
   }
   /**
    * Takes in a timeline, with the checks and the words of `scar check`. With a mistake in it, the one before stays. With `who`, it's the open timeline as
-   * somebody else changed it, such as an agent that wrote the file, and their change can be undone by itself.
+   * somebody else changed it, such as an agent that wrote the file, and their change can be undone by itself. Without it, it's a timeline that's opened, and
+   * `past` can be what `log` gave for it earlier, so undo goes on where it was.
    */
-  load(doc: string, by: By = {}): Answer {
-    const b = encoder.encode(doc), who = encoder.encode(by.who ?? "")
+  load(doc: string, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}): Answer {
+    const b = encoder.encode(doc), who = encoder.encode(by.who ?? ""), past = encoder.encode(JSON.stringify(by.past ?? []))
+    const [at, w, p] = this.put(b, who, past)
+    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length, w!, who.length, p!, past.length)))
+  }
+  /** Makes a change of one or more steps. With a mistake in it, everything stays as it was and the answer says why. */
+  do(steps: ReadonlyArray<Step>, by: By = {}): Answer {
+    const b = encoder.encode(JSON.stringify(steps)), who = encoder.encode(JSON.stringify([by.who ?? "me", by.together ?? "", by.what ?? ""]))
     const [at, w] = this.put(b, who)
-    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length, w!, who.length)))
+    return this.answered(this.run(() => this.wasm.core_change(this.h, at!, b.length, w!, who.length)))
   }
-  private change(by: By, ...words: ReadonlyArray<string>): Answer {
-    const b = encoder.encode(JSON.stringify(words)), who = encoder.encode(by.who ?? "me"), together = encoder.encode(by.together ?? "")
-    const [at, w, t] = this.put(b, who, together)
-    return this.answered(this.run(() => this.wasm.core_change(this.h, at!, b.length, w!, who.length, t!, together.length)))
-  }
-  private step(who: string, redo: boolean): Answer {
+  private back(who: string, redo: boolean): Answer {
     const b = encoder.encode(who), [at] = this.put(b)
     return this.answered(this.run(() => this.wasm.core_step(this.h, at!, b.length, redo ? 1 : 0)))
   }
   /** Takes back the last change of one person. When somebody else has changed the same setting since, the answer says so and nothing changes. */
-  undo(who = "me") { return this.step(who, false) }
-  redo(who = "me") { return this.step(who, true) }
+  undo(who = "me") { return this.back(who, false) }
+  redo(who = "me") { return this.back(who, true) }
+  /** What happened since number `from`, that one included. Keep it next to the timeline, and give it to `load`. An `n` that came before replaces that one, as
+   * while something is dragged. */
+  log(from = 0) { return JSON.parse(this.reply(this.wasm.core_log(this.h, from))) as ReadonlyArray<Happened> }
   /** Everybody's changes, the oldest first. */
   past() { return JSON.parse(this.reply(this.wasm.core_past(this.h))) as ReadonlyArray<Done> }
-  /** `set("hook.out", 4.2)` as the command does it. `null` takes the setting out. */
-  set(address: string, value: unknown, by: By = {}) { return this.change(by, "set", address, JSON.stringify(value)) }
-  add(list: "clips" | "layers" | "audio", item: unknown, near: { before?: string; after?: string } = {}, by: By = {}) { return this.change(by, "add", list, JSON.stringify(item), near.before ?? "", near.after ?? "") }
-  remove(addresses: ReadonlyArray<string>, by: By = {}) { return this.change(by, "rm", ...addresses) }
-  split(seconds: number, by: By = {}) { return this.change(by, "split", String(seconds)) }
-  /** Cuts words out, given as first and last. `clip` is one place in the list, for a recording that's used twice. */
-  strike(src: string, words: ReadonlyArray<readonly [number, number]>, by: By & { readonly clip?: number | undefined } = {}) { return this.change(by, "strike", src, by.clip === undefined ? "" : String(by.clip), ...words.flat().map(String)) }
-  /** Brings them back, just as they were. */
-  restore(src: string, words: ReadonlyArray<readonly [number, number]>, by: By & { readonly clip?: number | undefined } = {}) { return this.change(by, "restore", src, by.clip === undefined ? "" : String(by.clip), ...words.flat().map(String)) }
-  /** Puts a stretch of the video, from one word to another, before or after a third. */
-  move(src: string, first: number, last: number, to: { readonly before: number } | { readonly after: number }, by: By & { readonly clip?: number | undefined } = {}) {
-    return this.change(by, "move", src, by.clip === undefined ? "" : String(by.clip), String(first), String(last), String("before" in to ? to.before : to.after), "before" in to ? "before" : "after")
-  }
   /** The timeline as the command would write it. */
   text() { return this.reply(this.wasm.core_text(this.h)) }
 
@@ -281,6 +323,11 @@ export class Core {
     const n = this.wasm.core_places(this.h), [clips = 0, ...b] = n ? this.list(n) : []
     const all = Array.from({ length: b.length / 7 }, (_, i) => ({ start: b[i * 7]!, end: b[i * 7 + 1]!, first: b[i * 7 + 2]!, last: b[i * 7 + 3]!, item: b[i * 7 + 4]!, from: b[i * 7 + 5]!, to: b[i * 7 + 6]! }))
     return { clips: all.slice(0, clips), layers: all.slice(clips) }
+  }
+  /** Where the layers lie on frame `n`, to tap them. The last one in the list is on top. */
+  boxes(n: number): ReadonlyArray<Box> {
+    const k = this.run(() => this.wasm.core_boxes(this.h, n)), b = this.list(k)
+    return Array.from({ length: k / 6 }, (_, i) => ({ layer: b[i * 6]!, x: b[i * 6 + 1]!, y: b[i * 6 + 2]!, w: b[i * 6 + 3]!, h: b[i * 6 + 4]!, opacity: b[i * 6 + 5]! }))
   }
   /** What to draw on frame `n`: entries of a kind, a count and that many numbers. A view into the core, so copy what has to outlive the next call. */
   frame(n: number): Float64Array {

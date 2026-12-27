@@ -13,6 +13,7 @@ refuse() { echo "scar: $2" >&2; [ -z "$json" ] || printf '{"ok":false,"command":
 # The setting under the old name still counts.
 [ -n "${SCAR_CACHE+x}" ] || [ -z "${BLOTION_CACHE+x}" ] || export SCAR_CACHE=$BLOTION_CACHE
 here=$(readlink -f "${BASH_SOURCE[0]}"); root=${here%/*/*}; bin=$root/out/bin/edit.main
+export SCAR_ROOT=$root  # where `edit` finds its page and whisper
 case ${1:-} in react|font|emoji|whisper) exec "$root/scar.sh" "$@" ;; esac
 
 stale() {

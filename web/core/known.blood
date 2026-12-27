@@ -1,0 +1,6 @@
+namespace edit
+
+// Takes the place of `edit/known.blood`: in a page, whoever hands over a file has found it already.
+
+fn Desk.whereabouts(mut d: Desk, name: str) -> str needs { std.sys.Fs } { full_path(d.dir, name) }
+fn do_files(mut a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } { let _ = a.len(); fail stop("this runs without files") }

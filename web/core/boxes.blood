@@ -1,0 +1,40 @@
+namespace edit
+
+/// Where the layers of frame `n` lie, to tap them and to outline the chosen one: which layer of the list, its box in pixels of the finished video, and how
+/// solid it is. Later ones lie on top. Captions have the box around the words that are on.
+@export("core_boxes")
+pub fn core_boxes(h: u64, n: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 { provide { std.sys.Fs.Empty, Handed, Shelf, scar.Native } { try { c.lay_boxes(n.to_u64())? } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } } }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+fn Core.lay_boxes(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    c.letter(n)?
+    for i in 0..c.stage[0].t.layers.len() {
+        let l = c.stage[0].t.layers[i]
+        if n < l.first || n >= l.last { continue }
+        let m = c.stage[0].motion(i, n)
+        let area: Option<scar.Place> = if l.kind == "text" { c.stage[0].arts[i].area } else if l.kind == "captions" { c.stage[0].said_on(i, n) } else { .Some(l.shot.box) }
+        let .Some(p) = area else { continue }
+        for x in [i.to_f64(), p.x + m.dx + p.w * (1.0 - m.k) / 2.0, p.y + m.dy + p.h * (1.0 - m.k) / 2.0, p.w * m.k, p.h * m.k, m.opacity] { c.list.push(x) }
+    }
+}
+/// The box around the words of a captions layer that are on.
+fn Stage.said_on(s: Stage, i: u64, n: u64) -> Option<scar.Place> {
+    let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
+    for c in s.arts[i].said {
+        if n < c.first || n >= c.last { continue }
+        let ms = ((n - c.base).to_f64() + 0.5) * (1000.0 / s.t.fps.to_f64())
+        let high = c.art.style.font.size * c.art.style.line
+        for p in c.art.pages { if ms >= p.from && ms < p.to { for w in p.words {
+            x0 = std.num.min(x0, w.x); y0 = std.num.min(y0, w.y)
+            x1 = std.num.max(x1, w.x + w.w); y1 = std.num.max(y1, w.y + high)
+        } } }
+    }
+    if x1 <= x0 { return .None }
+    .Some(scar.Place { x: x0 / s.kx, y: y0 / s.ky, w: (x1 - x0) / s.kx, h: (y1 - y0) / s.ky })
+}

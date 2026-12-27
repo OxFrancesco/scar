@@ -123,6 +123,12 @@ run("restore", E, f"{line}-{line + 8}")
 ok("bringing a line back leaves the rest as it was", read(E) == some)
 run("restore", E, "um", str(uh), f"{want}-{want + 2}")
 ok("bringing all back gives the same file", read(E) == start)
+r = run("strike", E, "--pauses", "0.7"); cut = [w for w in r["words"] if "pause" in w]
+lines = run("words", E)["lines"]
+ok("long pauses get short, all at once", len(cut) >= 8 and all(l["left"] < 0.5 for l in lines), f"{len(cut)} of them, at most {max(l['left'] for l in lines):.2f} s left")
+check_video("talk")
+run("restore", E, cut[1]["pause"]); run("strike", E, cut[1]["pause"]); run("restore", E, "--pauses", "0.7"); ok("and come back", read(E) == start)
+run("strike", E, "3/4", fails=True); run("strike", E, "8/10", fails=True)
 for order in range(6):
     n = len(text); spans = []
     r2 = np.random.default_rng(order)

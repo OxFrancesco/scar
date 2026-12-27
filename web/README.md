@@ -27,16 +27,68 @@ Until the timeline has a place for it, `src` stays the name (`talk.mp4`), and th
 
 `make(source, { model, from }, signal)` as a stream of words with their times, in order, and what's needed to go on after a stop. At the end the caption JSON that `of` reads. And what the models are called, their size, and whether they're on the device already.
 
-### Asked of web/core
+## web/core: the timeline
 
-1. `boxes(n)`: where each layer and the captions land on frame `n`: `{ layer, x, y, w, h }` in pixels of the video. To tap and to outline them.
-2. `changes([...], by)`: several `set`, `add`, `rm`, `split`, `strike` as one step, or none when one has a mistake.
-3. Pauses that can be struck and brought back like words.
-4. The question `fc-match …` for text without a font: the page answers with Inter, which it brings along as a .ttf. If the native engine should find the same one, tell me which name to write into the timeline.
+`core.ts` is Scar's own timeline in the page. Nothing in it waits. The document is the timeline JSON of `edit/AGENTS.md`, and `core.text()` is that file as the command would write it.
 
-### Asked of web/media
+```ts
+import { Core, step, sumOf } from "./core/core"
+const core = await Core.open(fetch("core-small.wasm"), scale)   // the full core.wasm only when a layer has type html
+let a = core.load(text, { past })                               // past: what log() gave earlier, for undo after a reload
+```
 
-1. `levels(source, signal, onProgress)`: the mean square of both sides for every 10 ms of a whole file, as `core.levels()` takes it.
-2. `Source.sound(from, count, rate, speed)`: at another speed, with the voice's pitch kept, as the native engine does.
-3. Opening a file with sound only (music), and one with a picture only (a photo), with the same `Facts`. Today `open` fails with "no picture track".
-4. The export with copied pieces: `Film` as it is, plus which frames are untouched stretches of a source. The app can say so from the draw list: one `SOURCE` that fills the frame and nothing over it.
+**Files.** When a timeline names something the core doesn't have, `a.wants` lists it. Hand it over and load again: `facts(name, …)` for footage (what `scar probe` says), `file(name, bytes)` for captions, transcripts, fonts, looks, SVG and pages, `levels(name, power)` for `"NAME levels"`, `font(want, family, path)` for `"fc-match …"`. Give `levels` for every recording with sound. Without them cuts go by the transcript's times alone, and music that ducks can't be mixed.
+
+**Changes.** `core.do([step…], by)` makes one change out of one or more steps. One undo takes all of them back. When one can't be made, nothing changes and the answer says why. `a.made` has the ids of what was added. While something is dragged, call it for every move with the same `by.together`, and it stays one change.
+
+| Step | What it does |
+|---|---|
+| `set(address, value)`, `add(list, item, near)`, `remove(…addresses)` | as the commands, `null` takes a setting out |
+| `strike(src, words)`, `restore(src, words)`, `move(src, first, last, to)` | words by number. `step.pauseAfter(12)` stands for a pause in `strike` and `restore` |
+| `trim(piece, "start" or "end", second)`, `drop(piece)`, `carry(first, last, before)`, `split(second)` | pieces as the timeline shows them, numbered as in `places().clips`. `trim` goes as far as there's footage and gives way at the piece beside it. Layers stay on their pictures |
+| `leaveOut(clip, from, to)`, `bringBack(clip, from, to)` | seconds of a clip's file, for footage without words |
+| `footage(src, await sumOf(file))` | what the file behind a name is |
+
+**Asking.** `places()` pieces and layers in time, `words()` the text with what's cut and its pauses, `finds(recording)`, `boxes(n)` where layers lie on a frame, to tap them, `frame(n)` the draw list for `web/draw`, `sounds()` for the mix.
+
+**Undo.** `undo(who)`, `redo(who)`, `past()`. "me" is the person. A file that an agent wrote goes in with `load(text, { who: "Claude" })`, and is undone by `undo("Claude")`.
+
+**The log.** `log(from)` gives what happened since a number, in order, with who did it and the clips it touched. Keep it beside the timeline and give it to `load`. An `n` that comes again replaces the one before. This is also what two devices would exchange one day.
+
+**Footage by content.** `src` stays a readable name. `files` in the timeline says what's behind it: `{"talk.mp4": {"sum": "s1-…", "size": 123, "name": "talk.mp4"}}`. Where the bytes are is the business of whoever keeps them. Look them up by `sum`. A timeline without `files` works as before.
+
+**Colours.** `colour.ts` tells the decoder what an H.264 file says about its colours. Browsers don't read it themselves.
+
+## web/core/pc.ts: the PC
+
+When `scar edit` serves the page, `Pc.connect()` gives a line to the computer, and otherwise nothing.
+
+| Service | Calls |
+|---|---|
+| Projects | `projects()`, `open(name)`, `save(name, text, mark)`, `changed(name, mark)` which waits for a change by somebody else, `past(name)`, `keepPast(name, log)`. `Pc.asked()` is the one the person named |
+| Footage | `find(project, name)` for what the core wants, `findBy(sumOf(file))` for a file chosen in the browser, so nothing is copied, `choose()` for the computer's own dialog, `source(id)` an address and headers that take `Range`, `bytes(id)` |
+| Words | `models()`, `writeDown(id, { model, language })` |
+| Export | `export(project, { kind, draft, crf })` renders the saved file with the native engine, into the project's folder |
+| Jobs | `job(n)`, `stop(n)` for the last two |
+
+A timeline can only be saved when all files in it were named by the file on the disk or came from `findBy`, `choose` or `writeDown`. `save` answers `{ conflict }` when the file has changed since `mark`: load what it holds with `who`, and save again.
+
+The page has to live with these rules, which the server sends: scripts, styles, fonts, pictures and workers only from itself (`blob:` too, inline styles are fine, inline scripts aren't), WebAssembly allowed, `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. It serves `web/app/dist` as it is, with `index.html` at `/`. Another folder goes in with `--app`.
+
+What `web/media` would need: `open()` for `{ url, headers }` besides a `File`, reading in parts.
+
+Proofs: `web/prove/all.sh`.
+
+## web/media (files, pictures, sound, writing)
+
+Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you own the loop. I had built one too before I read your section; it now only runs my test page (`web/media/page/loop`) and isn't for shipping.
+
+- **`open(file)`** as before. `facts.startable` is false when this browser can't start decoding at the file's keyframes, so jumps are slow. Its `sound` counts from the first picture, so leave `offset` out of the core's facts.
+- **`listen(file)`**, new, opens any file for its sound alone, also one that has nothing else (your question 3). It can take the place of `openSound`: `info` has codec, rate, channels, whether it's playable, and its length.
+- **`sound(from, count, rate, speed)`** on both (question 2). At another speed a voice keeps its pitch. Ask for the blocks of a stretch in order. Mono and surround are mixed to two sides as the native engine does it.
+- **`levels(on, signal)`** on `listen`'s answer (question 1): the mean square of both sides for every 10 ms, from the first picture on. `on` gets the array while it fills, minute by minute. An hour takes 8 s on 4 cores.
+- **Two exact pictures at once:** one `source.reader(1)` for each side and `Promise.all`. A side that's dragged goes on in its own decoder that way.
+- **`draw.behind`**, new in web/draw. Skip a frame while it's true. On a slow graphics chip frames piled up to 3 GB otherwise.
+- **Copied pieces in the export** (question 4) come next, as an option of `Film`.
+
+`web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.

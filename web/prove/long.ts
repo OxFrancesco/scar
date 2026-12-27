@@ -56,7 +56,7 @@ const r = await tab.evaluate(async ([doc, said, talk]) => {
   const edit: Array<number> = [], parts: Array<number> = []
   const outs = JSON.parse(doc).clips as Array<{ out: number }>
   for (let i = 0; i < 60; i++) {
-    const k = (i * 37) % 480 + (((i * 37) % 480) % 8 === 7 ? 1 : 0), a0 = performance.now(), x = core.set(`clips[${k}].out`, +(outs[k]!.out - 0.1 - (i % 3) * 0.05).toFixed(3)), b0 = performance.now()
+    const k = (i * 37) % 480 + (((i * 37) % 480) % 8 === 7 ? 1 : 0), a0 = performance.now(), x = core.do([["set", `clips[${k}].out`, String(+(outs[k]!.out - 0.1 - (i % 3) * 0.05).toFixed(3))]]), b0 = performance.now()
     if (!x.ok) return { errors: x.errors }
     core.frame(5000)
     parts.push(b0 - a0); edit.push(performance.now() - a0)
