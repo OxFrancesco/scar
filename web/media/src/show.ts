@@ -12,6 +12,8 @@ export interface Tally {
   shown: number
   /** Frames for which a picture wasn't decoded in time, so the one before stayed. */
   late: number
+  /** Turns that were left out because the graphics chip was still drawing. */
+  busy: number
   /** For each cut, how many milliseconds after its moment its first frame was drawn. */
   cuts: number[]
   /** Milliseconds a frame took from asking the core to handing it to the graphics chip. */
@@ -27,9 +29,11 @@ export class Show {
   readonly footage: Footage
   /** The frame on the canvas, or -1. */
   frame = -1
-  tally: Tally = { shown: 0, late: 0, cuts: [], work: [] }
+  tally: Tally = { shown: 0, late: 0, busy: 0, cuts: [], work: [] }
   #starts: number[] = []
   #ready = new Set<number>()
+  /** Frames the graphics chip hasn't finished. */
+  #pending: WebGLSync[] = []
   #playing: { from: number; clock: Clock | undefined; moving: Footage } | undefined
 
   constructor(readonly canvas: OffscreenCanvas, readonly core: Core, private readonly material: (file: string) => Material | undefined, ahead: number) {
@@ -60,6 +64,16 @@ export class Show {
     Show.seen?.(pictures)
     const by = new Map([...pictures].map(([n, p]) => [`${n.file} ${n.t}`, p]))
     this.draw.draw(list, (file, t) => by.get(`${this.answer!.files[file]!} ${t}`))
+    const { gl } = this.draw, sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    if (sync) this.#pending.push(sync)
+  }
+
+  /** Whether the graphics chip is two frames behind. Handing it more would only pile them up in memory. */
+  get #behind() {
+    const { gl } = this.draw
+    while (this.#pending.length && gl.getSyncParameter(this.#pending[0]!, gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(this.#pending.shift()!)
+    return this.#pending.length >= 2
   }
 
   /** Frame `n` with the exact pictures. */
@@ -74,7 +88,7 @@ export class Show {
     this.stop()
     const n = this.at(seconds), moving = new Footage(this.material, ahead)
     this.#playing = { from: n / this.fps, clock: undefined, moving }
-    this.#ready.clear(); this.tally = { shown: 0, late: 0, cuts: [], work: [] }
+    this.#ready.clear(); this.tally = { shown: 0, late: 0, busy: 0, cuts: [], work: [] }
     const list = this.list(n), pictures = await moving.exact(this.needs(list))
     if (this.#playing?.moving !== moving) return n / this.fps
     this.paint(list, pictures); this.frame = n
@@ -107,9 +121,10 @@ export class Show {
     const t = this.now(), n = Math.floor(t * this.fps + 1e-6)
     if (n >= this.frames) { this.stop(); return false }
     if (n === this.frame) { this.#prepare(n); return true }
-    const began = performance.now(), list = this.list(n), { pictures, late } = p.moving.now(this.needs(list), n)
+    if (this.#behind) { this.tally.busy++; return true }
+    const began = performance.now(), list = this.list(n), needs = this.needs(list), { pictures, late } = p.moving.now(needs, n)
     // While a whole new picture is missing, the last frame is better than a hole.
-    if (this.needs(list).some((x) => !pictures.has(x))) { this.tally.late++; this.#prepare(n); return true }
+    if (needs.some((x) => !pictures.has(x))) { this.tally.late++; this.#prepare(n); return true }
     this.paint(list, pictures)
     if (late) this.tally.late++
     for (const s of this.#starts) if (s > this.frame && s <= n && this.frame >= 0) this.tally.cuts.push((t - s / this.fps) * 1000)

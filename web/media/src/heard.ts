@@ -1,7 +1,7 @@
 // The sound of a file: samples for any stretch, and how loud it is all along.
 
 import { Effect, type Scope } from "effect"
-import { ALL_FORMATS, type AudioSample, AudioSampleSink, BlobSource, Input, type InputAudioTrack } from "mediabunny"
+import { ALL_FORMATS, type AudioSample, AudioSampleSink, CustomSource, Input, type InputAudioTrack } from "mediabunny"
 import { attempt, fail, type MediaError } from "./errors.ts"
 
 export interface SoundInfo { readonly codec: string; readonly rate: number; readonly channels: number; readonly playable: boolean; readonly length: number }
@@ -63,8 +63,27 @@ export const soundOf = async (a: InputAudioTrack, pictures = Infinity): Promise<
 /** Opens a file only for its sound, which may be all it has. */
 export const listen = (file: Blob, pictures?: number): Effect.Effect<Heard & { readonly read: () => number }, MediaError, Scope.Scope> => Effect.gen(function* () {
   let bytes = 0
-  const blob = new BlobSource(file, { maxCacheSize: 4 * 2 ** 20 })
-  blob.on("read", ({ start, end }) => { bytes += end - start })
+  // Sound lies in small bits between the pictures. Reading ahead, as for pictures, would read the file twice over, and bit by bit takes 170,000
+  // reads for an hour. So it reads blocks: small ones for big files, whose cameras put a second of sound together.
+  const block = file.size > 9e9 ? 65536 : 262144, kept = new Map<number, Promise<Uint8Array>>()
+  const get = (k: number) => {
+    let b = kept.get(k)
+    if (b) kept.delete(k)
+    else { b = file.slice(k * block, (k + 1) * block).arrayBuffer().then((x) => { bytes += x.byteLength; return new Uint8Array(x) }); if (kept.size >= 24) kept.delete(kept.keys().next().value!) }
+    kept.set(k, b)
+    return b
+  }
+  const blob = new CustomSource({
+    getSize: () => file.size, maxCacheSize: 2 ** 20, prefetchProfile: "none",
+    read: async (start, end) => {
+      if (end - start > block) { bytes += end - start; return new Uint8Array(await file.slice(start, end).arrayBuffer()) }
+      const a = Math.floor(start / block), b = Math.floor((end - 1) / block), first = await get(a)
+      if (a === b) return first.subarray(start - a * block, end - a * block)
+      const out = new Uint8Array(end - start), left = first.subarray(start - a * block)
+      out.set(left); out.set((await get(b)).subarray(0, end - b * block), left.length)
+      return out
+    }
+  })
   const input = yield* Effect.acquireRelease(Effect.sync(() => new Input({ source: blob, formats: ALL_FORMATS })), (i) => Effect.sync(() => i.dispose()))
   const a = yield* attempt("unreadable", () => input.getPrimaryAudioTrack())
   if (!a) return yield* fail("unreadable", "There's no sound in this file")

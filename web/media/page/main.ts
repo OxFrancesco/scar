@@ -44,11 +44,11 @@ const play = async (clips: number, seconds: number, job: Job): Promise<Answer> =
   if (!query.has("blind")) await ask("watch")
   const over = new Promise<{ t: number; over: boolean; tally: Tally }>((r) => { ended = r })
   await media.play(0); job(() => void media.pause())
-  const { tally: { shown, late, cuts, work } } = await over
+  const { tally: { shown, late, busy, cuts, work } } = await over
   await pause(300)
   const seen = query.has("blind") ? { wrongs: 0, which: [], drawn: 0, frames: 0, most: 0 } : await ask<{ wrongs: number; which: string[]; drawn: number; frames: number; most: number }>("watched")
   const g = spread(cuts), w = spread(work)
-  return { ok: !trouble && late <= a.frames * 0.01 && g.worst < 60, numbers: { shown, wanted: a.frames, late, cuts: cuts.map((x) => +x.toFixed(1)), work: w, trouble, ...seen },
+  return { ok: !trouble && late <= a.frames * 0.01 && g.worst < 60, numbers: { shown, wanted: a.frames, late, busy, cuts: cuts.map((x) => +x.toFixed(1)), work: w, trouble, ...seen },
     words: `Drew ${shown} of ${a.frames} frames over ${cuts.length} cuts. ${late ? `${late} times a picture wasn't ready` : "None came late"}. A new clip came ${ms(g.middle)} after its moment, at worst ${ms(g.worst)}. A frame takes ${ms(w.middle)} to put together, 95 of 100 within ${ms(w.most)}. ${seen.wrongs ? `${seen.wrongs} pictures were off by one or more` : "Each was the picture of its moment"}. At most ${seen.most} decoded pictures were in memory.${trouble ? ` ${trouble}.` : ""}` }
 }
 
