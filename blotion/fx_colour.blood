@@ -385,8 +385,8 @@ pub fn Sheet.vignette(mut s: Sheet, o: Vignette) {
             let t = smoothstep(from, to, d) * k
             for q in x * 4..x * 4 + 4 { far[q] = t }
         }
-        let o = s.px.items.slice_mut(y * row, y * row + row)
-        if fades { fade_bytes(mut o, far.view_of()) } else { shroud_bytes(mut o, far.view_of(), ink.view_of(), c.a) }
+        let line = s.px.items.slice_mut(y * row, y * row + row)
+        if fades { fade_bytes(mut line, far.view_of()) } else { shroud_bytes(mut line, far.view_of(), ink.view_of(), c.a) }
     }
 }
 fn fade_bytes(mut d: [u8], t: [f32]) requires t.len == d.len { for i in 0..d.len { d[i] = floor32(sat(d[i].to_f32() / 255.0 * (1.0 - t[i])) * 255.0 + 0.5).0.to_u8() } }

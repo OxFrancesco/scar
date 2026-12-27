@@ -381,8 +381,8 @@ fn Bend.cover(b: Bend, x: f64, y: f64, col: u64, row: u64) -> f64 {
 
 fn to_samples(s: [f64], from: f64, k: f64, mut o: [f32]) requires s.len == o.len { for i in 0..o.len { o[i] = ((s[i] - from) * k - 0.5).to_f32() } }
 fn fade_row(c: [f64], op: f32, mut o: [f32]) requires c.len == o.len { for i in 0..o.len { o[i] = c[i].to_f32() * op } }
-fn fill_floats(mut o: [f32], v: f32) { for i in 0..o.len { o[i] = v } }
-fn over_255(mut o: [f32]) { for i in 0..o.len { o[i] = o[i] / 255.0 } }
+fn fill_floats(mut o: [f32], v: f32) { for x in mut o { x = v } }
+fn over_255(mut o: [f32]) { for x in mut o { x = x / 255.0 } }
 /// One colour, multiplied by how solid it is.
 fn tint_row(a: [f32], base: f32, c: f32, mut o: [f32]) requires a.len == o.len { for i in 0..o.len { o[i] = base + (c - base) * a[i] } }
 
