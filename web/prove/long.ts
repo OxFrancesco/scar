@@ -22,6 +22,8 @@ for (let i = 0; i < 40; i++) layers.push({ id: `t${i}`, type: "text", text: `Poi
 const doc = JSON.stringify({ size: [1080, 1920], fps: 30, clips, layers, audio: [{ src: "song.mp3", volume: "-17dB", loop: true, fadeOut: 2, duck: true }] })
 
 const { server, url } = await serve("/"), { browser, tab } = await browse(url)
+// SLOW=4 makes the processor four times slower, which is roughly a middling phone. It's Chromium's own brake and no phone.
+if (process.env.SLOW) await (await tab.context().newCDPSession(tab)).send("Emulation.setCPUThrottlingRate", { rate: +process.env.SLOW })
 const cdp = process.env.PROFILE ? await tab.context().newCDPSession(tab) : undefined
 if (cdp) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 100 }); await cdp.send("Profiler.start") }
 const r = await tab.evaluate(async ([doc, said, talk]) => {

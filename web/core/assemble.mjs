@@ -1,7 +1,7 @@
-// assemble.mjs ROOT OUT: Blotion and its editor as packages without ffmpeg, for the core. The source stays where it is and is shared. Only the lines
+// assemble.mjs ROOT OUT [--no-html]: Blotion and its editor as packages without ffmpeg, for the core. The source stays where it is and is shared. Only the lines
 // below differ, and each has to be found exactly once, so a change in Blotion that moves one of them stops the build instead of passing unseen.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-const [root, out] = process.argv.slice(2)
+const [root, out, less] = process.argv.slice(2)
 const changes = {
   "blotion/frame.blood": [
     ["pub struct Frame {\n", "pub struct Frame {\n    tape: Vec<f64> = []\n    telling: bool = false\n"],
@@ -19,6 +19,8 @@ const changes = {
   // The page listens to the sound and hands over how loud it is.
   "edit/sound.blood": [["fn levels(path: str,", "fn levels_of_file(path: str,"]],
 }
+// Two thirds of the core draw pages of HTML, and few timelines have one.
+if (less === "--no-html") changes["blotion/web.blood"] = [["pub fn Frame.html_in(", 'pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Native, std.sys.Fs } fails { Refused } { let _ = f.w; let _ = w.root; let _ = src; let _ = to; fail Refused { why: "this core has no HTML" } }\nfn Frame.html_in_full(']]
 rmSync(out, { recursive: true, force: true })
 for (const p of ["blotion", "edit"]) {
   mkdirSync(`${out}/${p}`, { recursive: true })

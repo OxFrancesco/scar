@@ -67,15 +67,19 @@ const page = {
     }
     return answer
   },
-  async show(n: number) {
-    const list = Float64Array.from(core.frame(n))
+  async show(n: number, wait = false) {
+    const a = performance.now(), list = Float64Array.from(core.frame(n)), told = performance.now() - a
     const have = new Map<string, Picture>()
     for (const s of Draw.sources(list)) { const p = await picture(answer.files[s.file]!, s.t); if (p) have.set(`${s.file} ${s.t}`, p) }
+    const b = performance.now()
     draw.draw(list, (file, t) => have.get(`${file} ${t}`))
+    const sent = performance.now() - b
+    if (wait) draw.gl.readPixels(0, 0, 1, 1, draw.gl.RGBA, draw.gl.UNSIGNED_BYTE, new Uint8Array(4))
+    const done = performance.now() - b
     for (const p of have.values()) if (p.image instanceof VideoFrame) p.image.close()
     const e = draw.gl.getError()
     if (e) throw new Error(`WebGL error ${e}`)
-    return { missing: draw.missing.length, entries: list.length }
+    return { missing: draw.missing.length, entries: list.length, told, sent, done }
   },
   make: async (module: WebAssembly.Module) => new Core(await WebAssembly.instantiate(module, {})),
   /** What the browser thinks of a file's colours: what the file says, and what a decoded picture says. */

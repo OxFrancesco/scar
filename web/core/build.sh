@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# build.sh [OUT]: the core as one WebAssembly file, web/build/core.wasm. Needs Blood 0.0.19, node, and in $BLOTION_WASM (~/.cache/blotion-wasm) wasi-sdk,
+# build.sh [--no-html]: the core as one WebAssembly file, web/build/core.wasm. Without HTML it's web/build/core-small.wasm, for timelines that have no
+# html layer. Needs Blood 0.0.19, node, and in $BLOTION_WASM (~/.cache/blotion-wasm) wasi-sdk,
 # FreeType and HarfBuzz, which it fetches the first time.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); out=${1:-$root/web/build/core.wasm}; kit=${BLOTION_WASM:-$HOME/.cache/blotion-wasm}; ws=$root/web/build/ws; ob=$root/web/build/o
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); kit=${BLOTION_WASM:-$HOME/.cache/blotion-wasm}; less=${1:-}; out=$root/web/build/core${less:+-small}.wasm; ws=$root/web/build/ws${less:+-small}; ob=$root/web/build/o
 [ ! -x "$HOME/.blood/toolchains/v0.0.19/blood" ] || PATH=$HOME/.blood/toolchains/v0.0.19:$PATH
 get() { [ -d "$kit/$1" ] || { mkdir -p "$kit"; echo "fetching $1" >&2; curl -fsSL "$2" -o "$kit/get"; echo "$3  $kit/get" | sha256sum -c --quiet; tar xf "$kit/get" -C "$kit"; rm "$kit/get"; }; }
 sdk=wasi-sdk-35.0-x86_64-linux
@@ -24,7 +25,7 @@ if ! [ -s "$ob/type.a" ]; then
   "$kit/$sdk/bin/clang++" $flags -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DHAVE_FREETYPE=1 -DHB_NO_MT -DHB_NO_OPEN -DHB_NO_BUFFER_SERIALIZE -DHB_NO_BUFFER_VERIFY -DHB_NO_BUFFER_MESSAGE -DHB_NO_SETLOCALE -DHB_NO_GETENV -DHB_DISABLE_DEPRECATED -DHB_NO_ATEXIT -DHB_NO_PAINT -DHB_NO_COLOR -DHB_NO_MATH -DHB_NO_META -DHB_NO_NAME -DHB_NO_STYLE -I"$ft/include" -w -c "$hb/src/harfbuzz.cc" -o "$ob/harfbuzz.o"
   "$kit/$sdk/bin/llvm-ar" rcs "$ob/type.a" "$ob"/ft/*.o "$ob/harfbuzz.o"
 fi
-node "$here/assemble.mjs" "$root" "$ws"
+node "$here/assemble.mjs" "$root" "$ws" $less
 node "$here/stubs.mjs" "$root/blotion/native.blood" "$root/edit/files.blood" "$here/shelf.c" "$ws/type.inc" > "$ob/stubs.c"
 $cc -std=gnu2x -Wall -I"$ws" -I"$ft/include" -I"$hb/src" -c "$here/shelf.c" -o "$ob/shelf.o"
 $cc -std=gnu2x -w -c "$ob/stubs.c" -o "$ob/stubs.o"
@@ -32,5 +33,5 @@ $cc -std=gnu2x -w -c "$ob/stubs.c" -o "$ob/stubs.o"
 lib=$kit/$sdk/share/wasi-sysroot/lib/wasm32-wasip1
 # Blood links again only when this script changes, so it carries the sum of what it adds.
 printf '#!/bin/sh\n# %s\nexec "%s" "$@" "%s" "%s" "%s" "%s" "%s" "%s" --gc-sections --strip-all --allow-multiple-definition\n' "$(cat "$ob"/{shelf,stubs}.o "$ob/type.a" | cksum)" "$kit/$sdk/bin/wasm-ld" "$ob/shelf.o" "$ob/stubs.o" "$ob/type.a" "$lib/libsetjmp.a" "$lib/libc.a" "$(find "$kit/$sdk/lib/clang" -name libclang_rt.builtins*.a | grep -m1 wasip1/)" > "$ob/ld.sh"; chmod +x "$ob/ld.sh"
-(cd "$ws" && BLOOD_WASM_LD=$ob/ld.sh blood build edit --emit cdylib --target wasm32-unknown-unknown --opt 3 -o "$out")
+(cd "$ws" && BLOOD_WASM_LD=$ob/ld.sh blood build edit --emit cdylib --target wasm32-unknown-unknown --opt "${OPT:-3}" -o "$out")
 ls -l "$out" | awk '{print $5, $9}'
