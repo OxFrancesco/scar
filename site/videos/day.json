@@ -1,0 +1,13 @@
+{
+  "size": [720, 900],
+  "clips": [
+    {"id": "dawn", "src": "boat.mp4", "in": 1, "out": 3.6},
+    {"id": "noon", "src": "train.mp4", "in": 2, "out": 4.6},
+    {"id": "night", "src": "lighthouse.mp4", "in": 0.5, "out": 4}
+  ],
+  "layers": [
+    {"type": "text", "clip": "dawn", "text": "Out at six", "at": "top"},
+    {"type": "text", "clip": "noon", "text": "Lunch at one", "at": "top"},
+    {"type": "text", "clip": "night", "text": "Home by ten", "at": "top"}
+  ]
+}

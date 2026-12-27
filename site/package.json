@@ -1,0 +1,12 @@
+{
+  "name": "scar-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "deploy": "astro build && CLOUDFLARE_ACCOUNT_ID=157a8b025a13404b16f11ad7078e53f1 wrangler deploy"
+  },
+  "dependencies": { "astro": "7.5.3" },
+  "devDependencies": { "wrangler": "4.177.0" }
+}

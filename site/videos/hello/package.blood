@@ -1,0 +1,6 @@
+/// The first example on the page. `hello render OUT.mp4 -- FONT.ttf`
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [Dep { name: "blotion", allow_ffi: true }]
+}

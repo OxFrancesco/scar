@@ -1,0 +1,6 @@
+/// The video behind the red canvas. `reel render OUT.mp4`
+Package {
+    name: "reel"
+    entry: "reel.main"
+    deps: [Dep { name: "blotion", allow_ffi: true }]
+}

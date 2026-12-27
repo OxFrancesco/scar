@@ -1,0 +1,38 @@
+---
+// A video rendered with Scar, with its own time line. A slit marks every cut.
+interface Props { name: string; width: number; height: number; label: string; seconds: number; cuts?: number[]; side?: "one" | "two" }
+const { name, width, height, label, seconds, cuts = [], side = "two" } = Astro.props;
+---
+<figure class="player" data-player>
+  <div class={`film ${side}`}>
+  <video muted loop playsinline preload="none" width={width} height={height} style={`aspect-ratio: ${width} / ${height}`} data-src={`/videos/${name}.mp4`} data-poster={`/videos/${name}.webp`} aria-label={label}></video>
+  <noscript><img src={`/videos/${name}.webp`} width={width} height={height} alt={label} loading="lazy" /></noscript>
+  </div>
+  <div class="bar">
+    <button type="button" class="button ghost icon" aria-label="Play">
+      <!-- Scar's own icons: 24 by 24, 1.75 stroke, round ends. Play is the open cut of the app icon. -->
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="go" fill="currentColor" d="M7.5 3.75C8.4 8 12.5 10.9 19 12C12.5 13.1 8.4 16 7.5 20.25C6 14.7 6 9.3 7.5 3.75Z" /><path class="wait" d="M8.5 5v14M15.5 5v14" /></svg>
+    </button>
+    <span class="line">
+      {cuts.map((t) => <svg class="cut" viewBox="0 0 8 32" aria-hidden="true" style={`left: ${(t / seconds) * 100}%`}><path d="M4 0C8 10 8 22 4 32C0 22 0 10 4 0Z" /></svg>)}
+      <input type="range" min="0" max={seconds} step="0.01" value="0" aria-label={`Time in: ${label}`} />
+    </span>
+  </div>
+</figure>
+<style is:global>
+  .player .film { border-radius: var(--radius); corner-shape: squircle; background: var(--muted); overflow: hidden }
+  .player video, .player img { display: block; width: 100%; height: auto; object-fit: cover; cursor: pointer }
+  html:not(.js) .player video { display: none }
+  .player .bar { display: flex; align-items: center; gap: 10px; margin-top: 6px }
+  .player .bar .button { margin-left: -8px }
+  .player .wait, .player.playing .go { display: none }
+  .player.playing .wait { display: block }
+  .player .line { position: relative; flex: 1; height: 44px }
+  .player .cut { position: absolute; top: 8px; width: 7px; height: 28px; margin-left: -3.5px; fill: var(--primary); pointer-events: none }
+  .player input { -webkit-appearance: none; appearance: none; position: absolute; inset: 0; width: calc(100% + 12px); height: 100%; margin: 0 -6px; background: none; cursor: pointer; touch-action: pan-y }
+  .player .line::before { content: ""; position: absolute; inset: 21px 0; background: var(--input) }
+  .player input::-webkit-slider-runnable-track { height: 2px; background: none }
+  .player input::-moz-range-track { height: 2px; background: none }
+  .player input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 20px; margin-top: -9px; box-shadow: none; background: linear-gradient(var(--foreground) 0 0) center / 2px 100% no-repeat; border: 0; border-radius: 0 }
+  .player input::-moz-range-thumb { width: 12px; height: 20px; background: linear-gradient(var(--foreground) 0 0) center / 2px 100% no-repeat; border: 0; border-radius: 0 }
+</style>
