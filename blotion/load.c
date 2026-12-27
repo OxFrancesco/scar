@@ -191,7 +191,7 @@ static void *watch(void *o) {
     before = s; at = now;
     int share = (most + a.running) / (a.running + 1), to = limit;
     calm = tight ? 0 : calm + 1;
-    if (tight) to = limit / 2; else if (calm >= 4 && room > 200000000) to = limit + (limit + 1) / 2, calm = 0;
+    if (tight) to = limit / 2; else if (calm >= 2 && room > 200000000) to = limit * 2, calm = 0;
     if (to > share) to = share;
     if (to < 1) to = 1;
     if (to < limit) was_cut = 1;

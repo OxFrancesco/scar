@@ -16,12 +16,13 @@ folder, sides = os.path.abspath(sys.argv[1]), [a.split("=", 1) for a in sys.argv
 cases = os.environ.get("CASES", "feel,four,hog,killed,cache").split(","); d = tempfile.mkdtemp(prefix="blotion-load-", dir=os.environ.get("TMPDIR", "/tmp"))
 if os.environ.get("CPUS"): a, b = os.environ["CPUS"].split("-"); os.sched_setaffinity(0, range(int(a), int(b) + 1))
 def info(k): return next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith(k + ":")) / 1000
+def steal(): return int(open("/proc/stat").readline().split()[8]) / 100
 def killed(): return next(int(l.split()[1]) for l in open("/proc/vmstat") if l.startswith("oom_kill "))
 HOLD = "import mmap,sys\nm=mmap.mmap(-1,int(sys.argv[1])*1000000)\nm.write(b'x'*len(m)) if len(m)<3e8 else [m.write(b'x'*100000000) for _ in range(len(m)//100000000)]\nprint('ok',flush=True)\nsys.stdin.read()"
 def hold(mb): p = subprocess.Popen([sys.executable, "-c", HOLD, str(int(mb))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); p.stdout.readline(); return p
 def begin(side, name, *more, cache=None):
     prog, _, o = side.partition(":")
-    return subprocess.Popen([prog, "render", folder + "/minute.json", f"{d}/{name}.mp4", "--json", *(o.split()), *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=dict(os.environ, BLOTION_CACHE=cache or f"{d}/cache-{name}"))
+    return subprocess.Popen([prog, "render", folder + "/" + os.environ.get("FILM", "minute.json"), f"{d}/{name}.mp4", "--json", *(o.split()), *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=dict(os.environ, BLOTION_CACHE=cache or f"{d}/cache-{name}"))
 def frames(name): r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", f"{d}/{name}.mp4"], capture_output=True, text=True).stdout.strip(); return int(r or 0)
 class Watch:
     """The least memory left, looked at 50 times a second."""
@@ -49,8 +50,8 @@ if "feel" in cases:
     print("feel, idle: wakes up late by {} ms in the middle, {} in the worst of 100, {} at most; work takes {} ms, {} in the worst of 20, {} at most".format(*feel(5).communicate()[0].split()), flush=True)
     for turn in range(int(os.environ.get("TURNS", 2))):
         for n, s in sides:
-            p = begin(s, "f"); time.sleep(1.5); q = feel(4); v = q.communicate()[0].split(); r, a, _ = told(p); shutil.rmtree(d + "/cache-f", ignore_errors=True)
-            print("feel, {}: late by {} ms, {}, {}; work {} ms, {}, {}".format(n, *v) + ("" if r == 0 else f" and the render FAILED ({r})"), flush=True)
+            p = begin(s, "f"); time.sleep(1.5); a = steal(); q = feel(float(os.environ.get("FEEL", 4))); v = q.communicate()[0].split(); lost = steal() - a; r, a, _ = told(p); shutil.rmtree(d + "/cache-f", ignore_errors=True)
+            print("feel, {}: late by {} ms, {}, {}; work {} ms, {}, {}".format(n, *v) + ("" if r == 0 else f" and the render FAILED ({r})") + f"  (the host took {lost:.1f} s of processor time)", flush=True)
 for case in ("four", "hog", "killed"):
     if case not in cases: continue
     for n, s in sides:
