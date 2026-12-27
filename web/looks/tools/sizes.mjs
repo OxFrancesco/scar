@@ -1,0 +1,5 @@
+// The page with every size on it, tall enough that the browser draws all three.
+import { chromium } from "playwright-core";
+const b = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+for (const colorScheme of ["light", "dark"]) { const p = await b.newPage({ viewport: { width: 1480, height: 1920 }, colorScheme }), net = [], err = []; p.on("pageerror", (e) => err.push(String(e))); p.on("request", (r) => /^https?:/.test(r.url()) && net.push(r.url())); await p.goto(`file://${process.cwd()}/pages/sizes.html`); await p.waitForTimeout(3000); await p.screenshot({ path: `out/every-size-${colorScheme}.png` }); await p.click("#video"); await p.waitForTimeout(2000); await p.click("#theme"); await p.waitForTimeout(500); const f = p.frames().slice(1); console.log(colorScheme, "network", net.length, "errors", err.length, "| switched:", await Promise.all(f.map((x) => x.evaluate(() => [window.desk.name, document.documentElement.classList.contains("dark")].join(" "))))); await p.close(); }
+await b.close();
