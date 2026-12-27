@@ -31,8 +31,11 @@ export class TextPage {
     const size = new ResizeObserver(() => this.settle()); size.observe(this.page); this.ends.push(() => size.disconnect())
     this.write(); this.mark()
   }
-  close() { for (const f of this.ends) f(); this.page.remove(); this.o.onFloat(null) }
-  private hear(k: News) { if (k === "open") this.broken.clear(); if (k === "edit" || k === "open") this.write(); else if (k === "live") { if (this.handling) this.strikes(); else this.write() } else if (k === "sel" && !this.d.busy && !this.dragging && this.wanted() !== this.written) this.write(); if (k !== "time" && k !== "files") this.mark() }
+  close() { clearTimeout(this.due); for (const f of this.ends) f(); this.page.remove(); this.o.onFloat(null) }
+  private hear(k: News) { if (k === "open") this.broken.clear(); if (k === "edit" || k === "open") { clearTimeout(this.due); this.due = 0; this.write() } else if (k === "live") { if (this.handling) this.strikes(); else return this.soon() } else if (k === "sel" && !this.d.busy && !this.dragging && this.wanted() !== this.written) this.write(); if (k !== "time" && k !== "files") this.mark() }
+  /** While something is dragged in the timeline, the text follows ten times a second. */
+  private soon() { if (!this.due) this.due = window.setTimeout(() => { this.due = 0; this.write(); this.mark() }, 100) }
+  private due = 0
   /** Struck words stand in the text, or hide behind their marks. */
   showAll(on: boolean) { if (this.all === on) return; this.all = on; this.write(); this.mark() }
 

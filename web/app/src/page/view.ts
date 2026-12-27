@@ -34,7 +34,8 @@ const str = (v: unknown, other = "") => typeof v === "string" ? v : other
 const address = (list: string, i: number, item: Json) => str(item.id) || `${list}[${i}]`
 const KINDS: Record<string, Layer["kind"]> = { text: "title", image: "picture", captions: "captions" }
 
-export const viewOf = (core: Core, seconds: (src: string) => number): View => {
+/** `before` is the view it takes the place of: what stays the same is taken over from it. */
+export const viewOf = (core: Core, seconds: (src: string) => number, before?: View): View => {
   const doc = JSON.parse(core.text()) as Document, places = core.places(), answer = core.answer!
   const clips = doc.clips.map((json, index): Clip => ({ index, json, id: str(json.id, `clips[${index}]`), address: address("clips", index, json), src: str(json.src), in: num(json.in, 0), out: num(json.out, num(json.duration, seconds(str(json.src)))), zoom: num(json.zoom, 1), struck: (json.struck as Clip["struck"] | undefined) ?? [] }))
   const pieces = places.clips.map((p, i): Piece => {
@@ -44,8 +45,11 @@ export const viewOf = (core: Core, seconds: (src: string) => number): View => {
   })
   const layers = (doc.layers ?? []).map((json, index): Layer => { const p: Place | undefined = places.layers[index], at = str(json.at, "bottom"); return { index, json, id: str(json.id, `layers[${index}]`), address: address("layers", index, json), kind: KINDS[str(json.type)] ?? "other", text: str(json.text, str(json.src, str(json.type))), at: at === "top" || at === "center" ? at : "bottom", start: p?.start ?? 0, end: p?.end ?? 0 } })
   const k = (doc.audio ?? []).findIndex((a) => !a.voice), song = doc.audio?.[k]
-  const text = core.words(), words: Word[] = new Array(text.length), keys: string[] = new Array(text.length), rows = new Map<string, number>()
-  for (let i = 0; i < text.length; i++) { const w = words[i] = text.word(i), name = `${w.recording}.${w.word}`; let key = name; for (let n = 2; rows.has(key); n++) key = `${name}#${n}`; keys[i] = key; rows.set(key, i) }
+  const text = core.words(), words: Word[] = new Array(text.length), old = before?.words; let same = old?.length === text.length
+  for (let i = 0; i < text.length; i++) { const w = words[i] = text.word(i), o = same ? old![i]! : undefined; if (o && (o.word !== w.word || o.recording !== w.recording)) same = false }
+  // The names hang on the order alone, and most edits leave that as it is.
+  const keys = same ? before!.keys as string[] : new Array<string>(text.length), rows = same ? before!.rows as Map<string, number> : new Map<string, number>()
+  if (!same) for (let i = 0; i < text.length; i++) { const w = words[i]!, name = `${w.recording}.${w.word}`; let key = name; for (let n = 2; rows.has(key); n++) key = `${name}#${n}`; keys[i] = key; rows.set(key, i) }
   return { doc, clips, pieces, layers, music: song && { address: address("audio", k, song), volume: gain(song.volume, 1), duck: !!song.duck, json: song }, voice: gain(doc.clips.find((c) => c.volume !== undefined)?.volume, 1), seconds: answer.seconds, fps: answer.fps, words, recordings: text.recordings, keys, rows }
 }
 

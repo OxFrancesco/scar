@@ -7,7 +7,6 @@ import type { Disk } from "../../../media/src/mp4.ts"
 import { Previews } from "../../../media/src/previews.ts"
 import { adopt, drop, Reader } from "../../../media/src/reader.ts"
 import { open, type Playing, type Source } from "../../../media/src/source.ts"
-import { write } from "../../../media/src/write.ts"
 import { answer, type Known, type StageCalls } from "./protocol.ts"
 import { mix, openSound, type Sound } from "./sounds.ts"
 
@@ -167,6 +166,8 @@ const folder = async () => (await navigator.storage.getDirectory()).getDirectory
 const EVEN = (x: number) => Math.round(x / 2) * 2
 
 const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: StageCalls["export"]["say"]) => void) => Promise<StageCalls["export"]["done"]> = async (o, signal, say) => {
+  // Only an export needs the writer and its encoder for sound.
+  const { write } = await import("../../../media/src/write.ts")
   const mine = await coreAt(core?.answer ? Math.min(1, o.height / core.answer.height) : 1), a = mine.answer; if (!a?.ok) throw fail("unreadable", "This video can't be put together")
   const lost = a.files.filter((f) => !files.has(f) && !whole.has(f)); if (lost.length) throw fail("unreadable", `${lost.join(", ")} isn't here. Open it again first`)
   const factor = Math.min(1, o.height / a.height), width = EVEN(a.width * factor), tall = EVEN(a.height * factor), sheet = new OffscreenCanvas(width, tall), pen = new Draw(sheet, mine), all = stretches(mine), readers = new Map<string, Reader>(), sounds = new Map<string, Sound>(), plays = mine.sounds()
