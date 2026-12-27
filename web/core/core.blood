@@ -116,8 +116,10 @@ fn Core.staged(mut c: Core, mut d: Desk, move t: Timeline, v: std.json.Value) ->
 }
 fn Core.slot_of(mut c: Core, font: str) -> u64 needs { blotion.Native } fails { blotion.Refused } {
     for q in 0..c.slots.len() { if c.slots[q] == font { return q } }
+    // Written down once it's open: a font that isn't here yet is asked for again.
+    let slot = c.type.font(font)?
     c.slots.push(font.clone())
-    c.type.font(font)?
+    slot
 }
 
 /// Draws the letters that show on frame `n`, and forgets those that were on screen longest ago.
