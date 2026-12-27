@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Scar</title>
+  <path fill="#D9203C" d="M0 168C0 32 32 0 168 0H344C480 0 512 32 512 168V344C512 480 480 512 344 512H168C32 512 0 480 0 344Z"/>
+  <!-- The drop of the first icon, cut once. The lower piece has slipped along the cut. -->
+  <defs>
+    <path id="d" d="M256 56C296 150 396 208 396 316A140 140 0 0 1 116 316C116 208 216 150 256 56Z"/>
+    <clipPath id="a"><path d="M0 0H512V170L0 408Z"/></clipPath>
+    <clipPath id="b"><path d="M512 214V512H0V452Z"/></clipPath>
+  </defs>
+  <g fill="#FFF3EC"><g transform="translate(18 -8)"><use href="#d" clip-path="url(#a)"/></g><g transform="translate(-18 8)"><use href="#d" clip-path="url(#b)"/></g></g>
+</svg>
