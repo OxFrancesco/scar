@@ -1,9 +1,9 @@
 /// `edit`: a video from one JSON file, without writing or compiling a program. `AGENTS.md` here has the format and the usual steps.
-/// `blotion` is the command itself: it builds this package when Blotion changed, then runs it.
+/// `scar` is the command itself: it builds this package when Scar changed, then runs it.
 Package {
     name: "edit"
     entry: "edit.main"
-    deps: [Dep { name: "blotion", allow_ffi: true }]
+    deps: [Dep { name: "scar", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["edit_*"]
         linux: Link {

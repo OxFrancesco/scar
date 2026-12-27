@@ -3,15 +3,15 @@ namespace edit
 // Everything that's drawn once and used on many frames, and one frame of the video.
 
 /// A line of text as masks: the letters, their outline and their shadow.
-struct LineArt { ink: blotion.Stamp, edge: Option<blotion.Stamp>, shade: Option<blotion.Stamp>, x: f64, y: f64 }
+struct LineArt { ink: scar.Stamp, edge: Option<scar.Stamp>, shade: Option<scar.Stamp>, x: f64, y: f64 }
 /// One group of words as it's shown: from frame `first` to `last`, with times that count from frame `base`. That's the first frame of the clip it's
 /// said in, so a group looks the same to a cache wherever its clip goes.
-struct Line { first: u64, last: u64, base: u64, art: blotion.Captions }
+struct Line { first: u64, last: u64, base: u64, art: scar.Captions }
 /// What a layer needs besides its numbers.
-struct Art { lines: Vec<LineArt>, plate: Option<blotion.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
+struct Art { lines: Vec<LineArt>, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web, art: bool, named: Vec<str> }
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str> }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -19,17 +19,17 @@ fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 
 fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.num.max(z, k.scale) }; z }
 
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
-fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { blotion.Native, Probe, std.sys.Fs } fails { blotion.Refused } {
+fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
     let (w, h) = (even(t.w * k), even(t.h * k))
-    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), art, named: d.named.clone(), t: move t }
+    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: scar.Web.new(), art, named: d.named.clone(), t: move t }
     for i in 0..s.t.clips.len() {
         let pic = s.picture_of(s.t.clips[i].file, s.t.clips[i].shot.clone())?
         s.clip_pics.push(pic)
         let lut = s.lut_of(s.t.clips[i].grade.clone())?
         s.clip_luts.push(lut)
-        s.sides.push(blotion.Options.parse(if s.t.clips[i].side == "" { "{}" } else { "{\"direction\":\"${s.t.clips[i].side}\"}" })?)
+        s.sides.push(scar.Options.parse(if s.t.clips[i].side == "" { "{}" } else { "{\"direction\":\"${s.t.clips[i].side}\"}" })?)
     }
-    let type = blotion.Setter.new()
+    let type = scar.Setter.new()
     let slots: Vec<str> = []
     let pages = false
     for i in 0..s.t.layers.len() {
@@ -50,7 +50,7 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
     s
 }
 /// Fonts for HTML: the timeline's own by name, then the usual one for text that names none.
-fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     s.web.root = dir.clone()
     for w in [400.0f64, 700.0] { let f = usual_font(w); if f != "" { s.web.font("sans-serif", f, if f.contains("Variable") { 0.0 } else { w })? } }
     if v.get_view("fonts") is .Some(all) { if all is .Object { keys, values } { for i in 0..keys.len() {
@@ -60,7 +60,7 @@ fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { blotion.Native
     let e = first_there(EMOJI_FONTS)
     if e != "" { s.web.font("emoji", e, 400.0)? }
 }
-fn Stage.picture_of(mut s: Stage, f: Option<u64>, shot: Shot) -> Option<u64> needs { Probe, std.sys.Fs } fails { blotion.Refused } {
+fn Stage.picture_of(mut s: Stage, f: Option<u64>, shot: Shot) -> Option<u64> needs { Probe, std.sys.Fs } fails { scar.Refused } {
     let .Some(i) = f else { return .None }
     if !s.files[i].picture || !s.art { return .None }
     let q = shot.source(s.files[i])
@@ -72,20 +72,20 @@ fn Stage.picture_of(mut s: Stage, f: Option<u64>, shot: Shot) -> Option<u64> nee
     s.pics.push((key, picture(s.files[i], w, h)?))
     .Some(s.pics.len() - 1)
 }
-fn Stage.lut_of(mut s: Stage, g: Option<Grade>) -> Option<u64> needs { std.sys.Fs } fails { blotion.Refused } {
+fn Stage.lut_of(mut s: Stage, g: Option<Grade>) -> Option<u64> needs { std.sys.Fs } fails { scar.Refused } {
     let .Some(q) = g else { return .None }
     if q.name == "" || q.amount <= 0.0 || !s.art && !lower(q.name).ends_with(".cube") { return .None }
     for i in 0..s.luts.len() { if s.luts[i].0 == q.name { return .Some(i) } }
-    let l = if q.name.starts_with("/") || lower(q.name).ends_with(".cube") { blotion.Lut.parse(std.sys.Fs.read_text(q.name) catch { _ => fail blotion.Refused { why: "cannot read ${q.name}" } })? } else { blotion.look(q.name)? }
+    let l = if q.name.starts_with("/") || lower(q.name).ends_with(".cube") { scar.Lut.parse(std.sys.Fs.read_text(q.name) catch { _ => fail scar.Refused { why: "cannot read ${q.name}" } })? } else { scar.look(q.name)? }
     s.luts.push((q.name.clone(), move l))
     .Some(s.luts.len() - 1)
 }
 
 // ---- text
 
-fn Type.font_at(t: Type, slot: u64, k: f64) -> blotion.Font { blotion.Font { slot, size: t.size * k, tracking: t.tracking * k, weight: t.weight } }
+fn Type.font_at(t: Type, slot: u64, k: f64) -> scar.Font { scar.Font { slot, size: t.size * k, tracking: t.tracking * k, weight: t.weight } }
 
-fn Stage.set_text(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { blotion.Native } fails { blotion.Refused } {
+fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native } fails { scar.Refused } {
     // Lines break at full size, so a draft breaks them in the same places.
     let whole = l.type.font_at(slot, 1.0)
     let rows = type.wrap(l.words, whole, l.width)?
@@ -100,26 +100,26 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u
     for i in 0..rows.len() {
         if rows[i].trim() == "" || !s.art { continue }
         let ink = type.set(rows[i], f, step * k, 0.0)?
-        let edge: Option<blotion.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(rows[i], f, step * k)?.stroke(blotion.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
-        let shade: Option<blotion.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
+        let edge: Option<scar.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(rows[i], f, step * k)?.stroke(scar.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
+        let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
         a.lines.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((x + l.pad + (wide - widths[i]) * l.align) * s.kx + 0.5), y: std.f64.floor((y + l.pad + step * i.to_f64()) * k + 0.5) })
     }
-    if l.plate is .Some(_) { a.plate = .Some(blotion.Place { x, y, w: bw, h: bh }) }
+    if l.plate is .Some(_) { a.plate = .Some(scar.Place { x, y, w: bw, h: bh }) }
     let z = zone(s.t.w, s.t.h, y + bh)
     if wide > l.width + 1.0 { d.warn(path, "$path has a word wider than its width of ${shown(l.width)}. Make size smaller than ${shown(l.type.size * l.width / wide)}") }
     else if x < z.x - 1.0 || y < z.y - 1.0 || x + bw > z.x + z.w + 1.0 || y + bh > z.y + z.h + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
 
 /// The words of a caption file, by its own clock in milliseconds.
-fn words_of(l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs } fails { blotion.Refused } {
-    let doc = std.sys.Fs.read_text(l.src) catch { _ => fail blotion.Refused { why: "cannot read ${l.src}" } }
+fn words_of(l: Layer) -> Vec<scar.Caption> needs { std.sys.Fs } fails { scar.Refused } {
+    let doc = std.sys.Fs.read_text(l.src) catch { _ => fail scar.Refused { why: "cannot read ${l.src}" } }
     let t = doc.trim()
     let cues = false
-    let all = if t.starts_with("[") { blotion.parse_captions(t)? } else if t.starts_with("{") { blotion.captions_from_words(t)? } else { cues = true; blotion.parse_srt(t)? }
+    let all = if t.starts_with("[") { scar.parse_captions(t)? } else if t.starts_with("{") { scar.captions_from_words(t)? } else { cues = true; scar.parse_srt(t)? }
     // Some tools hand over pieces of words, and say with a space in front where a new one starts.
     let spaced = cues
     for i in 1..std.num.max(all.len(), 1) { if all[i].text.starts_with(" ") { spaced = true } }
-    let words: Vec<blotion.Caption> = []
+    let words: Vec<scar.Caption> = []
     for c in all {
         let parts = [p.clone() for p in c.text.replace("\n", " ").split(" ") if p != ""]
         if parts.len() == 0 { continue }
@@ -130,7 +130,7 @@ fn words_of(l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs } fails { bloti
         let at = c.startMs
         for i in 0..parts.len() {
             let to = at + (c.endMs - c.startMs) * (parts[i].len() + 1).to_f64() / letters.to_f64()
-            if !(i == 0 && words.len() > 0 && spaced && !cues && !c.text.starts_with(" ")) { words.push(blotion.Caption { text: parts[i].clone(), startMs: at, endMs: to, timestampMs: .None, confidence: .None }) }
+            if !(i == 0 && words.len() > 0 && spaced && !cues && !c.text.starts_with(" ")) { words.push(scar.Caption { text: parts[i].clone(), startMs: at, endMs: to, timestampMs: .None, confidence: .None }) }
             at = to
         }
     }
@@ -193,7 +193,7 @@ fn ends_sentence(w: str) -> bool { let t = w.replace("\"", "").replace("”", ""
 
 /// Groups the words of a recording as if all of it were shown, and gives each word the number of its group. Nothing here knows about cuts, so
 /// they can't move the groups of words they don't touch. Between pauses and ends of sentences the words are spread evenly.
-fn groups(words: Vec<blotion.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<u64> {
+fn groups(words: Vec<scar.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<u64> {
     let n = words.len()
     let o: Vec<u64> = Vec.filled<u64>(n, 0u64)
     let count: u64 = 0
@@ -223,7 +223,7 @@ fn groups(words: Vec<blotion.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<
 struct Shown { word: u64, group: u64, clip: u64, base: u64, from: f64, to: f64 }
 
 /// The words that are left after the cuts, in the order they're heard.
-fn Stage.heard(s: Stage, l: Layer, words: Vec<blotion.Caption>, wide: [f64], m: Room) -> Vec<Shown> {
+fn Stage.heard(s: Stage, l: Layer, words: Vec<scar.Caption>, wide: [f64], m: Room) -> Vec<Shown> {
     let o: Vec<Shown> = []
     let tick = 1000.0 / s.t.fps.to_f64()
     if l.of == "" {
@@ -255,7 +255,7 @@ fn Shown.ends(a: Shown, b: Shown, tick: f64) -> f64 { if a.base == b.base { b.to
 
 /// Whether `b` can stand in one group with `a` just before it: the recording goes on there, give or take a word that was cut out, and there's no
 /// pause and no end of a sentence between them.
-fn goes_on(words: Vec<blotion.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
+fn goes_on(words: Vec<scar.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
     if b.word <= a.word || b.word - a.word > 3 { return false }
     if b.word - a.word > 1 && words[b.word].startMs - words[a.word].endMs > 1200.0 { return false }
     a.starts(b, tick) - a.to <= PAUSE && !ends_sentence(words[a.word].text)
@@ -263,7 +263,7 @@ fn goes_on(words: Vec<blotion.Caption>, a: Shown, b: Shown, tick: f64) -> bool {
 
 /// The groups to show, as from and to in `all`. They're the recording's own, less what was cut out. Where that leaves a short word by itself, it
 /// joins the group beside it, or the two share their words. Nothing further away changes.
-fn lines_of(words: Vec<blotion.Caption>, all: Vec<Shown>, wide: [f64], m: Room, tick: f64) -> Vec<(u64, u64)> {
+fn lines_of(words: Vec<scar.Caption>, all: Vec<Shown>, wide: [f64], m: Room, tick: f64) -> Vec<(u64, u64)> {
     let raw: Vec<(u64, u64)> = []
     for i in 0..all.len() {
         let n = raw.len()
@@ -308,8 +308,8 @@ fn Stage.is_more(s: Stage, k: u64) -> bool {
     a.src == b.src && a.speed == b.speed && b.lap == 0.0 && std.f64.abs(b.from - a.to) < 0.002
 }
 
-fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
-    let words = words_of(l) catch { blotion.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
+fn Stage.set_captions(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let words = words_of(l) catch { scar.Refused { why } => { d.bad("$path.src", "$path.src: $why"); return } }
     let whole = l.type.font_at(slot, 1.0)
     let m = Room { width: l.width, gap: type.width(" ", whole)?, lines: l.lines, hold: l.hold * 1000.0 }
     let widths: Vec<f64> = []
@@ -324,7 +324,7 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
     let high = step * l.lines.to_f64()
     let (x, y) = l.spot.corner(s.t.w, s.t.h, l.width, high)
     let k = s.ky
-    let style = blotion.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop }
+    let style = scar.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop }
     // A line may start on a cut close by, and the one before it ends there. So lines and clips change together, and an edit in one clip leaves the
     // lines of the others alone.
     let begins: Vec<f64> = []
@@ -338,12 +338,12 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
         let stop = end + 350.0
         if i + 1 < lines.len() { let h = all[lines[i + 1].0]; stop = std.num.max(std.num.min(stop, head.starts(Shown { from: begins[i + 1], ..h }, tick)), begins[i]) }
         if l.of != "" { let e = tail.clip; while s.is_more(e + 1) { e += 1 }; let c = s.t.clips[e]; stop = std.num.min(stop, ((c.first + c.frames).to_f64() - head.base.to_f64()) * tick) }
-        let p = blotion.Page { text: "", start: begins[i], len: stop - begins[i], tokens: [] }
+        let p = scar.Page { text: "", start: begins[i], len: stop - begins[i], tokens: [] }
         for q in lines[i].0..lines[i].1 {
             let to = head.ends(all[q], tick)
             // Between two words of a group the first one stays lit.
             if q + 1 < lines[i].1 { let next = head.starts(all[q + 1], tick); if next - to < 250.0 { to = next } }
-            p.tokens.push(blotion.Token { text: words[all[q].word].text.clone(), from: head.starts(all[q], tick), to })
+            p.tokens.push(scar.Token { text: words[all[q].word].text.clone(), from: head.starts(all[q], tick), to })
         }
         // Groups said mostly under a headline go, and the others wait for it, so none flashes up.
         let zero = head.base.to_f64() * tick
@@ -357,7 +357,7 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
         // The frames whose middle it covers, and one more at each end that may.
         let first = std.f64.floor(p.start / tick).to_u64()
         let last = std.f64.ceil((p.start + p.len) / tick).to_u64() + 1
-        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: type.captions([move p], blotion.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style })? })
+        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: type.captions([move p], scar.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style })? })
     }
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
@@ -365,10 +365,10 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
 
 // ---- one frame
 
-fn times(p: blotion.Place, kx: f64, ky: f64) -> blotion.Place { blotion.Place { x: p.x * kx, y: p.y * ky, w: p.w * kx, h: p.h * ky } }
+fn times(p: scar.Place, kx: f64, ky: f64) -> scar.Place { scar.Place { x: p.x * kx, y: p.y * ky, w: p.w * kx, h: p.h * ky } }
 
 /// The part of the picture that shows for a key, in the file's pixels. It never reaches past the edge of what's used.
-fn Shot.window(s: Shot, q: blotion.Place, k: Key, contain: bool) -> blotion.Place {
+fn Shot.window(s: Shot, q: scar.Place, k: Key, contain: bool) -> scar.Place {
     let (ax, ay) = (s.box.w / q.w, s.box.h / q.h)
     let z = (if (ax > ay) != contain { ax } else { ay }) * k.scale
     let (w, h) = (s.box.w / z, s.box.h / z)
@@ -376,12 +376,12 @@ fn Shot.window(s: Shot, q: blotion.Place, k: Key, contain: bool) -> blotion.Plac
     let (px, py) = if k.scale > 1.0001 { (k.x, k.y) } else { (s.fx, s.fy) }
     let x = if w >= q.w { (q.w - w) / 2.0 } else { std.num.clamp(px * q.w - w / 2.0, 0.0, q.w - w) }
     let y = if h >= q.h { (q.h - h) / 2.0 } else { std.num.clamp(py * q.h - h / 2.0, 0.0, q.h - h) }
-    blotion.Place { x: q.x + x, y: q.y + y, w, h }
+    scar.Place { x: q.x + x, y: q.y + y, w, h }
 }
 /// The same at `t` seconds, on its way from one key to the next. Windows inside the picture have only such windows between them.
-fn Shot.seen(s: Shot, q: blotion.Place, t: f64) -> blotion.Place {
+fn Shot.seen(s: Shot, q: scar.Place, t: f64) -> scar.Place {
     let n = s.keys.len()
-    if n == 0 { return s.window(q, Key { t: 0.0, scale: 1.0, x: s.fx, y: s.fy, ease: blotion.linear() }, s.contain) }
+    if n == 0 { return s.window(q, Key { t: 0.0, scale: 1.0, x: s.fx, y: s.fy, ease: scar.linear() }, s.contain) }
     let i: u64 = 0
     while i < n && s.keys[i].t <= t { i += 1 }
     if i == 0 { return s.window(q, s.keys[0], s.contain) }
@@ -389,69 +389,69 @@ fn Shot.seen(s: Shot, q: blotion.Place, t: f64) -> blotion.Place {
     let a = s.window(q, s.keys[i - 1], s.contain)
     let b = s.window(q, s.keys[i], s.contain)
     let p = s.keys[i].ease.at((t - s.keys[i - 1].t) / (s.keys[i].t - s.keys[i - 1].t))
-    blotion.Place { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p, h: a.h + (b.h - a.h) * p }
+    scar.Place { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, w: a.w + (b.w - a.w) * p, h: a.h + (b.h - a.h) * p }
 }
 
 /// Lays a clip's or a layer's picture. `at` is the second of its file, `t` the second since it came on, and `move_to` where its box is now.
-fn Stage.lay(s: Stage, mut f: blotion.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, box: blotion.Place, opacity: f64) needs { blotion.Native } fails { blotion.Refused } {
+fn Stage.lay(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, box: scar.Place, opacity: f64) needs { scar.Native } fails { scar.Refused } {
     let i = s.files[file]
     let q = shot.source(i)
     let b = times(box, s.kx, s.ky)
     if shot.blurred {
         let g = f.open_solid()
-        g.clear(blotion.ink(0))
-        s.lay_window(mut g, file, pic, shot.window(q, Key { t: 0.0, scale: 1.0, x: 0.5, y: 0.5, ease: blotion.linear() }, false), q, at, b, blotion.Look {})?
+        g.clear(scar.ink(0))
+        s.lay_window(mut g, file, pic, shot.window(q, Key { t: 0.0, scale: 1.0, x: 0.5, y: 0.5, ease: scar.linear() }, false), q, at, b, scar.Look {})?
         g.blur(b.h / 40.0)
-        g.tone(blotion.Tone {}.brightness(0.6), .None)
-        f.close(move g, blotion.Look { inside: .Some(b), radius: shot.radius * s.ky, opacity })
+        g.tone(scar.Tone {}.brightness(0.6), .None)
+        f.close(move g, scar.Look { inside: .Some(b), radius: shot.radius * s.ky, opacity })
     }
-    s.lay_window(mut f, file, pic, shot.seen(q, t), q, at, b, blotion.Look { radius: shot.radius * s.ky, opacity })?
+    s.lay_window(mut f, file, pic, shot.seen(q, t), q, at, b, scar.Look { radius: shot.radius * s.ky, opacity })?
 }
 /// Lays the file so that `win` of it fills the box, and shows no more than the part `q` that's used.
-fn Stage.lay_window(s: Stage, mut f: blotion.Frame, file: u64, pic: Option<u64>, win: blotion.Place, q: blotion.Place, at: f64, b: blotion.Place, look: blotion.Look) needs { blotion.Native } fails { blotion.Refused } {
+fn Stage.lay_window(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, win: scar.Place, q: scar.Place, at: f64, b: scar.Place, look: scar.Look) needs { scar.Native } fails { scar.Refused } {
     let i = s.files[file]
     let (kx, ky) = (b.w / win.w, b.h / win.h)
-    let to = blotion.Place { x: b.x - win.x * kx, y: b.y - win.y * ky, w: i.w.to_f64() * kx, h: i.h.to_f64() * ky }
-    let used = blotion.Place { x: b.x + (q.x - win.x) * kx, y: b.y + (q.y - win.y) * ky, w: q.w * kx, h: q.h * ky }
+    let to = scar.Place { x: b.x - win.x * kx, y: b.y - win.y * ky, w: i.w.to_f64() * kx, h: i.h.to_f64() * ky }
+    let used = scar.Place { x: b.x + (q.x - win.x) * kx, y: b.y + (q.y - win.y) * ky, w: q.w * kx, h: q.h * ky }
     let (x0, y0) = (std.num.max(used.x, b.x), std.num.max(used.y, b.y))
-    let cut = blotion.Place { x: x0, y: y0, w: std.num.min(used.x + used.w, b.x + b.w) - x0, h: std.num.min(used.y + used.h, b.y + b.h) - y0 }
+    let cut = scar.Place { x: x0, y: y0, w: std.num.min(used.x + used.w, b.x + b.w) - x0, h: std.num.min(used.y + used.h, b.y + b.h) - y0 }
     // Nothing to cut away when the frame does it already.
     let free = look.radius <= 0.0 && cut.x <= 0.01 && cut.y <= 0.01 && cut.x + cut.w >= s.w.to_f64() - 0.01 && cut.y + cut.h >= s.h.to_f64() - 0.01 && q.w >= i.w.to_f64() - 0.01 && q.h >= i.h.to_f64() - 0.01
-    let l = blotion.Look { inside: if free { .None } else { .Some(cut) }, ..look }
+    let l = scar.Look { inside: if free { .None } else { .Some(cut) }, ..look }
     if pic is .Some(p) { f.picture(s.pics[p].1, to, l) } else { f.video(i.path, at, to, l)? }
 }
 
-fn Stage.graded(s: Stage, mut f: blotion.Frame, g: Option<Grade>, lut: Option<u64>) {
+fn Stage.graded(s: Stage, mut f: scar.Frame, g: Option<Grade>, lut: Option<u64>) {
     if g is .Some(q) { if q.tone is .Some(t) { f.tone(t, .None) }; if lut is .Some(i) { f.lut(s.luts[i].1, q.amount) } }
 }
 
 /// The file's second for the `k`th frame of a clip or layer, kept inside of what the clip uses, so no picture from beyond a cut slips in.
 fn Stage.moment(s: Stage, k: u64, from: f64, to: f64, speed: f64) -> f64 {
     let fps = s.t.fps.to_f64()
-    // Blotion looks this far ahead, so rounding never shows the picture before.
+    // Scar looks this far ahead, so rounding never shows the picture before.
     let ahead = 0.5 / fps - 0.0002
     let at = from + k.to_f64() / fps * speed + ahead
     std.num.max(std.num.min(at, to - 0.001), from + 0.0005) - ahead
 }
 
 /// A clip by itself over the whole frame.
-fn Stage.clip(s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { blotion.Native } fails { blotion.Refused } {
+fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native } fails { scar.Refused } {
     let c = s.t.clips[i]
     let fps = s.t.fps.to_f64()
     // Counted in whole frames from the clip's first one, so moving a clip changes none of its numbers and a cache knows its pictures again.
     let t = (n - c.first).to_f64() / fps
-    f.clear(blotion.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
+    f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
     if c.file is .Some(k) {
         let at = s.moment(n - c.first, c.from, c.to, c.speed)
         s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
     }
     s.graded(mut f, c.grade, s.clip_luts[i])
     let show = fades(t + 0.5 / fps, c.len, c.fade_in, c.fade_out)
-    if show < 1.0 { f.rect(blotion.place(0, 0, s.w, s.h), blotion.ink(s.t.back.rgb), blotion.Look { opacity: 1.0 - show }) }
+    if show < 1.0 { f.rect(scar.place(0, 0, s.w, s.h), scar.ink(s.t.back.rgb), scar.Look { opacity: 1.0 - show }) }
 }
 
 /// Draws frame `n`.
-fn Stage.draw(mut s: Stage, mut f: blotion.Frame, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let fps = s.t.fps.to_f64()
     let any = false
     for i in 0..s.t.clips.len() {
@@ -461,21 +461,21 @@ fn Stage.draw(mut s: Stage, mut f: blotion.Frame, n: u64) needs { blotion.Native
             let p = unit(((n - c.first).to_f64() + 0.5) / fps / c.lap)
             let g = f.open_solid()
             s.clip(mut g, i, n)?
-            let smooth = if c.join == "fade" || c.join == "dissolve" { p } else { blotion.ease(.Cubic).in_out().at(p) }
+            let smooth = if c.join == "fade" || c.join == "dissolve" { p } else { scar.ease(.Cubic).in_out().at(p) }
             let _ = f.transition_named(move g, c.join, s.sides[i], smooth)
         } else { s.clip(mut f, i, n)? }
         any = true
     }
-    if !any { f.clear(blotion.ink(s.t.back.rgb)) }
+    if !any { f.clear(scar.ink(s.t.back.rgb)) }
     for i in 0..s.t.layers.len() { if n >= s.t.layers[i].first && n < s.t.layers[i].last { s.layer(mut f, i, n)? } }
 }
 
-fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let fps = s.t.fps.to_f64()
     let t = (n - s.t.layers[i].first).to_f64() / fps
     let left = (s.t.layers[i].last - n).to_f64() / fps
     // How far it has come in, or gone out: fast first, then settling.
-    let out = blotion.ease(.Cubic).out()
+    let out = scar.ease(.Cubic).out()
     let (e, x) = (s.t.layers[i].enter, s.t.layers[i].exit)
     let a = if e.kind > 0 && e.seconds > 0.0 { out.at(unit((t + 0.5 / fps) / e.seconds)) } else { 1.0 }
     let b = if x.kind > 0 && x.seconds > 0.0 { out.at(unit((left - 0.5 / fps) / x.seconds)) } else { 1.0 }
@@ -489,13 +489,13 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
         let o = l.shot.box
-        let box = blotion.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
+        let box = scar.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
         let at = if l.kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
         if l.grade is .Some(_) {
             let g = f.open()
             s.lay(mut g, q, s.arts[i].pic, l.shot, at, t, box, 1.0)?
             s.graded(mut g, l.grade, s.arts[i].lut)
-            f.close(move g, blotion.Look { opacity })
+            f.close(move g, scar.Look { opacity })
         } else { s.lay(mut f, q, s.arts[i].pic, l.shot, at, t, box, opacity)? }
         return
     }
@@ -504,7 +504,7 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
             if n < c.first || n >= c.last { continue }
             let ms = ((n - c.base).to_f64() + 0.5) * (1000.0 / fps)
             if opacity >= 1.0 && dx == 0.0 && dy == 0.0 { f.captions(c.art, ms) }
-            else { let g = f.open(); g.captions(c.art, ms); f.close(move g, blotion.Look { opacity, matrix: .Some(blotion.Matrix {}.move_by(dx * s.kx, dy * s.ky)) }) }
+            else { let g = f.open(); g.captions(c.art, ms); f.close(move g, scar.Look { opacity, matrix: .Some(scar.Matrix {}.move_by(dx * s.kx, dy * s.ky)) }) }
         }
         return
     }
@@ -519,14 +519,14 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
         if whole && s.kx == 1.0 && s.ky == 1.0 { f.html_in(mut s.web, words, o)?; return }
         let g = f.open()
         g.html_in(mut s.web, if s.kx == 1.0 { words } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale(${s.kx},${s.ky})\">$words</div>" }, times(o, s.kx, s.ky))?
-        f.close(move g, blotion.Look { opacity, matrix: if whole { .None } else { .Some(blotion.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })
+        f.close(move g, scar.Look { opacity, matrix: if whole { .None } else { .Some(scar.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })
         return
     }
     if whole { s.words(mut f, i); return }
     let g = f.open()
     s.words(mut g, i)
     let mid = if s.arts[i].plate is .Some(q) { (q.x + q.w / 2.0, q.y + q.h / 2.0) } else { s.middle(i) }
-    f.close(move g, blotion.Look { opacity, matrix: .Some(blotion.Matrix {}.scale(k, k).around(mid.0 * s.kx, mid.1 * s.ky).move_by(dx * s.kx, dy * s.ky)) })
+    f.close(move g, scar.Look { opacity, matrix: .Some(scar.Matrix {}.scale(k, k).around(mid.0 * s.kx, mid.1 * s.ky).move_by(dx * s.kx, dy * s.ky)) })
 }
 fn Stage.middle(s: Stage, i: u64) -> (f64, f64) {
     let a = s.arts[i]
@@ -535,12 +535,12 @@ fn Stage.middle(s: Stage, i: u64) -> (f64, f64) {
     for l in a.lines { x0 = std.num.min(x0, l.x); x1 = std.num.max(x1, l.x + l.ink.w.to_f64()) }
     ((x0 + x1) / 2.0 / s.kx, (a.lines[0].y + a.lines[a.lines.len() - 1].y + s.t.layers[i].type.size * s.ky) / 2.0 / s.ky)
 }
-fn Stage.words(s: Stage, mut f: blotion.Frame, i: u64) {
+fn Stage.words(s: Stage, mut f: scar.Frame, i: u64) {
     let l = s.t.layers[i]
     let a = s.arts[i]
-    if a.plate is .Some(p) { if l.plate is .Some(c) { f.rect(times(p, s.kx, s.ky), blotion.ink(c.rgb), blotion.Look { radius: l.round * s.ky, opacity: c.a }) } }
-    let none = blotion.Look {}
-    for q in a.lines { if q.shade is .Some(d) { f.stamp(d, q.x, q.y + l.type.shadow * s.ky * 0.5, blotion.ink(0), blotion.Look { opacity: 0.8 }) } }
-    for q in a.lines { if q.edge is .Some(e) { f.stamp(e, q.x, q.y, blotion.ink(l.type.edge.rgb), none) } }
-    for q in a.lines { f.stamp(q.ink, q.x, q.y, blotion.ink(l.type.color.rgb), blotion.Look { opacity: l.type.color.a }) }
+    if a.plate is .Some(p) { if l.plate is .Some(c) { f.rect(times(p, s.kx, s.ky), scar.ink(c.rgb), scar.Look { radius: l.round * s.ky, opacity: c.a }) } }
+    let none = scar.Look {}
+    for q in a.lines { if q.shade is .Some(d) { f.stamp(d, q.x, q.y + l.type.shadow * s.ky * 0.5, scar.ink(0), scar.Look { opacity: 0.8 }) } }
+    for q in a.lines { if q.edge is .Some(e) { f.stamp(e, q.x, q.y, scar.ink(l.type.edge.rgb), none) } }
+    for q in a.lines { f.stamp(q.ink, q.x, q.y, scar.ink(l.type.color.rgb), scar.Look { opacity: l.type.color.a }) }
 }

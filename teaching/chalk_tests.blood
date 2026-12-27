@@ -141,28 +141,28 @@ test "fallen writing is gone in the end" {
 }
 
 test "the mask shows the white plate where there's chalk and the plate elsewhere" {
-    let f = blotion.Frame.new(320, 200)
-    f.clear(blotion.Ink { y: 50, u: 120, v: 124 })
+    let f = scar.Frame.new(320, 200)
+    f.clear(scar.Ink { y: 50, u: 120, v: 124 })
     let l = ChalkLines.new(0.2, 1)
     l.line(0.2, 0.5, 1.4, 0.5)
     let m = ChalkMask.new(320, 200)
     m.draw(l, ChalkLook { width: 0.1, rough: 0.0, dust: 0.0, double: 0.0 }, ChalkView.flat(0.0, 0.0, 200.0, 5.0), 1.0e9)
     let white = f.open_solid()
-    white.clear(blotion.Ink { y: 220, u: 110, v: 140 })
+    white.clear(scar.Ink { y: 220, u: 110, v: 140 })
     m.show(mut f, move white)
     assert f.px[100 * 320 + 160] > 180 && f.px[20 * 320 + 160] == 50
     assert f.px[320 * 200 + 50 * 160 + 80] < 115 && f.px[320 * 200 + 10 * 160 + 80] == 120
 }
 
 test "a script is read, and says what it can't read" {
-    let s = try { ChalkScript.parse("{\"shots\": [{\"name\": \"a\", \"view\": [[0, 0, 0, 100], [2, 0, 0, 400]], \"stick\": {}, \"items\": [{\"text\": \"Hi\", \"u\": 0.2, \"v\": 0.5, \"size\": 0.3, \"from\": 1, \"to\": 2}, {\"tally\": 7, \"u\": 0.2, \"v\": 0.7, \"size\": 0.1, \"from\": 3, \"to\": 4}]}]}")? } catch { blotion.Refused { .. } => ChalkScript { shots: [] } }
+    let s = try { ChalkScript.parse("{\"shots\": [{\"name\": \"a\", \"view\": [[0, 0, 0, 100], [2, 0, 0, 400]], \"stick\": {}, \"items\": [{\"text\": \"Hi\", \"u\": 0.2, \"v\": 0.5, \"size\": 0.3, \"from\": 1, \"to\": 2}, {\"tally\": 7, \"u\": 0.2, \"v\": 0.7, \"size\": 0.1, \"from\": 3, \"to\": 4}]}]}")? } catch { scar.Refused { .. } => ChalkScript { shots: [] } }
     assert s.shots.len() == 1 && s.find("a") is .Some(_) && s.find("b") is .None
     assert std.f64.abs(s.shots[0].view(1.0).scale(0.0, 0.0) - 200.0) < 0.001
     let .Some(p) = s.shots[0].pen(2.5) else { assert false; return }
     assert p.u > 0.1
     let m = ChalkMask.new(320, 200)
     s.shots[0].draw(mut m, s.shots[0].view(0.5), 0.5, 1.0)
-    let bad = try { let _ = ChalkScript.parse("{}")?; "" } catch { blotion.Refused { why } => why }
+    let bad = try { let _ = ChalkScript.parse("{}")?; "" } catch { scar.Refused { why } => why }
     assert bad == "this script has no shots"
 }
 

@@ -20,7 +20,7 @@ fn parts() -> Vec<Part> {
     }
     sun.last(1.6)
     let leaf = teaching.ChalkLines.new(0.12, 5)
-    leaf.path(blotion.Path.parse("M 1.62 1.04 C 1.66 0.80 1.90 0.74 2.10 0.78 C 2.08 0.98 1.90 1.12 1.62 1.04 M 1.54 1.14 C 1.70 0.98 1.86 0.90 2.02 0.83"))
+    leaf.path(scar.Path.parse("M 1.62 1.04 C 1.66 0.80 1.90 0.74 2.10 0.78 C 2.08 0.98 1.90 1.12 1.62 1.04 M 1.54 1.14 C 1.70 0.98 1.86 0.90 2.02 0.83"))
     leaf.last(1.3)
     let light = teaching.ChalkLines.new(0.1, 6)
     light.arrow(1.02, 0.92, 1.50, 0.92, 0.07)
@@ -43,20 +43,20 @@ fn parts() -> Vec<Part> {
 
 /// Close to the first letters, then back until the whole board shows. Metres to pixels, and the point in the middle of the picture.
 fn camera(t: f64) -> (f64, f64, f64) {
-    let out = blotion.bezier(0.6, 0.0, 0.2, 1.0)
-    let k = blotion.track(t, [0.0, 0.5, 3.4], [0.0, 0.02, 1.0], out)
+    let out = scar.bezier(0.6, 0.0, 0.2, 1.0)
+    let k = scar.track(t, [0.0, 0.5, 3.4], [0.0, 0.02, 1.0], out)
     let scale = std.f64.exp(std.f64.ln(3000.0) + (std.f64.ln(430.0) - std.f64.ln(3000.0)) * k)
     (scale, 0.62 + (2.1 - 0.62) * (1.0 - scale / 3000.0) / (1.0 - 430.0 / 3000.0), 0.36 + (0.70 - 0.36) * (1.0 - scale / 3000.0) / (1.0 - 430.0 / 3000.0))
 }
 
-fn draw(mut f: blotion.Frame, mut m: teaching.ChalkMask, b: teaching.ChalkBoard, p: Vec<Part>, wipe: teaching.ChalkLines, t: f64) {
+fn draw(mut f: scar.Frame, mut m: teaching.ChalkMask, b: teaching.ChalkBoard, p: Vec<Part>, wipe: teaching.ChalkLines, t: f64) {
     let (scale, cu, cv) = camera(t)
     let x = 960.0 - cu * scale
     let y = 540.0 - cv * scale
     // The wall, and a wooden frame with a ledge for the chalk.
-    f.clear(blotion.ink(0x3a4632))
-    f.rect(blotion.Place { x: x - 0.06 * scale, y: y - 0.06 * scale, w: (WIDE + 0.12) * scale, h: (HIGH + 0.12) * scale }, blotion.ink(0x5a3419), blotion.Look {})
-    f.rect(blotion.Place { x: x - 0.09 * scale, y: y + (HIGH + 0.035) * scale, w: (WIDE + 0.18) * scale, h: 0.05 * scale }, blotion.ink(0x7a4a26), blotion.Look {})
+    f.clear(scar.ink(0x3a4632))
+    f.rect(scar.Place { x: x - 0.06 * scale, y: y - 0.06 * scale, w: (WIDE + 0.12) * scale, h: (HIGH + 0.12) * scale }, scar.ink(0x5a3419), scar.Look {})
+    f.rect(scar.Place { x: x - 0.09 * scale, y: y + (HIGH + 0.035) * scale, w: (WIDE + 0.18) * scale, h: 0.05 * scale }, scar.ink(0x7a4a26), scar.Look {})
     let view = b.show(mut f, x, y, scale)
     let white = b.lit(mut f, x, y, scale)
     if f.custom([t, 1.0]) { m.show(mut f, move white); return }
@@ -88,9 +88,9 @@ fn draw(mut f: blotion.Frame, mut m: teaching.ChalkMask, b: teaching.ChalkBoard,
     m.show(mut f, move white)
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    let j = c.start(blotion.Video { w: 1920, h: 1080, fps: 30, frames: 420 })?
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    let j = c.start(scar.Video { w: 1920, h: 1080, fps: 30, frames: 420 })?
     let b = teaching.ChalkBoard.new(WIDE, HIGH, 1000.0, teaching.ChalkBoardLook {})
     let p = parts()
     let wipe = teaching.ChalkLines.new(0.3, 2)
@@ -103,7 +103,7 @@ fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } {
-        try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
+    provide { scar.Native } {
+        try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
     }
 }

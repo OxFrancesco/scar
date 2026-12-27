@@ -1,6 +1,6 @@
 namespace teaching
 
-// The handwriting: a slanted school hand with one stroke where the chalk makes one stroke. Drawn for Blotion, MIT like the rest.
+// The handwriting: a slanted school hand with one stroke where the chalk makes one stroke. Drawn for Scar, MIT like the rest.
 // One line a letter: the letter, then its strokes with ` / ` between them. A stroke is a row of points `x,y` that a smooth curve
 // runs through, and `*` marks a corner. The baseline is 0, small letters are 60 high, capitals 100. Letters are upright here and
 // lean when they're set.

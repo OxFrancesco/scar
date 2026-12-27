@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""load.py FOLDER NAME=PROGRAM[:OPTIONS] ...: does the computer stay usable while Blotion renders?
+"""load.py FOLDER NAME=PROGRAM[:OPTIONS] ...: does the computer stay usable while Scar renders?
 
 PROGRAM is the edit program (edit.main, built), FOLDER has the footage of edit/prove/footage.sh and its minute.json. CASES picks from: feel, four,
 hog, killed, cache. CPUS=0-7 keeps everything on those cores. FREE=4700 first takes memory until only so many MB are free. Linux, as yourself.
@@ -13,7 +13,7 @@ cache   a render beside others fills the cache, and one alone afterwards finds e
 import json, mmap, os, shutil, signal, statistics as st, subprocess, sys, tempfile, threading, time
 
 folder, sides = os.path.abspath(sys.argv[1]), [a.split("=", 1) for a in sys.argv[2:]]
-cases = os.environ.get("CASES", "feel,four,hog,killed,cache").split(","); d = tempfile.mkdtemp(prefix="blotion-load-", dir=os.environ.get("TMPDIR", "/tmp"))
+cases = os.environ.get("CASES", "feel,four,hog,killed,cache").split(","); d = tempfile.mkdtemp(prefix="scar-load-", dir=os.environ.get("TMPDIR", "/tmp"))
 if os.environ.get("CPUS"): a, b = os.environ["CPUS"].split("-"); os.sched_setaffinity(0, range(int(a), int(b) + 1))
 def info(k): return next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith(k + ":")) / 1000
 def steal(): return int(open("/proc/stat").readline().split()[8]) / 100
@@ -22,7 +22,7 @@ HOLD = "import mmap,sys\nm=mmap.mmap(-1,int(sys.argv[1])*1000000)\nm.write(b'x'*
 def hold(mb): p = subprocess.Popen([sys.executable, "-c", HOLD, str(int(mb))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); p.stdout.readline(); return p
 def begin(side, name, *more, cache=None):
     prog, _, o = side.partition(":")
-    return subprocess.Popen([prog, "render", folder + "/" + os.environ.get("FILM", "minute.json"), f"{d}/{name}.mp4", "--json", *(o.split()), *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=dict(os.environ, BLOTION_CACHE=cache or f"{d}/cache-{name}"))
+    return subprocess.Popen([prog, "render", folder + "/" + os.environ.get("FILM", "minute.json"), f"{d}/{name}.mp4", "--json", *(o.split()), *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=folder, env=dict(os.environ, SCAR_CACHE=cache or f"{d}/cache-{name}"))
 def frames(name): r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", f"{d}/{name}.mp4"], capture_output=True, text=True).stdout.strip(); return int(r or 0)
 class Watch:
     """The least memory left, looked at 50 times a second."""

@@ -1,35 +1,35 @@
-# Editing videos with `blotion`
+# Editing videos with `scar`
 
-One JSON file describes the video. `blotion` checks it, shows frames of it and renders it. Nothing is compiled, except once after Blotion itself changed.
+One JSON file describes the video. `scar` checks it, shows frames of it and renders it. Nothing is compiled, except once after Scar itself changed.
 
 ## Steps
 
 ```sh
-blotion probe talk.mp4 screen.mp4                 # size, length, frame rate, sound
-blotion silences talk.mp4                         # quiet stretches, and the parts to keep
-blotion new edit.json talk.mp4@1.2-8.5 screen.mp4 --size 1080x1920 --captions talk.json --music song.mp3
-blotion check edit.json --json                    # every mistake at once, and when each clip and layer is on
-blotion sheet edit.json sheet.png                 # look at this picture before rendering
-blotion render edit.json draft.mp4 --draft        # half size, quick
-blotion render edit.json out.mp4 --crf 18
+scar probe talk.mp4 screen.mp4                 # size, length, frame rate, sound
+scar silences talk.mp4                         # quiet stretches, and the parts to keep
+scar new edit.json talk.mp4@1.2-8.5 screen.mp4 --size 1080x1920 --captions talk.json --music song.mp3
+scar check edit.json --json                    # every mistake at once, and when each clip and layer is on
+scar sheet edit.json sheet.png                 # look at this picture before rendering
+scar render edit.json draft.mp4 --draft        # half size, quick
+scar render edit.json out.mp4 --crf 18
 ```
 
 Change the file by hand, or with `set`, `add`, `rm` and `split`. Those write nothing when the change would add a mistake.
 
 ```sh
-blotion set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 title.exit null
-blotion add edit.json layers '{"id": "logo", "type": "image", "src": "logo.png", "at": "top-left", "width": 160}'
-blotion split edit.json 4.5
-blotion rm edit.json logo c3
+scar set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 title.exit null
+scar add edit.json layers '{"id": "logo", "type": "image", "src": "logo.png", "at": "top-left", "width": 160}'
+scar split edit.json 4.5
+scar rm edit.json logo c3
 ```
 
-`still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `blotion COMMAND --help` has the options, and `blotion schema` prints every setting with its meaning.
+`still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `scar COMMAND --help` has the options, and `scar schema` prints every setting with its meaning.
 
 No command writes over the timeline or a file it names. Results appear under their name once they're finished, so a render that fails or is stopped leaves the old one. Two changes to a timeline at once wait for each other.
 
-A render keeps its finished pieces in `~/.cache/blotion` (2 GB at most), so the next one draws only what changed. `rendered` and `reused` in the answer count the frames. Drafts and full renders have pieces of their own. `--no-cache` leaves it out, `--cache-size 5G` allows more, and `BLOTION_CACHE` names another folder. `--copy-footage` copies clips that nothing is drawn on instead of encoding them again: faster, with the quality and size of the original. It works for upright H.264 in the video's own size and frame rate.
+A render keeps its finished pieces in `~/.cache/scar` (2 GB at most), so the next one draws only what changed. `rendered` and `reused` in the answer count the frames. Drafts and full renders have pieces of their own. `--no-cache` leaves it out, `--cache-size 5G` allows more, and `SCAR_CACHE` names another folder. `--copy-footage` copies clips that nothing is drawn on instead of encoding them again: faster, with the quality and size of the original. It works for upright H.264 in the video's own size and frame rate.
 
-Several renders at once are fine. They share the computer, leave memory and processor time to everything else, and wait their turn when there's no room, which `waited` counts in seconds. `slowed` says that memory was short. `--load full` turns that off, for a machine that only renders.
+Several renders at once are fine. They share the computer, leave memory and processor time to everything else, and wait their turn when there's no room, which `waited` counts in seconds. `slowed` says that fewer workers drew than on an idle computer, because memory was short or other renders ran. `--load full` turns that off, for a machine that only renders.
 
 With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and `warnings`. Each error has a `path` such as `clips[2].out` and a `message` with the fix. The same messages go to stderr. Exit codes: 0 done, 1 something's wrong with the timeline or a file, 2 the command was written wrong.
 
@@ -98,7 +98,7 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 - Captions read Remotion's JSON, word times from Whisper or ElevenLabs, SRT and VTT. With `of`, their times are those of that recording, and they follow its cuts and speed. Without it, times count from the start of the video.
 - Lines follow the recording: they end at sentences and at silences of half a second, cut out or not. So an edit leaves the lines of other clips alone.
 - `hide` names layers that say the same words. Captions stay away while one is on.
-- `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `blotion font "Inter" 700 inter.ttf` downloads one.
+- `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `scar font "Inter" 700 inter.ttf` downloads one.
 
 ## Sound
 

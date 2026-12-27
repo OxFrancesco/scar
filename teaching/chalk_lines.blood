@@ -134,7 +134,7 @@ pub fn ChalkLines.scribble(mut l: ChalkLines, u: f64, v: f64, w: f64, h: f64, ga
 }
 
 /// Any path of lines and curves, in metres. `closer` is how finely curves are cut, in parts of `unit`.
-pub fn ChalkLines.path(mut l: ChalkLines, p: blotion.Path) {
+pub fn ChalkLines.path(mut l: ChalkLines, p: scar.Path) {
     let (cx, cy, sx, sy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
     for c in p.d.cmds {
         match c {

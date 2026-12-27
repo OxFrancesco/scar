@@ -4,7 +4,7 @@ namespace edit
 
 struct Reply { say: str, json: str, warnings: Vec<Problem> }
 
-/// Gives Blotion's own command line the words it would have been started with.
+/// Gives Scar's own command line the words it would have been started with.
 layer Told(move words: Vec<str>): std.sys.Env needs { std.sys.Env } {
     fn arg(i: u64) -> std.Option<str> { if i < words.len() { .Some(words[i].clone()) } else { .None } }
     ..
@@ -16,17 +16,17 @@ layer Hushed: std.sys.Stdio needs { std.sys.Stdio } {
 }
 
 /// Options that every render gets unless the command says otherwise: one cache for all timelines, so a change renders only what it touches.
-/// `BLOTION_CACHE` names another folder. It's only a wish: where nothing can be kept, a render goes on without and says why.
+/// `SCAR_CACHE` names another folder. It's only a wish: where nothing can be kept, a render goes on without and says why.
 fn usual_options() -> Vec<str> needs { std.sys.Host } {
     let home = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
     if home == "" { home = std.sys.Env.var("HOME") ?? ""; if home != "" { home.push("/.cache") } }
-    let at = std.sys.Env.var("BLOTION_CACHE") ?? (if home == "" { "" } else { "$home/blotion" })
+    let at = std.sys.Env.var("SCAR_CACHE") ?? (if home == "" { "" } else { "$home/scar" })
     if at == "" { [] } else { ["--try-cache", at] }
 }
 /// What `--draft` changes: half the size, the encoder's quickest way, and less sound. Small pictures leave the cores waiting for footage, so
 /// more stretches of it are read side by side. Measured on 16 cores with a minute of 1080p: 8.0 s without the last two, 3.1 s with them.
 const DRAFT_SCALE: f64 = 0.5
-fn draft_options() -> Vec<str> needs { blotion.Native } { ["--preset", "ultrafast", "--crf", "28", "--audio-bitrate", "128000", "--encoders", "${std.num.max(blotion.Native.cores() * 3 / 8, 1)}"] }
+fn draft_options() -> Vec<str> needs { scar.Native } { ["--preset", "ultrafast", "--crf", "28", "--audio-bitrate", "128000", "--encoders", "${std.num.max(scar.Native.cores() * 3 / 8, 1)}"] }
 
 // ---- the words of a command
 
@@ -80,10 +80,10 @@ fn load(v: std.json.Value, dir: str) -> (Desk, Timeline) needs { Probe, std.sys.
     (d, t)
 }
 /// A timeline without mistakes, set up to be drawn `k` times its size, or all that's wrong with it.
-fn staged(v: std.json.Value, dir: str, k: f64, art: bool) -> (Stage, Vec<Problem>) needs { blotion.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn staged(v: std.json.Value, dir: str, k: f64, art: bool) -> (Stage, Vec<Problem>) needs { scar.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
     let (d, t) = load(v, dir)
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
-    let s = Stage.new(mut d, move t, v, k, art) catch { blotion.Refused { why } => fail stop(why) }
+    let s = Stage.new(mut d, move t, v, k, art) catch { scar.Refused { why } => fail stop(why) }
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
     (move s, d.warnings)
 }
@@ -94,56 +94,56 @@ fn name_of(id: str, list: str, i: u64) -> str { if id != "" { id.clone() } else 
 
 // ---- rendering
 
-fn no(r: blotion.Refused) -> Stop { stop(r.why) }
+fn no(r: scar.Refused) -> Stop { stop(r.why) }
 
-/// What Blotion makes of the options: the size, the frames it takes and every how many, and the sound file that `--audio` names.
+/// What Scar makes of the options: the size, the frames it takes and every how many, and the sound file that `--audio` names.
 struct Asked { scale: f64, from: u64, to: Option<u64>, every: u64, muted: bool, named: Vec<str> }
-/// Lets Blotion read the words first, so a wrong option is told before any work is done.
+/// Lets Scar read the words first, so a wrong option is told before any work is done.
 fn understood(words: Vec<str>) -> Asked needs { std.sys.Host } fails { Stop } {
-    let (o, why) = provide { Told(words.clone()) } { try { let c = blotion.cli()?; (Asked { scale: c.scale, from: c.first, to: c.last, every: c.every, muted: c.muted, named: c.named() }, "") } catch { blotion.Refused { why } => (Asked { scale: 1.0, from: 0, to: .None, every: 1, muted: false, named: [] }, why) } }
+    let (o, why) = provide { Told(words.clone()) } { try { let c = scar.cli()?; (Asked { scale: c.scale, from: c.first, to: c.last, every: c.every, muted: c.muted, named: c.named() }, "") } catch { scar.Refused { why } => (Asked { scale: 1.0, from: 0, to: .None, every: 1, muted: false, named: [] }, why) } }
     if why != "" { fail misuse(why) }
     if !(o.scale > 0.0 && o.scale <= 8.0) { fail misuse("--scale takes a number from 0 to 8") }
     o
 }
-/// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
+/// Runs Scar's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 /// Where the frames of a job came from, and why nothing could be kept when that's so.
-struct Origin { from: blotion.Reuse, unkept: str, uncopied: str, load: blotion.Load }
-fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
-    let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (nowhere(), why) } }
+struct Origin { from: scar.Reuse, unkept: str, uncopied: str, load: scar.Load }
+fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
+    let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { scar.Refused { why } => (nowhere(), why) } }
     if why != "" { fail stop(why) }
     r
 }
-fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { blotion.Native, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { blotion.Refused } {
-    let c = blotion.cli()?
+fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { scar.Native, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { scar.Refused } {
+    let c = scar.cli()?
     let picked = at.len() > 0
     let fps = s.t.fps.to_f64()
-    let j = c.start(blotion.Video { w: s.w, h: s.h, fps: if picked { 1 } else { s.t.fps }, frames: if picked { at.len() } else { s.t.frames } })?
+    let j = c.start(scar.Video { w: s.w, h: s.h, fps: if picked { 1 } else { s.t.fps }, frames: if picked { at.len() } else { s.t.frames } })?
     let f = j.frame()
     // Picked frames are far apart, but each still looks ahead by half a frame of the video.
     f.lean = 0.5 / fps - 0.0002
-    let count = if progress { blotion.Native.shared() } else { 0 }
+    let count = if progress { scar.Native.shared() } else { 0 }
     let all = std.num.max(j.wanted().len(), 1)
     while j.next(mut f)? is .Some(n) {
         s.draw(mut f, if picked { at[n] } else { n })?
         play_all(mut f, plays, n, fps)
         if progress && !f.plan {
-            let k = blotion.Native.add(count, 0, 1).to_u64() + 1
+            let k = scar.Native.add(count, 0, 1).to_u64() + 1
             if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
         }
     }
     Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem(), uncopied: j.not_copied(), load: j.load() }
 }
-fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "", uncopied: "", load: blotion.Load { waited: 0.0, cut: false } } }
+fn nowhere() -> Origin { Origin { from: scar.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "", uncopied: "", load: scar.Load { waited: 0.0, cut: false } } }
 
 /// `timeline` is the file it comes from, or empty.
-fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     may_write(out)?
     let draft = took(mut options, "--draft")
     let fresh = took(mut options, "--no-cache")
     let progress = took(mut options, "--progress")
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     if lower(out).ends_with(".gif") { fail misuse("$verb makes no GIFs. Render an mp4, then turn it into one: ffmpeg -i VIDEO.mp4 -filter_complex \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" $out") }
-    let begun = blotion.Native.clock()
+    let begun = scar.Native.clock()
     // Both results are written beside where they go, and put there once they're whole.
     let apart = value(mut options, "--separate-audio-to")? ?? ""
     let (out_new, apart_new) = (aside(out), if apart == "" { "" } else { aside(apart) })
@@ -167,24 +167,24 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from
     if origin.uncopied != "" && from.copied == 0 { warnings.push(Problem { path: "", message: "--copy-footage copied nothing: ${origin.uncopied}" }) }
-    if origin.unkept != "" { warnings.push(Problem { path: "", message: "not everything could be kept in the cache, so the next render won't be as quick: ${origin.unkept}. BLOTION_CACHE names another folder" }) }
+    if origin.unkept != "" { warnings.push(Problem { path: "", message: "not everything could be kept in the cache, so the next render won't be as quick: ${origin.unkept}. SCAR_CACHE names another folder" }) }
     let size = if (try std.sys.Fs.stat(out)) is .Ok(x) { x.len } else { 0 }
-    let took_s = blotion.Native.clock() - begun
+    let took_s = scar.Native.clock() - begun
     // Of the frames asked for, `--every-nth-frame` keeps some and shows each for longer.
     let frames = if r.to > r.from { (r.to - r.from + asked.every - 1) / asked.every } else { 0 }
     let fps = s.t.fps.to_f64() / asked.every.to_f64()
     let long = frames.to_f64() / fps
     let (w, h) = if scale == 1.0 { (s.w, s.h) } else { (even(s.w.to_f64() * scale), even(s.h.to_f64() * scale)) }
-    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${shown(fps)} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}${if origin.load.waited >= 0.1 { ", after waiting ${shown(origin.load.waited)} s for other renders" } else { "" }}${if origin.load.cut { ", slowed down to leave memory for the rest of the computer" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${shown(fps)},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied},\"waited\":${shown(origin.load.waited)},\"slowed\":${origin.load.cut}", warnings }
+    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${shown(fps)} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}${if origin.load.waited >= 0.1 { ", after waiting ${shown(origin.load.waited)} s for other renders" } else { "" }}${if origin.load.cut { ", with fewer workers to leave room for others" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${shown(fps)},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied},\"waited\":${shown(origin.load.waited)},\"slowed\":${origin.load.cut}", warnings }
 }
 
-fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_render(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 2 || a[0].starts_with("--") || a[1].starts_with("--") { plain([], "render", 2, 2, [])? }
     let v = read_json(a[0])?
     film(v, folder(a[0]), a[1], a.slice(2, a.len()), "render", a[0])?
 }
 
-fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_still(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 3 || a[0].starts_with("--") || a[2].starts_with("--") { plain([], "still", 3, 3, [])? }
     let at = typed_number(a[1], "still takes seconds")?
     may_write(a[2])?
@@ -259,7 +259,7 @@ fn picks(t: Timeline, only: Vec<str>) -> Vec<Pick> {
     o
 }
 
-fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_sheet(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     let times = value(mut a, "--at")?
     let only: Vec<str> = if value(mut a, "--only")? is .Some(x) { x.split(",") } else { [] }
     let columns = amount(mut a, "--columns", 0.0)?
@@ -273,9 +273,9 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     if times is .Some(x) { for q in x.split(",") { all.push(Pick { n: s.t.frame_at(typed_number(q, "--at takes seconds such as 0,1.5,3")?)?, why: "" }) } } else { all = picks(s.t, only) }
     spare([a[1].clone()], made_of(a[0], s.named))?
     if all.len() == 0 { fail stop("nothing is called ${std.text.join(only, " or ")}${instead(only[0], all_ids(v))}") }
-    // Every frame becomes a small picture, drawn side by side by Blotion's workers, and one frame takes them all.
+    // Every frame becomes a small picture, drawn side by side by Scar's workers, and one frame takes them all.
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let dir = "$base/blotion-sheet-${std.sys.Process.pid()}"
+    let dir = "$base/scar-sheet-${std.sys.Process.pid()}"
     // A folder that's new and nobody else's, because it's deleted afterwards.
     let k: u64 = 0
     while !(try { std.sys.Fs.create_dir_mode("$dir-$k", 448)?; true } catch { _ => false }) { k += 1; if k > 50 { fail stop("no folder can be made in $base for the pictures. TMPDIR names another place") } }
@@ -294,7 +294,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     }
     Reply { say, json: "\"out\":${quote(a[1])},\"shots\":[$list]", warnings }
 }
-fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs { blotion.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs { scar.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
     let gap: u64 = 12
     let label: u64 = 46
     let n = all.len()
@@ -306,9 +306,9 @@ fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs
     }
     cols = std.num.min(cols, n)
     let rows = (n + cols - 1) / cols
-    let f = blotion.Frame.new(even((cols * (s.w + gap) + gap).to_f64()), even((rows * (s.h + label + gap) + gap).to_f64()))
-    f.clear(blotion.ink(0x17181b))
-    let type = blotion.Setter.new()
+    let f = scar.Frame.new(even((cols * (s.w + gap) + gap).to_f64()), even((rows * (s.h + label + gap) + gap).to_f64()))
+    f.clear(scar.ink(0x17181b))
+    let type = scar.Setter.new()
     let font = usual_font(700.0)
     let slot: Option<u64> = if font == "" { .None } else { .Some(type.font(font) catch { e => fail no(e) }) }
     for i in 0..n {
@@ -319,27 +319,27 @@ fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs
         let file = File { name: name.clone(), path: "$dir/$name.png", w: s.w, h: s.h }
         let p = picture(file, s.w.to_f64(), s.h.to_f64()) catch { e => fail no(e) }
         if slot is .Some(k) {
-            let big = blotion.Font { slot: k, size: 17.0 }
-            let small = blotion.Font { slot: k, size: 14.0 }
+            let big = scar.Font { slot: k, size: 17.0 }
+            let small = scar.Font { slot: k, size: 14.0 }
             let time = type.set("${shown(all[i].n.to_f64() / s.t.fps.to_f64())} s", big, 22.0, 0.0) catch { e => fail no(e) }
-            f.stamp(time, x, y, blotion.ink(0xffffff), blotion.Look {})
+            f.stamp(time, x, y, scar.ink(0xffffff), scar.Look {})
             let why = all[i].why.clone()
             while why.len() > 4 && (type.width(why, small) catch { e => fail no(e) }) > s.w.to_f64() { why = "${why[0..why.floor_char_boundary(why.len() - 2)]}" }
-            if why != "" { let t = type.set(why, small, 20.0, 0.0) catch { e => fail no(e) }; f.stamp(t, x, y + 21.0, blotion.ink(0xa9adb6), blotion.Look {}) }
+            if why != "" { let t = type.set(why, small, 20.0, 0.0) catch { e => fail no(e) }; f.stamp(t, x, y + 21.0, scar.ink(0xa9adb6), scar.Look {}) }
         }
-        f.picture(p, blotion.Place { x, y: y + label.to_f64() - 2.0, w: s.w.to_f64(), h: s.h.to_f64() }, blotion.Look {})
+        f.picture(p, scar.Place { x, y: y + label.to_f64() - 2.0, w: s.w.to_f64(), h: s.h.to_f64() }, scar.Look {})
     }
     let end = lower(out).split(".")
     let kind = end[end.len() - 1].clone()
     if kind != "png" && kind != "jpg" && kind != "jpeg" && kind != "webp" { fail misuse("a sheet is a png, jpeg or webp, not $out") }
     let new = aside(out)
-    blotion.write_still(f, new, kind, 90) catch { blotion.Refused { why } => { if new != out { std.sys.Fs.remove(new) catch { _ => () } }; fail stop(why.replace(new, out)) } }
+    scar.write_still(f, new, kind, 90) catch { scar.Refused { why } => { if new != out { std.sys.Fs.remove(new) catch { _ => () } }; fail stop(why.replace(new, out)) } }
     arrive(new, out)?
 }
 
 // ---- looking into things
 
-fn do_check(a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_check(a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     plain(a, "check", 1, 1, ["--json"])?
     let v = read_json(a[0])?
     let (s, warnings) = staged(v, folder(a[0]), 1.0, false)?
@@ -384,7 +384,7 @@ fn do_probe(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
 }
 
 /// The parts of a recording worth keeping, with some air at both ends.
-fn kept(path: str, seconds: f64, asked: Option<f64>, least: f64, pad: f64) -> (Vec<(f64, f64)>, Vec<(f64, f64)>, f64) needs { blotion.Native } fails { Stop } {
+fn kept(path: str, seconds: f64, asked: Option<f64>, least: f64, pad: f64) -> (Vec<(f64, f64)>, Vec<(f64, f64)>, f64) needs { scar.Native } fails { Stop } {
     let l = levels(path, 0.0, seconds) catch { e => fail no(e) }
     let limit = asked ?? quiet_under(l)
     let loud = loud_parts(l, limit, least)
@@ -400,7 +400,7 @@ fn kept(path: str, seconds: f64, asked: Option<f64>, least: f64, pad: f64) -> (V
     if seconds - at >= least { quiet.push((at, seconds)) }
     (keep, quiet, limit)
 }
-fn do_silences(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_silences(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     let given = value(mut a, "--db")?
     let limit: Option<f64> = if given is .Some(x) { .Some(typed_number(x, "--db takes a number such as -40")?) } else { .None }
     let least = amount(mut a, "--least", 0.5)?
@@ -441,7 +441,7 @@ fn from_there(dir: str, path: str) -> str needs { std.sys.Fs } {
     std.path.relative(a, b)
 }
 /// A first timeline out of files and parts of files.
-fn begun(a: Vec<str>, dir: str, tight: bool, size: Option<str>, fps: Option<str>, captions: Option<str>, music: Option<str>) -> std.json.Value needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn begun(a: Vec<str>, dir: str, tight: bool, size: Option<str>, fps: Option<str>, captions: Option<str>, music: Option<str>) -> std.json.Value needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     let o = std.json.object()
     if size is .Some(s) {
         let p = lower(s).split("x")
@@ -518,7 +518,7 @@ fn save_new(path: str, v: std.json.Value, force: bool) needs { Probe, std.sys.Fs
     Probe.let_go()
 }
 fn not_there(path: str, force: bool) needs { std.sys.Fs } fails { Stop } { if !force && (std.sys.Fs.exists(path) catch { _ => false }) { fail stop("$path is there already. Add --force to replace it") } }
-fn do_new(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_new(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     let tight = took(mut a, "--tight")
     let force = took(mut a, "--force")
     let size = value(mut a, "--size")?
@@ -538,7 +538,7 @@ fn do_new(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host 
     save_new(a[0], v, force)?
     Reply { say: "${a[0]}: ${t.clips.len()} clips, ${told(t)}", json: "\"file\":${quote(a[0])},${facts(t)},\"clips\":${t.clips.len()}", warnings: d.warnings }
 }
-fn do_cut(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn do_cut(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     let tight = took(mut a, "--tight")
     let force = took(mut a, "--force")
     let keep = value(mut a, "--save")?
@@ -655,7 +655,7 @@ fn do_split(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
 
 // ---- the program
 
-fn run(verb: str, mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+fn run(verb: str, mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host } fails { Stop } {
     if verb == "render" { do_render(mut a)? } else if verb == "still" { do_still(mut a)? } else if verb == "sheet" { do_sheet(mut a)? } else if verb == "check" { do_check(a)? }
     else if verb == "probe" { do_probe(a)? } else if verb == "silences" { do_silences(mut a)? } else if verb == "new" { do_new(mut a)? } else if verb == "cut" { do_cut(mut a)? }
     else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "schema" { fail misuse("schema takes nothing else") }
@@ -674,14 +674,14 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let verb = a.remove(0) catch { _ => "" }
     if (took(mut a, "--help") || took(mut a, "-h")) && help_for(verb) != "" { helped(help_for(verb), json); return 0 }
     if verb == "schema" && a.len() == 0 { say(if json { "{\"ok\":true,\"command\":\"schema\",\"schema\":$SCHEMA,\"errors\":[],\"warnings\":[]}" } else { "$SCHEMA" }); return 0 }
-    provide { blotion.Native, Probe } {
+    provide { scar.Native, Probe } {
         try {
             let r = run(verb, mut a)?
             for w in r.warnings { std.sys.Stdio.eprintln("warning: ${w.message}") }
             say(if json { "{\"ok\":true,\"command\":\"$verb\",${r.json},\"errors\":[],\"warnings\":[${listed(r.warnings)}]}" } else { r.say })
             0
         } catch { Stop { code, problems, warnings } => {
-            for p in problems { std.sys.Stdio.eprintln("blotion: ${p.message}") }
+            for p in problems { std.sys.Stdio.eprintln("scar: ${p.message}") }
             for w in warnings { std.sys.Stdio.eprintln("warning: ${w.message}") }
             if json { say("{\"ok\":false,\"command\":${quote(verb)},\"errors\":[${listed(problems)}],\"warnings\":[${listed(warnings)}]}") }
             code

@@ -1,4 +1,4 @@
-// A project that checks itself: ./run.sh runs it in Blotion's own engine. The numbers in expected.json were recorded from Remotion 4.0.550 by record.mjs.
+// A project that checks itself: ./run.sh runs it in Scar's own engine. The numbers in expected.json were recorded from Remotion 4.0.550 by record.mjs.
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -38,9 +38,9 @@ flushSync(() => root.render(React.createElement(Test, {n: 4}))); N.jobs(); while
 // Around the page.
 is('currency', new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(1234.5), '$1,234.50'); is('compact', new Intl.NumberFormat('en-US', {notation: 'compact', maximumFractionDigits: 1}).format(1264000), '1.3M'); is('German', (1234567.891).toLocaleString('de-DE'), '1.234.567,891'); is('percent', (0.256).toLocaleString('en-US', {style: 'percent'}), '26%');
 is('date', new Date(Date.UTC(2026, 11, 23)).toLocaleDateString('fr-FR', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}), '23 décembre 2026'); is('graphemes', [...new Intl.Segmenter('en').segment('a👨‍👩‍👧é')].length, 3);
-is('URL', new URL('../b.png?x=1#y', 'https://a.com/one/two/').href, 'https://a.com/one/b.png?x=1#y'); is('base64', atob(btoa('Blotion')), 'Blotion'); is('text', new TextDecoder().decode(new TextEncoder().encode('Hé 👋')), 'Hé 👋'); is('clone', structuredClone({a: [1, new Date(5)]}).a[1].getTime(), 5);
+is('URL', new URL('../b.png?x=1#y', 'https://a.com/one/two/').href, 'https://a.com/one/b.png?x=1#y'); is('base64', atob(btoa('Scar')), 'Scar'); is('text', new TextDecoder().decode(new TextEncoder().encode('Hé 👋')), 'Hé 👋'); is('clone', structuredClone({a: [1, new Date(5)]}).a[1].getTime(), 5);
 const cv = document.createElement('canvas'); cv.width = 20; cv.height = 10; const c = cv.getContext('2d'); c.fillStyle = '#ff0000'; c.fillRect(0, 0, 10, 10); is('canvas pixels', [...c.getImageData(4, 4, 1, 1).data], [255, 0, 0, 255], 0.02); is('canvas empty', c.getImageData(15, 5, 1, 1).data[3], 0);
-// Sizes come from Blotion's layout.
+// Sizes come from Scar's layout.
 const m = document.createElement('div'); m.style.cssText = 'position:absolute;left:30px;top:40px;width:200px;padding:10px;transform:scale(2)'; m.innerHTML = '<div style="height:50px"></div>'; document.body.appendChild(m); const r = m.getBoundingClientRect(); is('boxes', [r.width, r.height, m.offsetWidth, m.offsetHeight], [400, 140, 200, 70]); m.remove();
 
 // What a project's code can reach. "Reads and writes" go through the same functions a leak would give it.

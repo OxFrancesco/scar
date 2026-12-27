@@ -228,12 +228,12 @@ fn hole_frame(v: SpaceHoleView, reach: f32) -> HoleFrame {
     let edge = HOLE_EDGE * std.f64.sqrt(1.0 - 2.0 / far) / far
     let focal = v.ring.to_f64() * std.f64.sqrt(1.0 - edge * edge) / edge
     let aim = far / std.f64.sqrt(1.0 - 2.0 / far)
-    let (st, ct) = std.f64.sin_cos(std.f64.max(v.tilt.to_f64(), 0.2) * blotion.PI / 180.0)
-    let (sr, cr) = std.f64.sin_cos(v.roll.to_f64() * blotion.PI / 180.0)
+    let (st, ct) = std.f64.sin_cos(std.f64.max(v.tilt.to_f64(), 0.2) * scar.PI / 180.0)
+    let (sr, cr) = std.f64.sin_cos(v.roll.to_f64() * scar.PI / 180.0)
     let dir: Vec<f32> = Vec.with_capacity<f32>((HOLE_DIRS + 1) * 3)
     let last: f64 = 0.0
     for i in 0..=HOLE_DIRS {
-        let (sy, sx) = std.f64.sin_cos((i.to_f64() / HOLE_DIRS.to_f64() - 0.5) * 2.0 * blotion.PI)
+        let (sy, sx) = std.f64.sin_cos((i.to_f64() / HOLE_DIRS.to_f64() - 0.5) * 2.0 * scar.PI)
         // Right and up in the picture, before the roll. The disc lies flat, and the camera is over its -y side.
         let r = sx * cr + sy * sr
         let u = sy * cr - sx * sr
@@ -244,8 +244,8 @@ fn hole_frame(v: SpaceHoleView, reach: f32) -> HoleFrame {
         let px = r * sp
         let py = 0.0 - ct * cp + u * st * sp
         let a = std.f64.atan2(py, px)
-        while i > 0 && a - last > blotion.PI { a -= 2.0 * blotion.PI }
-        while i > 0 && a - last < 0.0 - blotion.PI { a += 2.0 * blotion.PI }
+        while i > 0 && a - last > scar.PI { a -= 2.0 * scar.PI }
+        while i > 0 && a - last < 0.0 - scar.PI { a += 2.0 * scar.PI }
         last = a
         dir.push(psi.to_f32())
         dir.push(a.to_f32())
@@ -258,7 +258,7 @@ fn hole_frame(v: SpaceHoleView, reach: f32) -> HoleFrame {
     for i in 0..=HOLE_RINGS {
         let s = DISC_FROM.to_f64() + DISC_REACH.to_f64() * i.to_f64() / HOLE_RINGS.to_f64()
         let d = std.f64.exp(s)
-        let start = blotion.track(d, [inner * 0.985, inner * 1.05], [0.0, 1.0], blotion.linear())
+        let start = scar.track(d, [inner * 0.985, inner * 1.05], [0.0, 1.0], scar.linear())
         let fade = 1.0 - space_step(outer.to_f32() * 0.42, outer.to_f32(), d.to_f32()).to_f64()
         // Close to the hole the dust is thick and glows, further out only the arms are left.
         let hot = std.f64.pow(inner / d, 1.35)

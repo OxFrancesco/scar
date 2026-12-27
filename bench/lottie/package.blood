@@ -2,5 +2,5 @@
 Package {
     name: "lottiematch"
     entry: "lottiematch.main"
-    deps: [Dep { name: "blotion", allow_ffi: true }]
+    deps: [Dep { name: "scar", allow_ffi: true }]
 }

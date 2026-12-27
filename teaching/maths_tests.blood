@@ -8,18 +8,18 @@ const MONO: str = "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regula
 
 fn close_to(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
 
-fn written() -> Stage needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } { let s = Stage.new(1280, 720, 30); s.font(WORDS)?; s.maths_font(MATHS)?; s.code_font(MONO)?; s }
+fn written() -> Stage needs { scar.Native, std.sys.Fs } fails { scar.Refused } { let s = Stage.new(1280, 720, 30); s.font(WORDS)?; s.maths_font(MATHS)?; s.code_font(MONO)?; s }
 
 /// Width, height and depth as pdfTeX sets the formula in display style, with Computer Modern at 10 pt. Latin Modern Math has a few measures of its own, so widths may differ by 3 % and heights by a point.
-fn expect_size(s: Stage, src: str, w: f64, up: f64, down: f64) needs { blotion.Native } fails { blotion.Refused } {
+fn expect_size(s: Stage, src: str, w: f64, up: f64, down: f64) needs { scar.Native } fails { scar.Refused } {
     let (_, b) = s.set_formula(src)?
     if close_to(b.w * 10.0, w, w * 0.03 + 0.2) && close_to(b.up * 10.0, up, 1.0) && close_to(b.down * 10.0, down, 1.0) { return }
     let _ = dbg("$src is ${b.w * 10.0} wide, ${b.up * 10.0} high and ${b.down * 10.0} deep, not $w, $up and $down")
-    fail blotion.Refused { why: "a formula has the wrong size" }
+    fail scar.Refused { why: "a formula has the wrong size" }
 }
 
 test "formulas are as large as LaTeX sets them" {
-    provide { blotion.Native, std.sys.Host } {
+    provide { scar.Native, std.sys.Host } {
         let s = written()?
         expect_size(s, r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", 89.687, 15.898, 6.860)?
         expect_size(s, r"\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}", 55.902, 16.514, 12.678)?
@@ -38,7 +38,7 @@ test "formulas are as large as LaTeX sets them" {
 }
 
 test "brackets grow with what they hold" {
-    provide { blotion.Native, std.sys.Host } {
+    provide { scar.Native, std.sys.Host } {
         let s = written()?
         let small = s.tex(r"\left( x \right)", 48.0)?.height()
         let mid = s.tex(r"\left( \frac{x}{y} \right)", 48.0)?.height()
@@ -51,7 +51,7 @@ test "brackets grow with what they hold" {
 }
 
 test "parts of a formula are found by what was typed" {
-    provide { blotion.Native, std.sys.Host } {
+    provide { scar.Native, std.sys.Host } {
         let s = written()?
         let t = s.tex(r"x^2 + y^2 = \pi x^2", 48.0)?
         assert t.find("x^2").len() == 2
@@ -64,17 +64,17 @@ test "parts of a formula are found by what was typed" {
 }
 
 test "wrong formulas are refused with a reason" {
-    provide { blotion.Native, std.sys.Host } {
+    provide { scar.Native, std.sys.Host } {
         let s = written()?
         for bad in [r"\frac{a}", r"{a", r"\left( a", r"\nosuchthing", r"\begin{matrix} a", "a}", r"\sqrt"] {
-            let why = try { let _ = s.tex(bad, 48.0)?; "" } catch { blotion.Refused { why } => why }
+            let why = try { let _ = s.tex(bad, 48.0)?; "" } catch { scar.Refused { why } => why }
             assert why.starts_with("formula: ")
         }
     }
 }
 
 test "words, code and changing numbers" {
-    provide { blotion.Native, std.sys.Host } {
+    provide { scar.Native, std.sys.Host } {
         let s = written()?
         let t = s.text("one\ntwo", 48.0)?
         assert t.count() == 2 && t.find("two")[0] == (3, 6)

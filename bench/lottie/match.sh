@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# match.sh [FILE.json...]: draws five moments of each Lottie with lottie-web and with Blotion and scores how alike they are (SSIM), worst first. 1 is identical.
-# Without files it takes the ones beside this script. Pictures land in out/lottie: r/ is lottie-web, b/ is Blotion, sheet.png the worst eight with lottie-web on top.
+# match.sh [FILE.json...]: draws five moments of each Lottie with lottie-web and with Scar and scores how alike they are (SSIM), worst first. 1 is identical.
+# Without files it takes the ones beside this script. Pictures land in out/lottie: r/ is lottie-web, b/ is Scar, sheet.png the worst eight with lottie-web on top.
 # WEB is a folder where `npm install lottie-web puppeteer-core` has run, CHROME a headless Chrome. `blood build lottiematch.main -o out/lottiematch` comes first.
 # OUT is another folder for the pictures, so that two runs can go side by side. FRAMES is how many moments to take. TIME=1 also measures how long reading and drawing take.
 set -euo pipefail

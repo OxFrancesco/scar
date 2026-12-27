@@ -1,5 +1,5 @@
 {
-  "name": "blotion-react-tools",
+  "name": "scar-react-tools",
   "private": true,
   "description": "What bundle.mjs builds with, and React for projects that bring none. All MIT.",
   "dependencies": {

@@ -56,9 +56,9 @@ fn ChalkView.slopes(c: ChalkView, u: f64, v: f64) -> [f64; 4] {
 pub fn ChalkView.scale(c: ChalkView, u: f64, v: f64) -> f64 { let j = c.slopes(u, v); std.f64.sqrt(std.f64.abs(j[0] * j[3] - j[1] * j[2])) }
 
 /// The way back, from pixels to metres on the board. `.None` when the board is seen from its edge.
-fn ChalkView.back(c: ChalkView) -> Option<blotion.Matrix> {
+fn ChalkView.back(c: ChalkView) -> Option<scar.Matrix> {
     let m = c.m
-    blotion.Matrix { a: m[0], b: m[1], c: m[3], d: m[4], e: m[5], f: m[7], g: m[8], h: m[9], i: m[11] }.back()
+    scar.Matrix { a: m[0], b: m[1], c: m[3], d: m[4], e: m[5], f: m[7], g: m[8], h: m[9], i: m[11] }.back()
 }
 
 /// Puts a picture made elsewhere on the board: `px` holds how white each spot is, `w` by `h`, `scale` of them to a metre, from (`u`, `v`).
@@ -97,12 +97,12 @@ pub fn ChalkView.notes(c: ChalkView) -> [f64; 12] { c.m }
 /// A camera file: one 3x4 matrix a frame, starting at frame `from`.
 pub struct ChalkCamera { pub from: u64, pub frames: Vec<[f64; 12]> }
 
-pub fn ChalkCamera.load(path: str) -> ChalkCamera needs { std.sys.Fs } fails { blotion.Refused } {
-    let s = std.sys.Fs.read_text(path) catch { _ => fail blotion.Refused { why: "cannot read camera $path" } }
+pub fn ChalkCamera.load(path: str) -> ChalkCamera needs { std.sys.Fs } fails { scar.Refused } {
+    let s = std.sys.Fs.read_text(path) catch { _ => fail scar.Refused { why: "cannot read camera $path" } }
     ChalkCamera.parse(s)?
 }
-pub fn ChalkCamera.parse(s: str) -> ChalkCamera fails { blotion.Refused } {
-    let o = blotion.Options.parse(s)?
+pub fn ChalkCamera.parse(s: str) -> ChalkCamera fails { scar.Refused } {
+    let o = scar.Options.parse(s)?
     let c = ChalkCamera { from: o.num("from", 0.0).to_u64(), frames: [] }
     if o.v.get_view("frames") is .Some(all) {
         for i in 0..all.len() {
@@ -113,7 +113,7 @@ pub fn ChalkCamera.parse(s: str) -> ChalkCamera fails { blotion.Refused } {
             }
         }
     }
-    if c.frames.len() == 0 { fail blotion.Refused { why: "this camera has no frames" } }
+    if c.frames.len() == 0 { fail scar.Refused { why: "this camera has no frames" } }
     c
 }
 /// The camera of frame `n`. Before the first and after the last it stands still.

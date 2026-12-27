@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""reuse.py BLOTION FOLDER: how many frames have to be drawn again after one clip is taken out, trimmed, moved or split, with captions and without.
+"""reuse.py SCAR FOLDER: how many frames have to be drawn again after one clip is taken out, trimmed, moved or split, with captions and without.
 
 Runs on three timelines: phrases cut out of one recording at its silences, a small one cut in mid-sentence, and minute.json with captions that belong to the recording. An edit in one
 place may only cost the frames near it, so each has a limit."""
 import copy, json, os, shutil, subprocess, sys, tempfile
 
-blotion, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+scar, folder = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 os.chdir(folder)
 room = tempfile.mkdtemp(prefix="reuse-", dir=folder)
 def render(t, cache):
     json.dump(t, open("reuse.json", "w"))
-    o = subprocess.run([blotion, "render", "reuse.json", "reuse.mp4", "--draft", "--json"], capture_output=True, text=True, env=dict(os.environ, BLOTION_CACHE=cache))
+    o = subprocess.run([scar, "render", "reuse.json", "reuse.mp4", "--draft", "--json"], capture_output=True, text=True, env=dict(os.environ, SCAR_CACHE=cache))
     if o.returncode: sys.exit(o.stderr)
     a = json.loads(o.stdout); return a["rendered"], a["frames"]
 

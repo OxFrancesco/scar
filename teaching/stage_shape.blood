@@ -29,9 +29,9 @@ pub fn Spot.unit(a: Spot) -> Spot { let l = a.length(); if l < 1.0e-12 { a } els
 /// Turned a quarter to the left.
 pub fn Spot.left_of(a: Spot) -> Spot { Spot { x: 0.0 - a.y, y: a.x } }
 /// Turned to the left around (0, 0), in degrees.
-pub fn Spot.turned(a: Spot, deg: f64) -> Spot { let (s, c) = std.f64.sin_cos(deg * blotion.PI / 180.0); Spot { x: a.x * c - a.y * s, y: a.x * s + a.y * c } }
+pub fn Spot.turned(a: Spot, deg: f64) -> Spot { let (s, c) = std.f64.sin_cos(deg * scar.PI / 180.0); Spot { x: a.x * c - a.y * s, y: a.x * s + a.y * c } }
 /// The direction in degrees, 0 to the right and 90 up.
-pub fn Spot.angle(a: Spot) -> f64 { std.f64.atan2(a.y, a.x) * 180.0 / blotion.PI }
+pub fn Spot.angle(a: Spot) -> f64 { std.f64.atan2(a.y, a.x) * 180.0 / scar.PI }
 
 // Manim's colours.
 pub const WHITE: u32 = 0xffffff
@@ -291,7 +291,7 @@ pub fn Thing.tall(t: Thing, h: f64) -> Thing { let n = t.height(); if n <= 0.0 {
 /// Turned to the left around its middle, in degrees.
 pub fn Thing.turn(t: Thing, deg: f64) -> Thing { t.turn_around(deg, t.center()) }
 pub fn Thing.turn_around(t: Thing, deg: f64, about: Spot) -> Thing {
-    let (s, c) = std.f64.sin_cos(deg * blotion.PI / 180.0)
+    let (s, c) = std.f64.sin_cos(deg * scar.PI / 180.0)
     t.each({ p => let (x, y) = (p.x - about.x, p.y - about.y); Spot { x: about.x + x * c - y * s, y: about.y + x * s + y * c } })
 }
 
@@ -402,7 +402,7 @@ pub fn Thing.gradient(t: Thing, colors: [u32]) -> Thing requires colors.len > 0 
     let n = std.num.max(o.parts.len(), 2) - 1
     let keys: Vec<f64> = []
     for i in 0..colors.len { keys.push(if colors.len == 1 { 0.0 } else { i.to_f64() / (colors.len - 1).to_f64() }) }
-    for i in 0..o.parts.len() { let c = blotion.track_rgb(i.to_f64() / n.to_f64(), keys, colors); o.parts[i].fill = c; o.parts[i].stroke = c }
+    for i in 0..o.parts.len() { let c = scar.track_rgb(i.to_f64() / n.to_f64(), keys, colors); o.parts[i].fill = c; o.parts[i].stroke = c }
     o
 }
 /// Paints only member `i` of a group.

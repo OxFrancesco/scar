@@ -27,7 +27,7 @@ pub fn rounded(w: f64, h: f64, radius: f64) -> Thing {
 fn ThingLoop.arc_to(mut l: ThingLoop, c: Spot, r: f64, from: f64, to: f64) {
     let n = std.num.max(std.f64.ceil(std.f64.abs(to - from) / 45.0 - 1.0e-9).to_u64(), 1)
     let step = (to - from) / n.to_f64()
-    let k = 4.0 / 3.0 * std.f64.tan(step * blotion.PI / 720.0) * r
+    let k = 4.0 / 3.0 * std.f64.tan(step * scar.PI / 720.0) * r
     for i in 0..n {
         let u = RIGHT.turned(from + step * i.to_f64())
         let v = RIGHT.turned(from + step * (i + 1).to_f64())
@@ -97,7 +97,7 @@ pub fn curved_arrow(a: Spot, b: Spot, deg: f64) -> Thing {
 fn arc_between(a: Spot, b: Spot, deg: f64) -> ThingLoop {
     let l = ThingLoop.begin(a)
     if std.f64.abs(deg) < 0.5 { l.line_to(b); return l }
-    let h = deg * blotion.PI / 360.0
+    let h = deg * scar.PI / 360.0
     let c = a.toward(b, 0.5).plus(b.minus(a).left_of().times(0.5 / std.f64.tan(h)))
     let r = a.minus(c).length()
     let from = a.minus(c).angle()

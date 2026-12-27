@@ -2,7 +2,7 @@ namespace teaching
 
 /// A green board made from nothing, for videos without photographs or 3D pictures of one: the board, and the same board as if every
 /// bit of it were covered in chalk, under the same light. Use them the way a pair of 3D plates is used.
-pub struct ChalkBoard { pub plate: blotion.Pic, pub white: blotion.Pic, pub scale: f64 }
+pub struct ChalkBoard { pub plate: scar.Pic, pub white: scar.Pic, pub scale: f64 }
 
 /// How the made board looks.
 @derive(Copy)
@@ -52,7 +52,7 @@ pub fn ChalkBoard.new(wide: f64, high: f64, scale: f64, look: ChalkBoardLook) ->
             b.push(chalk_byte(white[0] * (sky * 0.93 + sun * 0.34 * edge))); b.push(chalk_byte(white[1] * (sky + sun * 0.26 * edge))); b.push(chalk_byte(white[2] * (sky * 1.10 + sun * 0.10 * edge))); b.push(255)
         }
     }
-    ChalkBoard { plate: blotion.Pic.of_rgba(w, h, a.view_of()), white: blotion.Pic.of_rgba(w, h, b.view_of()), scale }
+    ChalkBoard { plate: scar.Pic.of_rgba(w, h, a.view_of()), white: scar.Pic.of_rgba(w, h, b.view_of()), scale }
 }
 
 fn chalk_rgb(c: u32) -> [f32; 3] { [((c >> 16) & 255).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, (c & 255).to_f32() / 255.0] }
@@ -85,10 +85,10 @@ fn ChalkMask.lessons(mut m: ChalkMask, wide: f64, high: f64, scale: f64, look: C
 }
 
 /// Lays the board on the frame at (`x`, `y`) with a metre `scale` pixels long, and gives back the view that puts chalk on it.
-pub fn ChalkBoard.show(b: ChalkBoard, mut f: blotion.Frame, x: f64, y: f64, scale: f64) -> ChalkView {
-    f.picture(b.plate, b.box(x, y, scale), blotion.Look {})
+pub fn ChalkBoard.show(b: ChalkBoard, mut f: scar.Frame, x: f64, y: f64, scale: f64) -> ChalkView {
+    f.picture(b.plate, b.box(x, y, scale), scar.Look {})
     ChalkView.flat(x, y, scale, 1920.0 / scale * 1.4)
 }
 /// The white plate at the same place, for `ChalkMask.show`.
-pub fn ChalkBoard.lit(b: ChalkBoard, mut f: blotion.Frame, x: f64, y: f64, scale: f64) -> blotion.Frame { let g = f.open_solid(); g.clear(blotion.ink(0)); g.picture(b.white, b.box(x, y, scale), blotion.Look {}); g }
-fn ChalkBoard.box(b: ChalkBoard, x: f64, y: f64, scale: f64) -> blotion.Place { let k = scale / b.scale; blotion.Place { x, y, w: b.plate.w.to_f64() * k, h: b.plate.h.to_f64() * k } }
+pub fn ChalkBoard.lit(b: ChalkBoard, mut f: scar.Frame, x: f64, y: f64, scale: f64) -> scar.Frame { let g = f.open_solid(); g.clear(scar.ink(0)); g.picture(b.white, b.box(x, y, scale), scar.Look {}); g }
+fn ChalkBoard.box(b: ChalkBoard, x: f64, y: f64, scale: f64) -> scar.Place { let k = scale / b.scale; scar.Place { x, y, w: b.plate.w.to_f64() * k, h: b.plate.h.to_f64() * k } }

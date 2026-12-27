@@ -1,4 +1,4 @@
-// bundle.mjs ENTRY OUTDIR: turns a Remotion project into one script and one style sheet that Blotion runs. `remotion` and `@remotion/*` become shim/.
+// bundle.mjs ENTRY OUTDIR: turns a Remotion project into one script and one style sheet that Scar runs. `remotion` and `@remotion/*` become shim/.
 // React and everything else come from the project's own node_modules, or from ours (made by ../setup.sh react) when it has none.
 // --watch keeps going and writes again on every change.
 import {existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync} from 'node:fs';
@@ -9,7 +9,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const here = realpathSync(dirname(fileURLToPath(import.meta.url))), native = join(here, 'js/native.js'), tools = join(here, 'tools/node_modules');
 const {build, context} = createRequire(join(here, 'tools/x.js'))('esbuild');
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--')), entry = resolve(args[0]), out = resolve(args[1]);
-if (!existsSync(entry)) { console.error(`blotion: there is no ${entry}`); process.exit(1); }
+if (!existsSync(entry)) { console.error(`scar: there is no ${entry}`); process.exit(1); }
 let root = dirname(entry); while (!existsSync(join(root, 'package.json')) && dirname(root) !== root) root = dirname(root);
 if (!existsSync(join(root, 'package.json'))) root = dirname(entry);
 mkdirSync(out, {recursive: true});
@@ -24,20 +24,20 @@ const SHIM = {
   '@remotion/captions': 'media', '@remotion/layout-utils': 'media', '@remotion/media-utils': 'media', '@remotion/fonts': 'media', '@remotion/gif': 'media', '@remotion/lottie': 'media', '@remotion/animated-emoji': 'media', '@remotion/preload': 'media', '@remotion/openai-whisper': 'media', '@remotion/elevenlabs': 'media', '@remotion/rounded-text-box': 'media', '@remotion/light-leaks': 'media', '@remotion/starburst': 'media', '@remotion/three': 'three', '@remotion/zod-types': 'zod'
 };
 const STYLES = ['fade', 'slide', 'wipe', 'flip', 'clock-wipe', 'iris', 'none', 'cube'];
-const NOT = {'@remotion/rive': 'Rive runs as WebAssembly, which Blotion’s JavaScript engine doesn’t have', '@remotion/skia': 'Skia runs as WebAssembly, which Blotion’s JavaScript engine doesn’t have', '@remotion/player': '<Player> shows a video on a web page', '@remotion/web-renderer': 'it renders in a browser'};
+const NOT = {'@remotion/rive': 'Rive runs as WebAssembly, which Scar’s JavaScript engine doesn’t have', '@remotion/skia': 'Skia runs as WebAssembly, which Scar’s JavaScript engine doesn’t have', '@remotion/player': '<Player> shows a video on a web page', '@remotion/web-renderer': 'it renders in a browser'};
 const ours = (p) => {
   // The name becomes part of a script below.
-  if (!/^[\w@/.-]+$/.test(p) || !/^[A-Za-z0-9-]*$/.test(p.split('/').slice(2).join('/')) && !SHIM[p] && !/^@remotion\/(tailwind|cli|bundler|renderer|studio|eslint)/.test(p)) return {errors: [{text: `Blotion has no ${p}`}]};
+  if (!/^[\w@/.-]+$/.test(p) || !/^[A-Za-z0-9-]*$/.test(p.split('/').slice(2).join('/')) && !SHIM[p] && !/^@remotion\/(tailwind|cli|bundler|renderer|studio|eslint)/.test(p)) return {errors: [{text: `Scar has no ${p}`}]};
   if (SHIM[p]) return {path: join(here, 'shim', `${SHIM[p]}.js`)};
   let m;
-  if ((m = /^@remotion\/transitions\/(.+)$/.exec(p))) return STYLES.includes(m[1]) ? {path: join(here, 'shim/transitions.js')} : {path: p, namespace: 'blot', pluginData: `export {mixed} from ${JSON.stringify(join(here, 'shim/transitions.js'))}; import {mixed as m} from ${JSON.stringify(join(here, 'shim/transitions.js'))}; export const ${camel(m[1])} = m(${JSON.stringify(m[1])});`};
-  if ((m = /^@remotion\/effects(?:\/(.+))?$/.exec(p))) { const names = m[1] ? [m[1]] : EFFECTS(); return {path: p, namespace: 'blot', pluginData: `import {effect} from ${JSON.stringify(join(here, 'shim/media.js'))};\n${names.map((n) => `export const ${camel(n)} = effect(${JSON.stringify(n)});`).join('\n')}`}; }
-  if ((m = /^@remotion\/google-fonts(?:\/(.+))?$/.exec(p))) return m[1] ? {path: p, namespace: 'blot', pluginData: `import {googleFont} from ${JSON.stringify(join(here, 'shim/media.js'))};\nexport const {loadFont, getInfo, fontFamily} = googleFont(${JSON.stringify(family(m[1]))}, ${JSON.stringify(m[1])});`} : {path: join(here, 'shim/media.js')};
-  if (/^@remotion\/(tailwind|tailwind-v4|cli|bundler|renderer|studio|eslint)/.test(p)) return {path: p, namespace: 'blot', pluginData: 'module.exports = new Proxy({}, {get: (_, k) => k === "Config" ? new Proxy({}, {get: () => () => {}}) : k === "__esModule" ? true : () => {}});'};
+  if ((m = /^@remotion\/transitions\/(.+)$/.exec(p))) return STYLES.includes(m[1]) ? {path: join(here, 'shim/transitions.js')} : {path: p, namespace: 'scar', pluginData: `export {mixed} from ${JSON.stringify(join(here, 'shim/transitions.js'))}; import {mixed as m} from ${JSON.stringify(join(here, 'shim/transitions.js'))}; export const ${camel(m[1])} = m(${JSON.stringify(m[1])});`};
+  if ((m = /^@remotion\/effects(?:\/(.+))?$/.exec(p))) { const names = m[1] ? [m[1]] : EFFECTS(); return {path: p, namespace: 'scar', pluginData: `import {effect} from ${JSON.stringify(join(here, 'shim/media.js'))};\n${names.map((n) => `export const ${camel(n)} = effect(${JSON.stringify(n)});`).join('\n')}`}; }
+  if ((m = /^@remotion\/google-fonts(?:\/(.+))?$/.exec(p))) return m[1] ? {path: p, namespace: 'scar', pluginData: `import {googleFont} from ${JSON.stringify(join(here, 'shim/media.js'))};\nexport const {loadFont, getInfo, fontFamily} = googleFont(${JSON.stringify(family(m[1]))}, ${JSON.stringify(m[1])});`} : {path: join(here, 'shim/media.js')};
+  if (/^@remotion\/(tailwind|tailwind-v4|cli|bundler|renderer|studio|eslint)/.test(p)) return {path: p, namespace: 'scar', pluginData: 'module.exports = new Proxy({}, {get: (_, k) => k === "Config" ? new Proxy({}, {get: () => () => {}}) : k === "__esModule" ? true : () => {}});'};
   const why = NOT[p.split('/').slice(0, 2).join('/')];
-  return {errors: [{text: `Blotion has no ${p}${why ? `: ${why}` : ''}`}]};
+  return {errors: [{text: `Scar has no ${p}${why ? `: ${why}` : ''}`}]};
 };
-const EFFECTS = () => [...new Set(readFileSync(join(here, '../blotion/fx.blood'), 'utf8').match(/"[a-z][-a-z]+"/g)?.map((s) => s.slice(1, -1)) ?? [])];
+const EFFECTS = () => [...new Set(readFileSync(join(here, '../scar/fx.blood'), 'utf8').match(/"[a-z][-a-z]+"/g)?.map((s) => s.slice(1, -1)) ?? [])];
 // "DMSans" is "DM Sans". Google's own list settles the odd ones, such as "M PLUS 1p".
 const family = (n) => {
   const list = join(here, 'tools/fonts.json'), l = read(list); const hit = l?.find((f) => f.replace(/[^A-Za-z0-9]/g, '') === n); if (hit) return hit;
@@ -66,16 +66,16 @@ const sheets = [], used = new Set(); // `used`: the files that are only pointed 
 const MEDIA = 'png|jpe?g|webp|gif|avif|bmp|svg|mp4|mov|webm|mkv|mp3|wav|aac|m4a|ogg|opus|flac|ttf|otf|woff2?|lottie|riv|glb|gltf|hdr|bin', media = new RegExp(`\\.(${MEDIA})$`, 'i');
 const realRoot = realpathSync(root);
 const point = (p) => { try { p = realpathSync(p); } catch { return; } if (media.test(p) && statSync(p).isFile() && !relative(realRoot, p).split(sep).some((s, i, a) => s[0] === '.' && s !== '..' && !a.slice(0, i).includes('node_modules'))) used.add(p); };
-const plugin = {name: 'blotion', setup(b) {
+const plugin = {name: 'scar', setup(b) {
   b.onStart(() => { sheets.length = 0; used.clear(); });
   // The first script, and what js/native.js holds. Both have a name of their own that no file can have: a project that asks for either is refused.
-  b.onResolve({filter: /^blotion:start$/}, (a) => (a.kind === 'entry-point' ? {path: 'start', namespace: 'blotion-start'} : {errors: [{text: `${a.path} is Blotion's own`}]}));
-  b.onLoad({filter: /.*/, namespace: 'blotion-start'}, () => ({contents: `import '../js/native.js'; import ${JSON.stringify(entry)}; import ${JSON.stringify(join(here, 'js/run.js'))};`, loader: 'js', resolveDir: root}));
-  b.onResolve({filter: /native\.js$/}, (a) => (a.path === '../js/native.js' || a.path === './native.js') && (a.namespace === 'blotion-start' || (a.namespace === 'file' && a.importer.startsWith(here + sep))) ? {path: native, namespace: 'blotion-native'} : undefined);
-  b.onLoad({filter: /.*/, namespace: 'blotion-native'}, () => ({contents: readFileSync(native, 'utf8'), loader: 'js'}));
-  b.onLoad({filter: /native\.js$/}, (a) => (a.path === native ? {errors: [{text: 'react/js/native.js is Blotion\'s own'}]} : undefined));
+  b.onResolve({filter: /^scar:start$/}, (a) => (a.kind === 'entry-point' ? {path: 'start', namespace: 'scar-start'} : {errors: [{text: `${a.path} is Scar's own`}]}));
+  b.onLoad({filter: /.*/, namespace: 'scar-start'}, () => ({contents: `import '../js/native.js'; import ${JSON.stringify(entry)}; import ${JSON.stringify(join(here, 'js/run.js'))};`, loader: 'js', resolveDir: root}));
+  b.onResolve({filter: /native\.js$/}, (a) => (a.path === '../js/native.js' || a.path === './native.js') && (a.namespace === 'scar-start' || (a.namespace === 'file' && a.importer.startsWith(here + sep))) ? {path: native, namespace: 'scar-native'} : undefined);
+  b.onLoad({filter: /.*/, namespace: 'scar-native'}, () => ({contents: readFileSync(native, 'utf8'), loader: 'js'}));
+  b.onLoad({filter: /native\.js$/}, (a) => (a.path === native ? {errors: [{text: 'react/js/native.js is Scar\'s own'}]} : undefined));
   b.onResolve({filter: /^(remotion|@remotion\/.+)(\/.*)?$/}, (a) => (a.importer.startsWith(join(here, 'shim')) ? undefined : ours(a.path)));
-  b.onLoad({filter: /.*/, namespace: 'blot'}, (a) => ({contents: a.pluginData, loader: 'js', resolveDir: here}));
+  b.onLoad({filter: /.*/, namespace: 'scar'}, (a) => ({contents: a.pluginData, loader: 'js', resolveDir: here}));
   // The project's first file does its work by being loaded, whatever its package.json says about side effects.
   b.onResolve({filter: /^\//}, (a) => (a.path === entry ? {path: entry, sideEffects: true} : undefined));
   // What a style sheet points at stays a file, wherever the sheet came from.
@@ -94,19 +94,19 @@ const plugin = {name: 'blotion', setup(b) {
 const tsconfig = [join(root, 'tsconfig.json')].find(existsSync), env = {}; for (const f of ['.env']) if (existsSync(join(root, f))) for (const l of readFileSync(join(root, f), 'utf8').split('\n')) { const m = /^\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$/.exec(l); if (m && /^REMOTION_/.test(m[1])) env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2'); }
 for (const k in process.env) if (/^REMOTION_/.test(k)) env[k] = process.env[k];
 const common = {bundle: true, format: 'iife', platform: 'browser', target: 'es2022', logLevel: 'warning', legalComments: 'none', minifySyntax: true, minifyWhitespace: true, keepNames: false, charset: 'utf8', define: {'process.env.NODE_ENV': '"production"', 'import.meta.env': '{"PROD":true,"MODE":"production"}', 'import.meta.url': '"http://localhost:3000/bundle.js"', global: 'globalThis', __dirname: '"/"', 'process.env': JSON.stringify({NODE_ENV: 'production', ...env})}};
-const app = {...common, entryPoints: ['blotion:start'], outfile: join(out, 'app.new.js'), plugins: [plugin], jsx: 'automatic', loader: {'.js': 'jsx', '.txt': 'text', '.srt': 'text', '.vtt': 'text', '.glsl': 'text', '.vert': 'text', '.frag': 'text', '.md': 'text'}, mainFields: ['browser', 'module', 'main'], conditions: ['browser', 'import', 'module'], nodePaths: [tools], sourcemap: 'external', metafile: true, ...(tsconfig ? {tsconfig} : {})};
+const app = {...common, entryPoints: ['scar:start'], outfile: join(out, 'app.new.js'), plugins: [plugin], jsx: 'automatic', loader: {'.js': 'jsx', '.txt': 'text', '.srt': 'text', '.vtt': 'text', '.glsl': 'text', '.vert': 'text', '.frag': 'text', '.md': 'text'}, mainFields: ['browser', 'module', 'main'], conditions: ['browser', 'import', 'module'], nodePaths: [tools], sourcemap: 'external', metafile: true, ...(tsconfig ? {tsconfig} : {})};
 const page = {...common, entryPoints: [join(here, 'js/web.js')], outfile: join(out, 'page.js')};
 const swap = (r) => {
   if (r.errors?.length) return false;
   renameSync(join(out, 'app.new.js'), join(out, 'app.js')); renameSync(join(out, 'app.new.js.map'), join(out, 'app.js.map'));
   const css = join(out, 'app.new.css'); writeFileSync(join(out, 'app.css'), existsSync(css) ? readFileSync(css) : '');
   const pub = [join(root, 'public'), join(dirname(entry), 'public')].find((p) => existsSync(p) && statSync(p).isDirectory()) ?? join(root, 'public');
-  mkdirSync(join(out, 'cache'), {recursive: true}); writeFileSync(join(out, 'places.json'), JSON.stringify({public: resolve(process.env.BLOTION_PUBLIC || pub), dir: root, cache: join(out, 'cache'), read: [...used]})); writeFileSync(join(out, "stamp"), String(Date.now()));
+  mkdirSync(join(out, 'cache'), {recursive: true}); writeFileSync(join(out, 'places.json'), JSON.stringify({public: resolve(process.env.SCAR_PUBLIC || pub), dir: root, cache: join(out, 'cache'), read: [...used]})); writeFileSync(join(out, "stamp"), String(Date.now()));
   return true;
 };
 try {
   await build(page);
-  if (process.argv.includes('--watch')) { const c = await context({...app, plugins: [plugin, {name: 'swap', setup(b) { b.onEnd((r) => { if (swap(r)) console.error('blotion: built'); }); }}]}); await c.watch(); }
+  if (process.argv.includes('--watch')) { const c = await context({...app, plugins: [plugin, {name: 'swap', setup(b) { b.onEnd((r) => { if (swap(r)) console.error('scar: built'); }); }}]}); await c.watch(); }
   else if (!swap(await build(app))) process.exit(1);
-} catch (e) { if (!e.errors) console.error(e); else if (e.errors.some((x) => /^Could not resolve/.test(x.text)) && read(join(root, 'package.json'))?.dependencies && !existsSync(join(root, 'node_modules'))) console.error(`blotion: the project's packages aren't there yet: run "npm install" in ${root}`); process.exit(1); }
+} catch (e) { if (!e.errors) console.error(e); else if (e.errors.some((x) => /^Could not resolve/.test(x.text)) && read(join(root, 'package.json'))?.dependencies && !existsSync(join(root, 'node_modules'))) console.error(`scar: the project's packages aren't there yet: run "npm install" in ${root}`); process.exit(1); }
 void isAbsolute;

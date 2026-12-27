@@ -18,15 +18,15 @@ fn space_i16(b: [u8], at: u64) -> f32 {
 /// Reads a dust file, little endian: "DUST", then grains, bones, frames and the first frame as u32. Each grain is twelve i16: place in 1/16000 m,
 /// direction times 32000, the distance to its neighbours in micrometres, light times 8000, two bones, the first one's share times 32000, kind.
 /// Then twelve f32 for every bone of every frame.
-pub fn SpaceBody.load(path: str) -> SpaceBody needs { std.sys.Fs } fails { blotion.Refused } {
-    let d = std.sys.Fs.read(path) catch { _ => fail blotion.Refused { why: "cannot read dust $path" } }
+pub fn SpaceBody.load(path: str) -> SpaceBody needs { std.sys.Fs } fails { scar.Refused } {
+    let d = std.sys.Fs.read(path) catch { _ => fail scar.Refused { why: "cannot read dust $path" } }
     let b = d.view_of()
-    if b.len < 20 || b[0] != 68 || b[1] != 85 { fail blotion.Refused { why: "$path is not a dust file" } }
+    if b.len < 20 || b[0] != 68 || b[1] != 85 { fail scar.Refused { why: "$path is not a dust file" } }
     let n = std.bytes.load_u32_le(b, 4).to_u64()
     let bones = std.bytes.load_u32_le(b, 8).to_u64()
     let frames = std.bytes.load_u32_le(b, 12).to_u64()
     let from = std.bytes.load_u32_le(b, 16).to_u64()
-    if b.len != 20 + n * 24 + bones * frames * 48 { fail blotion.Refused { why: "$path is cut short" } }
+    if b.len != 20 + n * 24 + bones * frames * 48 { fail scar.Refused { why: "$path is cut short" } }
     let g: Vec<SpaceGrain> = Vec.with_capacity<SpaceGrain>(n)
     for i in 0..n {
         let q = 20 + i * 24
@@ -224,9 +224,9 @@ pub fn SpaceSheet.keep(mut s: SpaceSheet, m: [u8]) requires m.len >= s.px.len() 
 /// Lays the light on as paint or powder of one colour, lit like the surface it lies on: `white` is the same view with every surface as white as
 /// thick chalk. `rgb` is the powder's colour.
 @overflow(wrap)
-pub fn SpaceSheet.lay_lit(s: SpaceSheet, mut f: blotion.Frame, white: blotion.Frame, rgb: u32, opacity: f32) requires s.w == f.w && s.h == f.h && white.w == f.w && white.h == f.h {
+pub fn SpaceSheet.lay_lit(s: SpaceSheet, mut f: scar.Frame, white: scar.Frame, rgb: u32, opacity: f32) requires s.w == f.w && s.h == f.h && white.w == f.w && white.h == f.h {
     if f.plan { return }
-    let c = blotion.ink(rgb)
+    let c = scar.ink(rgb)
     let n = s.w * s.h
     let ky = (c.y.to_f32() - 16.0) / 219.0
     let ku = c.u.to_f32() - 128.0

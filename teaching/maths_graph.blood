@@ -51,7 +51,7 @@ fn tick_loop(p: Spot, half: Spot) -> ThingLoop { let l = ThingLoop.begin(p.minus
 pub fn Thing.stroke_width(t: Thing, width: f64) -> Thing { let o = t.clone(); for p in mut o.parts { if p.width > 0.0 { p.width = width } }; o }
 
 /// The numbers beside the marks. 0 is left out where the axes cross.
-pub fn Axes.numbers(a: Axes, s: Stage, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+pub fn Axes.numbers(a: Axes, s: Stage, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
     let all: Vec<Thing> = []
     let (cx, cy) = (a.cross_x(), a.cross_y())
     for v in graph_steps(a.x0, a.x1, a.dx) { if std.f64.abs(v - cx) > 1.0e-9 { all.push(s.tex(number_text(v, decimals_of(a.dx)), size)?.next_to_spot(a.at(v, cy), DOWN, 0.2)) } }
@@ -60,7 +60,7 @@ pub fn Axes.numbers(a: Axes, s: Stage, size: f64) -> Thing needs { blotion.Nativ
 }
 
 /// Names at the ends of the axes, from LaTeX.
-pub fn Axes.names(a: Axes, s: Stage, x: str, y: str, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+pub fn Axes.names(a: Axes, s: Stage, x: str, y: str, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
     group([s.tex(x, size)?.next_to_spot(a.at(a.x1, a.cross_y()).plus(spot(0.25, 0.0)), RIGHT, 0.15), s.tex(y, size)?.next_to_spot(a.at(a.cross_x(), a.y1).plus(spot(0.0, 0.25)), UP, 0.15)])
 }
 
@@ -86,7 +86,7 @@ pub fn Axes.grid(a: Axes) -> Thing {
 }
 
 /// One axis by itself, with marks and numbers, centred on the stage. Manim's `NumberLine`.
-pub fn Stage.number_line(s: Stage, x: (f64, f64, f64), w: f64, size: f64) -> (Axes, Thing) needs { blotion.Native } fails { blotion.Refused } {
+pub fn Stage.number_line(s: Stage, x: (f64, f64, f64), w: f64, size: f64) -> (Axes, Thing) needs { scar.Native } fails { scar.Refused } {
     let a = Axes { x0: x.0, x1: x.1, dx: x.2, y0: 0.0, y1: 1.0, dy: 1.0, corner: spot(w / -2.0, 0.0), sx: w / (x.1 - x.0), sy: 1.0 }
     let t = line(a.at(x.0, 0.0), a.at(x.1, 0.0))
     let all: Vec<Thing> = []
@@ -151,7 +151,7 @@ pub fn Axes.bars(a: Axes, from: f64, to: f64, n: u64, at: f64, f: f64 -> f64) ->
         all.push(polygon([a.at(x, 0.0), a.at(x + d, 0.0), a.at(x + d, y), a.at(x, y)]))
     }
     let t = group(all).fill(BLUE, 0.75).stroke(BLACK, 1.0)
-    for i in 0..t.parts.len() { t.parts[i].fill = blotion.mix_rgb(BLUE, GREEN, i.to_f64() / std.num.max(n, 2).to_f64()) }
+    for i in 0..t.parts.len() { t.parts[i].fill = scar.mix_rgb(BLUE, GREEN, i.to_f64() / std.num.max(n, 2).to_f64()) }
     t
 }
 
@@ -190,7 +190,7 @@ pub fn Thing.along(t: Thing, p: f64) -> Spot { if t.parts.len() == 0 || t.parts[
 // ---- charts, tables and code
 
 /// Bars with names under them and values on top. The members are the bars, the names, the values and the line they stand on.
-pub fn Stage.bar_chart(s: Stage, names: [str], values: [f64], w: f64, h: f64, digits: u64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+pub fn Stage.bar_chart(s: Stage, names: [str], values: [f64], w: f64, h: f64, digits: u64) -> Thing needs { scar.Native } fails { scar.Refused } {
     let n = std.num.min(names.len, values.len)
     let most = 1.0e-9f64
     for v in values { most = std.num.max(most, std.f64.abs(v)) }
@@ -202,7 +202,7 @@ pub fn Stage.bar_chart(s: Stage, names: [str], values: [f64], w: f64, h: f64, di
         let x = (i.to_f64() + 0.5) * step - w / 2.0
         let y = values[i] / most * h
         let b = polygon([spot(x - step * 0.32, 0.0), spot(x + step * 0.32, 0.0), spot(x + step * 0.32, y), spot(x - step * 0.32, y)])
-        bars.push(b.fill(blotion.mix_rgb(BLUE, GREEN, i.to_f64() / std.num.max(n, 2).to_f64()), 0.9).stroke(BLUE, 0.0))
+        bars.push(b.fill(scar.mix_rgb(BLUE, GREEN, i.to_f64() / std.num.max(n, 2).to_f64()), 0.9).stroke(BLUE, 0.0))
         under.push(s.text(names[i], 26.0)?.stand_at(spot(x, -0.42)))
         over.push(s.text(number_text(values[i], digits), 26.0)?.next_to_spot(spot(x, std.num.max(y, 0.0)), UP, 0.12))
     }
@@ -239,8 +239,8 @@ pub fn table(cells: [Thing], columns: u64, room: f64) -> Thing requires columns 
 const CODE_WORDS: str = " and as assert async await break case catch class const continue def do elif else enum except export extends fails false finally fn for from function if impl import in interface is lambda let loop match mod module mut namespace needs new nil None not null or pass private pub public raise return self Self static struct switch test this throw trait True False true try type use var view void where while with yield "
 
 /// Lines of code with simple colours: keywords, numbers, strings, comments and calls. `size` as for text. Manim's `Code`.
-pub fn Stage.code(s: Stage, src: str, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
-    let .Some(slot) = s.fonts.code else { fail blotion.Refused { why: "call Stage.code_font before Stage.code" } }
+pub fn Stage.code(s: Stage, src: str, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
+    let .Some(slot) = s.fonts.code else { fail scar.Refused { why: "call Stage.code_font before Stage.code" } }
     let t = s.set_lines(src, slot, size, LEFT, 1.55)?
     let b = std.bytes.of_str(src)
     let ink: Vec<u32> = Vec.filled<u32>(b.len(), 0xd6deebu32)
@@ -264,22 +264,22 @@ pub fn Stage.code(s: Stage, src: str, size: f64) -> Thing needs { blotion.Native
 }
 
 /// Code on a dark plate with round corners. The members are the plate and the code.
-pub fn Stage.code_block(s: Stage, src: str, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+pub fn Stage.code_block(s: Stage, src: str, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
     let c = s.code(src, size)?
     let b = c.box()
     group([rounded(b.width() + 0.8, b.height() + 0.7, 0.18).shift(b.center()).fill(0x161b22, 1.0).stroke(0x30363d, 2.0), c])
 }
 
 /// A curly brace along the side `way` of something. Manim's `Brace`.
-pub fn Stage.brace(s: Stage, t: Thing, way: Spot, gap: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+pub fn Stage.brace(s: Stage, t: Thing, way: Spot, gap: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
     let b = t.box()
     s.brace_between(if way.y < 0.0 || way.x < 0.0 { b.at(if way.y < 0.0 { DOWN_LEFT } else { UP_LEFT }) } else { b.at(if way.y > 0.0 { UP_RIGHT } else { DOWN_RIGHT }) },
         if way.y < 0.0 { b.at(DOWN_RIGHT) } else if way.x < 0.0 { b.at(DOWN_LEFT) } else if way.y > 0.0 { b.at(UP_LEFT) } else { b.at(UP_RIGHT) }, gap)?
 }
 
 /// A brace from `a` to `b`, on the right side of someone who walks that way.
-pub fn Stage.brace_between(s: Stage, a: Spot, b: Spot, gap: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
-    let .Some(f) = s.fonts.maths else { fail blotion.Refused { why: "call Stage.maths_font before Stage.brace" } }
+pub fn Stage.brace_between(s: Stage, a: Spot, b: Spot, gap: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
+    let .Some(f) = s.fonts.maths else { fail scar.Refused { why: "call Stage.maths_font before Stage.brace" } }
     let d = b.minus(a)
     let m = MathsReader { src: [], at: 0, signs: Map.new(), seen: Map.new(), shapes: [], face: s.type.faces[f.slot], raw: Vec.filled<f64>(STAGE_OUTLINE, 0.0f64) }
     let size = 0.5
@@ -294,13 +294,13 @@ pub fn Stage.brace_between(s: Stage, a: Spot, b: Spot, gap: f64) -> Thing needs 
 }
 
 /// A label beside a brace, or any thing, on its side `way`.
-pub fn Stage.label(s: Stage, t: Thing, src: str, way: Spot, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } { s.tex(src, size)?.next_to(t, way, 0.18) }
+pub fn Stage.label(s: Stage, t: Thing, src: str, way: Spot, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } { s.tex(src, size)?.next_to(t, way, 0.18) }
 
 /// Digits set once, to make numbers that change on every frame without the font engine. Manim's `DecimalNumber`.
 pub struct Digits { signs: Vec<Thing>, wide: Vec<f64> }
 
-pub fn Stage.digits(s: Stage, size: f64) -> Digits needs { blotion.Native } fails { blotion.Refused } {
-    let .Some(f) = s.fonts.maths else { fail blotion.Refused { why: "call Stage.maths_font before Stage.digits" } }
+pub fn Stage.digits(s: Stage, size: f64) -> Digits needs { scar.Native } fails { scar.Refused } {
+    let .Some(f) = s.fonts.maths else { fail scar.Refused { why: "call Stage.maths_font before Stage.digits" } }
     let d = Digits { signs: [], wide: [] }
     for c in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u{2212}", "."] { let (t, w) = s.line_of(c, f.slot, size)?; d.signs.push(move t); d.wide.push(w) }
     d

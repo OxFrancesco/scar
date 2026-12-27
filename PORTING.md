@@ -1,20 +1,20 @@
 # What's ported
 
-Remotion's public API, package by package, and what Blotion has for it. Listed from the documentation at remotion.dev on 23 December 2026 (Remotion 4.0.550). Update this file in the same commit as the feature.
+Remotion's public API, package by package, and what Scar has for it. Listed from the documentation at remotion.dev on 23 December 2026 (Remotion 4.0.550). Update this file in the same commit as the feature.
 
 - **Ported**: works and is tested or shown in an example.
 - **Partly**: works, with the limits in the note.
 - **Planned**: possible, not done.
 - **No**: needs a browser. The note gives the nearest thing.
-- **Not needed**: solves a problem Blotion doesn't have.
+- **Not needed**: solves a problem Scar doesn't have.
 
 "Tested against Remotion" means the unit tests hold numbers recorded from Remotion 4.0.550.
 
 ## The big difference
 
-Remotion shows a web page in Chrome for every frame. Blotion has no browser. A program is written in Blood, or it's a React project made for Remotion, whose JavaScript runs in a small engine: see [React projects](#react-projects). The `blotion` command needs no program and [edits videos from one JSON file](README.md#edit-videos-from-one-json-file). The other tables are about programs in Blood. You can write a frame as HTML and CSS, which Blotion's own engine lays out and paints, or draw it with functions.
+Remotion shows a web page in Chrome for every frame. Scar has no browser. A program is written in Blood, or it's a React project made for Remotion, whose JavaScript runs in a small engine: see [React projects](#react-projects). The `scar` command needs no program and [edits videos from one JSON file](README.md#edit-videos-from-one-json-file). The other tables are about programs in Blood. You can write a frame as HTML and CSS, which Scar's own engine lays out and paints, or draw it with functions.
 
-"Scored" means a tool in `bench` draws the same thing with Remotion and with Blotion and compares the pictures. A score is SSIM: 1 is identical, and 0.98 is hard to see.
+"Scored" means a tool in `bench` draws the same thing with Remotion and with Scar and compares the pictures. A score is SSIM: 1 is identical, and 0.98 is hard to see.
 
 | Scored against Remotion 4.0.550 | Cases at 0.98 or better | Mean |
 |---|---|---|
@@ -29,7 +29,7 @@ Most of what falls short is noise. Paper, contour lines, white noise, shatter, s
 
 ## `remotion`: timing
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
 | `useCurrentFrame()` | Ported | The number `Job.next` gives you |
 | `useVideoConfig()` | Ported | `Job.video` |
@@ -47,7 +47,7 @@ Most of what falls short is noise. Paper, contour lines, white noise, shatter, s
 
 ## `remotion`: compositions and media
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
 | `<Composition>`, `<Still>` | Ported | `Video`, and the `still` command. `Cli.start_one` holds several videos in one program, picked with `--comp` |
 | `calculateMetadata()` | Ported | Work out `Video` from props before `Cli.start` |
@@ -71,7 +71,7 @@ Most of what falls short is noise. Paper, contour lines, white noise, shatter, s
 
 ## React projects
 
-`./blotion.sh react src/index.tsx render out.mp4` runs a project written for Remotion. `remotion` and `@remotion/*` are replaced by our own implementation, in `react/shim`, written from Remotion's documentation and measured on its output. Everything else in the project stays as it is.
+`./scar.sh react src/index.tsx render out.mp4` runs a project written for Remotion. `remotion` and `@remotion/*` are replaced by our own implementation, in `react/shim`, written from Remotion's documentation and measured on its output. Everything else in the project stays as it is.
 
 | Part | Status | Notes |
 |---|---|---|
@@ -79,12 +79,12 @@ Most of what falls short is noise. Paper, contour lines, white noise, shatter, s
 | `Composition`, `Still`, `Folder`, `calculateMetadata`, `getInputProps`, `defaultProps`, `delayRender` | Ported | A fraction in `fps` is rounded, with a warning |
 | `Sequence`, `Series`, `Loop`, `Freeze`, `interpolate`, `interpolateColors`, `spring`, `Easing`, `random` | Ported | Numbers checked against Remotion's. `premountFor` does nothing |
 | `Img`, `Video`, `OffthreadVideo`, `Audio`, `AnimatedImage`, `@remotion/media` | Ported | Trims, speed, loops, `volume` as a number or a function, `toneFrequency`, `onVideoFrame`. For style sheets a video is always a `<video>`, where Remotion also uses `<img>` and `<canvas>`, so rules for those tags may size it differently |
-| `transitions` | Ported | Fade, slide, wipe, flip, clock wipe, iris and custom ones are styles. The others use Blotion's own transitions, over black |
+| `transitions` | Ported | Fade, slide, wipe, flip, clock wipe, iris and custom ones are styles. The others use Scar's own transitions, over black |
 | `paths`, `shapes`, `noise`, `captions`, `layout-utils`, `media-utils`, `animation-utils`, `motion-blur`, `google-fonts` | Ported | Paths, shapes, noise, captions and audio spectra are checked against 185 recorded values |
-| `gif`, `lottie`, `effects` | Ported | Drawn by Blotion, with the limits given for them below. Four scenes scored |
+| `gif`, `lottie`, `effects` | Ported | Drawn by Scar, with the limits given for them below. Four scenes scored |
 | `fonts`, `animated-emoji`, `rounded-text-box`, `light-leaks`, `starburst`, `zod-types`, `preload` | Partly | Written from the documentation, not compared yet |
 | Style sheets, CSS modules, Tailwind 3 and 4 | Ported | Selectors, layers, media queries, variables, `oklch()`, `color-mix()`, `::before` and `::after`. Sass and Less are written but not tried |
-| `<canvas>` 2D | Ported | Drawn with Blotion's paths. Reading pixels back works, and is slow |
+| `<canvas>` 2D | Ported | Drawn with Scar's paths. Reading pixels back works, and is slow |
 | WebGL 1 and 2, three.js, `@remotion/three` | Partly | OpenGL ES 3 from Mesa, in software without a graphics card. No transform feedback |
 | `fetch`, `FontFace`, `Intl`, `getBoundingClientRect`, timers, streams | Partly | Pages and files are fetched once and kept. `Intl` knows English, and the numbers and dates of six more languages. Timers follow the frame, never the clock |
 | Time zones other than UTC, `element.animate()` | No | |
@@ -113,7 +113,7 @@ Sound was compared too: a talk 1.000, loops 0.997, and a changing volume with a 
 
 `f.html(mut web, "<div style='…'>…</div>")?` draws a page over the frame, and `Frame.html_in` in a box of it. Keep one `Web` for the whole video and name the fonts it may use with `Web.font`. Styles can be written as in CSS or as in React (`backgroundColor`). `html_text` makes any text safe to put in. `Web.measure` gives the size of a block before it's drawn.
 
-`Web.style(css)` adds a style sheet that every page follows, such as the one Tailwind makes. CSS animations, transitions and SVG's `<animate>` are drawn at the frame's own second. Set `Web.time` for another one, or `--blotion-start: 2s` on an element to count its animations, and those inside it, from there.
+`Web.style(css)` adds a style sheet that every page follows, such as the one Tailwind makes. CSS animations, transitions and SVG's `<animate>` are drawn at the frame's own second. Set `Web.time` for another one, or `--scar-start: 2s` on an element to count its animations, and those inside it, from there.
 
 Test pages are in `bench/match/cases`: `html`, `css`, `text`, `layout`, `paint`, `svg`, `motion`, `tailwind` and `more`.
 
@@ -152,7 +152,7 @@ Colour is kept at half resolution both ways, as in the finished H.264 file. Thin
 
 ## Packages for drawing
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
 | `shapes`: rect, circle, ellipse, triangle, star, polygon, pie, heart, arrow, callout, spark | Ported | `shape.blood`. Sizes tested against Remotion. Rounded corners work on any list of points with `rounded` |
 | `paths`: `parsePath`, `serializeInstructions`, `normalizePath`, `reduceInstructions` | Ported | `Path.parse` always gives absolute steps, `Path.to_d` |
@@ -168,28 +168,28 @@ Colour is kept at half resolution both ways, as in the finished H.264 file. Thin
 | `motion-blur`: `<CameraMotionBlur>` | Ported | `Frame.expose`, `Exposure.add`, `Exposure.develop` |
 | `motion-blur`: `<Trail>` | Ported | Draw earlier moments first, fainter |
 | `effects`: all 90 or so | Ported | `Sheet.effect(name, options)` takes Remotion's names, options and defaults, on what's been drawn so far: `let s = f.sheet(); s.effect("halftone", o); f.lay_sheet(s)`. Scores are above. Quicker versions of the common ones, with their own maths, are `Frame.tone`, `Frame.blur`, `Frame.grain`, `Frame.vignette` and others in `effect.blood` |
-| `luts` | Ported | `look("golden-hour")` and eleven more, made for Blotion from formulas: [see them all](docs/looks.jpg). Remotion's own 12 files aren't included. `grade` makes a look from a function. `Lut.parse` reads any `.cube` file, in one or three dimensions and with a domain, and says what's wrong with a broken one. Use them with `Frame.lut(table, strength)`, or `Sheet.effect("lut", {"look": "neon", "strength": 0.5})` |
+| `luts` | Ported | `look("golden-hour")` and eleven more, made for Scar from formulas: [see them all](docs/looks.jpg). Remotion's own 12 files aren't included. `grade` makes a look from a function. `Lut.parse` reads any `.cube` file, in one or three dimensions and with a domain, and says what's wrong with a broken one. Use them with `Frame.lut(table, strength)`, or `Sheet.effect("lut", {"look": "neon", "strength": 0.5})` |
 | `light-leaks`, `starburst` | Ported | `Frame.light_leak`, `starburst` |
 | `rough-notation` | Ported | `rough` for all seven marks. The lines wobble in their own way |
 | `rounded-text-box` | Ported | `text_box` |
 | `animation-utils`: `makeTransform`, `interpolateStyles` | Ported | `Matrix`, `track_text` |
 | `gif` | Ported | GIFs play through `Frame.video` |
-| `animated-emoji` | Ported | `./blotion.sh emoji 🔥 fire.json` fetches it as a Lottie file. `Setter.emoji` draws still ones from a font |
+| `animated-emoji` | Ported | `./scar.sh emoji 🔥 fire.json` fetches it as a Lottie file. `Setter.emoji` draws still ones from a font |
 | `lottie`: `<Lottie>`, `getLottieMetadata` | Partly | `Lottie.load` or `Lottie.parse`, `Frame.lottie`, `Lottie.metadata`. Its own player, scored against lottie-web by `bench/lottie`. `playbackRate`, `direction` and `loop` are in `Lottie.play` and pick the frames Remotion picks. Remotion shows one of the file's frames on every frame of the video, whatever its frame rate: pass `frame / fps` of the Lottie for that. `assetsPath` is `Lottie.assets`, and text needs its font from `Lottie.font` unless the file holds the letters. For a changing speed, work out the seconds yourself. Not there: expressions other than a plain `loopOut()`, offset paths, perspective, slots and layer styles |
 | `three`, `gsap`, `rive`, `skia`, `maps`, `mac-cursors` | No | JavaScript libraries. `three` and `gsap` run in [React projects](#react-projects). In Blood, render 3D elsewhere and bring in the frames as video |
 
 ## Text, captions and sound
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
 | `layout-utils`: `measureText`, `fitText`, `fillTextBox`, `fitTextOnNLines` | Ported | `Setter.width`, `fit`, `wrap`, `fit_lines` |
-| `google-fonts`, `fonts` | Ported | `./blotion.sh font "Inter" 600`, then `Setter.font`. Variable fonts work, with `Font.weight` |
+| `google-fonts`, `fonts` | Ported | `./scar.sh font "Inter" 600`, then `Setter.font`. Variable fonts work, with `Font.weight` |
 | Font fallback inside a line, emoji inside text | Ported | In `Frame.html`. `Setter` uses one font for each line |
 | Right-to-left and complex scripts | Ported | In `Frame.html`. `Setter` shapes them but leaves the order of a line to you |
 | `captions`: `Caption`, `createTikTokStyleCaptions`, `parseSrt`, `parseVtt`, `serializeSrt`, `serializeVtt` | Ported | `caption.blood`, reading and writing the same JSON. Tested against Remotion |
 | Showing captions | Ported | `Setter.captions` and `Frame.captions`: word highlight, plate, outline, shadow, pop. Remotion leaves this to you |
 | `openai-whisper`, `elevenlabs` | Ported | `captions_from_words` |
-| `install-whisper-cpp`, `whisper-web`, `whisper-webgpu` | Ported | `./blotion.sh whisper talk.wav talk.json` builds whisper.cpp the first time and writes captions with word times |
+| `install-whisper-cpp`, `whisper-web`, `whisper-webgpu` | Ported | `./scar.sh whisper talk.wav talk.json` builds whisper.cpp the first time and writes captions with word times |
 | `media-utils`: `getAudioData`, `visualizeAudio`, `visualizeAudioWaveform`, `getWaveformPortion`, `createSmoothSvgPath` | Ported | `load_sound`, `spectrum`, `wave`, `waveform`, `smooth`. The spectrum has its own scale |
 | `media-utils`: `getVideoMetadata`, `getImageDimensions`, `getAudioDurationInSeconds` | Ported | `Frame.video_info`, `Pic.w` and `Pic.h`, the length of `load_sound` |
 | `renderer`: `getSilentParts` | Ported | `silences` |
@@ -197,17 +197,17 @@ Colour is kept at half resolution both ways, as in the finished H.264 file. Thin
 
 ## Rendering
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
-| `render`, `still`, `compositions`, `benchmark` | Ported | `./blotion.sh render`, `still`, `info`, `benchmark` |
+| `render`, `still`, `compositions`, `benchmark` | Ported | `./scar.sh render`, `still`, `info`, `benchmark` |
 | `--sequence`, `--image-format`, `--jpeg-quality` | Ported | `sequence FOLDER`, PNG, JPEG or WebP |
 | `--codec` | Ported | H.264, H.265, VP8, VP9, AV1, ProRes, GIF, and WAV, MP3, M4A or FLAC for sound alone |
 | Transparent video | Ported | `--transparent` with WebM, ProRes 4444, PNG or WebP |
-| `--encoders`, `--threads` | Blotion's own | There's one encoder for about every eight processors, and fewer where memory is short. `--encoders 2` makes videos that are quick to draw about a third faster, for about 190 MB more at Full HD |
-| `--cache FOLDER`, `--try-cache FOLDER` | Blotion's own | For `render`: only what changed since the last render is drawn and encoded. A line of JSON says how many frames were `rendered`, `reused` and `copied`. Files count by path, size and dates. Another build of the program starts from nothing, and frames with `Frame.custom`, `Frame.bend` or footage from the web are drawn every time. A folder that can't be used stops a render with `--cache`. With `--try-cache` the render goes on without one, and `cacheProblem` in the JSON says why. The `blotion` command uses `--try-cache ~/.cache/blotion` unless you say `--no-cache` |
-| `--cache-size 5G` | Blotion's own | How much the cache may hold after a render, 2 GB unless you say otherwise. The pieces used longest ago go first. Takes `K`, `M`, `G` or a number of bytes |
-| `--load gentle\|full` | Blotion's own | Gentle, as usual: a render runs behind all other work, leaves a tenth of the memory (at least 1 GB) to the rest of the computer, waits when other renders of yours have taken what there is, and lets fewer workers draw while memory is short. `waited` and `cutDown` in the JSON say so. `full` is for machines that only render |
-| `--copy-footage` | Blotion's own | H.264 footage that fills the frame at its own size and speed, with nothing drawn over it, goes into an mp4, mov or mkv as it was filmed, group by group. Only the rest is encoded. The footage has to be 8-bit 4:2:0, not interlaced or turned, and marked as BT.709 in limited range. When nothing could be copied, `notCopied` in the JSON says why. The `blotion` command says it as a warning |
+| `--encoders`, `--threads` | Scar's own | There's one encoder for about every eight processors, and fewer where memory is short. `--encoders 2` makes videos that are quick to draw about a third faster, for about 190 MB more at Full HD |
+| `--cache FOLDER`, `--try-cache FOLDER` | Scar's own | For `render`: only what changed since the last render is drawn and encoded. A line of JSON says how many frames were `rendered`, `reused` and `copied`. Files count by path, size and dates. Another build of the program starts from nothing, and frames with `Frame.custom`, `Frame.bend` or footage from the web are drawn every time. A folder that can't be used stops a render with `--cache`. With `--try-cache` the render goes on without one, and `cacheProblem` in the JSON says why. The `scar` command uses `--try-cache ~/.cache/scar` unless you say `--no-cache` |
+| `--cache-size 5G` | Scar's own | How much the cache may hold after a render, 2 GB unless you say otherwise. The pieces used longest ago go first. Takes `K`, `M`, `G` or a number of bytes |
+| `--load gentle\|full` | Scar's own | Gentle, as usual: a render has the lowest priority among the programs of its group (`edit/scar` gives it a group of its own that weighs next to nothing), leaves a tenth of the memory (at least 1 GB) to the rest of the computer, waits when other renders of yours have taken what there is, and lets fewer workers draw while memory is short. `waited` and `cutDown` in the JSON say so. `full` is for machines that only render |
+| `--copy-footage` | Scar's own | H.264 footage that fills the frame at its own size and speed, with nothing drawn over it, goes into an mp4, mov or mkv as it was filmed, group by group. Only the rest is encoded. The footage has to be 8-bit 4:2:0, not interlaced or turned, and marked as BT.709 in limited range. When nothing could be copied, `notCopied` in the JSON says why. The `scar` command says it as a warning |
 | `--frames`, `--every-nth-frame`, `--scale`, `--crf`, `--x264-preset`, `--pixel-format`, `--muted`, `--audio-codec`, `--audio-bitrate`, `--concurrency`, `--props` | Ported | Same names. `--scale` above 1 enlarges, it doesn't draw sharper |
 | `--video-bitrate`, `--gop`, `--max-rate`, `--buffer-size`, `--prores-profile`, `--sample-rate`, `--enforce-audio-track`, `--image-sequence-pattern` | Ported | Same names. `--encoder-options` takes anything else, in ffmpeg's own words |
 | `--width`, `--height`, `--fps`, `--duration` | Ported | They replace what the program says, which reads them back from `Job.video` |
@@ -221,12 +221,12 @@ Colour is kept at half resolution both ways, as in the finished H.264 file. Thin
 
 ## Studio
 
-| Remotion | Status | Blotion |
+| Remotion | Status | Scar |
 |---|---|---|
-| Preview with play, scrub and keys | Ported | `./blotion.sh studio`, with sound. Space plays, arrows step, Shift steps a second |
+| Preview with play, scrub and keys | Ported | `./scar.sh studio`, with sound. Space plays, arrows step, Shift steps a second |
 | Reload on save | Ported | Rebuilds in a few seconds |
 | Timeline, visual editing, props form, render button, `studio` API, `sdk`, `codemods`, `elements`, `canvas-capture`, `opentimeline` | No | Tools for editing React code |
 
-## Not part of Blotion
+## Not part of Scar
 
 `webcodecs`, `media-parser`, `mediabunny`, `video-matting`, `preload`, `zod-types`, `eslint-plugin`, the templates, the Editor Starter, the Recorder and the Timeline are products and helpers around Remotion.

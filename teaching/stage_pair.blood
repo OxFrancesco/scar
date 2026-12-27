@@ -202,7 +202,7 @@ fn loop_start_at(l: ThingLoop, k: u64) -> ThingLoop {
 /// Part way from `a` to `b`. With `arc`, points swing round by that many degrees on the way.
 fn part_between(a: ThingPart, b: ThingPart, p: f64, arc: f64) -> ThingPart {
     let loops: Vec<ThingLoop> = []
-    let half = arc * blotion.PI / 360.0
+    let half = arc * scar.PI / 360.0
     let bent = std.f64.abs(arc) > 0.01
     let (s, c) = std.f64.sin_cos(half * 2.0 * p)
     let k = if bent { 0.5 / std.f64.tan(half) } else { 0.0 }
@@ -223,7 +223,7 @@ fn part_between(a: ThingPart, b: ThingPart, p: f64, arc: f64) -> ThingPart {
     }
     ThingPart {
         loops: move loops, tag: 0, from: 0, to: 0,
-        fill: blotion.mix_rgb(a.fill, b.fill, p), fill_opacity: stage_mix(a.fill_opacity, b.fill_opacity, p),
-        stroke: blotion.mix_rgb(a.stroke, b.stroke, p), stroke_opacity: stage_mix(a.stroke_opacity, b.stroke_opacity, p), width: stage_mix(a.width, b.width, p),
+        fill: scar.mix_rgb(a.fill, b.fill, p), fill_opacity: stage_mix(a.fill_opacity, b.fill_opacity, p),
+        stroke: scar.mix_rgb(a.stroke, b.stroke, p), stroke_opacity: stage_mix(a.stroke_opacity, b.stroke_opacity, p), width: stage_mix(a.width, b.width, p),
     }
 }

@@ -1,4 +1,4 @@
-// Style sheets: finds the rules that hold for an element and writes them out as one list of styles, so that Blotion only ever sees inline styles.
+// Style sheets: finds the rules that hold for an element and writes them out as one list of styles, so that Scar only ever sees inline styles.
 // Handles selectors, @media, @layer, @supports, nesting, custom properties, ::before and ::after, and the newer ways to write a colour.
 import {declarations, noteFonts} from './dom.js';
 

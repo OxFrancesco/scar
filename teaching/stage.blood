@@ -26,7 +26,7 @@ enum StageDeed {
 }
 
 @derive(Copy)
-struct StageStep { from: f64, to: f64, ease: blotion.Ease, lag: f64, deed: StageDeed, before: u64, after: u64 }
+struct StageStep { from: f64, to: f64, ease: scar.Ease, lag: f64, deed: StageDeed, before: u64, after: u64 }
 
 struct StageItem { steps: Vec<StageStep>, now: u64, layer: f64, pinned: bool }
 
@@ -35,14 +35,14 @@ struct StageItem { steps: Vec<StageStep>, now: u64, layer: f64, pinned: bool }
 struct StageAct { what: u8, item: u64, step: StageStep }
 
 @derive(Copy)
-struct StageCount { from: f64, to: f64, ease: blotion.Ease, a: f64, b: f64 }
+struct StageCount { from: f64, to: f64, ease: scar.Ease, a: f64, b: f64 }
 
 /// Where the camera looks and how wide a piece of the stage it sees.
 @derive(Copy)
 pub struct StageView { pub at: Spot, pub width: f64 }
 
 @derive(Copy)
-struct StageGlide { from: f64, to: f64, ease: blotion.Ease, a: StageView, b: StageView }
+struct StageGlide { from: f64, to: f64, ease: scar.Ease, a: StageView, b: StageView }
 
 /// A stage with its script. Make things, tell them what to do, and `play`.
 pub struct Stage {
@@ -52,7 +52,7 @@ pub struct Stage {
     pub back: u32
     /// How far the script has come, in seconds.
     pub at: f64
-    type: blotion.Setter
+    type: scar.Setter
     fonts: StageFonts
     states: Vec<Thing>
     items: Vec<StageItem>
@@ -71,11 +71,11 @@ pub struct Stage {
 }
 
 /// The default movement: gentle at both ends.
-pub fn smooth() -> blotion.Ease { blotion.bezier(0.45, 0.0, 0.25, 1.0) }
+pub fn smooth() -> scar.Ease { scar.bezier(0.45, 0.0, 0.25, 1.0) }
 
 pub fn Stage.new(w: u64, h: u64, fps: u64) -> Stage {
     let whole = StageView { at: CENTER, width: 8.0 * w.to_f64() / h.to_f64() }
-    let s = Stage { w, h, fps, back: 0x0e1116, at: 0.0, type: blotion.Setter.new(), fonts: StageFonts.new(), states: [], items: [], pairs: [], paths: [], counts: [], count_now: [], glides: [], view: whole, queue: [], pen: StagePen.new(w, h), kept: [], kept_view: whole, under: [], under_key: 0 }
+    let s = Stage { w, h, fps, back: 0x0e1116, at: 0.0, type: scar.Setter.new(), fonts: StageFonts.new(), states: [], items: [], pairs: [], paths: [], counts: [], count_now: [], glides: [], view: whole, queue: [], pen: StagePen.new(w, h), kept: [], kept_view: whole, under: [], under_key: 0 }
     s.states.push(Thing.empty())
     s
 }
@@ -84,7 +84,7 @@ pub fn Stage.new(w: u64, h: u64, fps: u64) -> Stage {
 pub fn Stage.frame(s: Stage) -> ThingBox { let x = 4.0 * s.w.to_f64() / s.h.to_f64(); ThingBox { left: 0.0 - x, right: x, bottom: -4.0, top: 4.0 } }
 
 /// The video this script makes, for `Cli.start`. Call it when the script is complete.
-pub fn Stage.video(s: Stage, name: str) -> blotion.Video { blotion.Video { w: s.w, h: s.h, fps: s.fps, frames: std.num.max(std.f64.ceil(s.at * s.fps.to_f64() - 0.001).to_u64(), 1), name: name.clone() } }
+pub fn Stage.video(s: Stage, name: str) -> scar.Video { scar.Video { w: s.w, h: s.h, fps: s.fps, frames: std.num.max(std.f64.ceil(s.at * s.fps.to_f64() - 0.001).to_u64(), 1), name: name.clone() } }
 
 /// A thing as it will be once everything asked for so far has happened.
 pub fn Stage.now(s: Stage, id: u64) -> Thing { s.states[s.items[id].now].clone() }
@@ -255,7 +255,7 @@ pub fn Stage.look_back(mut s: Stage) { let w = 8.0 * s.w.to_f64() / s.h.to_f64()
 // ---- how, and when
 
 /// The movement of what was asked last.
-pub fn Stage.eased(mut s: Stage, e: blotion.Ease) { let n = s.queue.len(); if n > 0 { s.queue[n - 1].step.ease = e } }
+pub fn Stage.eased(mut s: Stage, e: scar.Ease) { let n = s.queue.len(); if n > 0 { s.queue[n - 1].step.ease = e } }
 /// What was asked last only happens between two parts of the play, 0 to 1.
 pub fn Stage.during(mut s: Stage, from: f64, to: f64) { let n = s.queue.len(); if n > 0 { s.queue[n - 1].step.from = from; s.queue[n - 1].step.to = to } }
 /// The parts of what was asked last go one after another. 0 is all at once, 1 is each when the one before is done.
@@ -343,10 +343,10 @@ struct StageMoment { item: u64, step: StageStep, still: bool, live: u64, p: f64 
 // ---- drawing
 
 /// Draws frame `n`.
-pub fn Stage.draw(mut s: Stage, mut f: blotion.Frame, n: u64) { s.draw_live(mut f, n, { _ => () }) }
+pub fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) { s.draw_live(mut f, n, { _ => () }) }
 
 /// Draws frame `n`, with shapes that follow numbers. `live` works them out from the values of trackers. Use a tracker for everything that moves, as frames with the same values count as the same picture. Manim's updaters and `always_redraw`.
-pub fn Stage.draw_live(mut s: Stage, mut f: blotion.Frame, n: u64, live: (mut StageLive) -> ()) {
+pub fn Stage.draw_live(mut s: Stage, mut f: scar.Frame, n: u64, live: (mut StageLive) -> ()) {
     let t = n.to_f64() / s.fps.to_f64()
     let view = s.view_at(t)
     let now: Vec<StageMoment> = []
@@ -378,7 +378,7 @@ fn Stage.map(s: Stage, v: StageView) -> StageMap {
     StageMap { a: k, b: 0.0, c: s.w.to_f64() / 2.0 - v.at.x * k, d: 0.0, e: 0.0 - k, f: s.h.to_f64() / 2.0 + v.at.y * k }
 }
 
-fn Stage.lay(mut s: Stage, mut f: blotion.Frame, now: Vec<StageMoment>, swaps: Vec<(u64, Thing)>, view: StageView) {
+fn Stage.lay(mut s: Stage, mut f: scar.Frame, now: Vec<StageMoment>, swaps: Vec<(u64, Thing)>, view: StageView) {
     if s.kept_view.at.x != view.at.x || s.kept_view.at.y != view.at.y || s.kept_view.width != view.width {
         s.kept.clear()
         s.kept_view = view
@@ -391,7 +391,7 @@ fn Stage.lay(mut s: Stage, mut f: blotion.Frame, now: Vec<StageMoment>, swaps: V
     let glass = f.alpha.len() > 0
     if !glass && calm > 0 && key == s.under_key { let size = f.px.len(); let _ = std.slice.copy_bytes(mut f.px.items.slice_mut(0, size), s.under.view_of()[0..size]) }
     else {
-        if !glass { f.clear(blotion.ink(s.back)) }
+        if !glass { f.clear(scar.ink(s.back)) }
         for i in 0..calm { s.lay_still(mut f, now[i], view) }
         if !glass && calm > 0 { s.under = f.px.clone(); s.under_key = key }
     }
@@ -406,7 +406,7 @@ fn Stage.lay(mut s: Stage, mut f: blotion.Frame, now: Vec<StageMoment>, swaps: V
 fn Stage.seen_from(s: Stage, item: u64, view: StageView) -> StageView { if s.items[item].pinned { StageView { at: CENTER, width: 8.0 * s.w.to_f64() / s.h.to_f64() } } else { view } }
 fn Stage.grain(s: Stage) -> f64 { s.h.to_f64() / 800.0 }
 
-fn Stage.lay_still(mut s: Stage, mut f: blotion.Frame, m: StageMoment, view: StageView) {
+fn Stage.lay_still(mut s: Stage, mut f: scar.Frame, m: StageMoment, view: StageView) {
     let k = m.step.after
     while s.kept.len() <= k { s.kept.push(.None) }
     if s.kept[k] is .Some(all) { for i in all { stage_lay(mut f, i.mask, i.rgb, i.opacity) }; return }
@@ -426,13 +426,13 @@ fn stage_share(p: f64, i: u64, n: u64, lag: f64) -> f64 {
 }
 
 /// Draws a thing in the middle of a step, or one whose shape is worked out for this frame.
-fn Stage.lay_step(mut s: Stage, mut f: blotion.Frame, m: StageMoment, other: Option<Thing>, view: StageView) {
+fn Stage.lay_step(mut s: Stage, mut f: scar.Frame, m: StageMoment, other: Option<Thing>, view: StageView) {
     let k = m.step
     let show = StageShow { map: s.map(s.seen_from(m.item, view)), grain: s.grain() }
     if m.still { if other is .Some(o) { for p in o.parts { s.pen.draw(mut f, p.loops, p, show) } }; return }
     let e = k.ease.at(m.p)
     let which = match k.deed { .Undraw | .Leave { .. } | .Turn { .. } | .Along { .. } | .Pass { .. } => k.before, _ => k.after }
-    let swell = std.f64.sin(blotion.PI * e)
+    let swell = std.f64.sin(scar.PI * e)
     if k.deed is .Change { pair, arc } {
         if other is .Some(o) { for p in o.parts { s.pen.draw(mut f, p.loops, p, show) }; return }
         let n = s.pairs[pair].a.len()
@@ -458,7 +458,7 @@ fn Stage.lay_step(mut s: Stage, mut f: blotion.Frame, m: StageMoment, other: Opt
         }
         .Turn { deg, x, y } => { show.map = show.map.after(stage_move(1.0, deg * e, spot(x, y), CENTER)) }
         .Along { path } => { show.map = show.map.after(stage_move(1.0, 0.0, c, s.paths[path].along(e).0.minus(c))) }
-        .Shake => { show.map = show.map.after(stage_move(1.0 + 0.1 * swell, 5.0 * swell * std.f64.sin(6.0 * blotion.PI * m.p), c, CENTER)) }
+        .Shake => { show.map = show.map.after(stage_move(1.0 + 0.1 * swell, 5.0 * swell * std.f64.sin(6.0 * scar.PI * m.p), c, CENTER)) }
         .Pass { part } => { let to = e * (1.0 + part); show.from = stage_unit(to - part); show.to = stage_unit(to); show.filled = 0.0 }
         _ => {}
     }

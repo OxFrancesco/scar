@@ -31,28 +31,28 @@ fn Stage.dark(mut s: Stage, t: f32) {
     })
 }
 
-fn draw(mut f: blotion.Frame, mut s: Stage, n: u64) {
+fn draw(mut f: scar.Frame, mut s: Stage, n: u64) {
     // The dry run only wants to know what the picture depends on.
     if f.custom([n.to_f64()]) { return }
     let t = n.to_f32() / 30.0
-    f.clear(blotion.ink(0x07100b))
+    f.clear(scar.ink(0x07100b))
     s.sheet.clear()
     if t < 4.9 { s.rings(t) }
     if t > 4.0 { s.dark(t) }
     s.sheet.glow(9.0, 0.2)
-    s.sheet.lay(mut f, blotion.ink(0xe9ebe6), 1.0)
+    s.sheet.lay(mut f, scar.ink(0xe9ebe6), 1.0)
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    let j = c.start(blotion.Video { w: 1920, h: 1080, fps: 30, frames: 300, name: "space" })?
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    let j = c.start(scar.Video { w: 1920, h: 1080, fps: 30, frames: 300, name: "space" })?
     let f = j.frame()
     let s = Stage.new()
     while j.next(mut f)? is .Some(n) { draw(mut f, mut s, n) }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } {
-        try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
+    provide { scar.Native } {
+        try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
     }
 }
