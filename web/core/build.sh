@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# build.sh [OUT]: the core as one WebAssembly file, web/build/core.wasm. Needs Blood 0.0.19, node, and in $BLOTION_WASM (~/.cache/blotion-wasm) wasi-sdk,
+# FreeType and HarfBuzz, which it fetches the first time.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); out=${1:-$root/web/build/core.wasm}; kit=${BLOTION_WASM:-$HOME/.cache/blotion-wasm}; ws=$root/web/build/ws; ob=$root/web/build/o
+[ ! -x "$HOME/.blood/toolchains/v0.0.19/blood" ] || PATH=$HOME/.blood/toolchains/v0.0.19:$PATH
+get() { [ -d "$kit/$1" ] || { mkdir -p "$kit"; echo "fetching $1" >&2; curl -fsSL "$2" -o "$kit/get"; echo "$3  $kit/get" | sha256sum -c --quiet; tar xf "$kit/get" -C "$kit"; rm "$kit/get"; }; }
+sdk=wasi-sdk-35.0-x86_64-linux
+get $sdk https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$sdk.tar.gz 92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
+# The versions Debian 13 has, which native renders use.
+get freetype-2.13.3 https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
+get harfbuzz-10.2.0 https://github.com/harfbuzz/harfbuzz/releases/download/10.2.0/harfbuzz-10.2.0.tar.xz 620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227
+ft=$kit/freetype-2.13.3; hb=$kit/harfbuzz-10.2.0
+# FreeType jumps out of a letter with too many edges and tries again in smaller parts. That takes WebAssembly exceptions, in the form every browser knows.
+flags="--target=wasm32-wasip1 -O2 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=true -msimd128 -mbulk-memory -ffunction-sections -fdata-sections"; cc="$kit/$sdk/bin/clang $flags"
+mkdir -p "$ob"
+if ! [ -s "$ob/type.a" ]; then
+  mkdir -p "$ob/ft"
+  # Outlines only: TrueType and CFF, with variable fonts, as `native.c` uses them.
+  printf '%s\n' 'FT_USE_MODULE( FT_Driver_ClassRec, tt_driver_class )' 'FT_USE_MODULE( FT_Driver_ClassRec, cff_driver_class )' 'FT_USE_MODULE( FT_Module_Class, psaux_module_class )' 'FT_USE_MODULE( FT_Module_Class, psnames_module_class )' 'FT_USE_MODULE( FT_Module_Class, sfnt_module_class )' 'FT_USE_MODULE( FT_Renderer_Class, ft_smooth_renderer_class )' > "$ob/ft/modules.h"
+  for f in base/ftsystem base/ftinit base/ftdebug base/ftbase base/ftbitmap base/ftmm base/ftsynth base/ftglyph truetype/truetype cff/cff psaux/psaux psnames/psnames sfnt/sfnt smooth/smooth gzip/ftgzip; do
+    $cc -DFT2_BUILD_LIBRARY -DFT_CONFIG_MODULES_H='"'"$ob/ft/modules.h"'"' -I"$ft/include" -w -c "$ft/src/$f.c" -o "$ob/ft/$(basename $f).o" &
+  done; wait
+  "$kit/$sdk/bin/clang++" $flags -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DHAVE_FREETYPE=1 -DHB_NO_MT -DHB_NO_OPEN -DHB_NO_BUFFER_SERIALIZE -DHB_NO_BUFFER_VERIFY -DHB_NO_BUFFER_MESSAGE -DHB_NO_SETLOCALE -DHB_NO_GETENV -DHB_DISABLE_DEPRECATED -DHB_NO_ATEXIT -DHB_NO_PAINT -DHB_NO_COLOR -DHB_NO_MATH -DHB_NO_META -DHB_NO_NAME -DHB_NO_STYLE -I"$ft/include" -w -c "$hb/src/harfbuzz.cc" -o "$ob/harfbuzz.o"
+  "$kit/$sdk/bin/llvm-ar" rcs "$ob/type.a" "$ob"/ft/*.o "$ob/harfbuzz.o"
+fi
+node "$here/assemble.mjs" "$root" "$ws"
+node "$here/stubs.mjs" "$root/blotion/native.blood" "$root/edit/files.blood" "$here/shelf.c" "$ws/type.inc" > "$ob/stubs.c"
+$cc -std=gnu2x -Wall -I"$ws" -I"$ft/include" -I"$hb/src" -c "$here/shelf.c" -o "$ob/shelf.o"
+$cc -std=gnu2x -w -c "$ob/stubs.c" -o "$ob/stubs.o"
+# Blood brings its own small C library, malloc included, and the rest comes from wasi-libc. Where both have something, Blood's comes first.
+lib=$kit/$sdk/share/wasi-sysroot/lib/wasm32-wasip1
+# Blood links again only when this script changes, so it carries the sum of what it adds.
+printf '#!/bin/sh\n# %s\nexec "%s" "$@" "%s" "%s" "%s" "%s" "%s" "%s" --gc-sections --strip-all --allow-multiple-definition\n' "$(cat "$ob"/{shelf,stubs}.o "$ob/type.a" | cksum)" "$kit/$sdk/bin/wasm-ld" "$ob/shelf.o" "$ob/stubs.o" "$ob/type.a" "$lib/libsetjmp.a" "$lib/libc.a" "$(find "$kit/$sdk/lib/clang" -name libclang_rt.builtins*.a | grep -m1 wasip1/)" > "$ob/ld.sh"; chmod +x "$ob/ld.sh"
+(cd "$ws" && BLOOD_WASM_LD=$ob/ld.sh blood build edit --emit cdylib --target wasm32-unknown-unknown --opt 3 -o "$out")
+ls -l "$out" | awk '{print $5, $9}'
