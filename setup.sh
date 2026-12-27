@@ -5,8 +5,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); blood=0.0.19; export DEBIAN_FRONTEND=noninteractive
 arch=; if ! command -v apt-get >/dev/null && command -v pacman >/dev/null; then
-  arch=1; need=(git curl ffmpeg clang lld freetype2 harfbuzz fontconfig); [ "${1:-}" != react ] || need+=(nodejs npm unzip mesa libglvnd)
+  # Libraries have to come from pacman. Tools can come from anywhere, such as a version manager.
+  arch=1; need=(ffmpeg freetype2 harfbuzz); tools=(git:git curl:curl clang:clang ld.lld:lld fc-match:fontconfig)
+  [ "${1:-}" != react ] || { need+=(mesa libglvnd); tools+=(node:nodejs npm:npm unzip:unzip); }
   missing=$(pacman -T "${need[@]}" | tr '\n' ' ') || true
+  for t in "${tools[@]}"; do command -v "${t%%:*}" >/dev/null || missing+="${t##*:} "; done
   [ -z "$missing" ] || { echo "Install these first, then run this again:  sudo pacman -S --needed $missing" >&2; exit 1; }
   [ -n "$(fc-list :lang=en file 2>/dev/null | head -1)" ] || echo "There are no fonts here. For titles and captions:  sudo pacman -S inter-font" >&2
   command -v time >/dev/null || echo "blotion.sh benchmark also needs:  sudo pacman -S time" >&2
