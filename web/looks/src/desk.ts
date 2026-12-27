@@ -109,7 +109,7 @@ export class Desk {
   private flush() { const w = this.waiting; this.waiting = []; for (const f of w) setTimeout(f, 180); }
   ask(what = "") {
     if (this.agent.at === "work") return;
-    const cuts = P.slack(this.s).slice(0, 60), titled = this.s.layers.some((l) => l.text === "Day two");
+    const cuts = P.slack(this.s), titled = this.s.layers.some((l) => l.text === "Day two");
     this.agent = { at: "work", text: "Claude is cutting pauses and fillers" }; this.tell("agent");
     setTimeout(() => this.whenFree(() => {
       const made: P.Change[] = cuts.map((c, i) => {
@@ -117,7 +117,7 @@ export class Desk {
         return { id: `${Date.now()}-${i}`, kind: "cut" as const, a: c.a, b: c.b, text: w.map((x) => x.text.replace(/,$/, "")).join(" ") || "pause", back: false };
       });
       const two = WORDS.findIndex((w, i) => w.text === "Day" && WORDS[i + 1]!.text === "two");
-      const title = !titled && two > 0 ? { id: "daytwo", kind: "title" as const, text: "Day two", at: border(two) + 0.1, dur: 2.2, place: "top" as const } : null;
+      const title = !titled && two > 0 ? { id: "daytwo", kind: "title" as const, text: "Day two", at: border(two) + 0.1, dur: 2.2, place: "bottom" as const } : null;
       this.everywhere((s) => { let x = s; for (const c of cuts) x = P.cut(x, c.a, c.b); if (title && !x.layers.some((l) => l.id === title.id)) x = { ...x, layers: [...x.layers, title] }; return x; });
       if (title) made.push({ id: title.id, kind: "title", a: title.at, b: title.at, text: title.text, back: false });
       this.changes = [...this.changes, ...made];

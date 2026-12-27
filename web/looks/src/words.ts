@@ -4,7 +4,7 @@ import { Spring, Speed, buzz, clamp, loop, wake } from "./feel";
 import * as P from "./project";
 import { Timeline, fitCanvas } from "./timeline";
 import { still } from "./picture";
-import { WORDS, border, tail, wordAfter } from "./talk";
+import { LENGTH, WORDS, border, tail, wordAfter } from "./talk";
 import { type Act, acts, btn, h, panel, phone, player, start, thumbRow, toolRow, topBar, underPicture } from "./shell";
 
 const d = new Desk();
@@ -52,7 +52,7 @@ class Page {
       if (!list.length || !(this.all || mine)) p.append(h("button", { type: "button", class: `join${open ? " open" : ""}${list.length ? " more" : ""}`, "aria-label": list.length ? `Cut: ${P.said(s, list[0]!, list[list.length - 1]!)}` : "Cut", "data-a": g.a, "data-b": g.b }), " ");
     };
     s.clips.forEach((c, ci) => {
-      const [a, b] = P.wordsOf(c); if (b < a) return;
+      const [a, b] = P.wordsOf(c); if (b < a) return gap(c);
       if (ci === 0) { para(a); if (s.clips[0]!.in === Math.min(...s.clips.map((x) => x.in))) gap(null); }
       for (let i = a; i <= b; i++) {
         if (WORDS[i]!.section !== sec || (last >= 0 && i < last)) para(i);
@@ -137,15 +137,17 @@ class Page {
   private pull(g: HTMLElement, side: 0 | 1) {
     g.addEventListener("pointerdown", (e) => {
       if (e.button || !d.sel) return; e.preventDefault(); e.stopPropagation(); g.setPointerCapture(e.pointerId); this.measure(); this.handling = true; this.el.classList.add("pulling"); d.stop();
-      const cut = d.sel.kind === "cut" ? { ...d.sel } : null, r0 = this.range()!, off = g.getBoundingClientRect(), dy = e.clientY - (off.top + off.height * 0.3); let last = -1;
+      const cut = d.sel.kind === "cut" ? { ...d.sel } : null, r0 = this.range()!, off = g.getBoundingClientRect(), dy = e.clientY - off.top - 14; let last = -1;
       const P0 = cut && d.s.clips.find((c) => Math.abs(c.out - cut.a) < 0.02), N0 = cut && d.s.clips.find((c) => Math.abs(c.in - cut.b) < 0.02); if (cut) d.begin();
       const mv = (m: PointerEvent) => {
-        const n = this.near(m.clientX, m.clientY - (m.pointerType === "mouse" ? 0 : dy)); if (n.i < 0) return; const k = n.i + (n.after ? 1 : 0); if (k === last) return; last = k; buzz(3);
+        const n = this.near(m.clientX, m.clientY - dy); if (n.i < 0) return; const k = n.i + (n.after ? 1 : 0); if (k === last) return; last = k; buzz(3);
         if (!cut) { const x = d.sel; if (x?.kind !== "words") return; const s = side ? { a: x.a, b: Math.max(x.a, k - 1) } : { a: Math.min(x.b, k), b: x.b }; d.now = P.toTime(d.s, WORDS[side ? s.b : s.a]!.t0 + 0.04).t; d.select({ kind: "words", ...s }); return; }
-        const c = side ? N0 : P0; if (!c) return; const [lo, hi] = P.limits(d.s, c.id, side ? "in" : "out"), base = side ? Math.max(k, r0[0]) : Math.min(k, r0[1] + 1);
-        const src = clamp(side ? (base >= WORDS.length ? hi : border(base)) : base <= 0 ? lo : tail(base - 1), lo, hi);
-        d.sel = { kind: "cut", a: side ? cut.a : src, b: side ? src : cut.b }; d.live((s) => P.trim(s, c.id, side ? "in" : "out", src));
-        const a = d.s.clips.find((q) => q.id === P0?.id), b = d.s.clips.find((q) => q.id === N0?.id); d.pair = { a: a ? { src: a.out - 0.03, zoom: a.zoom } : null, b: b ? { src: b.in, zoom: b.zoom } : null, active: side };
+        const base = side ? Math.max(k, r0[0]) : Math.min(k, r0[1] + 1), src = side ? (base >= WORDS.length ? LENGTH : border(base)) : base <= 0 ? 0 : tail(base - 1), c = side ? N0 : P0;
+        // Further out strikes more, over as many clips as it takes. Back in brings footage back.
+        const more = side ? src > cut.b : src < cut.a, x = { kind: "cut" as const, a: side ? cut.a : src, b: side ? src : cut.b };
+        if (!more && !c) return; d.sel = x;
+        d.live((s) => (more ? P.cut(s, side ? cut.b : src, side ? src : cut.a) : P.trim(s, c!.id, side ? "in" : "out", src)));
+        const a = d.s.clips.find((q) => Math.abs(q.out - x.a) < 0.09), b = d.s.clips.find((q) => Math.abs(q.in - x.b) < 0.09); this.strip.focus.jump(P.toTime(d.s, x.a).t); d.pair = { a: a ? { src: a.out - 0.03, zoom: a.zoom } : null, b: b ? { src: b.in, zoom: b.zoom } : null, active: side };
       };
       const up = () => { g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); this.handling = false; this.el.classList.remove("pulling"); if (cut) d.commit(); else this.mark(); };
       g.addEventListener("pointermove", mv); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
@@ -162,7 +164,7 @@ class Page {
       scroll.scrollTop += me.el.getBoundingClientRect().top - before; let shift = before - me.el.getBoundingClientRect().top; const s0 = scroll.scrollTop;
       const tops = this.paras.map((p) => { const r = p.el.getBoundingClientRect(); return { t: r.top + s0, h: r.height }; }), gap = parseFloat(getComputedStyle(doc).rowGap) || 0; let y = 0, home: Spring | null = null, py = y0; buzz(12); d.begin();
       const place = () => {
-        y = py - y0 + shift + (scroll.scrollTop - s0); me.el.style.transform = `translateY(${y}px) scale(1.02)`; const mid = tops[from]!.t + tops[from]!.h / 2 + y; let n = 0; tops.forEach((q, i) => { if (i !== from && q.t + q.h / 2 + (i > from ? -(tops[from]!.h + gap) / 2 : (tops[from]!.h + gap) / 2) < mid) n++; });
+        const end = tops[tops.length - 1]!, me0 = tops[from]!; y = clamp(py - y0 + shift + (scroll.scrollTop - s0), tops[0]!.t - me0.t - 12, end.t + end.h - me0.t - me0.h + 12); me.el.style.transform = `translateY(${y}px) scale(1.02)`; const mid = tops[from]!.t + tops[from]!.h / 2 + y; let n = 0; tops.forEach((q, i) => { if (i !== from && q.t + q.h / 2 + (i > from ? -(tops[from]!.h + gap) / 2 : (tops[from]!.h + gap) / 2) < mid) n++; });
         if (n !== to) { to = n; buzz(5); this.paras.forEach((p, i) => { if (i === from) return; const by = i > from && i <= to ? -1 : i < from && i >= to ? 1 : 0; p.el.style.transform = by ? `translateY(${by * (tops[from]!.h + gap)}px)` : ""; }); }
       };
       place();
@@ -202,7 +204,7 @@ start("words", (d, leave) => {
   const page = new Page(strip);
   if (!phone) {
     const show = h("button", { type: "button", class: "btn ghost", "aria-pressed": "false", onclick: () => { page.all = !page.all; show.setAttribute("aria-pressed", String(page.all)); page.render(); page.mark(); } }, "Show cut words");
-    const right = h("main", { class: "stage" }, player(d), toolRow(d), host); right.querySelector(".tools > div:last-child")!.prepend(show);
+    const right = h("main", { class: "stage" }, player(d), toolRow(d, ["words", "cut"]), host); right.querySelector(".tools > div:last-child")!.prepend(show);
     return h("div", { class: "app" }, topBar(d, leave), h("div", { class: "cols" }, page.el, right));
   }
   const first = (): Act[] => [{ id: "add", icon: "add", label: "Add", run: () => panel(d, "add") }, { id: "cuts", icon: "cut", label: page.all ? "Hide cuts" : "Cuts", run: () => { page.all = !page.all; page.render(); page.mark(); d.tell("sel"); } }, { id: "sound", icon: "sound", label: "Sound", run: () => panel(d, "sound") }, { id: "ask", icon: "agent", label: "Claude", run: () => panel(d, "ask") }];

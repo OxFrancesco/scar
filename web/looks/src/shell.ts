@@ -3,7 +3,7 @@ import { type Desk, clock } from "./desk";
 import { Speed, Spring, clamp, hold, loop, mix, wake } from "./feel";
 import { MARK, icon } from "./icons";
 import * as P from "./project";
-import { type Box, FONT, compose, mini, pair } from "./picture";
+import { type Box, FONT, compose, mini, pair, scene } from "./picture";
 import { fitCanvas, readTheme } from "./timeline";
 import { WORDS, border, wordAfter } from "./talk";
 
@@ -64,8 +64,8 @@ export function playButton(d: Desk) {
 // ---- what can be done with what's selected
 export type Act = { id: string; icon: string; label: string; run: () => void; off?: boolean; key?: string };
 const nextZoom = (z: number) => (z < 1.05 ? 1.2 : z < 1.28 ? 1.4 : 1);
-export function acts(d: Desk): Act[] {
-  const x = d.sel, done: Act = { id: "done", icon: "close", label: "Done", run: () => d.select(null) };
+export function acts(d: Desk, plain = false): Act[] {
+  const x = plain ? null : d.sel, done: Act = { id: "done", icon: "close", label: "Done", run: () => d.select(null) };
   const split: Act = { id: "split", icon: "split", label: "Split", key: "S", run: () => splitHere(d) };
   if (x?.kind === "clip") return [split, { id: "bin", icon: "bin", label: "Delete", key: "Del", off: d.s.clips.length < 2, run: () => erase(d) },
     { id: "zoom", icon: "zoom", label: "Closer", run: () => d.edit((s) => ({ ...s, clips: s.clips.map((c) => (c.id === x.id ? { ...c, zoom: nextZoom(c.zoom) } : c)) })) }, done];
@@ -212,7 +212,7 @@ export function topBar(d: Desk, leave: () => void) {
 /** Desktop: play stays in the middle, what's on its sides follows the selection. */
 export function toolRow(d: Desk, without: string[] = []) {
   const left = h("div", { class: "acts" }), right = h("div", null, timeText(d)); let last = "";
-  const draw = () => { const a = acts(d).filter((x) => !without.includes(x.id)), key = a.map((x) => x.id + x.label + x.off).join(); if (key === last) return; last = key; left.replaceChildren(...a.map((x) => { const b = btn({ icon: x.icon, label: x.label, run: x.run, off: x.off, key: x.key }); if (["captions", "sound"].includes(x.id)) b.dataset.panel = x.id; if (x.id === "edit" || x.id === "title") b.dataset.panel = "layer"; if (x.id === "fix") b.dataset.panel = "correct"; return b; })); };
+  const draw = () => { const own = without.includes(d.sel?.kind ?? ""), a = acts(d, own).filter((x) => !without.includes(x.id)), key = a.map((x) => x.id + x.label + x.off).join(); if (key === last) return; last = key; left.replaceChildren(...a.map((x) => { const b = btn({ icon: x.icon, label: x.label, run: x.run, off: x.off, key: x.key }); if (["captions", "sound"].includes(x.id)) b.dataset.panel = x.id; if (x.id === "edit" || x.id === "title") b.dataset.panel = "layer"; if (x.id === "fix") b.dataset.panel = "correct"; return b; })); };
   d.on((k) => { if (k !== "live") draw(); }); draw();
   return h("div", { class: "tools" }, left, playButton(d), right);
 }
@@ -236,8 +236,8 @@ export function underPicture(d: Desk) { return h("div", { class: "under" }, time
 
 // ---- opening
 function opening(d: Desk, enter: (w: "edited" | "raw") => void) {
-  const thumb = (at: number) => { const cv = h("canvas", { class: "thumb-pic" }); requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv), m = mini(at); g.drawImage(m, 0, 0, w, H); }); return cv; };
-  const all: [string, string, string, number, "edited" | "raw"][] = [["Bread takes two days", "3:05", "Today", 6, "edited"], ["Oven tour", "12:40", "Tuesday", 150, "edited"], ["Why salt goes in last", "0:58", "19 Dec", 70, "edited"]];
+  const thumb = (at: number) => { const cv = h("canvas", { class: "thumb-pic" }); requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); scene(g, w, H, at, 1.1); }); return cv; };
+  const all: [string, string, string, number, "edited" | "raw"][] = [["Bread takes two days", "3:01", "Today", 6, "edited"], ["Oven tour", "12:40", "Tuesday", 150, "edited"], ["Why salt goes in last", "0:58", "19 Dec", 70, "edited"]];
   const e = h("div", { class: "opening" }, h("div", { class: "begin", html: MARK }, ), h("div", { class: "videos" }, ...all.map(([n, l, w, t, k]) => h("button", { type: "button", class: "video", onclick: () => enter(k) }, thumb(t), h("span", null, n), h("small", null, `${w}, `, h("span", { class: "num" }, l))))));
   e.firstElementChild!.append(btn({ label: "Open a video", kind: "main", run: () => enter("raw") }));
   e.addEventListener("dragover", (x) => { x.preventDefault(); e.classList.add("over"); }); e.addEventListener("dragleave", () => e.classList.remove("over")); e.addEventListener("drop", (x) => { x.preventDefault(); enter("raw"); });

@@ -21,19 +21,19 @@ for (const f of only) for (const phone of [true, false]) {
     await step(t, "pull and let go", () => drag(t, [at(H + 60), at(H - 60)], { ...m, steps: 8 }));
     await p.evaluate(() => window.desk.seek(46.2));
     await step(t, "tap a clip", async () => { const [x, y] = at(H + 20); if (phone) await tap(t, x, y); else await p.mouse.click(x, y); });
-    let s = await st(p); await wait(300); const pps = phone ? (X ? 96 : 38) : (X ? 104 : 38), sel = s.clips.find((c) => c[0] === s.sel?.id), edge = H + (sel[1] + sel[2] - s.now) * pps, e0 = H + (sel[1] - s.now) * pps;
+    await wait(400); let s = await st(p); const pps = await p.evaluate(() => window.timeline.scale), sel = s.clips.find((c) => c[0] === s.sel?.id), edge = H + (sel[1] + sel[2] - s.now) * pps, e0 = H + (sel[1] - s.now) * pps;
     console.log("   edge at", Math.round(e0), Math.round(edge), "of", Math.round(L));
     if (edge < L - 5) await step(t, "trim the end", () => drag(t, [at(edge - 5), at(edge - 5 - 70)], { ...m, shot: `${k}-trim`, end: 150 }));
-    s = await st(p); const c2 = s.clips.find((c) => c[0] === s.sel?.id); const e1 = H + (c2[1] - s.now) * pps;
+    s = await st(p); const z2 = await p.evaluate(() => window.timeline.scale), c2 = s.clips.find((c) => c[0] === s.sel?.id); const e1 = H + (c2[1] - s.now) * z2;
     if (e1 > 5) await step(t, "trim the start", () => drag(t, [at(e1 + 5), at(e1 + 5 + 50)], { ...m, end: 150, shot: `${k}-trimin` }));
     await p.evaluate(() => { window.desk.select(null); window.desk.seek(46.2); }); await wait(400);
-    await step(t, "lift and move", () => drag(t, X ? [at(H + 30), at(H + 30, pic - 40), at(H + 120, pic - 40), at(H + 130, pic - 38)] : [at(H + 20), at(H + 22, pic + 20), at(H + 150, pic + 20), at(H + 156, pic + 20)], { ...m, hold: 380, steps: 18, shot: `${k}-lift` }));
+    await step(t, "lift and move", () => drag(t, X ? [at(H + 30), at(H + 30, pic - 40), at(H + (phone ? 120 : 300), pic - 40), at(H + (phone ? 130 : 310), pic - 38)] : [at(H + 8), at(H + 12, pic + 20), at(H + 150, pic + 20), at(H + 156, pic + 20)], { ...m, hold: 500, steps: 18, shot: `${k}-lift` }));
     await p.evaluate(() => window.desk.undo()); await wait(500);
     if (!X) await step(t, "slice across", () => drag(t, [[B.x + 20 + (phone ? 0 : 40), B.y + H + 40], [B.x + (phone ? 110 : 160), B.y + H + 41]], { ...m, shot: `${k}-slice` }));
     else await step(t, "split", async () => { if (phone) await p.getByText("Split").tap(); else await p.keyboard.press("s"); });
     await p.evaluate(() => { window.desk.select(null); window.desk.seek(46.2); }); await wait(200);
     const w = X ? at(H, B.y + (phone ? 202 : 170)) : [B.x + (phone ? 120 : 185), B.y + H + 10];
-    await step(t, "pick words and cut", async () => { if (phone) await drag(t, [w, X ? [w[0] + 90, w[1]] : [w[0] + 90, w[1] + 48]], { hold: 340, shot: `${k}-words` }); else await drag(t, [w, X ? [w[0] + 150, w[1]] : [w[0] + 90, w[1] + 48]], { ...m, shot: `${k}-words` }); await wait(150); const b = await st(p); console.log("   chosen", JSON.stringify(b.sel)); if (phone) await p.locator(".act").first().tap(); else await p.keyboard.press("Delete"); });
+    await step(t, "pick words and cut", async () => { if (phone) await drag(t, [w, X ? [w[0] + 90, w[1]] : [w[0] + 90, w[1] + 48]], { hold: 480, shot: `${k}-words` }); else await drag(t, [w, X ? [w[0] + 150, w[1]] : [w[0] + 90, w[1] + 48]], { ...m, shot: `${k}-words` }); await wait(150); const b = await st(p); console.log("   chosen", JSON.stringify(b.sel)); if (phone) await p.locator(".act").first().tap(); else await p.keyboard.press("Delete"); });
     if (phone) { const r = await box(p, X ? ".roller" : ".overview"); await step(t, X ? "roll" : "jump on the whole", () => drag(t, X ? [[r.x + 200, r.y + 30], [r.x + 140, r.y + 30]] : [[r.x + 15, r.y + 200], [r.x + 15, r.y + 260]], { end: 100 })); }
   } else {
     const word = async (q) => { const e = p.locator(".w", { hasText: q }).first(); await e.scrollIntoViewIfNeeded(); const b = await e.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };

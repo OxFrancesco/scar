@@ -62,8 +62,9 @@ export class Timeline {
   constructor(private d: Desk, public o: Look, host: HTMLElement) {
     this.pps = new Spring(o.pps, 0.34); this.zoom = o.pps;
     if (o.whole) this.fit.jump(1);
+    (globalThis as { timeline?: Timeline }).timeline = this; // For tools/, which measure it.
     this.cv.className = "timeline"; this.cv.tabIndex = -1; host.append(this.cv);
-    d.on((k) => { if (k === "edit") this.settle(); if (k === "load") { this.off.clear(); this.seen = null; } wake(); });
+    d.on((k) => { if (k === "edit") this.settle(); if (k === "load") { this.off.clear(); this.seen = null; } if (k === "sel" || k === "edit") this.reach(); wake(); });
     new ResizeObserver(() => wake()).observe(this.cv);
     this.touch();
     loop((dt) => {
@@ -92,6 +93,16 @@ export class Timeline {
   at(p: number) { const [a, b] = this.line(); return (p - b) / a; }
   get scale() { return this.line()[0]; }
 
+  /** A chosen clip has both its ends on the screen, or there would be nothing to trim it by. */
+  private reach() {
+    if (this.o.whole || this.lift || !this.L) return;
+    const x = this.d.sel, i = x?.kind === "clip" ? this.d.s.clips.findIndex((c) => c.id === x.id) : -1; let z = this.zoom;
+    if (i >= 0) {
+      const a = P.starts(this.d.s)[i]!, b = a + P.len(this.d.s.clips[i]!), t = this.d.time, H = this.L * this.o.head;
+      if (t >= a - 0.01 && t <= b + 0.01) z = Math.max(this.o.min, Math.min(z, (H - 30) / Math.max(0.01, t - a), (this.L - H - 30) / Math.max(0.01, b - t)));
+    }
+    if (Math.abs(this.pps.to - z) > 0.01) this.pps.aim(z);
+  }
   /** After a change, everything starts from where it was on the screen and slides to its new place. */
   private settle() {
     if (!this.seen || this.lift) return;
@@ -143,7 +154,7 @@ export class Timeline {
         if (mode !== "wait") return;
         if (hit.k === "word" && (touchy || !X)) { mode = "words"; w0 = hit.w; d.select({ kind: "words", a: w0, b: w0 }); buzz(12); }
         else beginLift(p);
-      }, touchy ? 260 : 320);
+      }, touchy ? 400 : 420);
       wake();
     });
 
@@ -158,7 +169,7 @@ export class Timeline {
         clearTimeout(timer);
         const flat = Math.abs(da) >= Math.abs(dc);
         if (hit.k === "edge") {
-          const h = hit, c = d.begin().clips.find((c) => c.id === h.id)!; mode = "trim"; src0 = c[h.side]; now0 = d.now; focus0 = this.focus.x; snapped = -1; if (d.sel?.kind !== "cut") d.select({ kind: "clip", id: h.id });
+          const h = hit, c = d.begin().clips.find((c) => c.id === h.id)!; mode = "trim"; this.pps.jump(this.pps.x); src0 = c[h.side]; now0 = d.now; focus0 = this.focus.x; snapped = -1; if (d.sel?.kind !== "cut") d.select({ kind: "clip", id: h.id });
         } else if (hit.k === "layer" && (!touchy || (d.sel?.kind === "layer" && d.sel.id === hit.id))) {
           const h = hit, l = d.begin().layers.find((l) => l.id === h.id)!; mode = "layer"; src0 = P.layerStart(d.s, l); dur0 = l.dur; d.select({ kind: "layer", id: l.id });
         } else if (hit.k === "word" && !touchy) { mode = "words"; w0 = hit.w; }
@@ -177,7 +188,7 @@ export class Timeline {
         const h = hit, [lo, hi] = P.limits(d.s, h.id, h.side), z = this.scale, want = src0 + da / z;
         let src = clamp(want, lo, hi); this.over = rubber((want - src) * z, 60);
         // Edges are drawn to the gaps between words.
-        const k = wordAfter(src); let best = -1, bd = 8 / z;
+        const k = wordAfter(src); let best = -1, bd = Math.min(8 / z, 0.09);
         for (const j of [k - 1, k, k + 1]) if (j >= 0 && j < WORDS.length) { const q = h.side === "in" ? border(j) : tail(j); if (Math.abs(q - src) < bd && q >= lo && q <= hi) { bd = Math.abs(q - src); best = q; } }
         if (best >= 0) { src = best; if (snapped !== best) { snapped = best; buzz(4); } } else snapped = -1;
         this.trimming = { id: h.id, side: h.side, by: src - src0 };
@@ -306,6 +317,8 @@ export class Timeline {
       const t = this.at(a), i = st.findIndex((s, k) => t >= s && t < s + P.len(d.s.clips[k]!));
       if (i < 0) return { k: "none" };
       const q = d.s.clips[i]!, p0 = this.pos(st[i]!), p1 = this.pos(st[i]! + P.len(q));
+      // A word right at the edge is still a word.
+      const hitWord = this.o.words[1] > 0 && this.words.find((w) => w.id === q.id && inside(w)); if (hitWord) return { k: "word", id: q.id, w: hitWord.w };
       if (!touchy && p1 - p0 > 30 && this.fit.x < 0.5) { if (a - p0 < 8) return { k: "edge", id: q.id, side: "in" }; if (p1 - a < 8) return { k: "edge", id: q.id, side: "out" }; }
       if (this.o.words[1]) for (const w of this.words) if (w.id === q.id && inside(w, X ? 3 : 4)) return { k: "word", id: q.id, w: w.w };
       if (this.o.words[1] && !X && c > this.o.words[0]) { const w = this.wordNear(x, y); if (w >= 0) return { k: "word", id: q.id, w }; }
@@ -355,7 +368,7 @@ export class Timeline {
     const g = this.g, o = this.o, X = o.axis === "x", step = [0.5, 1, 2, 5, 10, 15, 30, 60].find((k) => k * z > (X ? 74 : 54)) ?? 60;
     g.font = '500 10.5px "IBM Plex Mono", monospace'; g.fillStyle = ink("meta-foreground"); g.textBaseline = "middle"; g.textAlign = X ? "center" : "right";
     const from = Math.max(0, Math.floor(this.at(-40) / step) * step), to = Math.min(end, this.at(this.L + 40));
-    for (let t = from; t <= to; t += step) { const p = this.pos(t), txt = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}${step < 1 ? (t % 1 ? ".5" : ".0") : ""}`; if (X) g.fillText(txt, p, o.time[0] + o.time[1] / 2); else g.fillText(txt, o.time[0] + o.time[1] - 6, p + 6); }
+    for (let t = from; t <= to; t += step) { const p = this.pos(t); if (Math.abs(p - this.pos(o.whole ? -99 : this.d.now)) < (X ? 26 : 12)) continue; const txt = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}${step < 1 ? (t % 1 ? ".5" : ".0") : ""}`; if (X) g.fillText(txt, p, o.time[0] + o.time[1] / 2); else g.fillText(txt, o.time[0] + o.time[1] - 6, p + 6); }
   }
 
   private drawClip(c: P.Clip, p: number, n: number, up: boolean) {
@@ -381,8 +394,7 @@ export class Timeline {
       for (let k = from; k < to; k++) { const src = (s0 + k) * 3 / z, v = loud(src) * o.wave[1] * 0.5 * (0.35 + d.s.voice * 0.7), q = p + (src - c.in) * z; if (X) g.rect(q, mid - v, 1.7, v * 2); else g.rect(mid - v, q, v * 2, 1.7); }
       g.fill(); g.globalAlpha = 1;
     }
-    if (o.words[1] && z > 40 * (X ? 1 : 0.2)) this.drawWords(c, p, n, up);
-    if (up) { g.fillStyle = ink("tint"); g.fillRect(r.x, r.y, r.w, r.h); }
+    if (o.words[1] && z > (X ? 58 : 8)) this.drawWords(c, p, n, up);
     g.restore();
     const hot = !on && !up && this.hover?.k === "edge" && this.hover.id === c.id ? this.hover.side : null;
     if (on && !up) { g.save(); box(g, r.x + 1, r.y + 1, r.w - 2, r.h - 2, Math.min(10, n / 3)); g.strokeStyle = ink("primary"); g.lineWidth = 2.5; g.stroke(); g.restore(); }
@@ -409,9 +421,11 @@ export class Timeline {
       w += q;
     }
     if (b >= from) rows.push({ from, to: b });
-    // No single word left alone at the end when it still fits above.
-    const end = rows[rows.length - 1], prev = rows[rows.length - 2];
-    if (end && prev && end.from === end.to) { let q = 0; for (let i = prev.from; i <= end.to; i++) q += g.measureText(this.d.s.fixes[i] ?? WORDS[i]!.text).width + o.font * 0.28; if (q < o.words[1] - 22) { prev.to = end.to; rows.pop(); } }
+    // No single word left alone when it still fits above.
+    for (let k = rows.length - 1; k > 0; k--) {
+      const end = rows[k]!, prev = rows[k - 1]!; if (end.from !== end.to || /[.]$/.test(WORDS[prev.to]!.text)) continue;
+      let q = 0; for (let i = prev.from; i <= end.to; i++) q += g.measureText(this.d.s.fixes[i] ?? WORDS[i]!.text).width + o.font * 0.28; if (q < o.words[1] - 22) { prev.to = end.to; rows.splice(k, 1); }
+    }
     this.lines.set(c.id, { key, rows });
     return rows;
   }
@@ -422,9 +436,9 @@ export class Timeline {
     g.font = `500 ${o.font}px ${FONT}`; g.textBaseline = "alphabetic"; g.textAlign = "left";
     const put = (i: number, x: number, y: number, w: number, txt: string, max?: number) => {
       const on = sel && i >= sel.a && i <= sel.b, W = WORDS[i]!, now = inHere && here >= W.t0 - 0.05 && here < (WORDS[i + 1]?.t0 ?? W.t1) - 0.05;
-      const r = X ? { x: x - 3, y: o.words[0], w: Math.max(8, (max ?? w) + 2), h: o.words[1] } : { x: x - 3, y: y - o.line * 0.76, w: w + 6, h: o.line };
+      const r = X ? { x: x - 3, y: o.words[0] + 3, w: on && sel!.b > i ? (max ?? w) + 3 : Math.max(8, Math.min(w, max ?? w) + 6), h: o.words[1] - 6 } : { x: x - 3, y: y - o.line * 0.76, w: w + 6, h: o.line };
       if (!up) this.words.push({ ...r, w: i, id: c.id });
-      if (on) { g.fillStyle = ink("primary"); const next = sel.b > i && !X; box(g, r.x, r.y + 1, r.w + (next ? 4 : 0), r.h - 2, 6); g.fill(); }
+      if (on) { g.fillStyle = ink("primary"); const next = sel.b > i && !X; box(g, r.x, r.y + 1, r.w + (next ? 4 : 0), r.h - 2, sel.a < i || sel.b > i ? 3 : 6); g.fill(); }
       else if (now) { g.fillStyle = ink("tint"); box(g, r.x, r.y + 1, r.w, r.h - 2, 6); g.fill(); }
       g.fillStyle = on ? ink("primary-foreground") : W.filler ? ink("meta-foreground") : ink("foreground");
       if (i < d.heard) g.fillText(txt, x, y, X && max && w > max ? max : undefined);
@@ -433,13 +447,16 @@ export class Timeline {
       const [a, b] = P.wordsOf(c), y = o.words[0] + o.words[1] / 2 + o.font * 0.35;
       for (let i = a; i <= b; i++) {
         const W = WORDS[i]!, x = p + (W.t0 - c.in) * z, room = ((WORDS[i + 1]?.t0 ?? W.t1) - W.t0) * z - 3; if (x > this.W + 20 || x < -120) continue;
-        const txt = d.s.fixes[i] ?? W.text; put(i, Math.max(x, p + 6), y, g.measureText(txt).width, txt, Math.max(6, room));
+        const txt = d.s.fixes[i] ?? W.text; put(i, x, y, g.measureText(txt).width, txt, Math.max(6, room));
       }
     } else {
-      let last = -1e9; const x0 = o.words[0] + 12;
-      for (const r of this.rows(c, z)) {
-        let y = p + Math.max(0, WORDS[r.from]!.t0 - c.in) * z + o.line * 0.86; y = Math.min(Math.max(y, last + o.line, p + o.line * 0.95), Math.max(p + n - o.line * 0.4, p + o.line * 0.95)); last = y;
-        if (y < -20 || y > this.H + 30) continue;
+      // Rows keep their moment as long as they fit, then close up, and leave what has no room.
+      const x0 = o.words[0] + 12, rows = this.rows(c, z), held = !up && d.sel?.kind === "clip" && d.sel.id === c.id ? 9 : 0, top = p + o.line * 0.95 + held, low = p + n - o.line * 0.42 - held, ys: number[] = [];
+      rows.forEach((r, k) => ys.push(Math.max(p + Math.max(0, WORDS[r.from]!.t0 - c.in) * z + o.line * 0.86, k ? ys[k - 1]! + o.line : top)));
+      for (let k = ys.length - 1, most = low; k >= 0; k--, most -= o.line) ys[k] = Math.min(ys[k]!, most);
+      ys.forEach((y, k) => { ys[k] = Math.max(y, top + k * o.line); });
+      for (const [k, r] of rows.entries()) {
+        const y = ys[k]!; if (y < -20 || y > this.H + 30 || (k && y > low + 3)) continue;
         let x = x0; for (let i = r.from; i <= r.to; i++) { const txt = d.s.fixes[i] ?? WORDS[i]!.text, w = g.measureText(txt).width; put(i, x, y, w, txt); x += w + o.font * 0.28; }
       }
     }
@@ -511,7 +528,7 @@ export class Timeline {
   }
 }
 
-/** The drop from Blotion's icon, tip down. */
+/** Scar's drop, tip down. */
 export function drop(g: CanvasRenderingContext2D, x: number, y: number, k: number) {
   g.beginPath(); g.moveTo(x, y + 11 * k); g.bezierCurveTo(x - 1.5 * k, y + 7 * k, x - 7 * k, y + 5 * k, x - 7 * k, y - 1 * k); g.bezierCurveTo(x - 7 * k, y - 9.5 * k, x + 7 * k, y - 9.5 * k, x + 7 * k, y - 1 * k); g.bezierCurveTo(x + 7 * k, y + 5 * k, x + 1.5 * k, y + 7 * k, x, y + 11 * k); g.fill();
 }

@@ -1,4 +1,4 @@
-// Blotion's own icons. Like the app icon, each is one solid shape on a 24 grid with the detail cut out of it,
+// Scar's own icons. Like the mark, a plain drop until the new icon is drawn, each is one solid shape on a 24 grid with the detail cut out of it,
 // and where a corner can be a drop's tip, it is.
 const P: Record<string, string> = {
   play: "M6 4.6C6 2.9 7.8 1.9 9.3 2.7l11 7.2c1.6 1 1.6 3.2 0 4.2l-11 7.2C7.8 22.1 6 21.1 6 19.4Z",
@@ -23,5 +23,5 @@ const P: Record<string, string> = {
   grip: "M4 5.500h16c1.700 0 1.700 2.800 0 2.800H4c-1.700 0-1.700-2.800 0-2.800ZM4 10.600h16c1.700 0 1.700 2.800 0 2.800H4c-1.700 0-1.700-2.800 0-2.800ZM4 15.700h16c1.700 0 1.700 2.800 0 2.800H4c-1.700 0-1.700-2.800 0-2.800Z",
 };
 export const icon = (name: string, size = 20) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${P[name] ?? ""}"/></svg>`;
-export const MARK = '<svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><path fill="#D9203C" d="M0 168C0 32 32 0 168 0H344C480 0 512 32 512 168V344C512 480 480 512 344 512H168C32 512 0 480 0 344Z"/><path fill="#FFF3EC" fill-rule="evenodd" d="M128 320V90C128 58 168 52 182 84C208 143 290 173 346.500 229.500A128 128 0 1 1 128 320ZM192 264V376Q192 400 213 388L324 332Q344 320 324 308L213 252Q192 240 192 264Z"/></svg>';
+export const MARK = '<svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true"><path fill="#D9203C" d="M0 168C0 32 32 0 168 0H344C480 0 512 32 512 168V344C512 480 480 512 344 512H168C32 512 0 480 0 344Z"/><path fill="#FFF3EC" d="M256 78C272 140 380 204 380 306A124 124 0 0 1 132 306C132 204 240 140 256 78Z"/></svg>';
 export const NAMES = Object.keys(P);

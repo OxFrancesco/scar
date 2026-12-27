@@ -31,7 +31,7 @@ export function edited(): State {
   return {
     clips,
     layers: [
-      { id: "title", kind: "title", text: "Bread takes two days", at: clips[0]!.in + 0.3, dur: 3.4, place: "top" },
+      { id: "title", kind: "title", text: "Bread takes two days", at: clips[0]!.in + 0.3, dur: 3.4, place: "bottom" },
       { id: "loaf", kind: "picture", text: "loaf.jpg", at: loaf.a + 0.5, dur: 3.6, place: "top" },
     ],
     captions: { on: true, look: 0, place: "bottom" }, music: 0.3, voice: 0.9, duck: true, clean: true, fixes: {},
@@ -159,5 +159,8 @@ export function slack(s: State): { a: number; b: number }[] {
     }
     if (c.out - WORDS[b]!.t1 > 0.6) out.push({ a: WORDS[b]!.t1 + 0.14, b: c.out });
   }
-  return out;
+  // "You know" is one filler, not two.
+  const one: { a: number; b: number }[] = [];
+  for (const x of out) { const last = one[one.length - 1]; if (last && x.a - last.b < 0.05 && x.a >= last.a) last.b = x.b; else one.push(x); }
+  return one;
 }
