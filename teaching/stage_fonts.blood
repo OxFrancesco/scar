@@ -8,9 +8,9 @@ struct StageFonts { text: Option<u64>, code: Option<u64>, maths: Option<MathsFon
 fn StageFonts.new() -> StageFonts { StageFonts { text: .None, code: .None, maths: .None } }
 
 /// The font for words.
-pub fn Stage.font(mut s: Stage, path: str) needs { blotion.Native } fails { blotion.Refused } { let k = s.type.font(path)?; s.fonts.text = .Some(k) }
+pub fn Stage.font(mut s: Stage, path: str) needs { scar.Native } fails { scar.Refused } { let k = s.type.font(path)?; s.fonts.text = .Some(k) }
 /// The font for code, with letters of one width.
-pub fn Stage.code_font(mut s: Stage, path: str) needs { blotion.Native } fails { blotion.Refused } { let k = s.type.font(path)?; s.fonts.code = .Some(k) }
+pub fn Stage.code_font(mut s: Stage, path: str) needs { scar.Native } fails { scar.Refused } { let k = s.type.font(path)?; s.fonts.code = .Some(k) }
 
 /// A look for shapes that are only a line.
 fn part_line(move loops: Vec<ThingLoop>) -> ThingPart { ThingPart { loops: move loops } }
@@ -41,8 +41,8 @@ const STAGE_OUTLINE: u64 = 28672
 const STAGE_EM: f64 = 1000.0
 
 /// One line of text, its start at (0, 0) and its letters standing on y = 0. `size` counts as Manim's font size does: 48 makes capitals a third of a unit high.
-fn Stage.line_of(s: Stage, text: str, slot: u64, size: f64) -> (Thing, f64) needs { blotion.Native } fails { blotion.Refused } {
-    let font = blotion.Font { slot, size: STAGE_EM }
+fn Stage.line_of(s: Stage, text: str, slot: u64, size: f64) -> (Thing, f64) needs { scar.Native } fails { scar.Refused } {
+    let font = scar.Font { slot, size: STAGE_EM }
     let l = s.type.shape(text, font)?
     let k = size / 96.0 / STAGE_EM
     let t = Thing.empty()
@@ -51,7 +51,7 @@ fn Stage.line_of(s: Stage, text: str, slot: u64, size: f64) -> (Thing, f64) need
     let b: Vec<f64> = Vec.filled<f64>(STAGE_OUTLINE, 0.0f64)
     for i in 0..l.count {
         let g = l.glyphs[i * 4].to_u32()
-        let n = blotion.Native.outline(s.type.faces[slot], STAGE_EM, 0.0, g, l.glyphs[i * 4 + 1], l.glyphs[i * 4 + 2], mut b.items.slice_mut(0, STAGE_OUTLINE))
+        let n = scar.Native.outline(s.type.faces[slot], STAGE_EM, 0.0, g, l.glyphs[i * 4 + 1], l.glyphs[i * 4 + 2], mut b.items.slice_mut(0, STAGE_OUTLINE))
         if n <= 0 { continue }
         let p = part_ink(loops_of(b, n.to_u64(), k, 0.0, 0.0))
         p.tag = (slot + 1) * 1000000 + g.to_u64()
@@ -63,15 +63,15 @@ fn Stage.line_of(s: Stage, text: str, slot: u64, size: f64) -> (Thing, f64) need
 }
 
 /// Words, centred on (0, 0). Line breaks start new lines. Manim's `Text`, with the same sizes: 48 is normal.
-pub fn Stage.text(s: Stage, words: str, size: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } { s.text_lines(words, size, CENTER)? }
+pub fn Stage.text(s: Stage, words: str, size: f64) -> Thing needs { scar.Native } fails { scar.Refused } { s.text_lines(words, size, CENTER)? }
 
 /// Words of one or more lines, lined up on one side. Manim's `Paragraph`.
-pub fn Stage.text_lines(s: Stage, words: str, size: f64, side: Spot) -> Thing needs { blotion.Native } fails { blotion.Refused } {
-    let .Some(slot) = s.fonts.text else { fail blotion.Refused { why: "call Stage.font before Stage.text" } }
+pub fn Stage.text_lines(s: Stage, words: str, size: f64, side: Spot) -> Thing needs { scar.Native } fails { scar.Refused } {
+    let .Some(slot) = s.fonts.text else { fail scar.Refused { why: "call Stage.font before Stage.text" } }
     s.set_lines(words, slot, size, side, 1.35)?
 }
 
-fn Stage.set_lines(s: Stage, words: str, slot: u64, size: f64, side: Spot, leading: f64) -> Thing needs { blotion.Native } fails { blotion.Refused } {
+fn Stage.set_lines(s: Stage, words: str, slot: u64, size: f64, side: Spot, leading: f64) -> Thing needs { scar.Native } fails { scar.Refused } {
     let o = Thing.empty()
     let at: u64 = 0
     let rows = words.split("\n")

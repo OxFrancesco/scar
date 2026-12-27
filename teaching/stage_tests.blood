@@ -18,13 +18,13 @@ test "things know their box, and lay out beside each other" {
 
 test "lengths, places along a line and dashes" {
     let c = circle(1.0).parts[0].loops[0]
-    assert std.f64.abs(c.length() - 2.0 * blotion.PI) < 0.01
+    assert std.f64.abs(c.length() - 2.0 * scar.PI) < 0.01
     let (p, way) = c.along(0.25)
     assert std.f64.abs(p.x) < 0.001 && std.f64.abs(p.y - 1.0) < 0.001 && way.x < -0.999
     let d = line(CENTER, spot(1.0, 0.0)).dashed(0.2, 0.2).parts[0]
     assert d.loops.len() == 3 && same_spot(d.loops[2].end(), spot(1.0, 0.0))
     let half = c.part(0.0, 0.5)
-    assert std.f64.abs(half.length() - blotion.PI) < 0.01
+    assert std.f64.abs(half.length() - scar.PI) < 0.01
 }
 
 /// All coverage in the mask, in pixels.
@@ -35,14 +35,14 @@ test "fills and lines cover the right area" {
     let m = StageMap { a: 50.0, b: 0.0, c: 100.3, d: 0.0, e: -50.0, f: 99.6 }
     p.trace(circle(1.0).parts[0].loops, m)
     assert p.fill()
-    assert std.f64.abs(mask_sum(p) - blotion.PI * 2500.0) < 12.0
+    assert std.f64.abs(mask_sum(p) - scar.PI * 2500.0) < 12.0
     // The hole of a ring stays empty.
     p.trace(ring(0.5, 1.0).parts[0].loops, m)
     assert p.fill()
-    assert std.f64.abs(mask_sum(p) - blotion.PI * 1875.0) < 12.0
+    assert std.f64.abs(mask_sum(p) - scar.PI * 1875.0) < 12.0
     p.trace(line(spot(-1.0, -0.7), spot(1.0, 0.4)).parts[0].loops, m)
     assert p.stroke(6.0)
-    let want = 6.0 * 50.0 * std.f64.hypot(2.0, 1.1) + blotion.PI * 9.0
+    let want = 6.0 * 50.0 * std.f64.hypot(2.0, 1.1) + scar.PI * 9.0
     assert std.f64.abs(mask_sum(p) - want) < want * 0.02
     // Off the picture on all sides: only what's inside counts.
     p.trace(square(100.0).parts[0].loops, m)
@@ -74,7 +74,7 @@ test "holes stay holes while a shape changes" {
     let s = stage_pair(ring(0.5, 1.0), i)
     let p = StagePen.new(200, 200)
     p.trace(part_between(s.a[0], s.b[0], 0.0, 0.0).loops, StageMap { a: 50.0, b: 0.0, c: 100.0, d: 0.0, e: -50.0, f: 100.0 })
-    assert p.fill() && std.f64.abs(mask_sum(p) - blotion.PI * 1875.0) < 30.0
+    assert p.fill() && std.f64.abs(mask_sum(p) - scar.PI * 1875.0) < 30.0
 }
 
 fn letter(tag: u64, x: f64) -> Thing { let t = square(0.5).shift(spot(x, 0.0)); t.parts[0].tag = tag; t }
@@ -108,7 +108,7 @@ test "trackers and the camera run on the same clock" {
     let s = Stage.new(320, 180, 30)
     let x = s.tracker(1.0)
     s.count_to(x, 3.0)
-    s.eased(blotion.linear())
+    s.eased(scar.linear())
     s.look(spot(2.0, 0.0), 4.0)
     s.play(2.0)
     s.count_to(x, 0.0)
@@ -138,7 +138,7 @@ fn little_film() -> (Stage, u64, u64) {
 
 test "a frame looks the same whatever was drawn before it" {
     let (s, x, d) = little_film()
-    let f = blotion.Frame.new(320, 180)
+    let f = scar.Frame.new(320, 180)
     let all: Vec<u64> = []
     let n = s.video("x").frames
     for i in 0..n { s.draw_live(mut f, i, { l => let v = l.value(x); l.swap(d, dot(spot(v, 0.0), 0.3)) }); all.push(std.hash.wyhash(f.px.view_of(), 1)) }

@@ -1,4 +1,4 @@
-// stills.mjs LIST OUT [NAME...]: draws moments of many projects with Remotion and with Blotion and scores how alike they are. 1 is identical.
+// stills.mjs LIST OUT [NAME...]: draws moments of many projects with Remotion and with Scar and scores how alike they are. 1 is identical.
 // A line of LIST is: NAME ENTRY COMPOSITION,COMPOSITION... [FRAMES] [PROPS]. FRAMES is how many moments, spread over the video (4).
 // Run it where node_modules holds Remotion. PLAYER is the built react.main. Remotion's pictures are kept, so each is made once.
 import {execFile, execFileSync} from 'node:child_process';
@@ -17,7 +17,7 @@ const all = [], pool = async (l, n, f) => { let i = 0; await Promise.all(Array.f
 let browser = null;
 for (const j of jobs) {
   const d = join(out, j.name), shots = []; mkdirSync(join(d, 'r'), {recursive: true}); mkdirSync(join(d, 'b'), {recursive: true});
-  try { await run('node', [join(root, 'react/bundle.mjs'), j.entry, join(d, 'bundle')]); } catch (e) { console.log(`${j.name}: Blotion can't bundle it: ${first(e)}`); continue; }
+  try { await run('node', [join(root, 'react/bundle.mjs'), j.entry, join(d, 'bundle')]); } catch (e) { console.log(`${j.name}: Scar can't bundle it: ${first(e)}`); continue; }
   for (const id of j.comps) {
     if (j.broken) break;
     const key = `${id.replace(/[^\w.-]/g, '_')}`, know = join(d, 'r', `${key}.json`);

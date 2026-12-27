@@ -86,15 +86,15 @@ fn ChalkMask.rod(mut m: ChalkMask, r: ChalkRod) {
             if r.solid {
                 let gx = (along / r.r0 * 1.7 + r.seed).to_f32()
                 let gy = (e * 1.9 + 100.0 + r.seed).to_f32()
-                let blot = chalk_noise(m.tile.view_of()[0..65536], gx, gy).to_f64() * 0.6 + chalk_noise(m.tile.view_of()[0..65536], gx * 3.1, gy * 2.7).to_f64() * 0.4
+                let scar = chalk_noise(m.tile.view_of()[0..65536], gx, gy).to_f64() * 0.6 + chalk_noise(m.tile.view_of()[0..65536], gx * 3.1, gy * 2.7).to_f64() * 0.4
                 // Round the stick the light falls off. The end that faces us is flat, with a chipped rim.
                 let lit = std.num.max(0.0, (0.0 - e * ty) * r.nx + e * tx * r.ny + round * r.nz)
-                let body = 0.52 + 0.56 * lit + 0.045 * blot
+                let body = 0.52 + 0.56 * lit + 0.045 * scar
                 let end = long - round * r.r1 * r.cap
                 let face = chalk_clip((along - end) / soft + 0.5)
                 let rim = std.num.max(0.0, 1.0 - std.f64.abs(along - end) / (r.r1 * 0.13 + 0.4))
                 // Where it touches the board it's covered in its own dust.
-                l = body * (1.0 - face) + (0.80 + 0.14 * blot) * face + rim * 0.10 + 0.10 * std.f64.exp(0.0 - std.num.max(0.0, along) / r.r0 * 1.2)
+                l = body * (1.0 - face) + (0.80 + 0.14 * scar) * face + rim * 0.10 + 0.10 * std.f64.exp(0.0 - std.num.max(0.0, along) / r.r0 * 1.2)
             }
             chalk_over(mut m.a.items.slice_mut(0, n), mut m.b.items.slice_mut(0, n), y * m.w + x, c.to_f32(), (if l > 1.05 { 1.05f64 } else { l }).to_f32())
         }
@@ -102,7 +102,7 @@ fn ChalkMask.rod(mut m: ChalkMask, r: ChalkRod) {
 }
 
 /// How sunny a point of the board is, from 0 to 1, read off the white plate, so the chalk's shadow only falls in sunlight.
-pub fn chalk_sun(white: blotion.Frame, c: ChalkView, u: f64, v: f64) -> f64 {
+pub fn chalk_sun(white: scar.Frame, c: ChalkView, u: f64, v: f64) -> f64 {
     if white.plan { return 1.0 }
     let (x, y) = c.at(u, v, 0.0)
     let sum: f64 = 0.0

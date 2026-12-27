@@ -1,6 +1,6 @@
 namespace motion
 
-// Everything moves by CSS alone: Blotion draws the animations at each frame's own second. Tailwind's output goes in the same way.
+// Everything moves by CSS alone: Scar draws the animations at each frame's own second. Tailwind's output goes in the same way.
 
 const CSS: str = """
 :root { --ink: #14161e; --a: #ff5f6d; --b: #4facfe }
@@ -26,18 +26,18 @@ const PAGE: str = """
 <div class="card"><svg viewBox="0 0 400 400"><path d="M40 300H360M40 220H360M40 140H360" stroke="#2c3040" stroke-width="2"/><path class="line" pathLength="1" d="M40 300C90 280 120 180 170 200S250 260 280 160 330 90 360 80"/></svg></div></div>
 """
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    if c.args.len() == 0 { fail blotion.Refused { why: "usage: motion render OUT.mp4 -- FONT.ttf" } }
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    if c.args.len() == 0 { fail scar.Refused { why: "usage: motion render OUT.mp4 -- FONT.ttf" } }
     let font = c.args[0].clone()
-    let j = c.start(blotion.Video { w: 1920, h: 1080, fps: 30, frames: 90 })?
+    let j = c.start(scar.Video { w: 1920, h: 1080, fps: 30, frames: 90 })?
     let f = j.frame()
-    let web = blotion.Web.new()
+    let web = scar.Web.new()
     web.font("Text", font, 0.0)?
     web.style(CSS)
     while j.next(mut f)? is .Some(_) { f.html(mut web, PAGE)? }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } { try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
 }

@@ -282,7 +282,7 @@ fn ChalkMask.shape(mut m: ChalkMask, l: ChalkLines, c: ChalkView, half: f64, rea
 
 /// What the grain needs to know about one drawing.
 @derive(Copy)
-struct ChalkGrain { back: blotion.Matrix, cell: f64, px: f64, look: ChalkLook, ghost: bool, seed: f32 }
+struct ChalkGrain { back: scar.Matrix, cell: f64, px: f64, look: ChalkLook, ghost: bool, seed: f32 }
 
 /// Draws strokes in chalk, up to second `now` of their writing. `std.f64` values past the end draw all of them.
 pub fn ChalkMask.draw(mut m: ChalkMask, l: ChalkLines, look: ChalkLook, c: ChalkView, now: f64) { m.draw_part(l, look, c, -1.0, now) }
@@ -452,16 +452,16 @@ fn chalk_tooth_row(t: [f32], g: ChalkGrain, x0: u64, y: u64, mut near: [f32], al
 
 /// Shows the mask on a frame: the plate already on `f` turns into `white` where there's chalk. `white` comes from `f.open_solid()`
 /// and holds the same view with every surface as white as thick chalk, so the chalk is lit like the room.
-pub fn ChalkMask.show(m: ChalkMask, mut f: blotion.Frame, move white: blotion.Frame) {
-    if !f.plan { m.mix(mut f, white.px.view_of(), blotion.ink(0xffffff)) }
+pub fn ChalkMask.show(m: ChalkMask, mut f: scar.Frame, move white: scar.Frame) {
+    if !f.plan { m.mix(mut f, white.px.view_of(), scar.ink(0xffffff)) }
     // Closing it takes its notes and its memory back, and draws nothing.
-    f.close(move white, blotion.Look { opacity: 0.0 })
+    f.close(move white, scar.Look { opacity: 0.0 })
 }
 
 /// The same without a plate: chalk in one colour.
-pub fn ChalkMask.show_ink(m: ChalkMask, mut f: blotion.Frame, c: blotion.Ink) { if !f.plan { let none: Vec<u8> = []; m.mix(mut f, none.view_of(), c) } }
+pub fn ChalkMask.show_ink(m: ChalkMask, mut f: scar.Frame, c: scar.Ink) { if !f.plan { let none: Vec<u8> = []; m.mix(mut f, none.view_of(), c) } }
 
-fn ChalkMask.mix(m: ChalkMask, mut f: blotion.Frame, white: [u8], c: blotion.Ink) {
+fn ChalkMask.mix(m: ChalkMask, mut f: scar.Frame, white: [u8], c: scar.Ink) {
     if f.w != m.w || f.h != m.h || m.used.x1 <= m.used.x0 { return }
     let n = m.w * m.h
     let flat = white.len != n * 3 / 2
@@ -486,7 +486,7 @@ fn ChalkMask.mix(m: ChalkMask, mut f: blotion.Frame, white: [u8], c: blotion.Ink
 }
 
 /// Pulls the wiper's pixels from chalk white towards wood.
-fn ChalkMask.stain(m: ChalkMask, mut f: blotion.Frame) {
+fn ChalkMask.stain(m: ChalkMask, mut f: scar.Frame) {
     let k = m.warmed
     if k.x1 <= k.x0 { return }
     let n = m.w * m.h

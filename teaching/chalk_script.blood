@@ -24,25 +24,25 @@ struct ChalkItem { lines: ChalkLines, look: ChalkLook, size: f64, from: f64, to:
 pub struct ChalkShot { pub name: str, items: Vec<ChalkItem>, views: Vec<[f64; 4]>, stick: Option<ChalkStick>, until: f64, rest: Vec<[f64; 3]>, puffs: Vec<[f64; 5]>, wipe: ChalkLines, wiped: ChalkWipe, clean: f64 }
 pub struct ChalkScript { pub shots: Vec<ChalkShot> }
 
-pub fn ChalkScript.load(path: str) -> ChalkScript needs { std.sys.Fs } fails { blotion.Refused } {
-    let s = std.sys.Fs.read_text(path) catch { _ => fail blotion.Refused { why: "cannot read script $path" } }
+pub fn ChalkScript.load(path: str) -> ChalkScript needs { std.sys.Fs } fails { scar.Refused } {
+    let s = std.sys.Fs.read_text(path) catch { _ => fail scar.Refused { why: "cannot read script $path" } }
     ChalkScript.parse(s)?
 }
 
-fn chalk_parts(o: blotion.Options, k: str) -> Vec<blotion.Options> {
-    let r: Vec<blotion.Options> = []
-    if o.v.get_view(k) is .Some(x) { for i in 0..x.len() { if x.at_view(i) is .Some(q) { r.push(blotion.Options { v: q.to_owned() }) } } }
+fn chalk_parts(o: scar.Options, k: str) -> Vec<scar.Options> {
+    let r: Vec<scar.Options> = []
+    if o.v.get_view(k) is .Some(x) { for i in 0..x.len() { if x.at_view(i) is .Some(q) { r.push(scar.Options { v: q.to_owned() }) } } }
     r
 }
-fn chalk_numbers(o: blotion.Options) -> Vec<f64> {
+fn chalk_numbers(o: scar.Options) -> Vec<f64> {
     let r: Vec<f64> = []
     for i in 0..o.v.len() { if o.v.at_view(i) is .Some(q) { r.push(std.num.parse_f64(q.encode()) catch { _ => 0.0 }) } }
     r
 }
-fn chalk_list(o: blotion.Options, k: str) -> Vec<f64> { if o.v.get_view(k) is .Some(x) { chalk_numbers(blotion.Options { v: x.to_owned() }) } else { [] } }
+fn chalk_list(o: scar.Options, k: str) -> Vec<f64> { if o.v.get_view(k) is .Some(x) { chalk_numbers(scar.Options { v: x.to_owned() }) } else { [] } }
 
-pub fn ChalkScript.parse(s: str) -> ChalkScript fails { blotion.Refused } {
-    let o = blotion.Options.parse(s)?
+pub fn ChalkScript.parse(s: str) -> ChalkScript fails { scar.Refused } {
+    let o = scar.Options.parse(s)?
     let hand = ChalkHand.school()
     let r = ChalkScript { shots: [] }
     let seed: u64 = 1
@@ -51,9 +51,9 @@ pub fn ChalkScript.parse(s: str) -> ChalkScript fails { blotion.Refused } {
         for v in chalk_parts(q, "view") { let n = chalk_numbers(v); if n.len() == 4 { shot.views.push([n[0], n[1], n[2], n[3]]) } }
         for v in chalk_parts(q, "rest") { let n = chalk_numbers(v); if n.len() == 3 { shot.rest.push([n[0], n[1], n[2]]) } }
         for v in chalk_parts(q, "puff") { let n = chalk_numbers(v); if n.len() == 5 { shot.puffs.push([n[0], n[1], n[2], n[3], n[4]]) } }
-        if q.v.get_view("stick") is .Some(x) { let k = blotion.Options { v: x.to_owned() }; shot.stick = .Some(ChalkStick { thick: k.num("thick", 0.013), long: k.num("long", 0.08) }); shot.until = k.num("until", 1.0e18) }
+        if q.v.get_view("stick") is .Some(x) { let k = scar.Options { v: x.to_owned() }; shot.stick = .Some(ChalkStick { thick: k.num("thick", 0.013), long: k.num("long", 0.08) }); shot.until = k.num("until", 1.0e18) }
         if q.v.get_view("wipe") is .Some(x) {
-            let k = blotion.Options { v: x.to_owned() }
+            let k = scar.Options { v: x.to_owned() }
             shot.wiped = ChalkWipe { width: k.num("width", 0.15), left: k.num("left", 0.07), smear: k.num("smear", 0.3) }
             for p in chalk_parts(k, "path") {
                 let n = chalk_numbers(p)
@@ -68,11 +68,11 @@ pub fn ChalkScript.parse(s: str) -> ChalkScript fails { blotion.Refused } {
         shot.items.sort_by { a, b => a.fall.cmp(b.fall) }
         r.shots.push(move shot)
     }
-    if r.shots.len() == 0 { fail blotion.Refused { why: "this script has no shots" } }
+    if r.shots.len() == 0 { fail scar.Refused { why: "this script has no shots" } }
     r
 }
 
-fn chalk_item(o: blotion.Options, hand: ChalkHand, seed: u64) -> ChalkItem {
+fn chalk_item(o: scar.Options, hand: ChalkHand, seed: u64) -> ChalkItem {
     let size = o.num("size", 0.1)
     let (u, v) = (o.num("u", 0.0), o.num("v", 0.0))
     let l = ChalkLines.new(size, seed)
@@ -84,7 +84,7 @@ fn chalk_item(o: blotion.Options, hand: ChalkHand, seed: u64) -> ChalkItem {
     if o.has("tally") { let _ = l.tally(o.num("tally", 0.0).to_u64(), u, v, size, o.num("five", size * 0.92)) }
     if o.has("path") {
         let p = ChalkLines.new(size, seed)
-        p.path(blotion.Path.parse(o.text("path", "")))
+        p.path(scar.Path.parse(o.text("path", "")))
         let d = chalk_list(o, "dash")
         let at = l.seconds()
         if d.len() == 2 && d[0] > 0.0 && d[1] > 0.0 { l.then(p.dashed(d[0], d[1]), at) } else { l.then(p, at) }
@@ -101,7 +101,7 @@ fn chalk_item(o: blotion.Options, hand: ChalkHand, seed: u64) -> ChalkItem {
     }
     let c = chalk_list(o, "circle")
     if c.len() == 3 { l.circle(c[0], c[1], c[2]) }
-    if o.v.get_view("swirl") is .Some(x) { let k = blotion.Options { v: x.to_owned() }; l.swirl(k.num("u", 0.0), k.num("v", 0.0), k.num("inner", 0.3), k.num("outer", 0.7), k.num("strokes", 90.0).to_u64()) }
+    if o.v.get_view("swirl") is .Some(x) { let k = scar.Options { v: x.to_owned() }; l.swirl(k.num("u", 0.0), k.num("v", 0.0), k.num("inner", 0.3), k.num("outer", 0.7), k.num("strokes", 90.0).to_u64()) }
     let beats: Vec<(f64, f64)> = []
     for b in chalk_parts(o, "beats") { let n = chalk_numbers(b); if n.len() == 2 { beats.push((n[0], n[1])) } }
     if beats.len() >= 2 { l.paced(beats) }
@@ -219,7 +219,7 @@ pub fn ChalkShot.draw_over(s: ChalkShot, mut m: ChalkMask, c: ChalkView, t: f64,
     if s.stick is .Some(k) { if s.pen(t) is .Some(p) { m.stick(c, p, ChalkStick { shadow: 0.88 * sun, ..k }, 0.0) } }
     if t > s.clean && t < s.wipe.seconds() + 0.05 {
         let p = s.wipe.pen(t)
-        m.wiper(c, p, ChalkWiper { long: s.wiped.width, wide: s.wiped.width * 0.42, turn: std.f64.atan2(p.dv, p.du) * 180.0 / blotion.PI + 90.0, shadow: 0.2 + 0.6 * sun })
+        m.wiper(c, p, ChalkWiper { long: s.wiped.width, wide: s.wiped.width * 0.42, turn: std.f64.atan2(p.dv, p.du) * 180.0 / scar.PI + 90.0, shadow: 0.2 + 0.6 * sun })
     }
 }
 fn chalk_falls(q: ChalkItem) -> ChalkFall { ChalkFall { column: q.size * 0.22, fall: q.size * 12.0, spread: 0.35, life: 1.3 } }

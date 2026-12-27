@@ -2,5 +2,5 @@
 Package {
     name: "board"
     entry: "board.main"
-    deps: [Dep { name: "blotion", allow_ffi: true }, Dep { name: "teaching" }]
+    deps: [Dep { name: "scar", allow_ffi: true }, Dep { name: "teaching" }]
 }

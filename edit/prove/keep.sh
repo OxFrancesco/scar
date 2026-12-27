@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # keep.sh DIR: tries to lose footage and edits, in a folder it makes inside DIR, on copies of the footage made there. Every line has to say ok.
 set -uo pipefail
-b=$(cd "$(dirname "$0")/.." && pwd)/blotion; cd "$1"; w=$(mktemp -d keep.XXXXXX); cp a.mp4 b.mp4 words.json music.mp3 "$w"/; cd "$w"
-export BLOTION_CACHE=$PWD/cache; bad=0
+b=$(cd "$(dirname "$0")/.." && pwd)/scar; cd "$1"; w=$(mktemp -d keep.XXXXXX); cp a.mp4 b.mp4 words.json music.mp3 "$w"/; cd "$w"
+export SCAR_CACHE=$PWD/cache; bad=0
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "BAD  $1: $2, not $3"; bad=1; fi; }
 sum() { cat a.mp4 b.mp4 words.json music.mp3 t.json 2>/dev/null | cksum; }
 echo '{"clips": [{"id": "x", "src": "a.mp4", "out": 2}, {"id": "y", "src": "b.mp4", "out": 2}], "layers": [{"type": "captions", "src": "words.json"}], "audio": [{"src": "music.mp3"}]}' > t.json
@@ -17,7 +17,7 @@ ffmpeg -nostdin -v error -i a.mp4 -frames:v 1 in.png; cp in.png set.png; cp in.p
 echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="own.png" width="9" height="9"/><image href="../inner.svg" width="4" height="4"/></svg>' > art/logo.svg
 echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="deep.png" width="9" height="9"/><image href="art/logo.svg" width="4" height="4"/></svg>' > inner.svg
 echo '{"v": "5.5.0", "fr": 30, "ip": 0, "op": 30, "w": 90, "h": 90, "layers": [], "assets": [{"id": "p", "u": "", "w": 90, "h": 90, "p": "lot.png"}]}' > move.json
-echo '{"clips": [{"src": "a.mp4", "out": 1}], "layers": [{"type": "image", "src": "art/logo.svg"}, {"type": "html", "html": "<img src=in.png srcset=\"in.png 1x, set.png 2x\"><blot-lottie src=move.json></blot-lottie>"}]}' > in.json
+echo '{"clips": [{"src": "a.mp4", "out": 1}], "layers": [{"type": "image", "src": "art/logo.svg"}, {"type": "html", "html": "<img src=in.png srcset=\"in.png 1x, set.png 2x\"><scar-lottie src=move.json></scar-lottie>"}]}' > in.json
 "$b" still in.json 0 fine.png >/dev/null 2>&1; is "a still beside them works" "$? $(rm fine.png && echo made)" "0 made"
 for f in art/own.png deep.png set.png in.png lot.png art/logo.svg; do no "still over $f, which is named inside another file" still in.json 0 $f --image-format png; done
 mv set.png gone.png; no "a missing file in srcset" check in.json; mv gone.png set.png; mv deep.png gone.png; no "a missing file two drawings down" check in.json; mv gone.png deep.png; "$b" check in.json >/dev/null; is "with all of them there it's fine" $? 0

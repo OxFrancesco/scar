@@ -1,5 +1,5 @@
 // @remotion/transitions, @remotion/motion-blur and @remotion/animation-utils, from their documentation.
-// The simple transitions are styles, as in Remotion. The ones it draws with shaders go to Blotion's own transitions, by way of <blot-mix>.
+// The simple transitions are styles, as in Remotion. The ones it draws with shaders go to Scar's own transitions, by way of <scar-mix>.
 import React, {createElement as h, Fragment, useMemo} from 'react';
 import {AbsoluteFill, Easing, Freeze, interpolate, measureSpring, Sequence, spring, useCurrentFrame, useVideoConfig} from './remotion.js';
 import {makeCircle, makePie, translatePath} from './paths.js';
@@ -37,7 +37,7 @@ const Inner = ({children}) => {
   const o = [];
   for (let i = 0; i < seen.length; i++) {
     const a = seen[i], b = seen[i + 1];
-    if (a.out?.t.how.mix && b && b.inn?.t === a.out.t) { o.push(h('blot-mix', {key: `mix${a.i}`, name: a.out.t.how.mix, options: JSON.stringify(a.out.t.how.props ?? {}), progress: String(part(0, a.out.p)), style: FILL}, h('div', {key: 'a', style: FILL}, draw(a)), h('div', {key: 'b', style: FILL}, draw(b)))); i++; continue; }
+    if (a.out?.t.how.mix && b && b.inn?.t === a.out.t) { o.push(h('scar-mix', {key: `mix${a.i}`, name: a.out.t.how.mix, options: JSON.stringify(a.out.t.how.props ?? {}), progress: String(part(0, a.out.p)), style: FILL}, h('div', {key: 'a', style: FILL}, draw(a)), h('div', {key: 'b', style: FILL}, draw(b)))); i++; continue; }
     o.push(draw(a));
   }
   overlays.forEach(({c, at: from}, i) => o.push(h(Sequence, {key: `over${i}`, from, durationInFrames: c.props.durationInFrames}, c.props.children)));

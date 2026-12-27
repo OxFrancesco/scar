@@ -1,5 +1,5 @@
 {
-  "name": "blotion-bench",
+  "name": "scar-bench",
   "private": true,
   "type": "module",
   "dependencies": {

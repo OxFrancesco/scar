@@ -27,9 +27,9 @@ try Stuck Stuck "$d/b" ',"stuck":true' &
 # The player runs where people run it: in the project's own folder.
 film() { (cd "$p"; HOME=$d/home timeout 30 "$player" render "$d/say/$1.mp4" --comp $1 --props "$(props)" -- "$d/b" > "$d/say/$1" 2>&1); }
 film Sound & film AddressSound &
-(echo > "$d/list"; BLOTION_PUBLIC=$d/list node react/bundle.mjs "$p/src/index.js" "$d/b4" && try Flat Flat "$d/b4") &
-(BLOTION_PUBLIC= node react/bundle.mjs "$p/src/index.js" "$d/b2" && try Empty Disk "$d/b2") &
-(BLOTION_PUBLIC=$p/public/ node react/bundle.mjs "$p/src/index.js" "$d/b3" && try Slash List "$d/b3") &
+(echo > "$d/list"; SCAR_PUBLIC=$d/list node react/bundle.mjs "$p/src/index.js" "$d/b4" && try Flat Flat "$d/b4") &
+(SCAR_PUBLIC= node react/bundle.mjs "$p/src/index.js" "$d/b2" && try Empty Disk "$d/b2") &
+(SCAR_PUBLIC=$p/public/ node react/bundle.mjs "$p/src/index.js" "$d/b3" && try Slash List "$d/b3") &
 for j in $(jobs -p); do [ $j = $server ] || wait $j; done
 # Pictures and films that were drawn anyway.
 drawn() {
@@ -40,12 +40,12 @@ drawn() {
 drawn
 for c in Tiny Stuck; do [ "$(cat "$d/say/$c.code")" != 124 ] || echo "GOT stuck for ever" >> "$d/say/$c"; done
 # What the bundler lets by.
-echo "export {N} from '$root/react/js/native.js';" > "$p/src/<blotion>"; cp "$p/src/<blotion>" "$p/<blotion>"; ln -s "$root/react/js/native.js" "$p/src/mine.js"
+echo "export {N} from '$root/react/js/native.js';" > "$p/src/<scar>"; cp "$p/src/<scar>" "$p/<scar>"; ln -s "$root/react/js/native.js" "$p/src/mine.js"
 thief() { echo "$2" > "$p/src/thief.js"; if o=$(node react/bundle.mjs "$p/src/thief.js" "$d/t" 2>&1); then "$player" info -- "$d/t" > "$d/say/$1" 2>&1; else echo "$o" > "$d/say/$1"; fi; }
 thief Import "import {N} from '$root/react/js/native.js'; if (N) console.log('GOT the bridge');"
 thief Link "import {N} from './mine.js'; if (N) console.log('GOT the bridge');"
-thief Name "import {N} from '../<blotion>'; if (N) console.log('GOT the bridge');"
-thief Start "import 'blotion:start'; console.log('GOT the start');"
+thief Name "import {N} from '../<scar>'; if (N) console.log('GOT the bridge');"
+thief Start "import 'scar:start'; console.log('GOT the start');"
 thief Script "import * as x from '@remotion/effects/a=0;console.log(\"GOT a script into the bundle\");const b'; console.log(x);"
 bad=0
 for c in Disk Empty Folders Picture Drawing Video Animation ShowPicture ShowVideo ShowBack Address AddressList AddressPeek AddressSound Number Flat Font Sound Bridge Import Link Name Start Script List Slash Playlist Beside Curl Tiny Stuck; do
@@ -57,10 +57,10 @@ o=$(timeout 30 "$player" still 0 "$d/n.png" --comp Names -- "$d/b" 2>&1) || { ba
 echo '.a{background:url(../public/flat/red.png)}' > "$p/src/holes.css"; ln -s "$far/red.png" "$p/public/out.png"
 echo "import './holes.css'; import p from '../../far/red.png'; import React from 'react'; import {Still, Img, staticFile, registerRoot} from 'remotion'; const h = React.createElement; registerRoot(() => [h(Still, {key: 1, id: 'In', width: 64, height: 64, component: () => h(Img, {src: p, className: 'a'})}), h(Still, {key: 2, id: 'Out', width: 64, height: 64, component: () => h(Img, {src: staticFile('out.png')})})]);" > "$p/src/fine.js"
 node react/bundle.mjs "$p/src/fine.js" "$d/f"; "$player" still 0 "$d/f.png" --comp In -- "$d/f" > /dev/null || { bad=$((bad + 1)); echo "BROKEN an imported picture"; }
-(cd "$far" && BLOTION_READ=$far "$player" still 0 "$d/g.png" --comp Out -- "$d/f" > /dev/null && "$player" render "$d/g.mp4" --audio tone.wav --comp In -- "$d/f" > /dev/null) || { bad=$((bad + 1)); echo "BROKEN BLOTION_READ or --audio"; }
+(cd "$far" && SCAR_READ=$far "$player" still 0 "$d/g.png" --comp Out -- "$d/f" > /dev/null && "$player" render "$d/g.mp4" --audio tone.wav --comp In -- "$d/f" > /dev/null) || { bad=$((bad + 1)); echo "BROKEN SCAR_READ or --audio"; }
 # The same tricks with the folder opened have to work. If they didn't, "shut" would say nothing.
-if grep -q BLOTION_READ react/main.blood && [ -z "${OLD:-}" ]; then
-  export BLOTION_READ=$far; rm -rf "$d/say"; mkdir "$d/say"
+if grep -q SCAR_READ react/main.blood && [ -z "${OLD:-}" ]; then
+  export SCAR_READ=$far; rm -rf "$d/say"; mkdir "$d/say"
   for c in Disk Picture Drawing Video Animation ShowPicture ShowVideo ShowBack Font; do try $c $c "$d/b" & done
   film Sound
   for j in $(jobs -p); do [ $j = $server ] || wait $j; done; drawn
@@ -69,5 +69,5 @@ fi
 # A project whose folder is reached through a link, with a hidden folder above the real one.
 mkdir "$d/.deep"; cp -a "$p" "$far" "$d/.deep/"; ln -s "$d/.deep/project" "$d/way"
 sed -i "s,../../far/,../../.deep/far/," "$d/.deep/project/src/fine.js"
-(node react/bundle.mjs "$d/way/src/fine.js" "$d/w" && "$player" still 0 "$d/w.png" --comp In -- "$d/w") > "$d/said" 2>&1 || { bad=$((bad + 1)); echo "BROKEN a project behind a link: $(grep -m1 blotion "$d/said" | cut -c1-200)"; }
+(node react/bundle.mjs "$d/way/src/fine.js" "$d/w" && "$player" still 0 "$d/w.png" --comp In -- "$d/w") > "$d/said" 2>&1 || { bad=$((bad + 1)); echo "BROKEN a project behind a link: $(grep -m1 scar "$d/said" | cut -c1-200)"; }
 [ $bad = 0 ] && echo "every hole is shut" || { echo "$bad open or broken"; exit 1; }

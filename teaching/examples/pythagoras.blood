@@ -4,7 +4,7 @@ const LEG_A: f64 = 1.75
 const LEG_B: f64 = 3.05
 
 /// Four triangles in a square leave a gap of c². Moved, they leave a² and b².
-fn pythagoras(mut s: teaching.Stage) needs { blotion.Native } fails { blotion.Refused } {
+fn pythagoras(mut s: teaching.Stage) needs { scar.Native } fails { scar.Refused } {
     let (a, b) = (LEG_A, LEG_B)
     let side = a + b
     // The square's left bottom corner.

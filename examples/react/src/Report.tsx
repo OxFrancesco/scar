@@ -1,5 +1,5 @@
-// A small chart video written for Remotion. Nothing in it knows about Blotion:
-//   ./blotion.sh react examples/react/src/index.tsx render out/report.mp4 --props '{"title": "Our year"}'
+// A small chart video written for Remotion. Nothing in it knows about Scar:
+//   ./scar.sh react examples/react/src/index.tsx render out/report.mp4 --props '{"title": "Our year"}'
 import React from 'react';
 import {AbsoluteFill, Easing, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {TransitionSeries, linearTiming} from '@remotion/transitions';

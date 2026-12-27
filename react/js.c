@@ -107,8 +107,8 @@ static bool may_read(const char *p, char *r) {
   if (i == 5 || told[i] || stat(r, &s) || !S_ISREG(s.st_mode)) return false;
   told[i] = strdup(p);
   bool link = strcmp(p, r) && !strstr(p, "/../");
-  if (w == HIDDEN) fprintf(stderr, "blotion: %s%s%s is hidden, so the project's code can't read it\n", p, link ? ", a link to " : "", link ? r : "");
-  else fprintf(stderr, "blotion: %s%s%s is outside the project's folders, so its code can't read it. To allow that, name the folder in BLOTION_READ\n", p, link ? ", a link to " : "", link ? r : "");
+  if (w == HIDDEN) fprintf(stderr, "scar: %s%s%s is hidden, so the project's code can't read it\n", p, link ? ", a link to " : "", link ? r : "");
+  else fprintf(stderr, "scar: %s%s%s is outside the project's folders, so its code can't read it. To allow that, name the folder in SCAR_READ\n", p, link ? ", a link to " : "", link ? r : "");
   return false;
 }
 // Fonts of this computer are fine too. fc-list is only asked when a font comes from nowhere else.
@@ -120,14 +120,14 @@ static bool may_font(const char *p, char *r) {
   bool ok = strstr(all, q) != NULL; free(q);
   return ok ? realpath(p, r) != NULL : may_read(p, r);
 }
-extern int (*blot_gate)(const char *path, int font, char *real);
-int blot_open_media(AVFormatContext **f, const char *p);
+extern int (*scar_gate)(const char *path, int font, char *real);
+int scar_open_media(AVFormatContext **f, const char *p);
 static int gate(const char *p, int font, char *r) { return font ? may_font(p, r) : may_read(p, r); }
 // Blood names them before any script runs. `what`: 0 a folder or file to read, 1 the cache, 2 the public folder.
-// From the first one on, Blotion itself opens nothing else either: scripts write the page that it paints.
+// From the first one on, Scar itself opens nothing else either: scripts write the page that it paints.
 void rjs_allow(uint32_t what, const uint8_t *path, size_t n) {
   char *p = dup_n(path, n);
-  blot_gate = gate;
+  scar_gate = gate;
   if (add_read(p)) {
     for (n = strlen(p); n > 1 && p[n - 1] == '/';) p[--n] = 0;
     if (what == 1) { cache_dir = p; return; }
@@ -344,23 +344,23 @@ FN(js_ask) {
 
 // ---- fonts and files, through the same code that draws them
 
-int64_t blot_font_open(const uint8_t *path, size_t n);
-int32_t blot_font_box(int64_t h, double size, double weight, double *out, size_t n);
-int64_t blot_shape(int64_t h, double size, double weight, double tracking, const uint8_t *text, size_t n, double *out, size_t cap);
-int64_t blot_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, size_t fn, double from, double len, int32_t rate);
-uint64_t blot_audio_len(int64_t h);
-void blot_audio_take(int64_t h, float *out, size_t n);
-uint64_t blot_why(uint8_t *out, size_t n);
-int32_t blot_covers(int64_t h, uint32_t c);
+int64_t scar_font_open(const uint8_t *path, size_t n);
+int32_t scar_font_box(int64_t h, double size, double weight, double *out, size_t n);
+int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *text, size_t n, double *out, size_t cap);
+int64_t scar_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, size_t fn, double from, double len, int32_t rate);
+uint64_t scar_audio_len(int64_t h);
+void scar_audio_take(int64_t h, float *out, size_t n);
+uint64_t scar_why(uint8_t *out, size_t n);
+int32_t scar_covers(int64_t h, uint32_t c);
 
-static JSValue fail_native(JSContext *ctx) { char b[513]; b[blot_why((uint8_t *)b, 512)] = 0; return JS_ThrowInternalError(ctx, "%s", b); }
+static JSValue fail_native(JSContext *ctx) { char b[513]; b[scar_why((uint8_t *)b, 512)] = 0; return JS_ThrowInternalError(ctx, "%s", b); }
 
-FN(js_font) { ARG_STR(p, 0); int64_t h = blot_font_open((const uint8_t *)p, strlen(p)); JS_FreeCString(ctx, p); return h < 0 ? fail_native(ctx) : JS_NewInt64(ctx, h); }
-FN(js_covers) { int64_t h; uint32_t c; JS_ToInt64(ctx, &h, argv[0]); JS_ToUint32(ctx, &c, argv[1]); return JS_NewBool(ctx, blot_covers(h, c) != 0); }
+FN(js_font) { ARG_STR(p, 0); int64_t h = scar_font_open((const uint8_t *)p, strlen(p)); JS_FreeCString(ctx, p); return h < 0 ? fail_native(ctx) : JS_NewInt64(ctx, h); }
+FN(js_covers) { int64_t h; uint32_t c; JS_ToInt64(ctx, &h, argv[0]); JS_ToUint32(ctx, &c, argv[1]); return JS_NewBool(ctx, scar_covers(h, c) != 0); }
 FN(js_font_box) {
   int64_t h; double s, w, o[8] = {0};
   JS_ToInt64(ctx, &h, argv[0]); JS_ToFloat64(ctx, &s, argv[1]); JS_ToFloat64(ctx, &w, argv[2]);
-  if (blot_font_box(h, s, w, o, 8) < 0) return fail_native(ctx);
+  if (scar_font_box(h, s, w, o, 8) < 0) return fail_native(ctx);
   JSValue a = JS_NewArray(ctx);
   for (int i = 0; i < 8; i++) JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, o[i]));
   return a;
@@ -372,7 +372,7 @@ FN(js_text_width) {
   const char *x = JS_ToCStringLen(ctx, &n, argv[4]);
   if (!x) return JS_EXCEPTION;
   size_t cap = (n + 4) * 8; double *o = calloc(cap, sizeof *o);
-  int64_t r = blot_shape(h, s, w, t, (const uint8_t *)x, n, o, cap);
+  int64_t r = scar_shape(h, s, w, t, (const uint8_t *)x, n, o, cap);
   double wide = r < 0 ? 0 : o[cap - 1];
   JS_FreeCString(ctx, x); free(o);
   return r < 0 ? fail_native(ctx) : JS_NewFloat64(ctx, wide);
@@ -381,18 +381,18 @@ FN(js_text_width) {
 FN(js_sound) {
   ARG_STR(p, 0);
   int32_t rate = 48000; if (argc > 1) JS_ToInt32(ctx, &rate, argv[1]);
-  int64_t h = blot_audio_open((const uint8_t *)p, strlen(p), (const uint8_t *)"", 0, 0, -1, rate);
+  int64_t h = scar_audio_open((const uint8_t *)p, strlen(p), (const uint8_t *)"", 0, 0, -1, rate);
   JS_FreeCString(ctx, p);
   if (h < 0) return fail_native(ctx);
-  size_t n = blot_audio_len(h) * 2; float *b = malloc(n * 4 + 4);
-  blot_audio_take(h, b, n);
+  size_t n = scar_audio_len(h) * 2; float *b = malloc(n * 4 + 4);
+  scar_audio_take(h, b, n);
   return JS_NewArrayBuffer(ctx, (uint8_t *)b, n * 4, 0, free_ab, NULL, false);
 }
 // What's in a media file, without decoding it.
 FN(js_probe) {
   ARG_STR(p, 0); char r[PATH_MAX]; if (!may_read(p, r)) { JS_FreeCString(ctx, p); return JS_NULL; }
   AVFormatContext *f = NULL;
-  int e = blot_open_media(&f, r);
+  int e = scar_open_media(&f, r);
   JS_FreeCString(ctx, p);
   if (e < 0 || avformat_find_stream_info(f, NULL) < 0) { avformat_close_input(&f); return JS_NULL; }
   JSValue o = JS_NewObject(ctx);
@@ -414,17 +414,17 @@ FN(js_probe) {
 
 // A picture, or a moment of a video, as straight RGBA. ffmpeg reads the file. The last few files stay open, so that the frames of a
 // video one after another cost no seeking.
-int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads);
-AVFrame *blot_video_at(int64_t h, double t);
-void blot_video_close(int64_t h);
+int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads);
+AVFrame *scar_video_at(int64_t h, double t);
+void scar_video_close(int64_t h);
 typedef struct { char *path; int64_t h; uint64_t used; struct SwsContext *z; } Reel;
 static Reel reels[6];
-static void reel_free(Reel *r) { if (r->path) blot_video_close(r->h); free(r->path); sws_freeContext(r->z); memset(r, 0, sizeof *r); }
+static void reel_free(Reel *r) { if (r->path) scar_video_close(r->h); free(r->path); sws_freeContext(r->z); memset(r, 0, sizeof *r); }
 static Reel *reel_open(const char *p) {
   static uint64_t turn; Reel *r = &reels[0];
   for (int i = 0; i < 6; i++) { if (reels[i].path && !strcmp(reels[i].path, p)) { reels[i].used = ++turn; return &reels[i]; } if (reels[i].used < r->used) r = &reels[i]; }
   reel_free(r);
-  int64_t h = blot_video_open((const uint8_t *)p, strlen(p), 1);
+  int64_t h = scar_video_open((const uint8_t *)p, strlen(p), 1);
   if (h <= 0) return NULL;
   r->h = h; r->path = strdup(p); r->used = ++turn;
   return r;
@@ -435,7 +435,7 @@ FN(js_pixels) {
   Reel *r = reel_open(real); JS_FreeCString(ctx, p);
   if (!r) return JS_NULL;
   // Times come from scripts, rounded, so a picture may be up to a millisecond away.
-  AVFrame *v = blot_video_at(r->h, at + 0.0009); if (!v) return JS_NULL;
+  AVFrame *v = scar_video_at(r->h, at + 0.0009); if (!v) return JS_NULL;
   int w = v->width, h = v->height, line[4] = {w * 4}; uint8_t *b = malloc((size_t)w * h * 4), *to[4] = {b};
   if (v->format == AV_PIX_FMT_RGBA) for (int y = 0; y < h; y++) memcpy(b + (size_t)y * w * 4, v->data[0] + (ptrdiff_t)y * v->linesize[0], (size_t)w * 4);
   else {
@@ -479,9 +479,9 @@ static void loop(void) {
       if (!b) { char m[600]; snprintf(m, sizeof m, "cannot read %.500s", arg_in); set_out(m, strlen(m)); status = -1; swapcontext(&inside, &outside); continue; }
       r = JS_Eval(cx, (char *)b, n, arg_in, JS_EVAL_TYPE_GLOBAL);
       free(b);
-    } else if (!strcmp(name_in, "eval")) r = JS_Eval(cx, arg_in, arg_len, "blotion", JS_EVAL_TYPE_GLOBAL);
+    } else if (!strcmp(name_in, "eval")) r = JS_Eval(cx, arg_in, arg_len, "scar", JS_EVAL_TYPE_GLOBAL);
     else {
-      JSValue g = JS_GetGlobalObject(cx), o = JS_GetPropertyStr(cx, g, "__blot"), f = JS_GetPropertyStr(cx, o, name_in), a = JS_NewStringLen(cx, arg_in, arg_len);
+      JSValue g = JS_GetGlobalObject(cx), o = JS_GetPropertyStr(cx, g, "__scar"), f = JS_GetPropertyStr(cx, o, name_in), a = JS_NewStringLen(cx, arg_in, arg_len);
       r = JS_Call(cx, f, o, 1, &a);
       JS_FreeValue(cx, a); JS_FreeValue(cx, f); JS_FreeValue(cx, o); JS_FreeValue(cx, g);
     }

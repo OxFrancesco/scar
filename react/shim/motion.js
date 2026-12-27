@@ -1,4 +1,4 @@
-// Springs and bezier curves, the same maths as ../../blotion/time.blood.
+// Springs and bezier curves, the same maths as ../../scar/time.blood.
 const cube = (a, b, t) => { const u = 1 - t; return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t; };
 export const bezierAt = (x1, y1, x2, y2, t) => {
   if (t <= 0) return 0; if (t >= 1) return 1; if (x1 === y1 && x2 === y2) return t;

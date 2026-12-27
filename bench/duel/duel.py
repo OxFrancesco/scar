@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Blotion against Remotion: time, processor time and memory of whole renders, measured by the Linux kernel.
+"""Scar against Remotion: time, processor time and memory of whole renders, measured by the Linux kernel.
 
   sudo python3 duel.py tune                finds Remotion's fastest settings for every scene, written to OUT/best.json
-  sudo python3 duel.py run --runs 10       renders every scene in a random order with Blotion, Remotion as it comes and Remotion at its best
+  sudo python3 duel.py run --runs 10       renders every scene in a random order with Scar, Remotion as it comes and Remotion at its best
   sudo python3 duel.py least               the smallest amount of memory each one can still finish in
   python3 duel.py report                   tables from OUT/runs.jsonl, with 95 % confidence intervals
 
-Every render runs in a control group of its own, so all its processes count: Node, Chrome and all of Chrome's children, or Blotion's workers.
+Every render runs in a control group of its own, so all its processes count: Node, Chrome and all of Chrome's children, or Scar's workers.
 Settings: SCENES (comma separated), OUT (default out/duel), CLIPS, REMOTION. See README.md for what is measured and why."""
 import json, os, random, shutil, signal, statistics, subprocess, sys, threading, time
 
@@ -153,10 +153,10 @@ def report():
     get = lambda s, side, k: [r[k] for r in good if r["scene"] == s and r["side"] == side]
     n = min((len(get(s, x, "seconds")) for s in scenes for x in ("blotion", "remotion", "remotion-best") if get(s, x, "seconds")), default=0)
     L += [f"{cores} CPUs, {round(int(read('/proc/meminfo').split()[1]) / 2**20)} GB of memory, at least {n} renders each, {len(bad)} failed, {max(r['steal'] for r in rows) * 100:.1f} % of processor time at most taken by other machines.", ""]
-    # Tuning can be fooled by a slow minute, so Blotion always meets whichever Remotion was faster in the real rounds.
+    # Tuning can be fooled by a slow minute, so Scar always meets whichever Remotion was faster in the real rounds.
     faster = {s: min(("remotion", "remotion-best"), key=lambda x: middle(get(s, x, "seconds") or [1e9])) for s in scenes}
     for title, key, unit, scale in (("Seconds", "seconds", "s", 1), ("Processor seconds", "cpu", "s", 1), ("Memory held at the peak", "held", "MB", 2**20)):
-        L += [f"**{title}** (middle, and least to most)", "", "| Scene | Blotion | Blotion, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Blotion |", "|---|---|---|---|---|---|"]
+        L += [f"**{title}** (middle, and least to most)", "", "| Scene | Scar | Scar, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Scar |", "|---|---|---|---|---|---|"]
         for s in scenes:
             v = {x: [q / scale for q in get(s, x, key)] for x in ("blotion", "blotion-fast", "remotion", "remotion-best")}
             if not all(v.values()): continue
@@ -164,12 +164,12 @@ def report():
             m, lo, hi = ratio(v["blotion"], v[faster[s]]); L.append(f"| {s} | {d(v['blotion'])} | {d(v['blotion-fast'])} | {d(v['remotion'])} | {d(v['remotion-best'])} | {m:.2f} ({lo:.2f} to {hi:.2f}) |")
         L.append("")
     if os.path.exists(out + "/least.jsonl"):
-        q = [json.loads(l) for l in open(out + "/least.jsonl")]; L += ["**Least memory it finishes in** (MB)", "", "| Scene | Blotion | Remotion at its best | Remotion, one page at a time |", "|---|---|---|---|"]
+        q = [json.loads(l) for l in open(out + "/least.jsonl")]; L += ["**Least memory it finishes in** (MB)", "", "| Scene | Scar | Remotion at its best | Remotion, one page at a time |", "|---|---|---|---|"]
         for s in scenes:
             v = {r["side"]: r["megabytes"] for r in q if r["scene"] == s}
             if v: L.append(f"| {s} | " + " | ".join(str(v.get(x, "")) for x in ("blotion", "remotion-best", "remotion-one-page")) + " |")
         L.append("")
-    L += ["**Same picture?** (SSIM between the two videos, 1 is identical, and file sizes)", "", "| Scene | SSIM | Blotion | Remotion | Remotion's best settings |", "|---|---|---|---|---|"]
+    L += ["**Same picture?** (SSIM between the two videos, 1 is identical, and file sizes)", "", "| Scene | SSIM | Scar | Remotion | Remotion's best settings |", "|---|---|---|---|---|"]
     for s in scenes:
         a, b = (f"{out}/videos/{s}-{x}.mp4" for x in ("blotion", "remotion-best"))
         if not (os.path.exists(a) and os.path.exists(b)): continue

@@ -1,4 +1,4 @@
-# Blotion-Teaching: maths on a stage
+# Scar-Teaching: maths on a stage
 
 For explainers like those people make with [Manim](https://www.manim.community). You put things on a stage, say what happens to them, and any frame can be drawn by itself.
 
@@ -42,7 +42,7 @@ Two frames with the same trackers, camera and script position count as the same 
 
 ```sh
 sudo apt-get install -y fonts-lmodern fonts-inter fonts-jetbrains-mono
-./blotion.sh render lessons.main out/pythagoras.mp4 --comp pythagoras
+./scar.sh render lessons.main out/pythagoras.mp4 --comp pythagoras
 ```
 
 | `--comp` | Shows |
@@ -58,11 +58,11 @@ The same 12.5 seconds in both: a formula written and turned into another, axes, 
 
 | Seconds, three runs | Time | Processor time |
 |---|---|---|
-| Blotion | 0.82, 0.79, 1.09 | 4.0, 4.0, 3.9 |
-| Blotion, one worker | 3.98, 4.01, 4.19 | 3.7, 3.6, 3.7 |
+| Scar | 0.82, 0.79, 1.09 | 4.0, 4.0, 3.9 |
+| Scar, one worker | 3.98, 4.01, 4.19 | 3.7, 3.6, 3.7 |
 | Manim, Cairo renderer | 5.24, 4.81, 5.29 | 10.3, 10.5, 10.4 |
 
-**6 times faster on all cores, 1.3 times with one worker.** The videos look alike: SSIM is 0.991, where 1 is identical. Blotion's file is about twice as large, as it aims for higher quality. Manim's formulas came from its cache, so LaTeX isn't counted, nor is building the Blotion program. Manim's time includes starting Python, of which importing Manim takes 0.6 seconds, so in a longer video the gap would be a little smaller. Repeat it with [`bench/run.sh`](bench/run.sh).
+**6 times faster on all cores, 1.3 times with one worker.** The videos look alike: SSIM is 0.991, where 1 is identical. Scar's file is about twice as large, as it aims for higher quality. Manim's formulas came from its cache, so LaTeX isn't counted, nor is building the Scar program. Manim's time includes starting Python, of which importing Manim takes 0.6 seconds, so in a longer video the gap would be a little smaller. Repeat it with [`bench/run.sh`](bench/run.sh).
 
 Drawing takes about 4 milliseconds of one core for a frame of this scene. Most of the rest is H.264. What stands still is drawn once and copied. A camera move draws everything again in every frame, to keep it sharp.
 
@@ -107,7 +107,7 @@ It knows fractions, `\binom`, roots, indices, primes, sums, integrals and limits
 ## What's missing
 
 - 3D scenes, surfaces and cameras that tilt.
-- Graph theory (`Graph`), vector fields, stream lines, polar and complex planes, logarithmic axes, boolean shapes, SVG and image things. Pictures and SVG can be drawn on the frame with Blotion itself.
+- Graph theory (`Graph`), vector fields, stream lines, polar and complex planes, logarithmic axes, boolean shapes, SVG and image things. Pictures and SVG can be drawn on the frame with Scar itself.
 - `\newcommand`, `\over`, `\middle`, `\substack`, lines inside `array`, TikZ and LaTeX packages. Kerning in the corners of letters (the font's `MathKernInfo`) is left out, so some indices sit a little further away than in LuaTeX.
 - Gradients inside one shape. `gradient` colours part by part.
 - Line ends and corners are always round.

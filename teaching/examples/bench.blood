@@ -4,7 +4,7 @@ fn wave(x: f64) -> f64 { 0.5 * std.f64.sin(2.0 * x) + x / 4.0 }
 fn touch(a: teaching.Axes, x: f64) -> teaching.Thing { teaching.group([a.tangent(x, 3.0, { v => wave(v) }), teaching.dot(a.at(x, wave(x)), 0.08)]) }
 
 /// The scene of bench/scene.py. Returns its axes, the number that moves and what moves with it.
-fn bench(mut s: teaching.Stage) -> (teaching.Axes, u64, u64) needs { blotion.Native } fails { blotion.Refused } {
+fn bench(mut s: teaching.Stage) -> (teaching.Axes, u64, u64) needs { scar.Native } fails { scar.Refused } {
     let eq = s.write(s.tex(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", 72.0)?)
     s.play(1.5)
     s.become(eq, s.tex(r"f(x) = \frac{1}{2} \sin(2x) + \frac{x}{4}", 48.0)?.to_edge(teaching.UP, 0.5))

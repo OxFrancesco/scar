@@ -1,5 +1,5 @@
-// <canvas>. A 2D context keeps what it's told to draw and writes it down as SVG, which Blotion paints with its own paths.
-// When a script reads pixels back, Blotion paints the drawing so far and hands them over.
+// <canvas>. A 2D context keeps what it's told to draw and writes it down as SVG, which Scar paints with its own paths.
+// When a script reads pixels back, Scar paints the drawing so far and hands them over.
 // WebGL contexts come from gl.js, which draws with the computer's own OpenGL library, in software when there's no card.
 import {Path, reduce, write} from './path.js';
 import {glContext} from './gl.js';
@@ -127,9 +127,9 @@ class Context extends Path2D {
 for (const n of ['fillStyle', 'strokeStyle', 'filter', 'font']) { const k = '$' + n; Object.defineProperty(Context.prototype, n, {get() { return this[k]; }, set(v) { if (v != null && v !== '') this[k] = typeof v === 'string' ? v : v; }}); }
 globalThis.Path2D = Path2D; globalThis.CanvasRenderingContext2D = Context; globalThis.CanvasGradient = Gradient; globalThis.CanvasPattern = Tile;
 
-// Straight pixels as a QOI file, a simple format without loss that Blotion reads quickly.
+// Straight pixels as a QOI file, a simple format without loss that Scar reads quickly.
 let made = 0;
-export const rawPicture = (px, w, h, flip) => { const p = `${globalThis.__web.place.cache}/px-${N.pid}-c${globalThis.__blot?.worker ?? 0}-${made++}.qoi`; N.writeQoi(p, px, w, h, !!flip); return p; };
+export const rawPicture = (px, w, h, flip) => { const p = `${globalThis.__web.place.cache}/px-${N.pid}-c${globalThis.__scar?.worker ?? 0}-${made++}.qoi`; N.writeQoi(p, px, w, h, !!flip); return p; };
 // How a picture, a video or another canvas is written inside SVG.
 const pictureOf = (img) => {
   if (img.localName === 'canvas') { const s = img._inside(); return (x, y, w, h) => `<svg x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" viewBox="0 0 ${img.width} ${img.height}" preserveAspectRatio="none">${s}</svg>`; }

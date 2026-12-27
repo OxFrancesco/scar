@@ -1,4 +1,4 @@
-# Blotion against Remotion on GitHub's own machines, so nobody has to believe ours.
+# Scar against Remotion on GitHub's own machines, so nobody has to believe ours.
 # Fork the repository and press "Run workflow" to repeat it. The raw measurements are attached to each run.
 name: Benchmark against Remotion
 on:

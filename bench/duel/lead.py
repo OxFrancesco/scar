@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lead.py: Blotion's lead on every machine in results/, as the README's table. Middle values of all good renders, against whichever Remotion setup was faster."""
+"""lead.py: Scar's lead on every machine in results/, as the README's table. Middle values of all good renders, against whichever Remotion setup was faster."""
 import json, os, statistics, collections
 here = os.path.dirname(os.path.abspath(__file__))
 NAMES = [("titles", "Titles"), ("page", "Web page"), ("dots", "1,200 dots"), ("credits", "Credits"), ("slides", "Slides"), ("footage", "Footage"), ("effects", "Effects"), ("mix", "Mixed")]

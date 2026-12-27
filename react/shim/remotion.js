@@ -1,4 +1,4 @@
-// Remotion's public API over Blotion, written from its documentation and from what it draws. It holds none of Remotion's code.
+// Remotion's public API over Scar, written from its documentation and from what it draws. It holds none of Remotion's code.
 import React, {createContext, createElement as h, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {bezierAt, springAt, springLength} from './motion.js';
 import {N} from '../js/native.js';
@@ -97,7 +97,7 @@ export const withEffects = (effects, el) => {
   const s = el.props.style ?? {}, out = {}, own = {...s};
   for (const k of ['position', 'top', 'left', 'right', 'bottom', 'inset', 'transform', 'transformOrigin', 'opacity', 'zIndex', 'margin', 'marginTop', 'marginLeft', 'marginRight', 'marginBottom', 'flex', 'alignSelf', 'scale', 'rotate', 'translate', 'mixBlendMode', 'filter']) if (own[k] !== undefined) { out[k] = own[k]; delete own[k]; }
   for (const k of ['width', 'height']) { const v = own[k] ?? el.props[k]; if (v !== undefined) { out[k] = v; if (typeof own[k] === 'string' && own[k].endsWith('%')) own[k] = '100%'; } }
-  return h('blot-fx', {effects: JSON.stringify(l.map((e) => [e.name, e.options ?? {}])), style: {display: 'block', ...out}}, React.cloneElement(el, {style: own}));
+  return h('scar-fx', {effects: JSON.stringify(l.map((e) => [e.name, e.options ?? {}])), style: {display: 'block', ...out}}, React.cloneElement(el, {style: own}));
 };
 export const Img = React.forwardRef(({effects, maxRetries, pauseWhenLoading, delayRenderRetries, delayRenderTimeoutInMilliseconds, onImageFrame, src, ...p}, ref) => {
   if (!src) throw new Error('<Img> needs a "src"');
@@ -108,7 +108,7 @@ export const CanvasImage = React.forwardRef(({fit = 'fill', style, width, height
 export const Solid = React.forwardRef(({color, width, height, effects, style, ...p}, ref) => withEffects(effects, h('div', {ref, ...p, style: {backgroundColor: color ?? 'transparent', width, height, ...style}})));
 export const HtmlInCanvas = React.forwardRef(({width, height, effects, style, children, ...p}, ref) => withEffects(effects, h('div', {ref, style: {width, height, ...style}}, children)));
 export const isHtmlInCanvasSupported = () => false;
-export const IFrame = () => { throw new Error('<IFrame> needs a browser, which Blotion does without'); };
+export const IFrame = () => { throw new Error('<IFrame> needs a browser, which Scar does without'); };
 
 let ids = 1;
 // Tells the frame what's heard. `at` is a second in the file.
@@ -124,7 +124,7 @@ const useMoment = ({src, trimBefore, trimAfter, startFrom, endAt, playbackRate =
   else if (on >= whole - 1e-6) return null;
   return {at: (from + on * playbackRate) / fps, on, f};
 };
-const asHeard = (p, m) => { const v = p.muted ? 0 : volumeAt(p.volume, p.loop && p.loopVolumeCurveBehavior !== 'extend' ? Math.floor(m.on) : m.f); if (v <= 0) return null; const file = W.fileOf(p.src); if (!file) { if (globalThis.__blot?.still) return null; throw new Error(`cannot read sound ${p.src}`); } return {path: file, at: m.at, volume: v, rate: p.playbackRate ?? 1, tone: p.toneFrequency ?? 1}; };
+const asHeard = (p, m) => { const v = p.muted ? 0 : volumeAt(p.volume, p.loop && p.loopVolumeCurveBehavior !== 'extend' ? Math.floor(m.on) : m.f); if (v <= 0) return null; const file = W.fileOf(p.src); if (!file) { if (globalThis.__scar?.still) return null; throw new Error(`cannot read sound ${p.src}`); } return {path: file, at: m.at, volume: v, rate: p.playbackRate ?? 1, tone: p.toneFrequency ?? 1}; };
 
 export const Audio = React.forwardRef((p, ref) => { const m = useMoment({...p, kind: 'audio'}); if (!p.src) throw new TypeError('<Audio> needs a "src"'); useSound(m ? asHeard(p, m) : null); return null; });
 Audio.displayName = 'Audio';

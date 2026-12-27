@@ -1,8 +1,8 @@
-/// `react`: plays a Remotion project written in React. Its JavaScript runs in QuickJS-ng, and Blotion lays out and paints what React builds.
+/// `react`: plays a Remotion project written in React. Its JavaScript runs in QuickJS-ng, and Scar lays out and paints what React builds.
 /// `../setup.sh react` fetches the engine into quickjs/ (MIT). Programs that don't use this package don't link it.
 Package {
     name: "react"
-    deps: [Dep { name: "blotion", allow_ffi: true }]
+    deps: [Dep { name: "scar", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["rjs_*"]
         linux: Link {

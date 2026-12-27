@@ -1,4 +1,4 @@
-// One small composition for each thing a React project may lean on. ../../stills.mjs draws them with Remotion and with Blotion and scores them.
+// One small composition for each thing a React project may lean on. ../../stills.mjs draws them with Remotion and with Scar and scores them.
 import './style.css';
 import React from 'react';
 import {Composition} from 'remotion';

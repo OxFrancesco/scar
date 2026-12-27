@@ -164,7 +164,7 @@ test "the hole is dark in the middle, and brighter on the side that comes nearer
 }
 
 test "a stick covers what is behind it, and leaves the rest alone" {
-    let f = blotion.Frame.new(320, 180)
+    let f = scar.Frame.new(320, 180)
     let c = space_cam(p3(0.0, -10.0, 0.0), p3(0.0, 0.0, 0.0), 40.0, 320.0, 180.0)
     space_stick(mut f, c, SpaceStick { a: p3(0.0, 0.0, -2.0), b: p3(0.0, 0.0, 2.0), r: 0.4 })
     assert f.px[90 * 320 + 160] > 120

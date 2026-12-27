@@ -3,7 +3,7 @@ Package {
     name: "space"
     entry: "space.main"
     deps: [
-        Dep { name: "blotion", allow_ffi: true }
+        Dep { name: "scar", allow_ffi: true }
         Dep { name: "teaching", allow_ffi: true }
     ]
 }

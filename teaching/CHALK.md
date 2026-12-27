@@ -1,6 +1,6 @@
 # Chalk
 
-Chalk writing for Blotion-Teaching. See [`examples/board`](examples/board/main.blood) for a whole video: a title, a diagram, a tally and a wiper, with no picture files.
+Chalk writing for Scar-Teaching. See [`examples/board`](examples/board/main.blood) for a whole video: a title, a diagram, a tally and a wiper, with no picture files.
 
 
 Everything is in metres on the board: `u` to the right and `v` down from its top left corner. A **view** says how the board gets onto the picture. Chalk is drawn at the size it's seen, so it's as sharp close up as it is from far away.
@@ -18,14 +18,14 @@ if !f.custom([t]) {
     mask.draw(title, teaching.ChalkLook { width: 0.013 }, view, t)
     mask.dust(title, view, t, teaching.ChalkDust.of(0.3, 1))
     mask.stick(view, title.pen(t), teaching.ChalkStick { thick: 0.013, long: 0.08 }, 0.0)
-    mask.show_ink(mut f, blotion.ink(0xf0ece0))
+    mask.show_ink(mut f, scar.ink(0xf0ece0))
 }
 ```
 
 | To | Use |
 |---|---|
 | Write | `ChalkLines.text`, `written`, `ChalkHand.width`, `fit` |
-| Draw | `line`, `arrow`, `rect`, `circle`, `oval`, `tally`, `scribble`, `swirl`, `path` with any `blotion.Path`, `dashed` |
+| Draw | `line`, `arrow`, `rect`, `circle`, `oval`, `tally`, `scribble`, `swirl`, `path` with any `scar.Path`, `dashed` |
 | Draw a picture you have | `ChalkTrace.load("drawing.json")?.lines(...)`, made by [`tools/trace.py`](tools/trace.py). Lines keep their thick and thin parts. `ChalkLines.moved` bends or turns them |
 | Follow the ground or a corner | `ribbon(path, look, camera, from, to)` with `ChalkRail` points in space, each with the way out of its surface |
 | Let things stand in front | `keep(mask)` |
@@ -43,9 +43,9 @@ Draw things in the order they happen: what's wiped or falls first, then `wipe` o
 **With pictures of a real or 3D board**, use two that match: `plate`, the empty board, and `white`, the same view with the board as white as thick chalk. `mask.show` turns one into the other where there's chalk, so it picks up the light and shadow of the room:
 
 ```rust
-f.picture(plate, at, blotion.Look {})
+f.picture(plate, at, scar.Look {})
 let white = f.open_solid()
-white.picture(white_plate, at, blotion.Look {})
+white.picture(white_plate, at, scar.Look {})
 mask.show(mut f, move white)
 ```
 
