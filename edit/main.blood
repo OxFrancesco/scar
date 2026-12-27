@@ -69,10 +69,10 @@ fn load(v: std.json.Value, dir: str) -> (Desk, Timeline) needs { Probe, std.sys.
     (d, t)
 }
 /// A timeline without mistakes, set up to be drawn `k` times its size, or all that's wrong with it.
-fn staged(v: std.json.Value, dir: str, k: f64) -> (Stage, Vec<Problem>) needs { blotion.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn staged(v: std.json.Value, dir: str, k: f64, art: bool) -> (Stage, Vec<Problem>) needs { blotion.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
     let (d, t) = load(v, dir)
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
-    let s = Stage.new(mut d, move t, v, k) catch { blotion.Refused { why } => fail stop(why) }
+    let s = Stage.new(mut d, move t, v, k, art) catch { blotion.Refused { why } => fail stop(why) }
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
     (move s, d.warnings)
 }
@@ -127,7 +127,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let progress = took(mut options, "--progress")
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     let begun = blotion.Native.clock()
-    let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 })?
+    let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 }, true)?
     let words: Vec<str> = ["render", out.clone()]
     for x in usual_options(dir) { words.push(x.clone()) }
     if draft { for x in draft_options() { words.push(x.clone()) } }
@@ -154,7 +154,7 @@ fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     if a.len() < 3 || a[0].starts_with("--") || a[2].starts_with("--") { plain([], "still", 3, 3, [])? }
     let at = std.num.parse_f64(a[1]) catch { _ => fail misuse("still takes seconds, not ${a[1]}") }
     let v = read_json(a[0])?
-    let (s, warnings) = staged(v, folder(a[0]), 1.0)?
+    let (s, warnings) = staged(v, folder(a[0]), 1.0, true)?
     let n = s.t.frame_at(at)?
     let words: Vec<str> = ["still", "$n", a[2].clone()]
     for x in a.slice(3, a.len()) { words.push(x.clone()) }
@@ -213,7 +213,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     let v = read_json(a[0])?
     let (d0, t0) = load(v, folder(a[0]))
     if d0.problems.len() > 0 { fail Stop { code: 1, problems: d0.problems, warnings: d0.warnings } }
-    let (s, warnings) = staged(v, folder(a[0]), std.num.min(std.num.min(400.0 / t0.w, 480.0 / t0.h), 1.0))?
+    let (s, warnings) = staged(v, folder(a[0]), std.num.min(std.num.min(400.0 / t0.w, 480.0 / t0.h), 1.0), true)?
     let all: Vec<Pick> = []
     if times is .Some(x) { for q in x.split(",") { all.push(Pick { n: s.t.frame_at(std.num.parse_f64(q) catch { _ => fail misuse("--at takes seconds such as 0,1.5,3, not $q") })?, why: "" }) } } else { all = picks(s.t, only) }
     if all.len() == 0 { fail stop("nothing is called ${std.text.join(only, " or ")}${instead(only[0], all_ids(v))}") }
@@ -280,7 +280,7 @@ fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs
 fn do_check(a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     plain(a, "check", 1, 1, ["--json"])?
     let v = read_json(a[0])?
-    let (s, warnings) = staged(v, folder(a[0]), 1.0)?
+    let (s, warnings) = staged(v, folder(a[0]), 1.0, false)?
     let clips = ""
     let layers = ""
     let say = "${a[0]} is fine: ${told(s.t)}"

@@ -8,16 +8,17 @@ struct LineArt { ink: blotion.Stamp, edge: Option<blotion.Stamp>, shade: Option<
 struct Art { lines: Vec<LineArt>, plate: Option<blotion.Place>, pic: Option<u64>, said: Option<blotion.Captions>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web }
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web, art: bool }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
 /// The largest zoom a picture gets, so it's kept sharp enough.
 fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.num.max(z, k.scale) }; z }
 
-fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64) -> Stage needs { blotion.Native, Probe, std.sys.Fs } fails { blotion.Refused } {
+/// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
+fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { blotion.Native, Probe, std.sys.Fs } fails { blotion.Refused } {
     let (w, h) = (even(t.w * k), even(t.h * k))
-    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), t: move t }
+    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), art, t: move t }
     for i in 0..s.t.clips.len() {
         let pic = s.picture_of(s.t.clips[i].file, s.t.clips[i].shot.clone())?
         s.clip_pics.push(pic)
@@ -58,7 +59,7 @@ fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { blotion.Native
 }
 fn Stage.picture_of(mut s: Stage, f: Option<u64>, shot: Shot) -> Option<u64> needs { Probe, std.sys.Fs } fails { blotion.Refused } {
     let .Some(i) = f else { return .None }
-    if !s.files[i].picture { return .None }
+    if !s.files[i].picture || !s.art { return .None }
     let q = shot.source(s.files[i])
     // Twice the size it's shown at is as sharp as it gets.
     let z = shot.closest() * 1.25
@@ -70,7 +71,7 @@ fn Stage.picture_of(mut s: Stage, f: Option<u64>, shot: Shot) -> Option<u64> nee
 }
 fn Stage.lut_of(mut s: Stage, g: Option<Grade>) -> Option<u64> needs { std.sys.Fs } fails { blotion.Refused } {
     let .Some(q) = g else { return .None }
-    if q.name == "" || q.amount <= 0.0 { return .None }
+    if q.name == "" || q.amount <= 0.0 || !s.art && !lower(q.name).ends_with(".cube") { return .None }
     for i in 0..s.luts.len() { if s.luts[i].0 == q.name { return .Some(i) } }
     let l = if q.name.starts_with("/") || lower(q.name).ends_with(".cube") { blotion.Lut.parse(std.sys.Fs.read_text(q.name) catch { _ => fail blotion.Refused { why: "cannot read ${q.name}" } })? } else { blotion.look(q.name)? }
     s.luts.push((q.name.clone(), move l))
@@ -94,7 +95,7 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slot: u
     let k = s.ky
     let f = l.type.font_at(slot, k)
     for i in 0..rows.len() {
-        if rows[i].trim() == "" { continue }
+        if rows[i].trim() == "" || !s.art { continue }
         let ink = type.set(rows[i], f, step * k, 0.0)?
         let edge: Option<blotion.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(rows[i], f, step * k)?.stroke(blotion.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
         let shade: Option<blotion.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
@@ -200,7 +201,7 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: blotion.Setter, l: Layer, slo
     let high = step * l.lines.to_f64()
     let (x, y) = l.spot.corner(s.t.w, s.t.h, l.width, high)
     let k = s.ky
-    a.said = .Some(type.captions(shown_pages, blotion.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop })?)
+    if s.art { a.said = .Some(type.captions(shown_pages, blotion.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop })?) }
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
