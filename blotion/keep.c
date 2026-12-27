@@ -467,6 +467,8 @@ void blot_tidy_after(void) {
   if (setsid() < 0 || fork()) _exit(0);
   for (int s = 1; s < 32; s++) if (s != SIGKILL && s != SIGSTOP && s != SIGSEGV && s != SIGBUS && s != SIGFPE && s != SIGILL && s != SIGABRT) signal(s, SIG_IGN);
   prctl(PR_SET_NAME, "blotion-tidy");
+  // When memory runs out, this has to stay.
+  int calm = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC); if (calm >= 0) { if (write(calm, "0", 1) < 0) { /* then not */ } close(calm); }
   // It keeps nothing open that belongs to others: no pipe somebody reads until its end, no lock.
   int nul = open("/dev/null", O_RDWR);
   for (int i = 0; i < 3 && nul >= 0; i++) dup2(nul, i);
