@@ -1,0 +1,375 @@
+namespace edit
+
+// A timeline read into plain numbers: seconds, frames and pixels of the finished video.
+
+@derive(Copy)
+struct Colour { rgb: u32, a: f64 }
+/// A moment of a zoom: how close, and the point of the picture in the middle.
+@derive(Copy)
+struct Key { t: f64, scale: f64, x: f64, y: f64, ease: blotion.Ease }
+/// How a picture sits in its box. `crop` is in the file's own pixels.
+struct Shot { box: blotion.Place, contain: bool, blurred: bool, fx: f64, fy: f64, crop: Option<blotion.Place>, radius: f64, keys: Vec<Key> }
+struct Grade { name: str, amount: f64, tone: Option<blotion.Tone> }
+/// Appearing or leaving: 0 none, 1 fade, 2 rise, 3 drop, 4 left, 5 right, 6 pop.
+@derive(Copy)
+struct Move { kind: u64, seconds: f64 }
+
+/// `at` is where it starts to the hair, and `first` the frame that comes nearest. `from` and `to` are seconds of the file. `join` is the
+/// transition it comes in with, and `lap` how long that takes.
+struct Clip { id: str, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
+
+/// Letters: which font, how large and in what colours. Text and captions share it.
+struct Type { font: str, weight: f64, size: f64, tracking: f64, line: f64, color: Colour, outline: f64, edge: Colour, shadow: f64 }
+/// Where something goes when it brings its own size: a named place, or its middle.
+struct Spot { name: str, x: f64, y: f64 }
+
+/// Something over the clips. Fields that its kind has no use for stay empty.
+struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str> }
+
+struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool }
+
+struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Colour, clips: Vec<Clip>, layers: Vec<Layer>, tracks: Vec<Track> }
+
+// ---- the safe zone
+
+/// What apps leave uncovered of a tall video, measured on 1080 by 1920 in Instagram, or a margin of 5% elsewhere.
+fn is_tall(w: f64, h: f64) -> bool { h >= w * 1.6 }
+/// The zone's box for something between `top` and `bottom`: it's narrower further down, where the buttons are.
+fn zone(w: f64, h: f64, bottom: f64) -> blotion.Place {
+    if !is_tall(w, h) { return blotion.Place { x: w * 0.05, y: h * 0.05, w: w * 0.9, h: h * 0.9 } }
+    let (kx, ky) = (w / 1080.0, h / 1920.0)
+    blotion.Place { x: 130.0 * kx, y: 220.0 * ky, w: (if bottom > 890.0 * ky { 740.0 } else { 820.0 }) * kx, h: 1210.0 * ky }
+}
+/// How wide something centred can be and stay inside it.
+fn column(w: f64, h: f64, name: str) -> f64 {
+    let z = zone(w, h, if name.starts_with("top") { 0.0 } else { h })
+    2.0 * std.num.min(w / 2.0 - z.x, z.x + z.w - w / 2.0)
+}
+/// The top left corner of something `w` by `h` in its place on the canvas.
+fn Spot.corner(s: Spot, cw: f64, ch: f64, w: f64, h: f64) -> (f64, f64) {
+    if s.name == "" { return (s.x - w / 2.0, s.y - h / 2.0) }
+    let up = zone(cw, ch, 0.0)
+    let y = if s.name.starts_with("top") { up.y } else if s.name.starts_with("bottom") { up.y + up.h - h } else if s.name == "off-center" { ch * (if is_tall(cw, ch) { 1160.0 / 1920.0 } else { 0.7 }) - h / 2.0 } else { (ch - h) / 2.0 }
+    let z = zone(cw, ch, y + h)
+    let x = if s.name.ends_with("left") { z.x } else if s.name.ends_with("right") { z.x + z.w - w } else { (cw - w) / 2.0 }
+    (x, y)
+}
+
+// ---- values with a meaning of their own
+
+fn Desk.gain(mut d: Desk, v: std.json.Value, k: str, path: str, other: f64) -> f64 {
+    let s = text(v, k)
+    if s == "" { return num(v, k) ?? other }
+    let t = lower(s).replace(" ", "")
+    if t.ends_with("db") { if (try std.num.parse_f64("${t[0..t.len() - 2]}")) is .Ok(x) { return std.f64.pow(10.0, x / 20.0) } }
+    d.bad("$path.$k", "$path.$k is \"$s\" but takes a number such as 0.5, or decibels such as \"-17dB\"")
+    other
+}
+fn eighths(x: f32) -> u32 { (x.to_f64() * 255.0 + 0.5).to_u32() }
+fn Desk.colour(mut d: Desk, v: std.json.Value, k: str, path: str) -> Option<Colour> {
+    let s = text(v, k)
+    if s == "" { return .None }
+    let c = blotion.css(s)
+    let q = c.whole()
+    let rgb = eighths(q.r) << 16 | eighths(q.g) << 8 | eighths(q.b)
+    // Blotion reads a colour it doesn't know as black.
+    let t = lower(s).trim()
+    if rgb == 0 && c.a >= 1.0 && t != "black" && !t.starts_with("#00") && !t.starts_with("rgb") && !t.starts_with("hsl") || t.starts_with("#") && t.len() != 4 && t.len() != 5 && t.len() != 7 && t.len() != 9 {
+        d.bad(if path == "" { k.clone() } else { "$path.$k" }, "${if path == "" { k.clone() } else { "$path.$k" }} is \"$s\", which isn't a colour. Write #rrggbb or a CSS name")
+        return .None
+    }
+    .Some(Colour { rgb, a: c.a.to_f64() })
+}
+/// A length: a number is pixels, `"50%"` a part of `whole`.
+fn Desk.length(mut d: Desk, v: std.json.Value, path: str, whole: f64) -> f64 {
+    if as_num(v) is .Some(x) { return x }
+    if v is .Str { value } {
+        let t = value.trim()
+        if t.ends_with("%") { if (try std.num.parse_f64("${t[0..t.len() - 1]}")) is .Ok(x) { return x / 100.0 * whole } }
+        d.bad(path, "$path is \"$value\" but takes pixels such as 540, or a part such as \"50%\"")
+    }
+    0.0
+}
+fn Desk.four(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<blotion.Place> {
+    if v is .List { items } { if items.len() == 4 {
+        let p = blotion.Place { x: d.length(items.get(0), "$path[0]", w), y: d.length(items.get(1), "$path[1]", h), w: d.length(items.get(2), "$path[2]", w), h: d.length(items.get(3), "$path[3]", h) }
+        if p.w <= 0.0 || p.h <= 0.0 { d.bad(path, "$path is ${shown(p.w)} wide and ${shown(p.h)} high. Both have to be more than 0"); return .None }
+        return .Some(p)
+    } }
+    .None
+}
+fn Desk.box(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<blotion.Place> {
+    let .Some(b) = v.get_view("box") else { return .None }
+    let s = text(v, "box")
+    if s == "full" { return .Some(blotion.Place { x: 0.0, y: 0.0, w, h }) }
+    // Halves meet on an even pixel, so no seam shows.
+    let (mx, my) = (std.f64.floor(w / 4.0 + 0.5) * 2.0, std.f64.floor(h / 4.0 + 0.5) * 2.0)
+    if s == "left" { return .Some(blotion.Place { x: 0.0, y: 0.0, w: mx, h }) }
+    if s == "right" { return .Some(blotion.Place { x: mx, y: 0.0, w: w - mx, h }) }
+    if s == "top" { return .Some(blotion.Place { x: 0.0, y: 0.0, w, h: my }) }
+    if s == "bottom" { return .Some(blotion.Place { x: 0.0, y: my, w, h: h - my }) }
+    d.four(b, "$path.box", w, h)
+}
+fn Desk.spot(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64, other: str) -> Spot {
+    if v.get_view("at") is .Some(a) { if a is .List { items } { if items.len() == 2 { return Spot { name: "", x: d.length(items.get(0), "$path.at[0]", w), y: d.length(items.get(1), "$path.at[1]", h) } } } }
+    let s = text(v, "at")
+    Spot { name: if s == "" { other.clone() } else { s }, x: 0.0, y: 0.0 }
+}
+/// Slow at both ends, for zooms.
+fn glide() -> blotion.Ease { blotion.bezier(0.77, 0.0, 0.175, 1.0) }
+fn ease_of(v: std.json.Value) -> blotion.Ease {
+    if v.get_view("ease") is .Some(e) { if e is .List { items } { if items.len() == 4 { let q = [as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0, as_num(items.get(2)) ?? 1.0, as_num(items.get(3)) ?? 1.0]; return blotion.bezier(q[0], q[1], q[2], q[3]) } } }
+    let s = text(v, "ease")
+    if s == "linear" { blotion.linear() } else if s == "in" { blotion.ease(.Cubic) } else if s == "out" { blotion.ease(.Cubic).out() } else { glide() }
+}
+fn Desk.zoom(mut d: Desk, v: std.json.Value, path: str) -> Vec<Key> {
+    let o: Vec<Key> = []
+    let .Some(z) = v.get_view("zoom") else { return o }
+    if as_num(z) is .Some(x) { o.push(Key { t: 0.0, scale: x, x: 0.5, y: 0.5, ease: glide() }) }
+    if z is .Object { .. } { o.push(key_of(z)) }
+    if z is .List { items } { for i in 0..items.len() {
+        let k = key_of(items.get(i))
+        if o.len() > 0 && k.t <= o[o.len() - 1].t { d.bad("$path.zoom[$i].t", "$path.zoom[$i].t is ${shown(k.t)} but the key before is at ${shown(o[o.len() - 1].t)}. Keys go forward in time") }
+        o.push(k)
+    } }
+    for k in mut o { k.scale = std.num.max(k.scale, 1.0) }
+    o
+}
+fn key_of(v: std.json.Value) -> Key { Key { t: num(v, "t") ?? 0.0, scale: num(v, "scale") ?? 1.0, x: num(v, "x") ?? 0.5, y: num(v, "y") ?? 0.5, ease: ease_of(v) } }
+fn Desk.grade(mut d: Desk, v: std.json.Value, path: str) -> Option<Grade> needs { std.sys.Fs } {
+    let .Some(g) = v.get_view("look") else { return .None }
+    let at = if path == "" { "look" } else { "$path.look" }
+    let name = if g is .Str { value } { value.clone() } else { text(g, "name") }
+    let o = Grade { name: name.clone(), amount: num(g, "amount") ?? 1.0, tone: .None }
+    if lower(name).ends_with(".cube") {
+        o.name = full_path(d.dir, name)
+        if !(std.sys.Fs.exists(o.name) catch { _ => false }) { d.bad(at, "$at: there's no file at ${o.name}") }
+    } else if name != "" && !blotion.LOOKS.to_vec().contains(name) { d.bad(at, "$at is \"$name\"${instead(name, blotion.LOOKS.to_vec())}") }
+    if has(g, "brightness") || has(g, "contrast") || has(g, "saturation") { o.tone = .Some(blotion.Tone {}.brightness(num(g, "brightness") ?? 1.0).contrast(num(g, "contrast") ?? 1.0).saturate(num(g, "saturation") ?? 1.0)) }
+    .Some(o)
+}
+fn move_of(v: std.json.Value, k: str) -> Move {
+    let .Some(m) = v.get_view(k) else { return Move { kind: 0, seconds: 0.0 } }
+    let s = if m is .Str { value } { value.clone() } else { text(m, "type") }
+    let kind: u64 = if s == "fade" { 1 } else if s == "rise" { 2 } else if s == "drop" { 3 } else if s == "left" { 4 } else if s == "right" { 5 } else if s == "pop" { 6 } else { 0 }
+    Move { kind, seconds: if kind == 0 { 0.0 } else { num(m, "duration") ?? 0.3 } }
+}
+/// Fit, focus, crop and zoom, for clips and for pictures and videos in layers. `box` is filled in by whoever knows it.
+fn Desk.shot(mut d: Desk, v: std.json.Value, path: str, f: Option<u64>, box: blotion.Place) -> Shot {
+    let s = Shot { box, contain: text(v, "fit") == "contain" || text(v, "fit") == "blur", blurred: text(v, "fit") == "blur", fx: 0.5, fy: 0.5, crop: .None, radius: std.num.max(num(v, "radius") ?? 0.0, 0.0), keys: d.zoom(v, path) }
+    if v.get_view("focus") is .Some(p) { if p is .List { items } { if items.len() == 2 { s.fx = as_num(items.get(0)) ?? 0.5; s.fy = as_num(items.get(1)) ?? 0.5 } } }
+    if v.get_view("crop") is .Some(c) { if f is .Some(i) {
+        let (w, h) = (d.files[i].w.to_f64(), d.files[i].h.to_f64())
+        if d.four(c, "$path.crop", w, h) is .Some(p) {
+            if p.x < 0.0 || p.y < 0.0 || p.x + p.w > w + 0.5 || p.y + p.h > h + 0.5 { d.bad("$path.crop", "$path.crop reaches past the picture: ${d.files[i].name} is ${shown(w)} by ${shown(h)}") }
+            else { s.crop = .Some(p) }
+        }
+    } }
+    s
+}
+/// How large the used part of a picture is.
+fn Shot.source(s: Shot, f: File) -> blotion.Place { s.crop ?? blotion.place(0, 0, f.w, f.h) }
+
+fn Desk.type_of(mut d: Desk, v: std.json.Value, path: str, fonts: std.json.Value, w: f64, h: f64) -> Type needs { std.sys.Fs, std.sys.Process } {
+    let weight = num(v, "weight") ?? 700.0
+    let white = Colour { rgb: 0xffffff, a: 1.0 }
+    Type { font: d.font(fonts, text(v, "font"), weight, "$path.font"), weight, size: std.num.max(num(v, "size") ?? std.num.min(w, h) / 13.0, 1.0), tracking: num(v, "letterSpacing") ?? 0.0, line: num(v, "lineHeight") ?? 1.15, color: d.colour(v, "color", path) ?? white, outline: std.num.max(num(v, "outline") ?? 0.0, 0.0), edge: d.colour(v, "outlineColor", path) ?? Colour { rgb: 0, a: 1.0 }, shadow: std.num.max(num(v, "shadow") ?? 0.0, 0.0) }
+}
+
+// ---- the whole file
+
+/// How many are in the list `k`, and one of them.
+fn many(v: std.json.Value, k: str) -> u64 { if v.get_view(k) is .Some(l) { count(l) } else { 0 } }
+fn nth(v: std.json.Value, k: str, i: u64) -> view std.json.Value from { v } { if v.get_view(k) is .Some(l) { if l.at_view(i) is .Some(x) { return x } }; v }
+
+/// Reads a timeline that `walk` has been over. What's wrong goes to the desk, and the rest is read all the same, so every problem shows at once.
+fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.sys.Fs, std.sys.Process } {
+    let t = Timeline { w: 0.0, h: 0.0, fps: 0, frames: 0, seconds: 0.0, back: d.colour(v, "background", "") ?? Colour { rgb: 0, a: 1.0 }, clips: [], layers: [], tracks: [] }
+    // Size and speed come from the first clip that has any. Its problems are told further down, with all others.
+    let before = d.problems.len()
+    let first: Option<u64> = .None
+    for i in 0..many(v, "clips") { let s = text(nth(v, "clips", i), "src"); if s != "" && first is .None { if d.file(s, "clips[$i].src") is .Some(f) { if d.files[f].video { first = .Some(f) } } } }
+    d.problems.truncate(before)
+    if first is .Some(f) { t.w = d.files[f].w.to_f64(); t.h = d.files[f].h.to_f64(); let r = std.f64.floor(d.files[f].fps + 0.5); t.fps = if d.files[f].picture || r < 1.0 { 30 } else { std.num.min(r, 60.0).to_u64() } } else { t.w = 1080.0; t.h = 1920.0; t.fps = 30 }
+    if v.get_view("size") is .Some(s) { if s is .List { items } { if items.len() == 2 {
+        t.w = as_num(items.get(0)) ?? t.w; t.h = as_num(items.get(1)) ?? t.h
+        for i in 0..2u64 { let x = as_num(items.get(i)) ?? 2.0; if x % 2.0 != 0.0 { d.bad("size[$i]", "size[$i] is ${shown(x)} but has to be even. Use ${shown(x + 1.0)}") } }
+    } } }
+    if num(v, "fps") is .Some(x) { if x >= 1.0 { t.fps = x.to_u64() } }
+    t.w = std.num.max(std.f64.floor(t.w / 2.0) * 2.0, 16.0); t.h = std.num.max(std.f64.floor(t.h / 2.0) * 2.0, 16.0)
+    let grade = d.grade(v, "")
+    let ids: Vec<str> = []
+    for i in 0..many(v, "clips") { d.read_clip(mut t, nth(v, "clips", i), "clips[$i]", i, grade, mut ids) }
+    if t.clips.len() > 0 { let l = t.clips[t.clips.len() - 1]; t.seconds = l.at + l.len }
+    let fps = t.fps.to_f64()
+    t.frames = std.f64.floor(t.seconds * fps + 0.5).to_u64()
+    for i in 0..t.clips.len() {
+        t.clips[i].first = std.f64.floor(t.clips[i].at * fps + 0.5).to_u64()
+        let end = std.f64.floor((t.clips[i].at + t.clips[i].len) * fps + 0.5).to_u64()
+        t.clips[i].frames = end - t.clips[i].first
+        if t.clips[i].frames == 0 { d.bad("clips[$i]", "clips[$i] is ${shown(t.clips[i].len)} s long, which is less than a frame") }
+    }
+    let none = std.json.Value.Null
+    let fonts: view std.json.Value = if v.get_view("fonts") is .Some(x) { x } else { none }
+    if fonts is .Object { keys, values } { for i in 0..keys.len() {
+        let k = keys.get(i)
+        if values.get(i) is .Str { value } { d.there(value, "fonts.$k") }
+        if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { d.there(value, "fonts.$k.${ws.get(j)}") } } }
+    } }
+    for i in 0..many(v, "layers") { d.read_layer(mut t, nth(v, "layers", i), "layers[$i]", i, fonts, mut ids) }
+    for i in 0..t.layers.len() { for h in t.layers[i].hide { let known: Vec<str> = [l.id.clone() for l in t.layers if l.id != ""]; if !known.contains(h) { d.bad("layers[$i].hide", "layers[$i].hide names \"$h\", which is no layer's id${instead(h, known)}") } } }
+    for i in 0..many(v, "audio") { d.read_track(mut t, nth(v, "audio", i), "audio[$i]", mut ids) }
+    t
+}
+fn Desk.there(mut d: Desk, name: str, at: str) needs { std.sys.Fs } { let p = full_path(d.dir, name); if !(std.sys.Fs.exists(p) catch { _ => false }) { d.bad(at, "$at: there's no file at $p") } }
+
+fn Desk.name(mut d: Desk, v: std.json.Value, path: str, mut ids: Vec<str>) -> str {
+    let id = text(v, "id")
+    if id == "" { return id }
+    let b = std.bytes.of_str(id)
+    for c in b { let l = low(c); if !(l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 128) { d.bad("$path.id", "$path.id is \"$id\" but takes only letters, digits, - and _"); return id } }
+    if ids.contains(id) { d.bad("$path.id", "$path.id is \"$id\", which something else is called already") }
+    ids.push(id.clone())
+    id
+}
+
+fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i: u64, usual: Option<Grade>, mut ids: Vec<str>) needs { Probe, std.sys.Fs } {
+    let src = text(v, "src")
+    let all = blotion.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
+    let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
+    let c = Clip { id: d.name(v, path, mut ids), src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
+    if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
+    let still = src == ""
+    if f is .Some(k) {
+        let name = d.files[k].name.clone()
+        let long = d.files[k].seconds
+        still = d.files[k].picture
+        if !d.files[k].video { d.bad("$path.src", "$path.src: $name is sound without pictures. Put it in audio"); still = true; c.file = .None }
+        else if !still {
+            if d.files[k].sound { c.sound = .Some(k) }
+            c.to = num(v, "out") ?? long
+            // The last frame's end is often rounded in what people and programs write down.
+            if c.to > long && c.to <= long + 0.05 { c.to = long }
+            if has(v, "duration") { d.bad("$path.duration", "$path.duration is for pictures and plain cards. $name is a video: use in and out") }
+            if c.from >= long { d.bad("$path.in", "$path.in is ${shown(c.from)} but $name is ${shown(long)} s long") }
+            else if c.to > long { d.bad("$path.out", "$path.out is ${shown(c.to)} but $name is ${shown(long)} s long. Use ${shown(std.f64.floor(long * 1000.0) / 1000.0)} or less, or leave it out") }
+            else if c.to <= c.from { d.bad("$path.out", "$path.out is ${shown(c.to)}, which isn't after in at ${shown(c.from)}") }
+            else { c.len = (c.to - c.from) / c.speed }
+        }
+    }
+    if still {
+        if src != "" { for k in ["in", "out", "speed"] { if has(v, k) { d.bad("$path.$k", "$path.$k is for videos. $src is a picture: use duration") } } }
+        if num(v, "duration") is .Some(x) { if x > 0.0 { c.len = x } } else if src == "" { d.bad(path, "$path needs a src, or a duration for a plain card") } else if f is .Some(_) { d.bad("$path.duration", "$path.duration is missing: say how many seconds the picture stays") }
+        c.from = 0.0; c.to = c.len
+    }
+    let heard = text(v, "sound")
+    if heard != "" { if d.file(heard, "$path.sound") is .Some(k) {
+        if !d.files[k].sound { d.bad("$path.sound", "$path.sound: $heard has no sound") }
+        else { c.sound = .Some(k); let long = d.files[k].sound_seconds; if long + 0.1 < c.to { d.warn("$path.sound", "$path.sound: $heard ends at ${shown(long)} s and the clip goes on to ${shown(c.to)}, so the rest is silent") } }
+    } }
+    if v.get_view("transition") is .Some(q) {
+        c.join = if q is .Str { value } { value.clone() } else { text(q, "type") }
+        c.side = text(q, "direction")
+        c.lap = std.num.max(num(q, "duration") ?? 0.5, 0.0)
+        if i == 0 { d.bad("$path.transition", "$path.transition has no clip before it. Use fadeIn on the first clip"); c.lap = 0.0; c.join = "" }
+        else {
+            let p = t.clips[t.clips.len() - 1]
+            // What's left of the clip before after its own transition.
+            let room = std.num.min(p.len - p.lap, c.len)
+            if c.lap > room + 0.0001 { d.bad("$path.transition", "$path.transition takes ${shown(c.lap)} s but the clips around it have only ${shown(room)} s for it. Make it shorter"); c.lap = std.num.max(room, 0.0) }
+        }
+    }
+    if c.fade_in + c.fade_out > c.len + 0.0001 { d.bad("$path.fadeOut", "$path is ${shown(c.len)} s long, too short for fades of ${shown(c.fade_in)} and ${shown(c.fade_out)} s") }
+    if t.clips.len() > 0 { let p = t.clips[t.clips.len() - 1]; c.at = p.at + p.len - c.lap }
+    t.clips.push(move c)
+}
+
+/// From and to on the video's clock, for something that may hang on a clip. `natural` is how long it lasts by itself, or 0.
+fn Desk.span(mut d: Desk, t: Timeline, v: std.json.Value, path: str, natural: f64) -> (f64, f64) {
+    let (base, stop) = (0.0f64, t.seconds)
+    let on = text(v, "clip")
+    if on != "" {
+        let found = false
+        let known: Vec<str> = []
+        for c in t.clips { if c.id != "" { known.push(c.id.clone()) }; if c.id == on { base = c.at; stop = c.at + c.len; found = true } }
+        if !found { d.bad("$path.clip", if known.len() == 0 { "$path.clip is \"$on\" but no clip has an id" } else { "$path.clip is \"$on\"${instead(on, known)}" }) }
+    }
+    let a = base + (num(v, "start") ?? 0.0)
+    let b = if num(v, "end") is .Some(x) { base + x } else if natural > 0.0 { std.num.min(a + natural, stop) } else { stop }
+    if a >= t.seconds && t.clips.len() > 0 { d.bad("$path.start", "$path.start is at ${shown(a)} s of the video, which is ${shown(t.seconds)} s long") }
+    else if b <= a { d.bad("$path.end", "$path ends at ${shown(b)} s of the video, which isn't after its start at ${shown(a)}") }
+    else if b > t.seconds + 0.05 && has(v, "end") { d.warn("$path.end", "$path ends at ${shown(b)} s, after the video at ${shown(t.seconds)}") }
+    (std.num.max(a, 0.0), std.num.min(b, t.seconds))
+}
+
+fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _i: u64, fonts: std.json.Value, mut ids: Vec<str>) needs { Probe, std.sys.Fs, std.sys.Process } {
+    let kind = text(v, "type")
+    if !["text", "image", "video", "html", "captions"].to_vec().contains(kind) { return }
+    let all = blotion.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
+    let src = text(v, "src")
+    let media = kind == "image" || kind == "video"
+    let f: Option<u64> = if media && src != "" { d.file(src, "$path.src") } else { .None }
+    let from = std.num.max(num(v, "in") ?? 0.0, 0.0)
+    let speed = std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0)
+    let natural: f64 = 0.0
+    if f is .Some(k) {
+        let name = d.files[k].name.clone()
+        if !d.files[k].video { d.bad("$path.src", "$path.src: $name is sound without pictures. Put it in audio"); f = .None }
+        else if kind == "video" && d.files[k].picture { d.bad("$path.type", "$path.type is video but $name is a picture. Use image"); f = .None }
+        else if kind == "video" {
+            if from >= d.files[k].seconds { d.bad("$path.in", "$path.in is ${shown(from)} but $name is ${shown(d.files[k].seconds)} s long") } else { natural = (d.files[k].seconds - from) / speed }
+        }
+    }
+    let (a, b) = d.span(t, v, path, natural)
+    if natural > 0.0 && b - a > natural + 0.05 { d.warn("$path.end", "$path runs for ${shown(b - a)} s but its file only has ${shown(natural)} left, so its last picture stays") }
+    let fps = t.fps.to_f64()
+    let words = kind == "text" || kind == "captions"
+    let empty = Type { font: "", weight: 0.0, size: 0.0, tracking: 0.0, line: 0.0, color: Colour { rgb: 0, a: 0.0 }, outline: 0.0, edge: Colour { rgb: 0, a: 0.0 }, shadow: 0.0 }
+    let spot = d.spot(v, path, t.w, t.h, if kind == "captions" { "bottom" } else { "center" })
+    let l = Layer { id: d.name(v, path, mut ids), kind: kind.clone(), start: a, end: b, first: std.f64.floor(a * fps + 0.5).to_u64(), last: std.f64.floor(std.num.max(b, 0.0) * fps + 0.5).to_u64(), enter: move_of(v, "enter"), exit: move_of(v, "exit"), opacity: num(v, "opacity") ?? 1.0, src: src.clone(), file: f, shot: d.shot(v, path, f, all), from, speed, gain: d.gain(v, "volume", path, 0.0), grade: d.grade(v, path), words: "", type: if words { d.type_of(v, path, fonts, t.w, t.h) } else { move empty }, spot: move spot, width: 0.0, align: if text(v, "align") == "left" { 0.0 } else if text(v, "align") == "right" { 1.0 } else { 0.5 }, plate: d.colour(v, "background", path), pad: 0.0, round: std.num.max(num(v, "radius") ?? 0.0, 0.0), of: text(v, "of"), active: d.colour(v, "active", path), mark: d.colour(v, "plate", path), pop: num(v, "pop") ?? 0.0, lines: std.num.max(num(v, "lines") ?? 1.0, 1.0).to_u64(), hold: std.num.max(num(v, "hold") ?? 2.5, 0.05), hide: if v.get_view("hide") is .Some(h) { texts(h) } else { [] } }
+    l.width = if v.get_view("width") is .Some(x) { d.length(x, "$path.width", t.w) } else if words { column(t.w, t.h, l.spot.name) } else { 0.0 }
+    if has(v, "width") && l.width <= 0.0 { d.bad("$path.width", "$path.width has to be more than 0") }
+    if kind == "text" { l.words = text(v, "text"); l.pad = num(v, "padding") ?? (if l.plate is .Some(_) { l.type.size * 0.35 } else { 0.0 }) }
+    if kind == "html" {
+        l.words = text(v, "html")
+        if (l.words == "") == (src == "") { d.bad(path, "$path needs markup in html, or a file with it in src, and not both") }
+        else if src != "" { let p = full_path(d.dir, src); l.words = std.sys.Fs.read_text(p) catch { _ => { d.bad("$path.src", "$path.src: there's no file at $p that can be read"); "" } } }
+    }
+    if kind == "captions" {
+        l.src = full_path(d.dir, src)
+        if src != "" && !(std.sys.Fs.exists(l.src) catch { _ => false }) { d.bad("$path.src", "$path.src: there's no file at ${l.src}") }
+        if l.of != "" { let known: Vec<str> = []; for c in t.clips { if c.src != "" && !known.contains(c.src) { known.push(c.src.clone()) } }; if !known.contains(l.of) { d.bad("$path.of", "$path.of is \"${l.of}\", which no clip shows${instead(l.of, known)}") } }
+    }
+    let box = d.box(v, path, t.w, t.h)
+    if box is .Some(p) { l.shot.box = p; if has(v, "at") || has(v, "width") { d.bad("$path.box", "$path has a box and also at or width. Keep one of the two ways") } }
+    else if f is .Some(k) { if media && (kind == "image" || has(v, "at") || has(v, "width")) {
+        // Its own shape, as wide as asked, or as large as fits.
+        let q = l.shot.source(d.files[k])
+        let w = if l.width > 0.0 { l.width } else if kind == "image" { std.num.min(q.w, std.num.min(column(t.w, t.h, l.spot.name), t.h * 0.6 * q.w / q.h)) } else { t.w * 0.3 }
+        let h = w * q.h / q.w
+        let (x, y) = l.spot.corner(t.w, t.h, w, h)
+        l.shot.box = blotion.Place { x, y, w, h }
+    } }
+    let long = b - a
+    if l.enter.seconds + l.exit.seconds > long + 0.0001 && long > 0.0 { let k = long / (l.enter.seconds + l.exit.seconds); l.enter.seconds = l.enter.seconds * k; l.exit.seconds = l.exit.seconds * k }
+    t.layers.push(move l)
+}
+
+fn Desk.read_track(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, mut ids: Vec<str>) needs { Probe, std.sys.Fs } {
+    let id = d.name(v, path, mut ids)
+    let src = text(v, "src")
+    let from = std.num.max(num(v, "in") ?? 0.0, 0.0)
+    let gain = d.gain(v, "volume", path, 1.0)
+    let duck: Option<f64> = if v.get_view("duck") is .Some(q) { if q is .Bool { value } { if value { .Some(0.25) } else { .None } } else { .Some(d.gain(v, "duck", path, 0.25)) } } else { .None }
+    if src == "" { return }
+    let .Some(k) = d.file(src, "$path.src") else { return }
+    let name = d.files[k].name.clone()
+    if !d.files[k].sound { d.bad("$path.src", "$path.src: $name has no sound"); return }
+    let long = d.files[k].sound_seconds
+    if from >= long { d.bad("$path.in", "$path.in is ${shown(from)} but $name is ${shown(long)} s long"); return }
+    let loops = flag(v, "loop")
+    let (a, b) = d.span(t, v, path, if loops { 0.0 } else { long - from })
+    let end = if loops { b } else { std.num.min(b, a + long - from) }
+    if end + 0.05 < b { d.warn("$path.end", "$path.end: $name has only ${shown(long - from)} s from there, so it stops at ${shown(end)} s of the video. Add loop to go on") }
+    t.tracks.push(Track { id, file: k, start: a, end, from, gain, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), loops, duck, voice: flag(v, "voice") })
+}

@@ -1,0 +1,35 @@
+{
+  "size": [1080, 1920],
+  "fps": 30,
+  "clips": [
+    {"id": "c1", "src": "a.mp4", "in": 0.0, "out": 3.0},
+    {"id": "c2", "src": "b.mp4", "in": 1.7, "out": 4.7, "zoom": [{"t": 0, "scale": 1}, {"t": 1.5, "scale": 1.6, "x": 0.4, "y": 0.4}, {"t": 3, "scale": 1.2}]},
+    {"id": "c3", "src": "phone.mp4", "in": 3.4, "out": 6.4},
+    {"id": "c4", "src": "c.mp4", "in": 5.1, "out": 8.1, "zoom": 1.12},
+    {"id": "c5", "src": "silent.mp4", "in": 6.8, "out": 9.8, "fit": "contain"},
+    {"id": "c6", "src": "a.mp4", "in": 8.5, "out": 11.5, "zoom": 1.12},
+    {"id": "c7", "src": "b.mp4", "in": 1.4, "out": 4.4, "zoom": [{"t": 0, "scale": 1}, {"t": 1.5, "scale": 1.6, "x": 0.4, "y": 0.4}, {"t": 3, "scale": 1.2}]},
+    {"id": "c8", "src": "phone.mp4", "in": 2.3, "out": 5.3, "zoom": 1.12},
+    {"id": "c9", "src": "c.mp4", "in": 4.8, "out": 7.8},
+    {"id": "c10", "src": "silent.mp4", "in": 6.5, "out": 9.5, "zoom": 1.12, "fit": "contain"},
+    {"id": "c11", "src": "a.mp4", "in": 8.2, "out": 11.2},
+    {"id": "c12", "src": "b.mp4", "in": 1.1, "out": 4.1, "zoom": [{"t": 0, "scale": 1}, {"t": 1.5, "scale": 1.6, "x": 0.4, "y": 0.4}, {"t": 3, "scale": 1.2}]},
+    {"id": "c13", "src": "phone.mp4", "in": 1.2, "out": 4.2},
+    {"id": "c14", "src": "c.mp4", "in": 4.5, "out": 7.5, "zoom": 1.12},
+    {"id": "c15", "src": "silent.mp4", "in": 6.2, "out": 9.2, "fit": "contain"},
+    {"id": "c16", "src": "a.mp4", "in": 7.9, "out": 10.9, "zoom": 1.12},
+    {"id": "c17", "src": "b.mp4", "in": 0.8, "out": 3.8, "zoom": [{"t": 0, "scale": 1}, {"t": 1.5, "scale": 1.6, "x": 0.4, "y": 0.4}, {"t": 3, "scale": 1.2}]},
+    {"id": "c18", "src": "phone.mp4", "in": 0.1, "out": 3.1, "zoom": 1.12},
+    {"id": "c19", "src": "c.mp4", "in": 4.2, "out": 7.2},
+    {"id": "c20", "src": "silent.mp4", "in": 5.9, "out": 8.9, "zoom": 1.12, "fit": "contain"}
+  ],
+  "layers": [
+    {"id": "title", "type": "text", "text": "One minute", "end": 2.5, "at": "top", "size": 120, "enter": "rise", "exit": "fade", "background": "#000000b0", "radius": 28},
+    {"id": "inset", "type": "video", "src": "b.mp4", "in": 1, "start": 20, "end": 28, "at": "top-right", "width": 400, "radius": 24, "enter": "fade"},
+    {"id": "card", "type": "html", "clip": "c15", "box": ["10%", 400, "80%", 260], "enter": "rise", "html": "<style>.b{height:100%;display:flex;align-items:center;justify-content:center;background:#fff;border-radius:36px;font:700 60px sans-serif;color:#111}</style><div class=b>Made from HTML</div>"},
+    {"id": "said", "type": "captions", "src": "long.json", "active": "#ffd400", "outline": 8, "size": 76, "hide": ["title"]}
+  ],
+  "audio": [
+    {"id": "music", "src": "music.mp3", "loop": true, "volume": "-17dB", "fadeIn": 0.5, "fadeOut": 2, "duck": true}
+  ]
+}

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# blotion COMMAND ...: edits videos from one JSON timeline. `blotion --help` lists the commands. setup.sh links this into ~/.local/bin.
+# It builds the edit program when Blotion's sources changed, and otherwise only starts it.
+set -euo pipefail
+# What `blood build` gets besides the program's name.
+BUILD_FLAGS=()
+BLOOD=0.0.19
+
+here=$(readlink -f "${BASH_SOURCE[0]}"); root=${here%/*/*}; bin=$root/out/bin/edit.main
+case ${1:-} in react|font|emoji|whisper) exec "$root/blotion.sh" "$@" ;; esac
+
+stale() {
+  local f
+  [ -x "$bin" ] && [ -f "$bin.libs" ] || return 0
+  for f in "$here" "$root/workspace.blood" "$root/pkg/.version" "$root"/{blotion,edit} "$root"/{blotion,edit}/*.{blood,c}; do [ "$f" -nt "$bin" ] && return 0; done
+  # The libraries it was linked with. After an update of ffmpeg they can have other names, and then it has to be built again.
+  while IFS= read -r f; do [ -e "$f" ] || return 0; done < "$bin.libs"
+  return 1
+}
+if stale 2>/dev/null; then
+  mkdir -p "$root/out/bin"
+  # Two agents that start at once build it once.
+  exec 9> "$root/out/bin/.edit.lock"; flock 9
+  if stale 2>/dev/null; then
+    [ -d "$root/pkg/svg" ] || { echo "blotion: run $root/setup.sh first" >&2; exit 1; }
+    [ ! -x "$HOME/.blood/toolchains/v$BLOOD/blood" ] || PATH=$HOME/.blood/toolchains/v$BLOOD:$PATH
+    command -v blood >/dev/null || { echo "blotion: Blood $BLOOD is missing. Run $root/setup.sh" >&2; exit 1; }
+    echo "blotion: its sources changed, so it's being built first. This takes a few seconds" >&2
+    # As old as the moment the build began, so a change made meanwhile counts.
+    : > "$bin.begun"
+    (cd "$root" && blood build edit.main ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} -o "$bin.new" >&2) || { echo "blotion: the edit program doesn't build" >&2; exit 1; }
+    touch -r "$bin.begun" "$bin.new"; ldd "$bin.new" | sed -n 's/.* => \(\/[^ ]*\) .*/\1/p' > "$bin.libs"; mv -f "$bin.new" "$bin"; rm -f "$bin.begun"
+  fi
+  exec 9>&-
+fi
+exec "$bin" "$@"

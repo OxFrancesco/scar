@@ -1,0 +1,105 @@
+# Editing videos with `blotion`
+
+One JSON file describes the video. `blotion` checks it, shows frames of it and renders it. Nothing is compiled, except once after Blotion itself changed.
+
+## Steps
+
+```sh
+blotion probe talk.mp4 screen.mp4                 # size, length, frame rate, sound
+blotion silences talk.mp4                         # quiet stretches, and the parts to keep
+blotion new edit.json talk.mp4@1.2-8.5 screen.mp4 --size 1080x1920 --captions talk.json --music song.mp3
+blotion check edit.json --json                    # every mistake at once, and when each clip and layer is on
+blotion sheet edit.json sheet.png                 # look at this picture before rendering
+blotion render edit.json draft.mp4 --draft        # half size, quick
+blotion render edit.json out.mp4 --crf 18
+```
+
+Change the file by hand, or with `set`, `add`, `rm` and `split`. Those write nothing when the change would add a mistake.
+
+```sh
+blotion set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 title.exit null
+blotion add edit.json layers '{"id": "logo", "type": "image", "src": "logo.png", "at": "top-left", "width": 160}'
+blotion split edit.json 4.5
+blotion rm edit.json logo c3
+```
+
+`still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `blotion COMMAND --help` has the options, and `blotion schema` prints every setting with its meaning.
+
+With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and `warnings`. Each error has a `path` such as `clips[2].out` and a `message` with the fix. The same messages go to stderr. Exit codes: 0 done, 1 something's wrong with the timeline or a file, 2 the command was written wrong.
+
+## A timeline
+
+```json
+{
+  "size": [1080, 1920],
+  "fps": 30,
+  "clips": [
+    {"id": "hook", "src": "talk.mp4", "in": 1.2, "out": 4.8},
+    {"id": "why", "src": "talk.mp4", "in": 7.5, "out": 12, "zoom": 1.12},
+    {"id": "demo", "src": "screen.mp4", "in": 3, "out": 9, "fit": "blur",
+     "zoom": [{"t": 0, "scale": 1}, {"t": 1, "scale": 1.8, "x": 0.3, "y": 0.4}]}
+  ],
+  "layers": [
+    {"id": "title", "type": "text", "text": "Ten cuts", "end": 2, "at": "top", "enter": "rise"},
+    {"id": "face", "type": "video", "src": "talk.mp4", "in": 12, "clip": "demo", "at": "top-right", "width": 320, "radius": 24},
+    {"id": "said", "type": "captions", "src": "talk.json", "of": "talk.mp4", "active": "#ffd400", "outline": 8, "hide": ["title"]}
+  ],
+  "audio": [
+    {"id": "music", "src": "song.mp3", "volume": "-17dB", "fadeIn": 0.5, "fadeOut": 2, "duck": true}
+  ]
+}
+```
+
+- Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
+- `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
+- An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
+- Unknown settings are errors.
+
+## Clips
+
+They play in order with hard cuts.
+
+| Setting | Meaning |
+|---|---|
+| `src` | A video or a picture. Without it, a plain card of `color` |
+| `in`, `out` | Seconds of the file. The whole file when left out |
+| `duration` | Only for pictures and cards |
+| `speed`, `volume` | 2 is twice as fast, and voices keep their pitch. Volume is 0.5 or `"-6dB"` |
+| `sound` | Another file to hear at the same `in` and `out`, such as a cleaned-up voice |
+| `fit` | `cover` cuts the overhang, `contain` shows it all, `blur` fills the rest with a blurred copy |
+| `focus` | What `cover` keeps in view, as `[0.5, 0.3]` |
+| `crop`, `box`, `radius` | The part of the file to use, where it goes, round corners |
+| `zoom` | `1.12`, or `{"scale", "x", "y"}`, or keys with `t` in seconds from the clip's start. `x` and `y` are 0 to 1 across the picture |
+| `look` | A name such as `golden-hour`, a `.cube` file, or `{"name", "amount", "brightness", "contrast", "saturation"}` |
+| `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right"}`. The clips overlap, so the video gets shorter |
+| `fadeIn`, `fadeOut` | From and to the background and silence |
+
+A split screen is a clip with `"box": "right"` and a video layer with `"box": "left"`. A cutaway is a video layer over the whole frame. Layers are silent unless they have a `volume`, so the clip keeps talking.
+
+## Layers
+
+Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. With `"clip": "demo"`, `start` and `end` count from where that clip starts, so they move with it. `enter` and `exit` are `fade`, `rise`, `drop`, `left`, `right` or `pop`, or `{"type": "rise", "duration": 0.3}`.
+
+| Type | Its own settings |
+|---|---|
+| `text` | `text`, `at`, `width`, `size`, `font`, `weight`, `color`, `align`, `background`, `padding`, `radius`, `outline`, `shadow` |
+| `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`. Videos: `in`, `speed`, `volume`, `look` |
+| `html` | `html` or `src`, and `box`. CSS animations start with the layer. No scripts |
+| `captions` | `src`, `of`, `at`, `lines`, `hold`, `active`, `plate`, `pop`, `hide`, and the letters' settings of `text` |
+
+- `at` is `top`, `center`, `off-center`, `bottom`, `left`, `right`, a corner such as `top-right`, or `[x, y]` for the middle.
+- Named places keep out of what Instagram covers on tall videos: at 1080 by 1920 that leaves 220 to 1430 down, and 130 to 950 across (870 below 890). Elsewhere they leave 5%. `check` warns about text outside of it.
+- Captions read Remotion's JSON, word times from Whisper or ElevenLabs, SRT and VTT. With `of`, their times are those of that recording, and they follow its cuts and speed. Without it, times count from the start of the video.
+- `hide` names layers that say the same words. Captions stay away while one is on.
+- `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `blotion font "Inter" 700 inter.ttf` downloads one.
+
+## Sound
+
+Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `start`, `end`, `in`, `volume`, `fadeIn`, `fadeOut`, `loop`, `clip`. `duck` turns it down while somebody speaks, by 12 dB for `true` or as much as `"-20dB"` says. Speech is what's heard in the clips, and any audio with `"voice": true`. Joins overlap by 12 ms, so they don't click.
+
+## Limits
+
+- No GIFs, and no HEIC photos.
+- Sound at another `speed` can be up to about 20 ms off the picture.
+- Loops of music are cut to whole frames, so a beat can slip by up to a frame each round.
+- A `sheet` shows the last frame before and the first after each cut, the keys of zooms, and each layer's first, middle and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.

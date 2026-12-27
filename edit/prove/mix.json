@@ -1,0 +1,18 @@
+{
+  "size": [1080, 1920],
+  "fps": 30,
+  "clips": [
+    {"id": "hook", "src": "a.mp4", "in": 0, "out": 4, "zoom": [{"t": 0, "scale": 1}, {"t": 2, "scale": 1.8, "x": 0.3, "y": 0.4}, {"t": 4, "scale": 1.2}]},
+    {"id": "tel", "src": "phone.mp4", "in": 1, "out": 4, "look": "golden-hour", "transition": {"type": "slide", "duration": 0.4, "direction": "from-right"}},
+    {"id": "mute", "src": "silent.mp4", "in": 2, "out": 4, "fit": "blur"}
+  ],
+  "layers": [
+    {"id": "title", "type": "text", "text": "Ten cuts\nand a title", "end": 2, "at": "top", "size": 110, "background": "#000000aa", "radius": 30, "enter": "rise", "exit": "fade"},
+    {"id": "card", "type": "html", "clip": "tel", "start": 0.5, "end": 2.5, "box": ["10%", 900, "80%", 260], "enter": "pop", "html": "<style>.b{height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(90deg,#ff5f6d,#ffc371);border-radius:40px;font:700 64px sans-serif;color:#fff}</style><div class=b>HTML layer &amp; more</div>"},
+    {"id": "pip", "type": "video", "src": "b.mp4", "in": 2, "start": 4.5, "end": 8, "at": "top-right", "width": 380, "radius": 28, "enter": "fade"},
+    {"id": "said", "type": "captions", "src": "words.json", "active": "#ffd400", "outline": 8, "size": 76, "hide": ["title"]}
+  ],
+  "audio": [
+    {"id": "music", "src": "music.mp3", "volume": "-17dB", "fadeIn": 0.5, "fadeOut": 2, "duck": true}
+  ]
+}

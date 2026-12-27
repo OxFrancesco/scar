@@ -1,0 +1,161 @@
+namespace edit
+
+// What's wrong with a timeline, all of it at once, each problem with its place in the file and what to do about it.
+
+/// Something wrong at `path`, such as `clips[2].out`.
+pub struct Problem { path: str, message: str }
+
+/// Everything found out about a timeline while reading it: its problems, and the files it names.
+struct Desk { dir: str, problems: Vec<Problem>, warnings: Vec<Problem>, files: Vec<File> }
+
+fn Desk.new(dir: str) -> Desk { Desk { dir: dir.clone(), problems: [], warnings: [], files: [] } }
+fn Desk.bad(mut d: Desk, path: str, message: str) { d.problems.push(Problem { path: path.clone(), message: message.clone() }) }
+fn Desk.warn(mut d: Desk, path: str, message: str) { d.warnings.push(Problem { path: path.clone(), message: message.clone() }) }
+
+// ---- reading values. A value of the wrong kind counts as left out, because `walk` has said so already.
+
+fn has(v: std.json.Value, k: str) -> bool { v.get_view(k) is .Some(_) }
+fn as_num(v: std.json.Value) -> Option<f64> { if v is .Number { value } { .Some(std.num.parse_f64(value.text) catch { _ => return .None }) } else { .None } }
+fn num(v: std.json.Value, k: str) -> Option<f64> { if v.get_view(k) is .Some(x) { as_num(x) } else { .None } }
+fn text(v: std.json.Value, k: str) -> str { if v.get_view(k) is .Some(x) { if x is .Str { value } { return value.clone() } }; "" }
+fn flag(v: std.json.Value, k: str) -> bool { if v.get_view(k) is .Some(x) { if x is .Bool { value } { return value } }; false }
+fn kind_of(v: std.json.Value) -> str { match v { .Null => "null", .Bool { .. } => "true or false", .Number { .. } => "a number", .Str { .. } => "text", .List { .. } => "a list", .Object { .. } => "an object" } }
+
+// ---- the walk through the schema
+
+/// The parts of JSON Schema that `SCHEMA` uses.
+fn Desk.walk(mut d: Desk, v: std.json.Value, rule: std.json.Value, root: std.json.Value, path: str) {
+    let s = resolved(rule, root)
+    let me = if path == "" { "the timeline" } else { path.clone() }
+    if s.get_view("anyOf") is .Some(any) {
+        if any is .List { items } {
+            for i in 0..items.len() { let one = resolved(items.get(i), root); if fits(v, one, root) { d.walk(v, one, root, path); return } }
+            let kinds: Vec<str> = []
+            for i in 0..items.len() { for w in wanted(items.get(i), root) { if !kinds.contains(w) { kinds.push(w.clone()) } } }
+            d.bad(path, "$me is ${kind_of(v)} but takes ${std.text.join(kinds, " or ")}")
+        }
+        return
+    }
+    if s.get_view("oneOf") is .Some(any) {
+        // Told apart by their `type`.
+        let said = text(v, "type")
+        let names: Vec<str> = []
+        if any is .List { items } { for i in 0..items.len() {
+            let one = resolved(items.get(i), root)
+            let name = const_of(one)
+            if name == said { d.walk(v, one, root, path); return }
+            names.push(name)
+        } }
+        if !(v is .Object { .. }) { d.bad(path, "$me is ${kind_of(v)} but takes an object with a type: ${std.text.join(names, ", ")}") }
+        else if said == "" { d.bad("$path.type", "$path.type is missing. Use one of ${std.text.join(names, ", ")}") }
+        else { d.bad("$path.type", "$path.type is \"$said\"${instead(said, names)}") }
+        return
+    }
+    if !fits(v, s, root) { d.bad(path, "$me is ${kind_of(v)} but takes ${std.text.join(wanted(s, root), " or ")}"); return }
+    if as_num(v) is .Some(n) {
+        let whole = text(s, "type") == "integer" && n != std.f64.floor(n)
+        if whole { d.bad(path, "$me is ${shown(n)} but has to be a whole number") }
+        if num(s, "minimum") is .Some(m) { if n < m { d.bad(path, "$me is ${shown(n)} but the least is ${shown(m)}") } }
+        if num(s, "maximum") is .Some(m) { if n > m { d.bad(path, "$me is ${shown(n)} but the most is ${shown(m)}") } }
+        if num(s, "exclusiveMinimum") is .Some(m) { if n <= m { d.bad(path, "$me is ${shown(n)} but has to be more than ${shown(m)}") } }
+    }
+    if v is .Str { value } {
+        if s.get_view("enum") is .Some(e) {
+            let names = texts(e)
+            if !names.contains(value) { d.bad(path, "$me is \"$value\"${instead(value, names)}") }
+        }
+    }
+    if v is .List { items } {
+        if num(s, "minItems") is .Some(m) { if items.len().to_f64() < m { d.bad(path, if m == 1.0 { "$me is empty and needs at least one" } else { "$me has ${items.len()} values but takes ${shown(m)}" }); return } }
+        if num(s, "maxItems") is .Some(m) { if items.len().to_f64() > m { d.bad(path, "$me has ${items.len()} values but takes ${shown(m)}"); return } }
+        if s.get_view("items") is .Some(one) { for i in 0..items.len() { d.walk(items.get(i), one, root, "$path[$i]") } }
+    }
+    if v is .Object { keys, values } { d.walk_object(keys, values, s, root, path) }
+}
+
+fn Desk.walk_object(mut d: Desk, keys: buf<str>, values: buf<std.json.Value>, s: std.json.Value, root: std.json.Value, path: str) {
+    let dot = if path == "" { "" } else { "." }
+    let known: Vec<str> = []
+    if s.get_view("properties") is .Some(p) { if p is .Object { keys: names, .. } { for i in 0..names.len() { known.push(names.get(i).clone()) } } }
+    for i in 0..keys.len() {
+        let k = keys.get(i)
+        let at = "$path$dot$k"
+        for j in 0..i { if keys.get(j) == k { d.bad(at, "$at is written twice. Keep one") ; break } }
+        if s.get_view("properties") is .Some(p) { if p.get_view(k) is .Some(one) { d.walk(values.get(i), one, root, at); continue } }
+        if s.get_view("additionalProperties") is .Some(more) { if more is .Object { .. } { d.walk(values.get(i), more, root, at); continue } }
+        d.bad(at, "$at isn't a setting${instead(k, known)}")
+    }
+    if s.get_view("required") is .Some(r) { for k in texts(r) {
+        let found = false
+        for i in 0..keys.len() { if keys.get(i) == k { found = true } }
+        if !found { d.bad("$path$dot$k", "$path$dot$k is missing") }
+    } }
+}
+
+/// Follows a `$ref`.
+fn resolved(s: std.json.Value, root: std.json.Value) -> view std.json.Value from { s, root } {
+    if s.get_view("$$ref") is .Some(r) { if r is .Str { value } { if root.get_view("$$defs") is .Some(defs) { if value.len() > 8 { let name: view str = value[8..]; if defs.get_view(name) is .Some(x) { return x } } } } }
+    s
+}
+fn const_of(s: std.json.Value) -> str { if s.get_view("properties") is .Some(p) { if p.get_view("type") is .Some(t) { return text(t, "const") } }; "" }
+/// Whether `v` is of the kind that `s` describes, before looking closer.
+fn fits(v: std.json.Value, s: std.json.Value, root: std.json.Value) -> bool {
+    if s.get_view("anyOf") is .Some(any) { if any is .List { items } { for i in 0..items.len() { if fits(v, resolved(items.get(i), root), root) { return true } } }; return false }
+    if s.get_view("const") is .Some(_) { return v is .Str { .. } }
+    let t = text(s, "type")
+    match v { .Null => false, .Bool { .. } => t == "boolean", .Number { .. } => t == "number" || t == "integer", .Str { .. } => t == "string", .List { .. } => t == "array", .Object { .. } => t == "object" }
+}
+/// What to call the kinds of value that `rule` takes.
+fn wanted(rule: std.json.Value, root: std.json.Value) -> Vec<str> {
+    let s = resolved(rule, root)
+    let o: Vec<str> = []
+    if s.get_view("anyOf") is .Some(any) { if any is .List { items } { for i in 0..items.len() { for w in wanted(items.get(i), root) { o.push(w.clone()) } } } } else { o.push(called(s)) }
+    o
+}
+fn called(s: std.json.Value) -> str {
+    let t = text(s, "type")
+    if s.get_view("enum") is .Some(e) { return "one of ${std.text.join(texts(e), ", ")}" }
+    if t == "boolean" { "true or false" } else if t == "integer" { "a whole number" } else if t == "number" { "a number" } else if t == "array" { if num(s, "minItems") is .Some(n) { if n > 1.0 { return "a list of ${shown(n)}" } }; "a list" } else if t == "object" { "an object" } else { "text" }
+}
+fn texts(v: std.json.Value) -> Vec<str> { let o: Vec<str> = []; if v is .List { items } { for i in 0..items.len() { if items.get(i) is .Str { value } { o.push(value.clone()) } } }; o }
+
+/// What to write instead: the one of `names` that's close to what was written, or all of them.
+fn instead(said: str, names: Vec<str>) -> str {
+    let best: u64 = 1000
+    let name = ""
+    for n in names { let k = apart(said, n); if k < best { best = k; name = n.clone() } }
+    if best <= std.num.max(1, std.num.min(3, (said.len() + 2) / 4)) && name != "" { ". Did you mean $name?" } else { ". There are ${std.text.join(names, ", ")}" }
+}
+/// How many letters have to change to turn one word into the other. Capitals don't count.
+fn apart(a: str, b: str) -> u64 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let row: Vec<u64> = [i for i in 0..y.len() + 1]
+    for i in 0..x.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let same: u64 = if low(x[i]) == low(y[j]) { 0 } else { 1 }
+            let v = std.num.min(std.num.min(row[j], row[j + 1]) + 1, corner + same)
+            corner = row[j + 1]
+            row[j + 1] = v
+        }
+    }
+    row[y.len()]
+}
+fn low(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// A number for people: at most three decimals, and none it doesn't need.
+fn shown(x: f64) -> str {
+    if x < 0.0 { return "-${shown(0.0 - x)}" }
+    if x > 1.0e12 { return "$x" }
+    let n = std.f64.floor(x * 1000.0 + 0.5).to_u64()
+    let s = "${n / 1000}"
+    let r = n % 1000
+    if r == 0 { return s }
+    s.push(if r < 10 { ".00" } else if r < 100 { ".0" } else { "." })
+    while r % 10 == 0 { r = r / 10 }
+    s.push_u64(r)
+    s
+}
+fn quote(s: str) -> str { std.json.encode<str>(s) }
