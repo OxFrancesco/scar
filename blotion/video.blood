@@ -45,7 +45,7 @@ fn Frame.add_feed(mut f: Frame, path: str) -> u64 needs { Native } fails { Refus
 
 fn open_video(path: str) -> i64 needs { Native } fails { Refused } {
     let p = std.bytes.of_str(path)
-    // One reader feeds every core, so on larger machines two threads are too few. More than six only cost memory.
+    // One reader feeds every core, and two threads hold 4K footage back. More than six only cost memory.
     let most: u32 = std.num.clamp(Native.cores() * 3 / 8, 2u32, 6u32)
     let h = Native.video_open(p.view_of(), most.to_i32())
     if h <= 0 { fail refused() }

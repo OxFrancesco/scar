@@ -204,7 +204,7 @@ static void video_free(Video *v) {
 }
 
 static int only_reader(void);
-// `threads` is the most it may use. Where every worker decodes for itself, two are enough.
+// `threads` is the most it may use, for large footage that one reader decodes for everybody.
 int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   char *p = checked_text(path, n, 0); if (!p) return -1;
   Video *v = calloc(1, sizeof *v);
@@ -233,8 +233,8 @@ int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) {
   for (unsigned i = 0; i < v->f->nb_streams; i++) if ((int)i != v->st) v->f->streams[i]->discard = AVDISCARD_ALL;
   v->c = avcodec_alloc_context3(dec);
   avcodec_parameters_to_context(v->c, s->codecpar);
-  if (threads > 2 && !only_reader()) threads = 2;
-  if (threads > 4 && s->codecpar->width * s->codecpar->height <= 1920 * 1088) threads = 4;  // each costs about three pictures of memory
+  // Each thread costs about three pictures of memory. Up to Full HD two keep up with the encoders.
+  if (threads > 2 && (!only_reader() || (int64_t)s->codecpar->width * s->codecpar->height <= 1920 * 1088)) threads = 2;
   v->c->thread_count = threads > 0 ? threads : 1;
   v->c->pkt_timebase = s->time_base;
   if ((e = avcodec_open2(v->c, dec, NULL)) < 0) {
