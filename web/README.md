@@ -67,8 +67,9 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 - **`sound(from, count, rate, speed)`** on both (question 2). At another speed a voice keeps its pitch. Ask for the blocks of a stretch in order. Mono and surround are mixed to two sides as the native engine does it.
 - **`levels(on, signal)`** on `listen`'s answer (question 1): the mean square of both sides for every 10 ms, from the first picture on. `on` gets the array while it fills, minute by minute. An hour takes 8 s on 4 cores.
 - **Two exact pictures at once:** one `source.reader(1)` for each side and `Promise.all`. A side that's dragged goes on in its own decoder that way.
-- **`draw.behind`**, new in web/draw. Skip a frame while it's true. On a slow graphics chip frames piled up to 3 GB otherwise.
-- **Copied pieces in the export** (question 4) come next, as an option of `Film`.
+- **`draw.behind`**, new in web/draw. Don't draw a frame while it's true, but go on calling `take`, or the decoder falls behind too. On a slow graphics chip frames piled up to 3 GB otherwise.
+- **Copied pieces in the export** (question 4): give `Film` an `original(n)` that answers `{ source, t }` when frame `n` is that whole picture and nothing else, and undefined otherwise. `Show.plain` in `web/media/page/loop/show.ts` finds that out from the draw list. `write` copies the groups it can and gives the rest to the encoder without drawing it. `copied` in its answer counts frames. It works for upright H.264 in BT.709 with the video's own size and frame rate. `source.original` is undefined for all else.
+- **The encoder** never holds more than 6 pictures now. Before, 4K pictures drawn quickly piled up to 5 GB.
 
 `web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.
 

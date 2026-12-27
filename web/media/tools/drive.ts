@@ -1,6 +1,6 @@
 // Clicks through the test page in a browser on this machine and prints each answer, with the memory of the browser's processes meanwhile.
 // bun tools/drive.ts [--browser chromium|firefox|webkit] [--phone] [--query use=10] [--shots folder] FILE,REPEAT test [test ...]
-// "-" instead of a file opens none, for tests that make their own.
+// GPU has flags for a real graphics chip instead of the one in software. "-" instead of a file opens none, for tests that make their own.
 import { mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { chromium, firefox, webkit } from "playwright"
 
@@ -9,7 +9,7 @@ const phone = args.includes("--phone") && !!args.splice(args.indexOf("--phone"),
 const name = flag("browser") ?? "chromium", query = flag("query") ?? "", shots = flag("shots"), profile = flag("profile") ?? `${process.env["HOME"]}/.cache/scar-media/${name}`, limit = Number(flag("limit") ?? 240)
 const [what, ...wanted] = args, [file, repeat] = (what ?? "").split(",")
 const options = { headless: true, viewport: phone ? { width: 390, height: 844 } : { width: 900, height: 1000 }, deviceScaleFactor: phone ? 2 : 1 }
-const browser = name === "chromium" ? await chromium.launchPersistentContext(profile, { ...options, executablePath: "/usr/bin/chromium", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] })
+const browser = name === "chromium" ? await chromium.launchPersistentContext(profile, { ...options, executablePath: "/usr/bin/chromium", args: ["--no-sandbox", ...(process.env["GPU"]?.split(" ") ?? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]), "--autoplay-policy=no-user-gesture-required"] })
   : await (name === "firefox" ? firefox : webkit).launchPersistentContext(profile, { ...options, ...(name === "firefox" ? { firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } } : {}) })
 const page = browser.pages()[0] ?? await browser.newPage()
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`) })

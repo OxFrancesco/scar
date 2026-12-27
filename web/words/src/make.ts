@@ -73,6 +73,17 @@ const languageOf = async ({ ask }: Loaded, x: Float32Array): Promise<string> => 
   return best
 }
 
+/** Whisper takes "l'acqua" and "well-known" apart. Those belong together, or a cut could go through them. */
+const whole = (chunks: ReadonlyArray<{ text: string; timestamp: [number, number | null] }>, last: number): Word[] => {
+  const out: { text: string; start: number; end: number }[] = []
+  for (const { text, timestamp: [a, b] } of chunks) {
+    const before = out[out.length - 1], t = text.trim()
+    if (!t) continue
+    if (before && (/^['’-]\p{L}/u.test(t) || /['’-]$/.test(before.text) && !/^\s/.test(text))) { before.text += t; before.end = b ?? last } else out.push({ text: t, start: a ?? 0, end: b ?? last })
+  }
+  return out
+}
+
 /** Seconds in a part. Whisper hears 30 at once. */
 const LEAST = 12, MOST = 28
 
@@ -90,7 +101,7 @@ export async function* make(sound: Sound, length: number, o: Options, signal?: A
     language ??= await languageOf(l, part)
     signal?.throwIfAborted()
     const said = await l.ask(part, { return_timestamps: "word", language, task: "transcribe" }) as { chunks?: { text: string; timestamp: [number, number | null] }[] }
-    const own: Quiet = { power: q.power.subarray(0, end), floor: q.floor }, raw = (said.chunks ?? []).map((c) => ({ text: c.text.trim(), start: c.timestamp[0] ?? 0, end: c.timestamp[1] ?? end / 100 })).filter((w) => w.text)
+    const own: Quiet = { power: q.power.subarray(0, end), floor: q.floor }, raw = whole(said.chunks ?? [], end / 100)
     const words = settle(raw, own).map((w) => ({ text: w.text, start: round(at + w.start), end: round(at + w.end) }))
     at = Math.min(length, at + end / 100)
     yield { words, until: at, language, on: l.on }
