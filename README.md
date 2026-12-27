@@ -105,6 +105,8 @@ blotion render edit.json out.mp4 --crf 18
 
 A render keeps its finished pieces in `~/.cache/blotion`, 2 GB at most, and the next one draws and encodes only what changed. `--no-cache` turns that off, and `--cache-size 5G` allows more.
 
+Renders run behind your other programs. Several at once share the memory and the processor, or wait their turn, so the computer stays usable. `--load full` turns that off.
+
 SPEED TABLE HERE
 
 [edit/AGENTS.md](edit/AGENTS.md) describes every setting, and `blotion schema` prints the format as JSON Schema.

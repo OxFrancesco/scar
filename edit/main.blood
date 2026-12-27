@@ -107,7 +107,7 @@ fn understood(words: Vec<str>) -> Asked needs { std.sys.Host } fails { Stop } {
 }
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 /// Where the frames of a job came from, and why nothing could be kept when that's so.
-struct Origin { from: blotion.Reuse, unkept: str, uncopied: str }
+struct Origin { from: blotion.Reuse, unkept: str, uncopied: str, load: blotion.Load }
 fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (nowhere(), why) } }
     if why != "" { fail stop(why) }
@@ -131,9 +131,9 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Ori
             if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
         }
     }
-    Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem(), uncopied: j.not_copied() }
+    Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem(), uncopied: j.not_copied(), load: j.load() }
 }
-fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "", uncopied: "" } }
+fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "", uncopied: "", load: blotion.Load { waited: 0.0, cut: false } } }
 
 /// `timeline` is the file it comes from, or empty.
 fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
@@ -175,7 +175,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let fps = s.t.fps.to_f64() / asked.every.to_f64()
     let long = frames.to_f64() / fps
     let (w, h) = if scale == 1.0 { (s.w, s.h) } else { (even(s.w.to_f64() * scale), even(s.h.to_f64() * scale)) }
-    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${shown(fps)} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${shown(fps)},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied}", warnings }
+    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${shown(fps)} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}${if origin.load.waited >= 0.1 { ", after waiting ${shown(origin.load.waited)} s for other renders" } else { "" }}${if origin.load.cut { ", slowed down to leave memory for the rest of the computer" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${shown(fps)},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied},\"waited\":${shown(origin.load.waited)},\"slowed\":${origin.load.cut}", warnings }
 }
 
 fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
