@@ -165,7 +165,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let sound = plays.len() > 0
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from
-    if origin.unkept != "" { warnings.push(Problem { path: "", message: "the cache couldn't be used, so every frame was rendered anew: ${origin.unkept}. BLOTION_CACHE names another folder" }) }
+    if origin.unkept != "" { warnings.push(Problem { path: "", message: "not everything could be kept in the cache, so the next render won't be as quick: ${origin.unkept}. BLOTION_CACHE names another folder" }) }
     let size = if (try std.sys.Fs.stat(out)) is .Ok(x) { x.len } else { 0 }
     let took_s = blotion.Native.clock() - begun
     // Of the frames asked for, `--every-nth-frame` keeps some and shows each for longer.
