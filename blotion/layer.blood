@@ -21,6 +21,7 @@ fn Frame.open_sized(mut f: Frame, w: u64, h: u64, glass: bool) -> Frame {
     g.turn = f.turn
     g.mark = 0
     g.salt = f.salt
+    g.eyes = f.eyes
     g.odd = false
     // Decoders belong to whoever is drawing.
     std.mem.swap(mut g.feeds, mut f.feeds)

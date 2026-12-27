@@ -187,7 +187,8 @@ for name, page in (("a page that moves", move), ("a page that moves, with footag
 
 # 4 seconds of 4K where memory is short, with the kernel holding the limit.
 if subprocess.run(["sudo", "-n", "systemd-run", "--version"], capture_output=True).returncode == 0:
-    big = {"w": 3840, "h": 2160, "font": font, "title": "Large", "clips": [{"file": d + "/a.mp4", "frames": 120}]}
+    ff("-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=30:d=4,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", d + "/large.mp4")
+    big = {"w": 3840, "h": 2160, "font": font, "title": "Large", "clips": [{"file": d + "/large.mp4", "frames": 120}]}
     for mb in (2000, 1000, 800):
         for name, how in (("without a cache", []), ("with an empty cache", ["--cache", f"{d}/big{mb}"]), ("with a full one", ["--cache", f"{d}/big{mb}"])):
             t = time.time(); r = subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect", f"--uid={os.getuid()}", "-p", f"MemoryMax={mb}M", "-p", "MemorySwapMax=0", prog, "render", d + "/big.mp4", "--props", json.dumps(big), *how], capture_output=True, text=True)

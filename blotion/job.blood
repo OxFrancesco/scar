@@ -70,7 +70,8 @@ pub fn Job.frame(j: Job) -> Frame {
     let f = if glass { Frame.glass(j.video.w, j.video.h) } else { Frame.new(j.video.w, j.video.h) }
     f.lean = 0.5 / j.video.fps.to_f64() - 0.0002
     f.plan = j.mode is .Plan || j.mode is .Studio
-    if j.mode is .Plan { f.salt = j.kept.salt }
+    // The dry run only asks what files are like.
+    if j.mode is .Plan { f.salt = j.kept.salt; f.eyes = 1 }
     f
 }
 
@@ -206,6 +207,7 @@ fn Job.launch(mut j: Job, mut f: Frame) -> bool needs { Native, std.sys.Stdio, s
 fn Frame.closed(mut f: Frame) {
     for i in 0..f.feeds.len() { f.feeds[i].h = 0; f.feeds[i].at = -1.0 }
     f.plan = false
+    f.eyes = 2
 }
 
 /// Whether one encoder can take everybody's pictures. x264, x265 and graphics cards share their work over many cores by themselves.
@@ -277,26 +279,48 @@ fn Job.footage_size(j: Job, f: Frame) -> (i64, u64) needs { Native } {
 fn Job.width(j: Job, f: Frame) -> u64 { if j.cli.scale == 1.0 { f.w } else { even(f.w.to_f64() * j.cli.scale) } }
 fn Job.height(j: Job, f: Frame) -> u64 { if j.cli.scale == 1.0 { f.h } else { even(f.h.to_f64() * j.cli.scale) } }
 
-/// How many encoders, threads for each, and workers.
+/// How many encoders, threads for each, workers, and threads for each decoder.
 @derive(Copy)
-struct Crew { lanes: u64, threads: u64, jobs: u64 }
+struct Crew { lanes: u64, threads: u64, jobs: u64, eyes: u64 }
 
-/// As many as the cores can use, or as few as the memory needs: where it's short, fewer finish slower instead of not at all. What the command
-/// line says stays. Measured: an encoder keeps about 75 bytes for every pixel and 12 more for each thread, a worker about 10, a reader about
-/// 15 decoded pictures for each clip. `coarse` takes large steps, so a cache still knows its pieces when the memory left changes a little.
+/// What a crew takes. Measured: an encoder keeps about 75 bytes for every pixel and 12 more for each thread. A worker keeps about 10, and its own copy
+/// of every clip on screen. A reader keeps about 15 decoded pictures for each clip, and 3 more or less for each thread that isn't its second.
+/// `one` is the pixels of the video and `clips` the bytes of the decoded pictures on one frame.
+fn Crew.needs(c: Crew, one: f64, clips: f64) -> f64 { line_needs(one, c.lanes, c.threads, c.jobs) + clips * (c.lanes.to_f64() * (9.0 + 3.0 * c.eyes.to_f64()) + c.jobs.to_f64() * 1.25) }
+
+/// As many as the cores can use, or as few as the memory needs: where it's short, fewer finish slower instead of not at all. The threads and workers
+/// that the command line names stay, and of encoders it names the most there may be. `coarse` takes large steps, so a cache still knows its pieces
+/// when the memory left changes a little.
 fn Job.crew(j: Job, f: Frame, cores: u64, lanes: u64, coarse: bool) -> Crew needs { Native } {
     let (pic, most) = j.footage_size(f)
     let one = (j.width(f) * j.height(f)).to_f64()
-    let c = Crew { lanes, threads: if j.cli.threads > 0 { j.cli.threads } else { std.num.max(1, std.num.min(cores * 3 / 4 / lanes, 12)) }, jobs: if j.cli.jobs > 0 { j.cli.jobs } else { cores } }
-    let clip = pic.to_f64() * 15.0 * most.to_f64()
+    let clips = pic.to_f64() * most.to_f64()
     let room = Native.memory().to_f64() * 0.85 - 40.0e6
-    let few = if j.cli.jobs > 0 { c.jobs } else { std.num.min(c.jobs, 3) }
-    // Another encoder costs more than anything else, then come threads.
-    while j.cli.encoders == 0 && c.lanes > 1 && line_needs(one, c.lanes, std.num.min(c.threads, 2), few) + clip * c.lanes.to_f64() > room { c.lanes -= 1 }
-    while j.cli.threads == 0 && c.threads > 1 && line_needs(one, c.lanes, c.threads, few) + clip * c.lanes.to_f64() > room { c.threads = if coarse { c.threads * 2 / 3 } else { c.threads - 1 } }
-    while j.cli.jobs == 0 && c.jobs > 1 && line_needs(one, c.lanes, c.threads, c.jobs) + clip * c.lanes.to_f64() > room { c.jobs -= 1 }
+    let set = j.cli.threads > 0
+    // Up to Full HD a decoder takes two threads at most.
+    let large = false
+    for q in f.feeds { if q.w * q.hh > 1920 * 1088 { large = true } }
+    let c = Crew { lanes, threads: if set { j.cli.threads } else { threads_for(cores, lanes) }, jobs: if j.cli.jobs > 0 { j.cli.jobs } else { cores }, eyes: if large { most_eyes() } else { 2 } }
+    // The least that still gets on well. What it takes comes first, and the rest shares what's left.
+    let few = Crew { lanes, threads: if set { c.threads } else { std.num.min(c.threads, 2) }, jobs: if j.cli.jobs > 0 { c.jobs } else { std.num.min(c.jobs, 3) }, eyes: 2 }
+    while few.lanes > 1 && few.needs(one, clips) > room { few.lanes -= 1 }
+    if few.lanes < c.lanes { c.lanes = few.lanes; if !set { c.threads = threads_for(cores, c.lanes) } }
+    few.eyes = c.eyes
+    few.threads = c.threads
+    // Encoder and decoder give way by turns, whichever has more.
+    while few.needs(one, clips) > room {
+        if few.eyes > 2 && (set || few.eyes >= few.threads) { few.eyes -= 1 }
+        else if !set && few.threads > 1 { few.threads = if coarse { few.threads * 2 / 3 } else { few.threads - 1 } }
+        else { break }
+    }
+    c.eyes = few.eyes
+    c.threads = few.threads
+    while j.cli.jobs == 0 && c.jobs > 1 && c.needs(one, clips) > room { c.jobs -= 1 }
+    // One thread decodes at half the speed, so that's only for when nothing else is left.
+    if c.needs(one, clips) > Native.memory().to_f64() - 40.0e6 { c.eyes = 1 }
     c
 }
+fn threads_for(cores: u64, lanes: u64) -> u64 { std.num.max(1, std.num.min(cores * 3 / 4 / lanes, 12)) }
 
 /// Workers that only draw, an encoder that takes their pictures in order, and a reader that decodes footage once for all of them.
 /// Gives the number of workers. The encoder and the reader never come back from here.
@@ -324,7 +348,7 @@ fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, s
         if pic == 0 { continue }
         let q = Native.fork()
         if q < 0 { fail refused() }
-        if q == 0 { f.closed(); try { j.read_lane(mut f, l.to_i32())? } catch { Refused { why } => { std.sys.Stdio.eprintln("blotion: $why"); Native.leave(1) } }; Native.leave(0) }
+        if q == 0 { f.closed(); f.eyes = c.eyes; try { j.read_lane(mut f, l.to_i32())? } catch { Refused { why } => { std.sys.Stdio.eprintln("blotion: $why"); Native.leave(1) } }; Native.leave(0) }
     }
     j.lined = true
     jobs

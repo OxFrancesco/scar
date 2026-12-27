@@ -20,6 +20,5 @@ lost=0; for i in $(seq 20); do cp t.json p.json; "$b" set p.json x.volume 0.5 >/
   python3 -c 'import json; t = json.load(open("p.json")); assert t["clips"][0]["volume"] == t["clips"][-1]["volume"] == 0.5 and len(t["layers"]) == 2 and len(t["clips"]) == 3' 2>/dev/null || lost=$((lost + 1)); done
 is "edits lost in 20 rounds of four at once" $lost 0
 chmod 664 p.json; ln -s p.json q.json; "$b" set q.json x.speed 2 >/dev/null; is "permissions and links stay" "$(stat -c %a p.json) $(readlink q.json)" "664 p.json"
-# The working folder of the stopped render (.blotion.XXXXXX) is the library's to clear away.
-is "no litter" "$(ls -A | grep -vE '^\.blotion\.|^(a|b|hard|soft|o)\.mp4$|^(t|p|q|words)\.json$|^music.mp3$|^s.wav$|^here$|^cache$')" ""
+is "no litter" "$(ls -A | grep -vE '^(a|b|hard|soft|o)\.mp4$|^(t|p|q|words)\.json$|^music.mp3$|^s.wav$|^here$|^cache$')" ""
 cd ..; [ $bad = 0 ] && rm -r "$w"; exit $bad

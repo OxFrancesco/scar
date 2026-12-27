@@ -80,6 +80,8 @@ pub struct Frame {
     bare: u64 = 0
     /// Whether something went into the notes that only this program can tell.
     odd: bool = false
+    /// How many threads a decoder opened from here may use. 0 is as many as help, which is right for one picture in one process.
+    eyes: u64 = 0
     cues: Vec<Cue>
     sounds: Vec<Heard>
     feeds: Vec<Feed>

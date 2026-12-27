@@ -29,25 +29,25 @@ fn Frame.feed_at(mut f: Frame, path: str, at: f64) -> u64 needs { Native } fails
         if f.feeds[i].turn != f.turn { idle = .Some(i) }
     }
     let i = if best is .Some(b) { b } else if idle is .Some(b) { b } else { f.add_feed(path)? }
-    if f.feeds[i].h == 0 { f.feeds[i].h = open_video(path)? }
+    if f.feeds[i].h == 0 { f.feeds[i].h = open_video(path, f.eyes)? }
     f.feeds[i].at = at
     f.feeds[i].turn = f.turn
     i
 }
 
 fn Frame.add_feed(mut f: Frame, path: str) -> u64 needs { Native } fails { Refused } {
-    let h = open_video(path)?
+    let h = open_video(path, f.eyes)?
     let n: Vec<i64> = Vec.filled<i64>(6, 0i64)
     let _ = Native.video_info(h, mut n.items.slice_mut(0, 6))
     f.feeds.push(Feed { path: path.clone(), name: std.hash.wyhash(path, 6).to_f64(), h, w: n[0].to_u64(), hh: n[1].to_u64(), clear: n[2] != 0, sound: n[3] != 0, seconds: n[4].to_f64() / 1.0e6, fps: n[5].to_f64() / 1000.0, px: [], al: [], soft: [], small: [], small_ok: false, at: -1.0, turn: 0 })
     f.feeds.len() - 1
 }
 
-fn open_video(path: str) -> i64 needs { Native } fails { Refused } {
+/// One reader feeds every core, and two threads hold 4K footage back. More than six only cost memory.
+fn most_eyes() -> u64 needs { Native } { std.num.clamp(Native.cores().to_u64() * 3 / 8, 2, 6) }
+fn open_video(path: str, eyes: u64) -> i64 needs { Native } fails { Refused } {
     let p = std.bytes.of_str(path)
-    // One reader feeds every core, and two threads hold 4K footage back. More than six only cost memory.
-    let most: u32 = std.num.clamp(Native.cores() * 3 / 8, 2u32, 6u32)
-    let h = Native.video_open(p.view_of(), most.to_i32())
+    let h = Native.video_open(p.view_of(), (if eyes > 0 { eyes } else { most_eyes() }).to_i32())
     if h <= 0 { fail refused() }
     h
 }
