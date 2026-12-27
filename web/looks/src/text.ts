@@ -1,102 +1,122 @@
-// Page: the talk is a text. Strike words and they're gone from the video; pull the strike's ends to change the cut.
-import { Desk } from "./desk";
-import { Spring, Speed, buzz, clamp, loop, wake } from "./feel";
+// The talk as a text. Strike words and they're gone from the video; pull the ends of a strike or of a clip to change a cut.
+// It shares the desk with the timeline, so both always stand at the same moment and have the same thing chosen.
+import type { Desk } from "./desk";
+import { Glide, Spring, Speed, buzz, clamp, loop, wake } from "./feel";
 import * as P from "./project";
-import { Timeline, fitCanvas } from "./timeline";
+import { fitCanvas } from "./timeline";
+import { behind } from "./behind";
 import { icon } from "./icons";
-import { still } from "./picture";
-import { LENGTH, WORDS, border, tail, wordAfter } from "./talk";
-import { type Act, acts, btn, h, panel, phone, player, start, thumbRow, toolRow, topBar, underPicture } from "./shell";
+import { WORDS, border, bounds, tail, wordAfter } from "./recordings";
+import { acts, btn, h, panel, phone } from "./shell";
 
-const d = new Desk();
-type Para = { a: number; b: number; el: HTMLElement };
+/** A part of the text, from its first word on: the clip that word is in, and whether the part begins inside that clip. */
+type Para = { a: number; clip: string; inside: boolean; el: HTMLElement };
 
-class Page {
+export class Text {
   el = h("div", { class: "page" }); doc = h("div", { class: "doc" }); grips = [h("div", { class: "grip-drop from" }), h("div", { class: "grip-drop to" })] as const;
   float = h("div", { class: "float" }); all = false;
   private paras: Para[] = []; private spans = new Map<number, HTMLElement>(); private cur: HTMLElement | null = null;
   private rects: { i: number; r: DOMRect }[] = []; private handling = false;
-  constructor(private strip: Timeline) {
+  /** Which gaps stand open in what was last written. */
+  private written = ""; private roll = new Glide(0); private was = -1;
+  constructor(private d: Desk) {
     this.el.append(this.doc, ...this.grips); if (!phone) this.el.append(this.float);
-    d.on((k) => { if (k === "edit" || k === "load" || k === "agent" || (k === "live" && d.heard !== Infinity)) this.render(); else if (k === "live") this.strikes(); this.mark(); });
+    d.on((k) => { if (k === "edit" || k === "load" || k === "agent" || (k === "live" && d.heard !== Infinity)) this.render(); else if (k === "live") this.strikes(); if (k !== "speech") this.mark(); });
     this.words(); this.grips.forEach((g, i) => this.pull(g, i as 0 | 1));
-    let was = -1;
-    loop(() => {
-      if (!this.el.isConnected || d.time === was) return false; was = d.time;
+    for (const k of ["wheel", "pointerdown"]) this.el.addEventListener(k, () => this.roll.jump(this.el.scrollTop), { passive: true });
+    loop((dt) => {
+      if (!this.el.isConnected) return false;
+      const rolling = this.roll.step(dt); if (rolling) this.el.scrollTop = this.roll.x;
+      if (d.time === this.was) return rolling; this.was = d.time;
       const src = P.toSource(d.s, d.time).src; let i = wordAfter(src + 0.04); if (WORDS[i] && WORDS[i]!.t0 > src + 0.5 && i) i--;
       const e = this.spans.get(i) ?? null;
       if (e !== this.cur) {
         this.cur?.classList.remove("now"); e?.classList.add("now"); this.cur = e;
-        if (e && d.playing) { const r = e.getBoundingClientRect(), box = this.el.getBoundingClientRect(); if (r.bottom > box.bottom - box.height * 0.3 || r.top < box.top + 20) this.el.scrollBy({ top: r.top - box.top - box.height * 0.3, behavior: "smooth" }); }
+        if (e && !this.dragging && !this.handling) this.show(e);
       }
-      return false;
+      return rolling;
     });
     addEventListener("resize", () => this.mark());
   }
 
+  /** Rolls to the spoken word when it's leaving, whoever moved the playhead. */
+  show(e: HTMLElement, always = false) {
+    const r = e.getBoundingClientRect(), box = this.el.getBoundingClientRect(), y = r.top - box.top + (this.roll.still ? 0 : this.el.scrollTop - this.roll.to), low = Math.min(box.height * 0.3, 90);
+    if (!always && y > 24 && y < box.height - low - r.height) return;
+    if (this.roll.still) this.roll.jump(this.el.scrollTop); this.roll.aim(clamp(this.el.scrollTop + r.top - box.top - box.height * 0.32, 0, this.el.scrollHeight - box.height)); wake();
+  }
+  /** What was cut stands in the text, struck out, or hides behind its mark. */
+  showAll() { this.all = !this.all; this.render(); this.mark(); return this.all; }
+  /** After its room changed. */
+  settle() { if (this.cur) this.show(this.cur); this.mark(); }
+
   // ---- writing the page
   render() {
-    const s = d.s, kids: HTMLElement[] = [], cut = d.sel?.kind === "cut" ? d.sel : null; this.spans.clear(); this.paras = []; this.cur = null;
+    const d = this.d, s = d.s, kids: HTMLElement[] = [], cut = d.sel?.kind === "cut" ? d.sel : null, held = d.sel?.kind === "clip" ? d.sel.id : ""; this.written = this.wanted(); this.spans.clear(); this.paras = []; this.cur = null; this.was = -1;
     let p: HTMLElement | null = null, sec = -1, last = -1; const layers = s.layers.slice().sort((a, b) => a.at - b.at), placed = new Set<string>();
-    const para = (i: number) => {
+    const para = (i: number, c: P.Clip) => {
       p = h("p", null); const grip = h("button", { type: "button", class: "grip", "aria-label": "Move this part" }); grip.innerHTML = icon("grip");
-      const el = h("section", null, grip, p), me: Para = { a: i, b: i, el }; this.paras.push(me); kids.push(el); this.lift(grip, me); sec = WORDS[i]!.section;
+      const el = h("section", null, grip, p), me: Para = { a: i, clip: c.id, inside: i !== P.wordsOf(c)[0], el }; this.paras.push(me); kids.push(el); this.lift(grip, me); sec = WORDS[i]!.section;
     };
     const word = (i: number, gone: boolean, mine: boolean) => {
       const e = h("span", { class: `w${gone ? " gone" : ""}${mine ? " claude" : ""}${WORDS[i]!.filler && !gone ? " filler" : ""}${i >= d.heard ? " unheard" : ""}`, "data-w": i }, s.fixes[i] ?? WORDS[i]!.text); this.spans.set(i, e); p!.append(e, " ");
     };
-    const gap = (c: P.Clip | null) => {
+    // What was cut beside a chosen clip stands there struck, because the clip's ends can bring it back.
+    const gap = (c: P.Clip | null, next?: P.Clip) => {
       const g = P.gapAfter(s, c); if (!g || !p) return; const from = wordAfter(g.a + 0.02), list: number[] = [];
       for (let i = from; i < WORDS.length && (WORDS[i]!.t0 + WORDS[i]!.t1) / 2 < g.b; i++) if ((WORDS[i]!.t0 + WORDS[i]!.t1) / 2 > g.a) list.push(i);
-      const mine = d.changes.some((x) => x.kind === "cut" && Math.abs(x.a - g.a) < 0.1), open = !!cut && cut.a <= g.b && cut.b >= g.a;
+      const mine = d.changes.some((x) => x.kind === "cut" && Math.abs(x.a - g.a) < 0.1), open = (!!cut && cut.a <= g.b && cut.b >= g.a) || (!!held && (c?.id === held || (next?.id === held && Math.abs(next.in - g.b) < 0.02)));
       if ((this.all || open || mine) && list.length) for (const i of list) word(i, true, mine);
       if (!list.length || !(this.all || mine)) p.append(h("button", { type: "button", class: `join${open ? " open" : ""}${list.length ? " more" : ""}`, "aria-label": list.length ? `Cut: ${P.said(s, list[0]!, list[list.length - 1]!)}` : "Cut", "data-a": g.a, "data-b": g.b }), " ");
     };
     s.clips.forEach((c, ci) => {
-      const [a, b] = P.wordsOf(c); if (b < a) return gap(c);
-      if (ci === 0) { para(a); if (s.clips[0]!.in === Math.min(...s.clips.map((x) => x.in))) gap(null); }
+      const [a, b] = P.wordsOf(c); if (b < a) { if (p) gap(c, s.clips[ci + 1]); return; }
+      if (!p) { para(a, c); if (s.clips[0]!.in === Math.min(...s.clips.map((x) => x.in))) gap(null, c); }
       for (let i = a; i <= b; i++) {
-        if (WORDS[i]!.section !== sec || (last >= 0 && i < last)) para(i);
+        if (WORDS[i]!.section !== sec || (last >= 0 && i < last)) para(i, c);
         for (const l of layers) if (!placed.has(l.id) && l.at < WORDS[i]!.t1 && l.at >= c.in - 0.01 && l.at < c.out) { placed.add(l.id); p!.append(this.chip(l), " "); }
-        word(i, false, false); this.paras[this.paras.length - 1]!.b = i; last = i;
+        word(i, false, false); last = i;
       }
-      gap(c);
+      gap(c, s.clips[ci + 1]);
     });
     this.doc.replaceChildren(...kids);
   }
   private chip(l: P.Layer) {
+    const d = this.d;
     const e = h("button", { type: "button", class: `chip is-${l.kind}`, "aria-label": l.text, onclick: () => { d.select({ kind: "layer", id: l.id }); d.glide(P.layerStart(d.s, l) + Math.min(0.8, l.dur / 2)); if (l.kind === "title") panel(d, "layer", phone ? null : e); } });
-    if (l.kind === "picture") { const cv = h("canvas", null); e.append(cv); requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); if (w) still(g, w, H); }); } else e.append(l.text);
+    if (l.kind === "picture") { const cv = h("canvas", null); e.append(cv); requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); if (w) behind.layer(g, w, H, l.text); }); } else e.append(l.text);
     if (this.isNew(l.id)) e.classList.add("claude"); e.dataset.layer = l.id; return e;
   }
-  private isNew(id: string) { return d.changes.some((c) => c.id === id); }
+  private isNew(id: string) { return this.d.changes.some((c) => c.id === id); }
   /** While a strike is pulled only the words' state changes, so nothing on the page moves. */
-  private strikes() { for (const [i, e] of this.spans) { const m = (WORDS[i]!.t0 + WORDS[i]!.t1) / 2; e.classList.toggle("gone", !d.s.clips.some((c) => m >= c.in && m < c.out)); } }
+  private strikes() { const d = this.d; for (const [i, e] of this.spans) { const m = (WORDS[i]!.t0 + WORDS[i]!.t1) / 2; e.classList.toggle("gone", !d.s.clips.some((c) => m >= c.in && m < c.out)); } }
 
   // ---- what's selected
   private range(): [number, number] | null {
-    const x = d.sel; if (x?.kind === "words") return [x.a, x.b]; if (x?.kind !== "cut") return null;
+    const x = this.d.sel; if (x?.kind === "words") return [x.a, x.b];
+    if (x?.kind === "clip") { const c = this.d.s.clips.find((c) => c.id === x.id), r = c && P.wordsOf(c); return r && r[1] >= r[0] ? r : null; }
+    if (x?.kind !== "cut") return null;
     let a = wordAfter(x.a + 0.02), b = a - 1; while (b + 1 < WORDS.length && (WORDS[b + 1]!.t0 + WORDS[b + 1]!.t1) / 2 < x.b) b++; return [a, b];
   }
+  private wanted() { const x = this.d.sel; return x?.kind === "cut" ? `cut ${x.a.toFixed(1)}` : x?.kind === "clip" ? x.id : ""; }
   mark() {
-    const r = this.range(), cut = d.sel?.kind === "cut";
-    if (cut && !this.doc.querySelector(".join.open, .w.gone.sel") && !this.handling) this.render();
+    const d = this.d; if (!this.el.isConnected) return;
+    if (!d.busy && !this.handling && !this.dragging && this.wanted() !== this.written) this.render();
+    const r = this.range(), cut = d.sel?.kind === "cut", word = d.sel?.kind === "words";
     for (const [i, e] of this.spans) e.classList.toggle("sel", !!r && i >= r[0] && i <= r[1]);
     for (const c of this.doc.querySelectorAll<HTMLElement>(".chip")) c.classList.toggle("on", d.sel?.kind === "layer" && d.sel.id === c.dataset.layer);
-    if (!cut && !this.handling && this.doc.querySelector(".join.open")) this.render();
-    const box = this.el.getBoundingClientRect(), at = (e: HTMLElement, right: boolean) => { const q = [...e.getClientRects()], z = right ? q[q.length - 1]! : q[0]!; return { x: (right ? z.right : z.left) - box.left, y: z.top - box.top + this.el.scrollTop, h: z.height }; };
-    let s: ReturnType<typeof at> | null = null, t: ReturnType<typeof at> | null = null;
+    const box = this.el.getBoundingClientRect(), at = (e: HTMLElement, right: boolean) => { const q = [...e.getClientRects()], z = right ? q[q.length - 1] : q[0]; return !z ? null : { x: (right ? z.right : z.left) - box.left, y: z.top - box.top + this.el.scrollTop, h: z.height }; };
+    type Spot = { x: number; y: number; h: number }; let s: Spot | null = null, t: Spot | null = null;
     if (r) {
       const one = this.spans.get(r[0]), two = this.spans.get(r[1]);
       if (r[1] >= r[0] && one && two) { s = at(one, false); t = at(two, true); }
-      else if (cut) { const j = this.doc.querySelector<HTMLElement>(".join.open"); if (j) { s = at(j, false); t = at(j, true); } else { const k = this.spans.get(r[0] - 1) ?? this.spans.get(r[0]); if (k) { s = at(k, true); t = { ...s, x: s.x + 6 }; } } }
+      else if (cut) { const j = this.doc.querySelector<HTMLElement>(".join.open"); if (j) { s = at(j, false); t = at(j, true); } else { const k = this.spans.get(r[0] - 1) ?? this.spans.get(r[0]); if (k) { s = at(k, true); t = s && { ...s, x: s.x + 6 }; } } }
     }
     this.grips.forEach((g, i) => { const q = i ? t : s; g.classList.toggle("on", !!q); g.classList.toggle("cutting", cut); if (q) { g.style.transform = `translate(${q.x}px, ${q.y}px)`; g.style.setProperty("--tall", `${q.h}px`); } });
     if (!phone) {
-      const on = !!s && !this.handling && !this.dragging; this.float.classList.toggle("on", on);
+      const on = !!s && (cut || word) && !this.handling && !this.dragging; this.float.classList.toggle("on", on);
       if (on && s) { this.float.replaceChildren(...acts(d).filter((a) => a.id !== "done").map((a) => { const b = btn({ icon: a.icon, label: a.label, run: a.run, off: a.off, key: a.key }); if (a.id === "fix") b.dataset.panel = "correct"; return b; })); const w = this.float.offsetWidth, mid = t && Math.abs(t.y - s.y) < 4 ? (s.x + t.x) / 2 : s.x + 80; this.float.style.transform = `translate(${clamp(mid - w / 2, 8, box.width - w - 8)}px, ${s.y - 50}px)`; }
     }
-    if (cut && d.sel?.kind === "cut") { if (!this.handling) this.strip.open(P.toTime(d.s, d.sel.a).t); } else this.strip.close();
   }
 
   // ---- fingers on the text
@@ -109,7 +129,7 @@ class Page {
   }
   private order(a: number, b: number): [number, number] { return a <= b ? [a, b] : [b, a]; }
   private words() {
-    const doc = this.doc; let id = -1, w0 = -1, x0 = 0, y0 = 0, moved = false, touch = false;
+    const d = this.d, doc = this.doc; let id = -1, w0 = -1, x0 = 0, y0 = 0, moved = false, touch = false;
     const of = (e: Event) => (e.target as Element).closest<HTMLElement>("[data-w]");
     doc.addEventListener("pointerdown", (e) => {
       if (e.button || (e.target as Element).closest("button")) return; const w = of(e); touch = e.pointerType !== "mouse"; moved = false; x0 = e.clientX; y0 = e.clientY;
@@ -136,27 +156,35 @@ class Page {
   }
   /** The two drops at the ends of a selection or a strike. */
   private pull(g: HTMLElement, side: 0 | 1) {
+    const d = this.d;
     g.addEventListener("pointerdown", (e) => {
       if (e.button || !d.sel) return; e.preventDefault(); e.stopPropagation(); g.setPointerCapture(e.pointerId); this.measure(); this.handling = true; this.el.classList.add("pulling"); d.stop();
       const cut = d.sel.kind === "cut" ? { ...d.sel } : null, r0 = this.range()!, off = g.getBoundingClientRect(), dy = e.clientY - off.top - 14; let last = -1;
       const P0 = cut && d.s.clips.find((c) => Math.abs(c.out - cut.a) < 0.02), N0 = cut && d.s.clips.find((c) => Math.abs(c.in - cut.b) < 0.02); if (cut) d.begin();
+      const held = d.sel.kind === "clip" ? d.sel.id : "", key = side ? "out" as const : "in" as const; if (held) d.begin();
       const mv = (m: PointerEvent) => {
         const n = this.near(m.clientX, m.clientY - dy); if (n.i < 0) return; const k = n.i + (n.after ? 1 : 0); if (k === last) return; last = k; buzz(3);
+        if (held) {
+          const [lo, hi] = P.limits(d.s, held, key), src = clamp(side ? (k > 0 ? tail(k - 1) : lo) : k < WORDS.length ? border(k) : hi, lo, hi);
+          d.live((s) => P.trim(s, held, key, src)); const i = d.s.clips.findIndex((c) => c.id === held), c = d.s.clips[i]!, q = d.s.clips[side ? i + 1 : i - 1];
+          d.now = P.starts(d.s)[i]! + (side ? P.len(c) - 0.03 : 0); d.pair = side ? { a: { src: c.out - 0.03, zoom: c.zoom }, b: q ? { src: q.in, zoom: q.zoom } : null, active: 0 } : { a: q ? { src: q.out - 0.03, zoom: q.zoom } : null, b: { src: c.in, zoom: c.zoom }, active: 1 }; return;
+        }
         if (!cut) { const x = d.sel; if (x?.kind !== "words") return; const s = side ? { a: x.a, b: Math.max(x.a, k - 1) } : { a: Math.min(x.b, k), b: x.b }; d.now = P.toTime(d.s, WORDS[side ? s.b : s.a]!.t0 + 0.04).t; d.select({ kind: "words", ...s }); return; }
-        const base = side ? Math.max(k, r0[0]) : Math.min(k, r0[1] + 1), src = side ? (base >= WORDS.length ? LENGTH : border(base)) : base <= 0 ? 0 : tail(base - 1), c = side ? N0 : P0;
+        const base = side ? Math.max(k, r0[0]) : Math.min(k, r0[1] + 1), src = side ? (base >= WORDS.length ? bounds(cut.a)[1] : border(base)) : base <= 0 ? bounds(cut.a)[0] : tail(base - 1), c = side ? N0 : P0;
         // Further out strikes more, over as many clips as it takes. Back in brings footage back.
         const more = side ? src > cut.b : src < cut.a, x = { kind: "cut" as const, a: side ? cut.a : src, b: side ? src : cut.b };
         if (!more && !c) return; d.sel = x;
         d.live((s) => (more ? P.cut(s, side ? cut.b : src, side ? src : cut.a) : P.trim(s, c!.id, side ? "in" : "out", src)));
-        const a = d.s.clips.find((q) => Math.abs(q.out - x.a) < 0.09), b = d.s.clips.find((q) => Math.abs(q.in - x.b) < 0.09); this.strip.focus.jump(P.toTime(d.s, x.a).t); d.pair = { a: a ? { src: a.out - 0.03, zoom: a.zoom } : null, b: b ? { src: b.in, zoom: b.zoom } : null, active: side };
+        const a = d.s.clips.find((q) => Math.abs(q.out - x.a) < 0.09), b = d.s.clips.find((q) => Math.abs(q.in - x.b) < 0.09); d.now = P.toTime(d.s, x.a).t; d.pair = { a: a ? { src: a.out - 0.03, zoom: a.zoom } : null, b: b ? { src: b.in, zoom: b.zoom } : null, active: side };
       };
-      const up = () => { g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); this.handling = false; this.el.classList.remove("pulling"); if (cut) d.commit(); else this.mark(); };
+      const up = () => { g.removeEventListener("pointermove", mv); g.removeEventListener("pointerup", up); g.removeEventListener("pointercancel", up); this.handling = false; this.el.classList.remove("pulling"); if (cut || held) d.commit(); else this.mark(); };
       g.addEventListener("pointermove", mv); g.addEventListener("pointerup", up); g.addEventListener("pointercancel", up);
     });
   }
 
   // ---- moving a part of the talk
   private lift(grip: HTMLElement, me: Para) {
+    const d = this.d;
     grip.addEventListener("pointerdown", (e) => {
       if (e.button) return; e.preventDefault(); grip.setPointerCapture(e.pointerId); d.select(null); d.stop();
       const doc = this.doc, scroll = this.el, y0 = e.clientY, speed = new Speed(); let to = this.paras.indexOf(me); const from = to;
@@ -182,33 +210,20 @@ class Page {
     });
   }
   private dropped(me: Para, from: number, to: number) {
-    const list = this.paras.map((p) => ({ a: p.a, b: p.b })), first = me.a; this.doc.classList.remove("moving");
-    if (from !== to) {
-      const next = list.filter((_, i) => i !== from); next.splice(to, 0, list[from]!);
-      d.live((s) => {
-        let clips = s.clips.slice();
-        // A part can start in the middle of a clip: cut it there first.
-        for (const p of list) for (const [i, c] of clips.entries()) { const [a, b] = P.wordsOf(c); if (p.a > a && p.a <= b && WORDS[p.a]!.section !== WORDS[p.a - 1]!.section) { clips.splice(i, 1, { ...c, out: border(p.a) }, { ...c, id: `${c.id}-${p.a}`, in: border(p.a) }); break; } }
-        const out: P.Clip[] = []; for (const p of next) for (const c of clips) { const [a, b] = P.wordsOf(c); if (a >= p.a && b <= p.b && b >= a) out.push(c); }
-        clips = clips.filter((c) => !out.includes(c)); return { ...s, clips: [...out, ...clips] };
-      });
-    }
+    const d = this.d;
+    const paras = this.paras, first = me.a; this.doc.classList.remove("moving");
+    if (from !== to) d.live((s) => {
+      // Every clip goes to the part it stands in. One that two parts share is cut between them first.
+      const parts: P.Clip[][] = paras.map(() => []); let now = 0;
+      for (let c of s.clips) for (const [i, p] of [...paras.entries(), [-1, null] as const]) {
+        if (!p) { parts[now]!.push(c); break; }
+        if (p.clip !== c.id && !c.id.startsWith(`${p.clip}-`)) continue;
+        if (p.inside) { const at = border(p.a); parts[now]!.push({ ...c, out: at }); c = { ...c, id: `${p.clip}-${p.a}`, in: at }; }
+        now = i;
+      }
+      const [held] = parts.splice(from, 1); parts.splice(to, 0, held!); return { ...s, clips: parts.flat() };
+    });
     d.commit(); if (from === to) this.render(); if (from !== to) d.glide(P.toTime(d.s, WORDS[first]!.t0).t);
     const e = this.spans.get(first); e?.closest("section")!.scrollIntoView({ block: "center" });
   }
 }
-
-start("words", (d, leave) => {
-  const host = h("div", { class: "track" });
-  const strip = new Timeline(d, phone
-    ? { axis: "x", pps: 90, min: 14, max: 320, lifted: 26, head: 0.5, whole: true, time: [0, 0], layers: [0, 0], pics: [5, 40], wave: [45, 14], words: [0, 0], music: [0, 0], font: 13, line: 18 }
-    : { axis: "x", pps: 150, min: 14, max: 420, lifted: 30, head: 0.5, whole: true, time: [0, 0], layers: [6, 28], pics: [42, 92], wave: [134, 26], words: [0, 0], music: [168, 32], font: 13, line: 18 }, host);
-  const page = new Page(strip);
-  if (!phone) {
-    const show = h("button", { type: "button", class: "btn ghost sm", "aria-pressed": "false", onclick: () => { page.all = !page.all; show.setAttribute("aria-pressed", String(page.all)); page.render(); page.mark(); } }, "Show cut words");
-    const right = h("main", { class: "stage" }, player(d), toolRow(d, ["words", "cut"]), host); right.querySelector(".tools > div:last-child")!.prepend(show);
-    return h("div", { class: "app" }, topBar(d, leave), h("div", { class: "cols" }, page.el, right));
-  }
-  const first = (): Act[] => [{ id: "add", icon: "add", label: "Add", run: () => panel(d, "add") }, { id: "cuts", icon: "cut", label: page.all ? "Hide cuts" : "Cuts", run: () => { page.all = !page.all; page.render(); page.mark(); d.tell("sel"); } }, { id: "sound", icon: "sound", label: "Sound", run: () => panel(d, "sound") }, { id: "ask", icon: "claude", label: "Claude", run: () => panel(d, "ask") }];
-  return h("div", { class: "app" }, topBar(d, leave), player(d), underPicture(d), page.el, h("div", { class: "low" }, host, thumbRow(d, first)));
-}, d);

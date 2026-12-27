@@ -1,15 +1,18 @@
-// What the three directions share: the picture, the panels, opening a file, exporting, and the agent's line.
+// The parts around the text and the timeline: the picture, the panels, the videos, exporting, and the agent's line.
 import { type Desk, clock } from "./desk";
-import { Speed, Spring, clamp, hold, loop, mix } from "./feel";
+import { Speed, Spring, clamp, hold, loop } from "./feel";
 import { type Icon, icon } from "./icons";
 import { stateWords } from "./states";
 import * as P from "./project";
-import { type Box, FONT, compose, mini, pair, scene } from "./picture";
-import { fitCanvas, ink, readTheme } from "./timeline";
-import { WORDS, border, wordAfter } from "./talk";
+import { type Box, behind } from "./behind";
+import { fitCanvas, ink } from "./timeline";
+import { WORDS, border } from "./recordings";
 
-export const phone = matchMedia("(max-width: 760px)").matches;
-matchMedia("(max-width: 760px)").addEventListener("change", () => location.reload());
+/** A phone, the Fold when it's open (or a small tablet), or a desktop. */
+export type Size = "phone" | "fold" | "wide";
+export let size: Size; export let phone = false;
+export const measure = () => { const w = innerWidth, was = size; size = w < 600 ? "phone" : w < 1024 ? "fold" : "wide"; phone = size !== "wide"; return size !== was; };
+const FONT = '"Inter Variable", sans-serif';
 
 type Kid = Node | string | null | undefined | false;
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, p: Record<string, unknown> | null, ...kids: Kid[]): HTMLElementTagNameMap[K] {
@@ -31,11 +34,11 @@ export function btn(o: { icon?: Icon; label: string; show?: boolean; kind?: "def
 
 // ---- the picture
 export function player(d: Desk) {
-  const cv = h("canvas", { class: "picture", "aria-label": "Video" }); let boxes: Box[] = [];
+  const cv = h("canvas", { class: "picture", "aria-label": "Video" }); let boxes: readonly Box[] = [];
   loop(() => {
     if (!cv.isConnected) return false; const { g, w, h } = fitCanvas(cv); if (!w) return false;
-    if (d.pair) { pair(g, w, h, d.pair.a, d.pair.b, d.pair.active, ink("overlay")); return false; }
-    boxes = compose(g, w, h, d.s, d.peek ?? d.time, d.sel?.kind === "layer" ? d.sel.id : null, [ink("background"), ink("foreground")]);
+    if (d.pair) { behind.sides(g, w, h, d.pair.a, d.pair.b, d.pair.active, ink("overlay")); return false; }
+    boxes = behind.frame(g, w, h, d.s, d.peek ?? d.time, d.sel?.kind === "layer" ? d.sel.id : null, [ink("background"), ink("foreground")]);
     return false;
   });
   let t0 = 0; const speed = new Speed();
@@ -63,7 +66,7 @@ export function playButton(d: Desk) {
 }
 
 // ---- what can be done with what's selected
-export type Act = { id: string; icon: Icon; label: string; run: () => void; off?: boolean; key?: string; del?: boolean };
+export type Act = { id: string; icon: Icon; label: string; run: () => void; off?: boolean; key?: string; del?: boolean; /** It stays on, and shows it. */ on?: () => boolean };
 const nextZoom = (z: number) => (z < 1.05 ? 1.2 : z < 1.28 ? 1.4 : 1);
 export function acts(d: Desk, plain = false): Act[] {
   const x = plain ? null : d.sel, done: Act = { id: "done", icon: "done", label: "Done", run: () => d.select(null) };
@@ -101,8 +104,6 @@ export const shut = () => open?.shut();
 let host: HTMLElement;
 
 export function panel(d: Desk, name: Name, from?: Element | null) {
-  // Settings that already lie open need no window.
-  if (!phone && (name === "layer" || name === "captions" || name === "sound") && document.querySelector(".inspector")) return void (name === "layer" && setTimeout(() => (document.querySelector(".inspector .field") as HTMLInputElement | null)?.select()));
   if (open) { const same = open.name === name; open.shut(); if (same) return; }
   const body = PANELS[name](d); if (!body) return;
   const el = h("div", { class: phone ? "sheet" : "pop", role: "dialog", "aria-label": TITLES[name] }, phone && h("div", { class: "pull" }), body);
@@ -145,9 +146,9 @@ function slider(d: Desk, label: string, now: () => number, set: (s: P.State, v: 
   draw(); return e;
 }
 /** A look for captions, drawn as it will appear. */
-function sample(look: number) {
+function sample(d: Desk, look: number) {
   const cv = h("canvas", { class: "sample" });
-  requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); if (!w) return; g.drawImage(mini(9), 0, 16, 192, 74, 0, 0, w, H); g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(0, 0, w, H); const fs = 13; g.font = `${look === 1 ? 800 : 640} ${fs}px ${FONT}`; const t = ["Fold", "it"], ws = t.map((x) => g.measureText(x).width), W = ws[0]! + ws[1]! + 4; let x = (w - W) / 2; const y = H / 2 + 5; if (look === 0) { g.fillStyle = "rgba(12,12,13,.85)"; g.beginPath(); g.roundRect(x - 6, y - 15, W + 12, 21, 5); g.fill(); } t.forEach((q, i) => { if (look === 1) { g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "#0c0c0d"; g.strokeText(q, x, y); } if (look === 2 && i === 1) { g.fillStyle = "#e8654f"; g.beginPath(); g.roundRect(x - 2, y - 13, ws[i]! + 4, 17, 4); g.fill(); } g.fillStyle = look === 1 && i === 1 ? "#ffd84a" : look === 2 && i === 1 ? "#1d1c1a" : "#fff"; g.fillText(q, x, y); x += ws[i]! + 4; }); });
+  requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); if (!w) return; const m = behind.small(P.toSource(d.s, d.time).src); g.drawImage(m, 0, m.height * 0.15, m.width, m.height * 0.68, 0, 0, w, H); g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(0, 0, w, H); const fs = 13; g.font = `${look === 1 ? 800 : 640} ${fs}px ${FONT}`; const t = ["Fold", "it"], ws = t.map((x) => g.measureText(x).width), W = ws[0]! + ws[1]! + 4; let x = (w - W) / 2; const y = H / 2 + 5; if (look === 0) { g.shadowColor = "rgba(0,0,0,.8)"; g.shadowBlur = 5; } t.forEach((q, i) => { if (look === 1) { g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "#0c0c0d"; g.strokeText(q, x, y); } if (look === 2 && i === 1) { g.fillStyle = "#e8654f"; g.beginPath(); g.roundRect(x - 2, y - 13, ws[i]! + 4, 17, 4); g.fill(); } g.fillStyle = look === 1 && i === 1 ? "#ffd84a" : look === 2 && i === 1 ? "#1d1c1a" : look === 0 && i === 0 ? "rgba(255,255,255,.72)" : "#fff"; g.fillText(q, x, y); x += ws[i]! + 4; }); });
   return cv;
 }
 
@@ -156,12 +157,13 @@ function addButton(o: { icon: Icon; label: string; run: () => void }) { return h
 
 const PANELS: Record<Name, (d: Desk) => HTMLElement | null> = {
   captions: (d) => {
+    if (!d.speech) return h("div", { class: "body" }, h("div", { class: "row" }, h("span", null, "Nobody speaks in this video")));
     const set = (p: Partial<P.State["captions"]>) => d.edit((s) => ({ ...s, captions: { ...s.captions, ...p } })), looks = h("div", { class: "looks", role: "radiogroup", "aria-label": "Look" });
-    const draw = () => looks.replaceChildren(...["Plate", "Outline", "Word"].map((n, i) => h("button", { type: "button", role: "radio", "aria-checked": String(d.s.captions.on && d.s.captions.look === i), onclick: () => { set({ look: i, on: true }); draw(); } }, sample(i), h("span", null, n)))); draw();
+    const draw = () => looks.replaceChildren(...["Plain", "Outline", "Word"].map((n, i) => h("button", { type: "button", role: "radio", "aria-checked": String(d.s.captions.on && d.s.captions.look === i), onclick: () => { set({ look: i, on: true }); draw(); } }, sample(d, i), h("span", null, n)))); draw();
     return h("div", { class: "body" }, toggle("Captions", () => d.s.captions.on, (on) => { set({ on }); draw(); }), looks, pick("Place", [["top", "Top"], ["center", "Middle"], ["bottom", "Bottom"]] as [P.Place, string][], () => d.s.captions.place, (place) => set({ place })));
   },
-  sound: (d) => h("div", { class: "body" }, slider(d, "Voice", () => d.s.voice, (s, voice) => ({ ...s, voice })), slider(d, "Music", () => d.s.music, (s, music) => ({ ...s, music })),
-    toggle("Quieter while someone speaks", () => d.s.duck, (duck) => d.edit((s) => ({ ...s, duck }))), toggle("Remove room noise", () => d.s.clean, (clean) => d.edit((s) => ({ ...s, clean })))),
+  sound: (d) => h("div", { class: "body" }, slider(d, d.speech ? "Voice" : "Video", () => d.s.voice, (s, voice) => ({ ...s, voice })), slider(d, "Music", () => d.s.music, (s, music) => ({ ...s, music })),
+    d.speech && toggle("Quieter while someone speaks", () => d.s.duck, (duck) => d.edit((s) => ({ ...s, duck }))), d.speech && toggle("Remove room noise", () => d.s.clean, (clean) => d.edit((s) => ({ ...s, clean })))),
   layer: (d) => {
     const x = d.sel; if (x?.kind !== "layer") return null; const l = () => d.s.layers.find((l) => l.id === x.id)!; if (!l()) return null;
     if (l().kind === "picture") return h("div", { class: "body" }, h("div", { class: "row" }, h("span", null, l().text), h("span", { class: "num" }, `${l().dur.toFixed(1)} s`)), btn({ icon: "bin", label: "Delete", del: true, kind: "secondary", run: () => { shut(); erase(d); } }));
@@ -173,21 +175,25 @@ const PANELS: Record<Name, (d: Desk) => HTMLElement | null> = {
   correct: (d) => {
     const x = d.sel; if (x?.kind !== "words") return null; const f = h("input", { class: "field", value: P.said(d.s, x.a, x.a), "aria-label": "Word", autofocus: true, autocapitalize: "none", enterkeyhint: "done" });
     const save = () => { const v = f.value.trim(); if (v) d.edit((s) => ({ ...s, fixes: { ...s.fixes, [x.a]: v } })); shut(); };
-    f.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); }); return h("div", { class: "body side" }, f, btn({ label: "Save", kind: "default", run: save }));
+    f.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); }); return h("div", { class: "body beside" }, f, btn({ label: "Save", kind: "default", run: save }));
   },
   ask: (d) => {
     const f = h("input", { class: "field", "aria-label": "What should Claude change?", placeholder: "What should change?", autofocus: !phone, enterkeyhint: "send" }), go = (t: string) => { shut(); d.ask(t || "cut"); };
     f.addEventListener("keydown", (e) => { if (e.key === "Enter") go(f.value); });
-    return h("div", { class: "body" }, h("div", { class: "side" }, f, btn({ label: "Ask", kind: "default", run: () => go(f.value) })), h("div", { class: "list" }, ...["Cut the pauses and fillers", "Add a title where day two starts"].map((t) => h("button", { type: "button", onclick: () => go(t) }, t))));
+    return h("div", { class: "body" }, h("div", { class: "beside" }, f, btn({ label: "Ask", kind: "default", run: () => go(f.value) })), h("div", { class: "list" }, ...(d.speech ? ["Cut the pauses and fillers", "Add a title where day two starts"] : ["Shorten the long shots"]).map((t) => h("button", { type: "button", onclick: () => go(t) }, t))));
   },
-  add: (d) => { const it = (i: Icon, label: string, run: () => void) => { const b = addButton({ icon: i, label, run: () => { shut(); setTimeout(run, 60); } }); return b; }; return h("div", { class: "body grid" }, it("title", "Title", () => titleFrom(d)), it("picture", "Picture", () => addPicture(d)), it("captions", "Captions", () => panel(d, "captions"))); },
+  add: (d) => { const it = (i: Icon, label: string, run: () => void) => { const b = addButton({ icon: i, label, run: () => { shut(); setTimeout(run, 60); } }); return b; }; return h("div", { class: "body grid" }, it("title", "Title", () => titleFrom(d)), it("picture", "Picture", () => addPicture(d)), d.speech ? it("captions", "Captions", () => panel(d, "captions")) : it("sound", "Sound", () => panel(d, "sound"))); },
   export: (d) => {
     let big = 0, srt = false; const body = h("div", { class: "body" }), weight = () => `${(P.total(d.s) * [5.6, 1.5][big]! / 8 * 1.02).toFixed(0)} MB`;
-    const main = (): Node[] => { const w = h("span", { class: "num" }, weight()); return [h("div", { class: "row" }, h("span", null, `${d.name.toLowerCase().replaceAll(" ", "-")}.mp4`), w), pick("Size", [[0, "4K"], [1, "1080p"]], () => big, (v) => { big = v; w.textContent = weight(); }), toggle("Captions as a file too", () => srt, (v) => { srt = v; }), btn({ label: "Export", kind: "default", run: go })]; };
+    const main = (): Node[] => { const w = h("span", { class: "num" }, weight()); return [h("div", { class: "row" }, h("span", null, `${d.name.toLowerCase().replaceAll(" ", "-")}.mp4`), w), pick("Size", [[0, "4K"], [1, "1080p"]], () => big, (v) => { big = v; w.textContent = weight(); }), ...(d.speech ? [toggle("Captions as a file too", () => srt, (v) => { srt = v; })] : []), btn({ label: "Export", kind: "default", run: go })]; };
     const go = () => {
       const fill = h("i", null), pc = h("span", { class: "num" }, "0%"), bar = h("div", { class: "bar" }, fill), cv = h("canvas", { class: "going" }), cancel = btn({ label: "Cancel", kind: "secondary", run: () => { stop(); body.replaceChildren(...main()); } });
-      body.replaceChildren(cv, h("div", { class: "row" }, h("span", null, "Exporting"), pc), bar, cancel); let p = 0;
-      const stop = loop((dt) => { if (!body.isConnected) { stop(); return false; } p = Math.min(1, p + dt / 5); fill.style.transform = `scaleX(${p})`; pc.textContent = `${Math.round(p * 100)}%`; const { g, w, h: H } = fitCanvas(cv); if (w) compose(g, w, H, d.s, p * P.total(d.s), null); if (p < 1) return true; stop(); body.replaceChildren(h("div", { class: "row" }, h("span", null, srt ? "Saved the video and its captions to Downloads" : "Saved to Downloads")), btn({ label: "Done", kind: "default", run: shut })); return false; });
+      body.replaceChildren(cv, h("div", { class: "row" }, h("span", null, "Exporting"), pc), bar, cancel);
+      const stop = behind.export(d.s, (p, draw) => {
+        if (!body.isConnected) return stop();
+        fill.style.transform = `scaleX(${p})`; pc.textContent = `${Math.round(p * 100)}%`; const { g, w, h: H } = fitCanvas(cv); if (w) draw(g, w, H);
+        if (p >= 1) body.replaceChildren(h("div", { class: "row" }, h("span", null, srt ? "Saved the video and its captions to Downloads" : "Saved to Downloads")), btn({ label: "Done", kind: "default", run: shut }));
+      });
     };
     body.append(...main()); return body;
   },
@@ -220,55 +226,24 @@ export function toolRow(d: Desk, without: string[] = []) {
   d.on((k) => { if (k !== "live") draw(); }); draw();
   return h("div", { class: "tools" }, left, playButton(d), right);
 }
-/** Where there's room, the settings lie open: the selected title or the captions, and the sound. */
-export function inspector(d: Desk) {
-  const e = h("div", { class: "inspector" }); let last = "";
-  const draw = () => { const l = d.sel?.kind === "layer" ? d.sel.id : "", key = l || "captions"; if (key === last && e.contains(document.activeElement)) return; if (l !== last || !e.children.length || !l) { last = key; e.replaceChildren(PANELS[l ? "layer" : "captions"](d) ?? PANELS.captions(d)!, PANELS.sound(d)!); } };
-  d.on((k) => { if (k === "sel" || k === "load" || (k === "edit" && !e.contains(document.activeElement))) draw(); }); return e;
-}
-/** Phone: play never leaves the thumb, two actions on each side of it. */
+/** Under the thumb: play stays in the middle, half of what can be done on each side of it. */
 export function thumbRow(d: Desk, first: () => Act[]) {
   const e = h("nav", { class: "thumb" }), play = playButton(d); let last = "";
   const draw = () => {
-    const a = d.sel ? acts(d) : first(), key = a.map((x) => x.id + x.label + x.off).join(); if (key === last) return; last = key;
-    const done = a.find((x) => x.id === "done"), rest = a.filter((x) => x.id !== "done"), four: (Act | undefined)[] = d.sel ? [rest[0], rest[1], rest[2], done] : a.slice(0, 4);
-    const kids = four.map((x) => (x ? h("button", { type: "button", class: `act${x.del ? " del" : ""}`, disabled: x.off, onclick: x.run, html: icon(x.icon, 24) + `<span>${x.label}</span>` }) : h("i", null))); e.replaceChildren(kids[0]!, kids[1]!, play, kids[2]!, kids[3]!);
+    const all = first(), a = d.sel ? acts(d) : all, key = a.map((x) => x.id + x.label + x.off + x.on?.()).join(); if (key === last) return; last = key;
+    const done = a.find((x) => x.id === "done"), rest = a.filter((x) => x.id !== "done"), half = Math.ceil(all.length / 2), row: (Act | undefined)[] = d.sel ? [...rest, ...Array<undefined>(Math.max(0, all.length - 1 - rest.length)), done] : a;
+    const kids = row.map((x) => (x ? h("button", { type: "button", class: `act${x.del ? " del" : ""}`, "aria-pressed": x.on && String(x.on()), disabled: x.off, onclick: x.run, html: icon(x.icon, 24) + `<span>${x.label}</span>` }) : h("i", null)));
+    e.style.gridTemplateColumns = `repeat(${kids.length + 1}, 1fr)`; e.replaceChildren(...kids.slice(0, half), play, ...kids.slice(half));
   };
-  d.on((k) => { if (k !== "live") draw(); }); draw(); return e;
+  d.on((k) => { if (k !== "live") draw(); }); draw(); return Object.assign(e, { draw });
 }
 export function underPicture(d: Desk) { return h("div", { class: "under" }, timeText(d), agentLine(d), undoRedo(d)); }
 
-// ---- opening
-function opening(d: Desk, enter: (w: "edited" | "raw") => void) {
-  const thumb = (at: number) => { const cv = h("canvas", { class: "thumb-pic" }); requestAnimationFrame(() => { const { g, w, h: H } = fitCanvas(cv); scene(g, w, H, at, 1.1); }); return cv; };
-  const all: [string, string, string, number, "edited" | "raw"][] = [["Bakery talk", "3:01", "Today", 6, "edited"], ["Oven tour", "12:40", "Tuesday", 150, "edited"], ["Why salt goes in last", "0:58", "19 Dec", 70, "edited"]];
-  const e = h("div", { class: "opening" }, h("header", { class: "top" }, h("div", null, h("span", { class: "name" }, "Scar"))), h("div", { class: "begin" }), h("div", { class: "videos" }, ...all.map(([n, l, w, t, k]) => h("button", { type: "button", class: "video", onclick: () => enter(k) }, thumb(t), h("span", null, n), h("small", null, `${w}, `, h("span", { class: "num" }, l))))));
-  e.querySelector(".begin")!.append(btn({ label: "Open a video", kind: "default", run: () => enter("raw") }));
-  e.addEventListener("dragover", (x) => { x.preventDefault(); e.classList.add("over"); }); e.addEventListener("dragleave", () => e.classList.remove("over")); e.addEventListener("drop", (x) => { x.preventDefault(); enter("raw"); });
-  void d; return e;
+// ---- the videos on this device
+export function opening(enter: (id: string) => void) {
+  const all = behind.videos().map((v) => { const cv = h("canvas", { class: "thumb-pic" }); requestAnimationFrame(() => { if (!cv.isConnected) return; const { g, w, h: H } = fitCanvas(cv); v.poster(g, w, H); }); return h("button", { type: "button", class: "video", onclick: () => enter(v.id) }, cv, h("span", null, v.name), h("small", null, `${v.when}, `, h("span", { class: "num" }, clock(v.length, false)))); });
+  const e = h("div", { class: "opening" }, h("header", { class: "top" }, h("div", null, h("span", { class: "name" }, "Scar"))), h("div", { class: "begin" }, btn({ label: "Open a video", kind: "default", run: () => enter("new") })), h("div", { class: "videos" }, ...all));
+  e.addEventListener("dragover", (x) => { x.preventDefault(); e.classList.add("over"); }); e.addEventListener("dragleave", () => e.classList.remove("over")); e.addEventListener("drop", (x) => { x.preventDefault(); enter("new"); });
+  return e;
 }
-
-/** Puts a direction on the page: opening screen first, then its editor. */
-export async function start(kind: string, build: (d: Desk, leave: () => void) => HTMLElement, d: Desk) {
-  const q = new URLSearchParams(location.search), root = document.documentElement; if (q.get("theme")) root.classList.add(q.get("theme")!);
-  root.classList.add("ttheme", kind, phone ? "phone" : "wide");
-  await Promise.all([document.fonts.load('500 16px "Inter Variable"'), document.fonts.load('800 16px "Inter Variable"'), document.fonts.load('500 12px "IBM Plex Mono"')]);
-  readTheme(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readTheme);
-  addEventListener("message", (e) => { if (e.data?.theme) { root.classList.remove("light", "dark"); root.classList.add(e.data.theme); readTheme(); d.tell("sel"); } });
-  host = h("div", { class: "over-all" }); let once = false;
-  const leave = () => { shut(); d.stop(); document.body.replaceChildren(opening(d, enter), host); };
-  const enter = (w: "edited" | "raw") => { d.load(w); document.body.replaceChildren(ui, host); d.tell("load"); if (!once && w === "edited" && q.get("agent") !== "off") { once = true; setTimeout(() => { if (d.agent.at === "off") d.ask(); }, Number(q.get("agent") ?? 9) * 1000); } };
-  const ui = build(d, leave); (window as unknown as { desk: Desk }).desk = d;
-  if (q.get("at") === "edit") enter("edited"); else leave();
-  if (q.get("t")) d.seek(Number(q.get("t")));
-  addEventListener("keydown", (e) => {
-    if ((e.target as Element).closest?.("input,textarea")) { if (e.key === "Escape") shut(); return; }
-    const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), go = (f: () => void) => { e.preventDefault(); f(); };
-    if (!ui.isConnected) return;
-    if (mod && k === "z") go(() => (e.shiftKey ? d.redo() : d.undo())); else if (mod) return;
-    else if (k === " ") go(() => d.play()); else if (k === "s") go(() => splitHere(d)); else if (k === "delete" || k === "backspace") go(() => erase(d)); else if (k === "escape") go(() => { shut(); d.select(null); });
-    else if (k === "arrowleft" || k === "arrowright") go(() => d.seek(d.time + (k === "arrowleft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / 30)));
-    else if (k === "arrowup" || k === "arrowdown") go(() => { const st = [...P.starts(d.s), P.total(d.s)], t = k === "arrowup" ? st.filter((a) => a < d.time - 0.02).pop() : st.find((a) => a > d.time + 0.02); if (t !== undefined) d.glide(t); });
-  });
-}
-export { mix, wordAfter };
+export const floor = (e: HTMLElement) => { host = e; };

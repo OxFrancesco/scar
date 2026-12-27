@@ -1,6 +1,9 @@
 // Draws the made-up footage: any moment of it, at any size, so scrubbing shows a real picture each time.
-import { LENGTH, LINES, WORDS, loud, wordAfter } from "./talk";
-import { type State, layerStart, len, starts, toSource, wordsOf } from "./project";
+import { LINES, loud as voice } from "./talk";
+import { FILES, WORDS, fileAt, wordAfter } from "./recordings";
+import { SHOTS } from "./broll";
+import type { Box } from "./behind";
+import { type State, layerStart, toSource, wordsOf } from "./project";
 import { clamp } from "./feel";
 
 type G = CanvasRenderingContext2D;
@@ -20,7 +23,7 @@ function noise() {
 }
 
 /** One loaf, whole or cut open. */
-function loaf(g: G, x: number, y: number, k: number, open: boolean) {
+export function loaf(g: G, x: number, y: number, k: number, open: boolean) {
   g.save(); g.translate(x, y); g.scale(k, k);
   const crust = g.createLinearGradient(0, -110, 0, 90);
   crust.addColorStop(0, "#c9803d"); crust.addColorStop(0.55, "#8a4a20"); crust.addColorStop(1, "#4d2511");
@@ -72,9 +75,22 @@ function slide(g: G, section: number, t: number) {
 }
 
 /** The camera's picture at this moment of the recording, 1600 by 900 before scaling. */
-export function scene(g: G, w: number, h: number, t: number, zoom = 1, small = false) {
+export function scene(g: G, w: number, h: number, s: number, zoom = 1, small = false) {
+  const f = fileAt(s), shot = SHOTS[f.src];
+  if (!shot) return speaker(g, w, h, s - f.from, zoom, small);
+  const k = Math.max(w / 1600, h / 900) * zoom; g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(w / 2, h / 2); g.scale(k, k); g.translate(-800, -450); shot(g, s - f.from); g.restore();
+  if (!small) finish(g, w, h, s);
+}
+/** Dark corners and grain, so it looks filmed. */
+function finish(g: G, w: number, h: number, t: number) {
+  const vg = g.createRadialGradient(w / 2, h * 0.46, h * 0.36, w / 2, h / 2, w * 0.66);
+  vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.42)");
+  g.fillStyle = vg; g.fillRect(0, 0, w, h);
+  g.save(); g.translate(-((t * 977) % 160), -((t * 613) % 160)); g.fillStyle = g.createPattern(noise(), "repeat")!; g.fillRect(0, 0, w + 160, h + 160); g.restore();
+}
+function speaker(g: G, w: number, h: number, t: number, zoom: number, small: boolean) {
   const L = LINES.findIndex((l) => t < l.b + 0.5), line = LINES[L < 0 ? LINES.length - 1 : L]!, section = line.section;
-  const v = loud(t), talking = v > 0.06;
+  const v = voice(t), talking = v > 0.06;
   g.save();
   g.beginPath(); g.rect(0, 0, w, h); g.clip();
   const k = Math.max(w / 1600, h / 900) * zoom, fx = 690, fy = 400;
@@ -186,12 +202,7 @@ export function scene(g: G, w: number, h: number, t: number, zoom = 1, small = f
   g.filter = "none";
   g.restore();
 
-  if (!small) {
-    const vg = g.createRadialGradient(w / 2, h * 0.46, h * 0.36, w / 2, h / 2, w * 0.66);
-    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.42)");
-    g.fillStyle = vg; g.fillRect(0, 0, w, h);
-    g.save(); g.translate(-((t * 977) % 160), -((t * 613) % 160)); g.fillStyle = g.createPattern(noise(), "repeat")!; g.fillRect(0, 0, w + 160, h + 160); g.restore();
-  }
+  if (!small) finish(g, w, h, t);
 }
 
 /** The extra picture: a loaf on a board. */
@@ -205,9 +216,11 @@ export function still(g: G, w: number, h: number, p = 0.5) {
 }
 
 // ---- small pictures for the timelines, one a second, drawn when first needed
-const TH = 72, TW = 128, minis = new Map<number, HTMLCanvasElement>();
+const TH = 72, TW = 128; let minis = new Map<number, HTMLCanvasElement>();
+/** Another video, other pictures. */
+export const forget = () => { minis = new Map(); };
 export function mini(src: number): HTMLCanvasElement {
-  const k = clamp(Math.round(src), 0, Math.floor(LENGTH));
+  const last = FILES[FILES.length - 1]!, k = clamp(Math.round(src), 0, Math.floor(last.from + last.seconds));
   let c = minis.get(k);
   if (!c) { c = document.createElement("canvas"); c.width = TW * 1.5; c.height = TH * 1.5; scene(c.getContext("2d")!, c.width, c.height, k + 0.1, 1.12, true); minis.set(k, c); }
   return c;
@@ -215,7 +228,6 @@ export function mini(src: number): HTMLCanvasElement {
 
 // ---- the finished picture
 export const FONT = '"Inter Variable", sans-serif';
-export type Box = { id: string; x: number; y: number; w: number; h: number };
 
 function lineOfWords(s: State, clipIndex: number, src: number) {
   // Captions show the words of a clip in rows of about 30 letters.
@@ -243,6 +255,7 @@ export function compose(g: G, w: number, h: number, s: State, t: number, sel: st
     if (p < 0 || p > l.dur) continue;
     const e = 1 - Math.pow(1 - clamp(p / 0.35, 0, 1), 3), x = clamp((l.dur - p) / 0.2, 0, 1);
     g.save(); g.globalAlpha = Math.min(e, x);
+    if (l.kind === "other") { g.restore(); continue; }
     if (l.kind === "picture") {
       const pw = w * 0.36, ph = pw * 0.66, px = w - pw - m, py = m + (1 - e) * h * 0.05;
       g.beginPath(); g.roundRect(px, py, pw, ph, h * 0.03); g.save(); g.clip(); g.translate(px, py); still(g, pw, ph, p / l.dur); g.restore();
@@ -269,12 +282,12 @@ export function compose(g: G, w: number, h: number, s: State, t: number, sel: st
       const sp = fs * 0.27, ws = txt.map((x) => g.measureText(x).width), W = ws.reduce((a, b) => a + b, 0) + sp * (txt.length - 1);
       const y = s.captions.place === "bottom" ? h - m * 1.25 : s.captions.place === "top" ? m + fs : h / 2 + fs * 0.4;
       let x = (w - W) / 2;
-      if (look === 0) { g.fillStyle = "rgba(12,12,13,.78)"; g.beginPath(); g.roundRect(x - fs * 0.45, y - fs * 1.08, W + fs * 0.9, fs * 1.52, fs * 0.36); g.fill(); }
+      if (look === 0) { g.shadowColor = "rgba(0,0,0,.95)"; g.shadowBlur = fs * 0.5; }
       txt.forEach((q, k) => {
-        const on = r.from + k === r.at, past = r.from + k <= r.at;
+        const on = r.from + k === r.at;
         if (look === 1) { g.lineJoin = "round"; g.lineWidth = fs * 0.22; g.strokeStyle = "#0c0c0d"; g.strokeText(q, x, y); g.fillStyle = on ? "#ffd84a" : "#fff"; }
         else if (look === 2) { if (on) { g.fillStyle = "#e8654f"; g.beginPath(); g.roundRect(x - fs * 0.16, y - fs * 0.94, ws[k]! + fs * 0.32, fs * 1.24, fs * 0.24); g.fill(); } g.fillStyle = on ? "#1d1c1a" : "#fff"; }
-        else g.fillStyle = past ? "#fff" : "rgba(255,255,255,.62)";
+        else { g.fillStyle = on ? "#fff" : "rgba(255,255,255,.85)"; g.fillText(q, x, y); }
         g.fillText(q, x, y); x += ws[k]! + sp;
       });
       boxes.push({ id: "captions", x: (w - W) / 2 - fs * 0.4, y: y - fs * 1.1, w: W + fs * 0.8, h: fs * 1.55 });
@@ -292,4 +305,3 @@ export function pair(g: G, w: number, h: number, a: { src: number; zoom: number 
   const gap = Math.round(w * 0.006), pw = (w - gap) / 2;
   [a, b].forEach((p, i) => { if (!p) return; g.save(); g.translate(i * (pw + gap), 0); scene(g, pw, h, p.src, p.zoom * 1.0); if (i !== active) { g.fillStyle = shade; g.fillRect(0, 0, pw, h); } g.restore(); });
 }
-export { len, starts };

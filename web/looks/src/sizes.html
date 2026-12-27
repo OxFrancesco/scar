@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Scar: every size</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="icon" href="data:,">
+<style>CSS
+body { height: auto; overflow: auto; } main { max-width: 1480px; margin: 0 auto; padding: 0 20px 60px; } .bar3 { display: flex; align-items: center; justify-content: space-between; height: 64px; } .bar3 > div { display: flex; gap: 8px; }
+.fit { position: relative; overflow: hidden; border: 1px solid var(--border); } .fit iframe { border: 0; position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--background); }
+.hands { display: flex; justify-content: center; gap: 40px; margin-top: 40px; } .hands .fit:first-child { flex: 0 1 722px; } .hands .fit:last-child { flex: 0 1 392px; }
+@media (max-width: 760px) { main > .fit, .hands { display: none; } main::after { content: "This page needs a wide screen. Open index.html on a phone."; } }
+</style></head><body><main>
+<div class="bar3"><span class="name">Scar</span><div><button class="btn ghost sm" type="button" id="video">Without speech</button><button class="btn secondary sm" type="button" id="theme">Dark</button></div></div>
+<div class="fit" data-w="1440" data-h="900"></div><div class="hands"><div class="fit" data-w="720" data-h="844"></div><div class="fit" data-w="390" data-h="844"></div></div>
+</main><script>
+const root = document.documentElement, id = (x) => document.getElementById(x), fits = [...document.querySelectorAll(".fit")]; let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", loaf = false;
+const paint = () => { root.classList.remove("light", "dark"); root.classList.add(theme); id("theme").textContent = theme === "dark" ? "Light" : "Dark"; for (const f of document.querySelectorAll("iframe")) f.contentWindow.postMessage({ theme }, "*"); };
+const size = () => { for (const e of fits) { const k = e.clientWidth / e.dataset.w; e.style.height = e.dataset.h * k + "px"; if (e.firstChild) e.firstChild.style.transform = `scale(${k})`; } };
+const load = () => { id("video").textContent = loaf ? "With speech" : "Without speech"; for (const e of fits) { const f = document.createElement("iframe"); f.width = e.dataset.w; f.height = e.dataset.h; f.title = `${e.dataset.w} pixels wide`; f.src = `index.html?video=${loaf ? "loaf&t=17" : "talk&t=46.2"}&agent=off&theme=${theme}`; e.replaceChildren(f); } size(); };
+id("theme").onclick = () => { theme = theme === "dark" ? "light" : "dark"; paint(); }; id("video").onclick = () => { loaf = !loaf; load(); }; paint(); load(); addEventListener("resize", size);
+</script></body></html>

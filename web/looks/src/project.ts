@@ -1,46 +1,32 @@
 // The edit, and every way to change it. States are never changed in place, so undo is a list of them.
-// It's a small model of edit/'s timeline: clips with in and out in seconds of the recording, layers held
-// to a moment of the recording so they follow the words when something before them is cut.
-import { LENGTH, LINES, WORDS, border, tail, wordAfter } from "./talk";
+// document.ts reads it from the timeline's JSON and writes it back.
+import { WORDS, border, bounds, fileAt, wordAfter } from "./recordings";
+import type { Timeline } from "./document";
 
-export type Clip = { id: string; in: number; out: number; zoom: number };
+type Raw = Record<string, unknown>;
+export type Clip = { id: string; in: number; out: number; zoom: number; raw?: Raw };
 export type Place = "top" | "center" | "bottom";
-export type Layer = { id: string; kind: "title" | "picture"; text: string; at: number; dur: number; place: Place };
+/** `at` is the moment of a recording it's held to, so it follows the words when something before it is cut. */
+export type Layer = { id: string; kind: "title" | "picture" | "other"; text: string; at: number; dur: number; place: Place; raw?: Raw };
 export type State = {
   clips: Clip[]; layers: Layer[];
-  captions: { on: boolean; look: number; place: Place };
+  captions: { on: boolean; look: number; place: Place; raw?: Raw };
   music: number; voice: number; duck: boolean; clean: boolean;
+  /** Words put right by hand. They belong in the captions' file, not in the timeline. */
   fixes: Record<number, string>;
+  /** The document it came from. */
+  raw: Timeline;
 };
 export type Change = { id: string; kind: "cut" | "title"; a: number; b: number; text: string; back: boolean };
 export type Sel =
   | { kind: "clip"; id: string } | { kind: "layer"; id: string }
-  | { kind: "words"; a: number; b: number } // words of the recording, both included
+  | { kind: "words"; a: number; b: number } // words by number, both included
   | { kind: "cut"; a: number; b: number }   // a stretch that was cut: from this moment to that one
   | { kind: "music" } | null;
 
 export const MIN = 0.2;
 let n = 0;
-const id = (p: string) => p + (++n).toString(36);
-
-export function edited(): State {
-  const clips = LINES.filter((l) => l.kept).map((l, i) => ({
-    id: id("c"), in: Math.max(0, l.a - 0.1), out: tail(l.to), zoom: [1, 1.22, 1, 1.1, 1.32, 1, 1.16][i % 7]!,
-  }));
-  const loaf = LINES.find((l) => WORDS[l.from]!.text === "You" && WORDS[l.from + 1]!.text === "can")!;
-  return {
-    clips,
-    layers: [
-      { id: "title", kind: "title", text: "Bread takes two days", at: clips[0]!.in + 0.3, dur: 3.4, place: "bottom" },
-      { id: "loaf", kind: "picture", text: "loaf.jpg", at: loaf.a + 0.5, dur: 3.6, place: "top" },
-    ],
-    captions: { on: true, look: 0, place: "bottom" }, music: 0.3, voice: 0.9, duck: true, clean: true, fixes: {},
-  };
-}
-/** The recording as it comes off the camera. */
-export function raw(): State {
-  return { clips: [{ id: id("c"), in: 0, out: LENGTH, zoom: 1 }], layers: [], captions: { on: false, look: 0, place: "bottom" }, music: 0, voice: 0.9, duck: true, clean: false, fixes: {} };
-}
+const id = (p: string) => p + (++n).toString(36) + "x";
 
 export const len = (c: Clip) => c.out - c.in;
 export const total = (s: State) => s.clips.reduce((a, c) => a + len(c), 0);
@@ -70,10 +56,10 @@ export const layerStart = (s: State, l: Layer) => toTime(s, l.at).t;
 
 /** The clip whose footage comes right before or after this one in the recording. */
 export function around(s: State, c: Clip) {
-  let lo = 0, hi = LENGTH;
+  let [lo, hi] = bounds(c.in);
   for (const o of s.clips) if (o.id !== c.id) {
-    if (o.out <= c.in + 1e-6) lo = Math.max(lo, o.out);
-    if (o.in >= c.out - 1e-6) hi = Math.min(hi, o.in);
+    if (o.out <= c.in + 1e-6 && o.out > lo) lo = Math.max(lo, o.out);
+    if (o.in >= c.out - 1e-6 && o.in < hi) hi = Math.min(hi, o.in);
   }
   return { lo, hi };
 }
@@ -140,8 +126,8 @@ export function wordsOf(c: Clip): [number, number] {
 }
 /** What was cut right after this clip in the recording: null when nothing was. */
 export function gapAfter(s: State, c: Clip | null): { a: number; b: number } | null {
-  const a = c ? c.out : 0;
-  const b = c ? around(s, c).hi : Math.min(...s.clips.map((x) => x.in));
+  const first = s.clips[0]!, a = c ? c.out : bounds(first.in)[0];
+  const b = c ? around(s, c).hi : Math.min(...s.clips.filter((x) => fileAt(x.in) === fileAt(first.in)).map((x) => x.in));
   return b - a > 0.02 ? { a, b } : null;
 }
 export const said = (s: State, a: number, b: number) => { const o: string[] = []; for (let i = a; i <= b; i++) o.push(s.fixes[i] ?? WORDS[i]!.text); return o.join(" "); };
@@ -164,3 +150,6 @@ export function slack(s: State): { a: number; b: number }[] {
   for (const x of out) { const last = one[one.length - 1]; if (last && x.a - last.b < 0.05 && x.a >= last.a) last.b = x.b; else one.push(x); }
   return one;
 }
+
+/** Without words there are no pauses to find. What a shot shows after its first four seconds is where it drags. */
+export const slow = (s: State) => s.clips.filter((c) => len(c) > 4.4).map((c) => ({ a: c.in + 4, b: c.out }));

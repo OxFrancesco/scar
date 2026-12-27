@@ -1,55 +1,43 @@
-// Works every gesture the way a person would and says what the edit became. Real events, real time.
+// Works the editor the way a person would, with real events, and checks after every step that the text and the timeline agree
+// and that the document is a timeline `scar` takes.
+import Ajv from "ajv/dist/2020.js";
+import { readFileSync, writeFileSync } from "node:fs";
 import { open } from "./drive.mjs";
-const only = process.argv[2]?.split(",") ?? ["tape", "column", "words"];
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const st = (p) => p.evaluate(() => { const d = window.desk, s = d.s; let t = 0; return { now: +d.now.toFixed(2), n: s.clips.length, total: +s.clips.reduce((a, c) => a + c.out - c.in, 0).toFixed(2), sel: d.sel && { ...d.sel }, past: d.past.length, ids: s.clips.map((c) => c.id).join(","), clips: s.clips.map((c) => { const a = t; t += c.out - c.in; return [c.id, +a.toFixed(3), +(c.out - c.in).toFixed(3)]; }) }; });
-const diff = (a, b) => `now ${a.now}→${b.now}  clips ${a.n}→${b.n}  length ${a.total}→${b.total}  order ${a.ids === b.ids ? "same" : "changed"}  sel ${JSON.stringify(b.sel)}  undo ${a.past}→${b.past}`;
-async function drag(t, pts, { hold = 0, steps = 14, shot, ms = 14, mouse = false, end = 0 } = {}) {
-  const [a, ...r] = pts; if (mouse) { await t.p.mouse.move(a[0], a[1]); await t.p.mouse.down(); } else await t.touch("touchStart", a[0], a[1]); if (hold) await wait(hold); let [x, y] = a;
-  for (const [u, v] of r) { for (let i = 1; i <= steps; i++) { const px = x + ((u - x) * i) / steps, py = y + ((v - y) * i) / steps; if (mouse) await t.p.mouse.move(px, py); else await t.touch("touchMove", px, py); await wait(ms); } x = u; y = v; }
-  if (end) await wait(end); if (shot) await t.p.screenshot({ path: `out/try-${shot}.png` }); if (mouse) await t.p.mouse.up(); else await t.touch("touchEnd");
+const valid = new Ajv({ strict: false, allowUnionTypes: true }).compile(JSON.parse(readFileSync("schema.json", "utf8"))), wait = (ms) => new Promise((r) => setTimeout(r, ms)), only = process.argv[2]?.split(",") ?? ["wide", "fold", "phone"]; const document_has_text = (s) => s.text > 0; let bad = 0, checks = 0;
+const look = (p) => p.evaluate(() => {
+  const d = window.desk, tl = window.timeline, doc = d.document, of = (q) => [...document.querySelectorAll(q)].map((e) => +e.dataset.w), now = of(".w.now")[0], page = document.querySelector(".page"), w = document.querySelector(".w.now"), r = w?.getBoundingClientRect(), b = page?.getBoundingClientRect();
+  // What plays, worked out from the document alone.
+  let t = 0, here = null; for (const c of doc.clips) { const n = c.out - c.in; if (d.time >= t - 1e-6 && d.time < t + n) here = c.id; t += n; }
+  const drawn = tl.words.filter((q) => q.x >= 0 && q.x + q.w <= innerWidth).map((q) => q.w).sort((a, b) => a - b), text = new Set(of(".w:not(.gone)"));
+  return { doc, len: +t.toFixed(2), n: doc.clips.length, now, seen: !r || (r.top >= b.top - 2 && r.bottom <= b.bottom + 2), sel: d.sel, selText: of(".w.sel"), missing: drawn.filter((i) => !text.has(i)), drawn: drawn.length, text: text.size, order: of(".w:not(.gone)").join(), time: d.time, open: tl.open };
+});
+async function check(p, name, want = () => true) {
+  const s = await look(p), why = []; checks++; if (!valid(s.doc)) why.push(`document: ${valid.errors.slice(0, 2).map((e) => e.instancePath + " " + e.message)}`); if (s.missing.length) why.push(`${s.missing.length} words in the timeline aren't in the text`); if (s.now === undefined && document_has_text(s)) why.push("no spoken word is marked"); if (!s.seen) why.push("the spoken word is out of sight"); if (!want(s)) why.push("not what it should be");
+  if (why.length) bad++; console.log(`  ${why.length ? "WRONG" : "ok   "} ${name}: ${s.n} clips, ${s.len} s, at ${s.time.toFixed(2)}${s.sel ? `, ${s.sel.kind} (${s.selText.length} words)` : ""}${why.length ? " <- " + why.join("; ") : ""}`); return s;
 }
-const tap = async (t, x, y) => { await t.touch("touchStart", x, y); await wait(40); await t.touch("touchEnd"); await wait(120); };
-const step = async (t, name, f) => { const a = await st(t.p); await f(); await wait(1100); const b = await st(t.p); console.log(`  ${name}: ${diff(a, b)}`); return b; };
-const box = (p, q) => p.locator(q).first().boundingBox();
-
-for (const f of only) for (const phone of [true, false]) {
-  const t = await open(f, { phone, theme: phone ? "dark" : "light", q: "at=edit&agent=off&t=46.2" }), p = t.p, k = `${f}-${phone ? "phone" : "desktop"}`, m = { mouse: !phone }; console.log(k); const B = await box(p, ".timeline");
-  if (f !== "words") {
-    const X = f === "tape", cx = B.x + B.width / 2, cy = B.y + B.height * 0.36;
-    const pic = X ? B.y + (phone ? 110 : 95) : B.x + (phone ? 50 : 100), at = (along, c = pic) => (X ? [B.x + along, c] : [c, B.y + along]), L = X ? B.width : B.height, H = X ? L / 2 : L * 0.36;
-    await step(t, "pull and let go", () => drag(t, [at(H + 60), at(H - 60)], { ...m, steps: 8 }));
-    await p.evaluate(() => window.desk.seek(46.2));
-    await step(t, "tap a clip", async () => { const [x, y] = at(H + 20); if (phone) await tap(t, x, y); else await p.mouse.click(x, y); });
-    await wait(400); let s = await st(p); const pps = await p.evaluate(() => window.timeline.scale), sel = s.clips.find((c) => c[0] === s.sel?.id), edge = H + (sel[1] + sel[2] - s.now) * pps, e0 = H + (sel[1] - s.now) * pps;
-    console.log("   edge at", Math.round(e0), Math.round(edge), "of", Math.round(L));
-    if (edge < L - 5) await step(t, "trim the end", () => drag(t, [at(edge - 5), at(edge - 5 - 70)], { ...m, shot: `${k}-trim`, end: 150 }));
-    s = await st(p); const z2 = await p.evaluate(() => window.timeline.scale), c2 = s.clips.find((c) => c[0] === s.sel?.id); const e1 = H + (c2[1] - s.now) * z2;
-    if (e1 > 5) await step(t, "trim the start", () => drag(t, [at(e1 + 5), at(e1 + 5 + 50)], { ...m, end: 150, shot: `${k}-trimin` }));
-    await p.evaluate(() => { window.desk.select(null); window.desk.seek(46.2); }); await wait(400);
-    await step(t, "lift and move", () => drag(t, X ? [at(H + 30), at(H + 30, pic - 40), at(H + (phone ? 120 : 300), pic - 40), at(H + (phone ? 130 : 310), pic - 38)] : [at(H + 8), at(H + 12, pic + 20), at(H + 150, pic + 20), at(H + 156, pic + 20)], { ...m, hold: 500, steps: 18, shot: `${k}-lift` }));
-    await p.evaluate(() => window.desk.undo()); await wait(500);
-    if (!X) await step(t, "slice across", () => drag(t, [[B.x + 20 + (phone ? 0 : 40), B.y + H + 40], [B.x + (phone ? 110 : 160), B.y + H + 41]], { ...m, shot: `${k}-slice` }));
-    else await step(t, "split", async () => { if (phone) await p.getByText("Split").tap(); else await p.keyboard.press("s"); });
-    await p.evaluate(() => { window.desk.select(null); window.desk.seek(46.2); }); await wait(200);
-    const w = X ? at(H, B.y + (phone ? 202 : 170)) : [B.x + (phone ? 120 : 185), B.y + H + 10];
-    await step(t, "pick words and cut", async () => { if (phone) await drag(t, [w, X ? [w[0] + 90, w[1]] : [w[0] + 90, w[1] + 48]], { hold: 480, shot: `${k}-words` }); else await drag(t, [w, X ? [w[0] + 150, w[1]] : [w[0] + 90, w[1] + 48]], { ...m, shot: `${k}-words` }); await wait(150); const b = await st(p); console.log("   chosen", JSON.stringify(b.sel)); if (phone) await p.locator(".act").first().tap(); else await p.keyboard.press("Delete"); });
-    if (phone) { const r = await box(p, X ? ".roller" : ".overview"); await step(t, X ? "roll" : "jump on the whole", () => drag(t, X ? [[r.x + 200, r.y + 30], [r.x + 140, r.y + 30]] : [[r.x + 15, r.y + 200], [r.x + 15, r.y + 260]], { end: 100 })); }
-  } else {
-    const word = async (q) => { const e = p.locator(".w", { hasText: q }).first(); await e.scrollIntoViewIfNeeded(); const b = await e.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-    const a = await word("terrible"), b = [a[0] + 10, a[1] + 36];
-    await step(t, "drag over words", () => drag(t, [a, [a[0] + 40, a[1]], b], { ...m, shot: `${k}-select` })); await p.screenshot({ path: `out/try-${k}-selected.png` });
-    const h = await p.evaluate(() => { const r = document.querySelector(".grip-drop.to").getBoundingClientRect(); return [r.x, r.y + 38]; });
-    await step(t, "pull the drop", () => drag(t, [h, [h[0] + 90, h[1]]], { ...m }));
-    await step(t, "cut", async () => { if (phone) await p.locator(".act").first().tap(); else await p.keyboard.press("Delete"); });
-    const j = p.locator(".join.more").nth(1), jb = await j.boundingBox(); await step(t, "open a cut", async () => { if (phone) await tap(t, jb.x + 1, jb.y + 8); else await p.mouse.click(jb.x + 1, jb.y + 8); }); await wait(400); await p.screenshot({ path: `out/try-${k}-cut.png` });
-    const g = await p.evaluate(() => { const r = document.querySelector(".grip-drop.from").getBoundingClientRect(); return [r.x, r.y + 38]; });
-    await step(t, "pull the strike", () => drag(t, [g, [g[0] - 90, g[1]]], { ...m, shot: `${k}-strike`, end: 100 })); await wait(400);
-    const S = await box(p, ".timeline"); await step(t, "trim in the strip", () => drag(t, [[S.x + S.width / 2 + 6, S.y + S.height / 2], [S.x + S.width / 2 + 60, S.y + S.height / 2]], { ...m, shot: `${k}-strip`, end: 100 }));
-    await p.evaluate(() => { window.desk.select(null); document.querySelector(".page").scrollTop = 0; }); await wait(300);
-    const sec = p.locator("section").nth(1); if (!phone) await sec.hover(); const gr = await sec.locator(".grip").boundingBox();
-    await step(t, "move a part", () => drag(t, [[gr.x + 15, gr.y + 20], [gr.x + 17, gr.y + 60], [gr.x + 17, gr.y + 150]], { ...m, hold: 60, steps: 16, shot: `${k}-move`, end: 150 }));
-  }
-  await p.screenshot({ path: `out/try-${k}-end.png` });
-  await t.done();
+for (const size of only) {
+  console.log(size); const t = await open(size, { theme: size === "fold" ? "dark" : "light", q: "video=talk&agent=off&t=46.2" }), p = t.p, mouse = size === "wide";
+  const drag = async (pts, { hold = 0, steps = 14, end = 0 } = {}) => { const [a, ...r] = pts; let [x, y] = a; if (mouse) { await p.mouse.move(x, y); await p.mouse.down(); } else await t.touch("touchStart", x, y); if (hold) await wait(hold); for (const [u, v] of r) { for (let i = 1; i <= steps; i++) { const q = [x + ((u - x) * i) / steps, y + ((v - y) * i) / steps]; if (mouse) await p.mouse.move(...q); else await t.touch("touchMove", ...q); await wait(14); } x = u; y = v; } if (end) await wait(end); if (mouse) await p.mouse.up(); else await t.touch("touchEnd"); await wait(850); };
+  const tap = async (x, y) => { if (mouse) await p.mouse.click(x, y); else { await t.touch("touchStart", x, y); await wait(40); await t.touch("touchEnd"); } await wait(650); }, word = async (q) => { const e = p.locator(".w:not(.gone)", { hasText: q }).first(); await e.scrollIntoViewIfNeeded(); await wait(150); const b = await e.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; }, act = async (label) => { await p.getByRole("button", { name: label, exact: true }).last().click(); await wait(650); };
+  const track = async () => { const b = await p.locator(".track").boundingBox(), l = await p.evaluate(() => window.timeline.o.lanes); return { mid: b.x + b.width / 2, pics: b.y + l.pics[0] + l.pics[1] / 2, words: b.y + l.words[0] + l.words[1] / 2, w: b.width }; }, handle = async (i) => p.evaluate((i) => { const r = document.querySelectorAll(".grip-drop")[i].getBoundingClientRect(); return [r.x, r.y + 36]; }, i), free = () => p.evaluate(() => window.desk.select(null)).then(() => wait(350));
+  let s = await check(p, "opened");
+  if (size === "phone") { await tap(195, (await p.locator(".handle").boundingBox()).y + 10); await check(p, "timeline opened with a tap", (x) => x.open === 1); }
+  let T = await track(); await drag([[T.mid + 60, T.pics], [T.mid - 150, T.pics]]); await check(p, "pulled the timeline, text follows", (x) => x.time > s.time + 1);
+  await tap(...(await word("terrible"))); s = await check(p, "tapped a word, timeline follows", (x) => Math.abs(x.time - 8.5) < 0.6 && x.selText.length === 1);
+  await free(); const a = await word("People"), z = await word("croissants"); await drag([a, [a[0] + 20, a[1]], z]); s = await check(p, "chose words in the text", (x) => x.sel?.kind === "words" && x.selText.length > 4); const was = s; await act("Cut"); s = await check(p, "struck them", (x) => x.len < was.len - 2 && !x.sel);
+  await p.evaluate(() => window.desk.undo()); await wait(500); await check(p, "undid it", (x) => Math.abs(x.len - was.len) < 0.01);
+  await tap(...(await word("terrible"))); await free(); T = await track(); await tap(T.mid + 12, T.pics); s = await check(p, "chose a clip in the timeline, its words are chosen in the text", (x) => x.sel?.kind === "clip" && x.selText.length > 2);
+  const edge = (side) => p.evaluate((side) => { const d = window.desk, tl = window.timeline; let a = 0; for (const c of d.s.clips) { if (c.id === d.sel.id) return tl.cv.getBoundingClientRect().x + tl.pos(side === "in" ? a : a + c.out - c.in); a += c.out - c.in; } }, side);
+  let x = await edge("out"); const n0 = s.text; await drag([[x - 5, T.pics], [x - 5 - 80, T.pics]], { end: 120 }); s = await check(p, "trimmed its end in the timeline, words struck in the text", (q) => q.text < n0); const n1 = s.text; x = await edge("out"); await drag([[x - 5, T.pics], [x - 5 + 70, T.pics]], { end: 120 }); s = await check(p, "pulled it back, words are back", (q) => q.text > n1);
+  const g = await handle(1), len = s.len; await drag([g, [g[0] - (size === "wide" ? 90 : 60), g[1]]], { end: 120 }); s = await check(p, "pulled its end in the text, timeline follows", (q) => q.len < len - 0.05 && q.sel?.kind === "clip"); await free();
+  await p.evaluate(() => { const d = window.desk, c = d.s.clips[7]; let a = 0; for (const q of d.s.clips.slice(0, 7)) a += q.out - q.in; d.seek(a + (c.out - c.in) / 2); }); await wait(400); T = await track(); const before = await look(p), order = before.order; await drag([[T.mid + 10, T.pics], [T.mid + 14, T.pics - 34], [T.mid + Math.min(300, T.w * 0.36), T.pics - 36]], { hold: 560, steps: 20 }); await check(p, "moved a clip in the timeline, sentences changed places", (q) => q.order !== order && q.text === before.text && Math.abs(q.len - before.len) < 0.01); await free();
+  const p0 = await look(p), order2 = p0.order; await p.evaluate(() => { document.querySelector(".page").scrollTop = 0; }); await wait(250); const sec = p.locator("section").first(); if (mouse) await sec.hover(); const b = await sec.locator(".grip").boundingBox(); await drag([[b.x + 15, b.y + 16], [b.x + 17, b.y + 50], [b.x + 17, b.y + 150]], { hold: 60, end: 150 }); await wait(500); await check(p, "moved a paragraph, clips changed places", (q) => q.order !== order2 && Math.abs(q.len - p0.len) < 0.3);
+  if (size !== "wide") { const r = await p.locator(".roller").boundingBox(), t0 = (await look(p)).time; await drag([[r.x + r.width * 0.6, r.y + r.height / 2], [r.x + r.width * 0.6 - 60, r.y + r.height / 2]], { end: 120 }); await check(p, "rolled", (q) => q.time > t0 + 0.2 && q.time < t0 + 1.2); }
+  const v = (await look(p)); await p.evaluate(() => { const d = window.desk; d.select({ kind: "clip", id: d.s.clips[5].id }); d.begin(); d.ask(); }); await wait(3400); const held = (await look(p)).n; await p.evaluate(() => window.desk.commit()); await wait(900); s = await check(p, "Claude waited while something was held", (q) => held === v.n && q.len < v.len); await p.locator(".agent .btn").first().click(); await wait(600); await check(p, "undid Claude's cuts", (q) => Math.abs(q.len - v.len) < 0.05);
+  // Opening the Fold and going on: nothing is lost.
+  if (size === "phone") { const m = await look(p); await p.setViewportSize({ width: 720, height: 844 }); await wait(700); await check(p, "unfolded", (q) => Math.abs(q.time - m.time) < 0.01 && q.len === m.len && q.sel?.kind === m.sel?.kind); await p.setViewportSize({ width: 390, height: 844 }); await wait(700); await check(p, "folded again", (q) => q.open === 1 && Math.abs(q.time - m.time) < 0.01); await tap(195, (await p.locator(".handle").boundingBox()).y + 10); await check(p, "timeline closed", (q) => q.open === 0); }
+  writeFileSync(`out/${size}.json`, JSON.stringify((await look(p)).doc, null, 2)); await t.done();
+  const m = await open(size, { theme: "dark", q: "video=loaf&agent=off&t=17" }); const q = await m.p.evaluate(() => ({ text: !!document.querySelector(".page"), files: new Set(window.desk.document.clips.map((c) => c.src)).size })); await wait(200); await m.p.evaluate(() => window.desk.ask()); await wait(3000); s = await check(m.p, `no speech: ${q.text ? "WITH" : "no"} text, ${q.files} files, Claude shortened long shots`, (x) => !q.text && x.len < 33); writeFileSync(`out/${size}-mute.json`, JSON.stringify(s.doc, null, 2)); await m.done();
+  const o = await open(size, { theme: "light", q: "agent=off" }); await o.p.getByText("Open a video").click(); await wait(500); const e0 = await o.p.evaluate(() => !!document.querySelector(".page")); await o.p.waitForSelector(".page", { timeout: 15000 }); await wait(500); const e1 = await o.p.evaluate(() => [!!document.querySelector(".page"), window.desk.agent.text]); await o.p.screenshot({ path: `out/new-${size}.png` }); await o.p.waitForFunction(() => window.desk.heard === Infinity, null, { timeout: 20000 }); await wait(300); await check(o.p, `new file: timeline first (${!e0}), text once words are heard (${e1[0]}, "${e1[1]}")`, (x) => !e0 && e1[0] && x.n === 1 && x.text > 300); await o.done();
 }
+console.log(`${checks} checks, ${bad} wrong`);

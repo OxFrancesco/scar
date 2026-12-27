@@ -1,6 +1,5 @@
+// The editor at every size, light and dark, with speech and without, and on a phone with the timeline open.
 import { open } from "./drive.mjs";
-const only = process.argv[2]?.split(",") ?? ["words", "tape", "column"];
-await Promise.all(only.flatMap((f) => [false, true].map(async (phone) => { for (const theme of ["dark", "light"]) {
-  const t = await open(f, { phone, theme, q: "at=edit&agent=off&t=46.2" }); await t.p.waitForTimeout(300);
-  await t.p.screenshot({ path: `out/${f}-${phone ? "phone" : "desktop"}-${theme}.png` }); await t.done();
-} })));
+const views = [["talk", "video=talk&t=46.2"], ["mute", "video=loaf&t=17"]], jobs = [];
+for (const size of ["wide", "fold", "phone"]) for (const theme of ["light", "dark"]) for (const [name, q] of [...views, ...(size === "phone" ? [["talk-open", "video=talk&t=46.2&open=1"]] : [])]) jobs.push(async () => { const t = await open(size, { theme, q: `${q}&agent=off` }); await t.p.waitForTimeout(350); await t.p.screenshot({ path: `out/${{ wide: "desktop", fold: "fold", phone: "phone" }[size]}-${name}-${theme}.png` }); await t.done(); });
+const next = async () => { for (let j; (j = jobs.shift());) await j(); }; await Promise.all([next(), next(), next()]);

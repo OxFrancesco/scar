@@ -54,16 +54,18 @@ export class Speed {
 export const buzz = (ms = 5) => { try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); } catch { /* Not every phone lets a page do this. */ } };
 
 type Loop = (dt: number) => boolean | void;
-const loops = new Set<Loop>();
+const loops = new Map<Loop, boolean>();
 let last = 0, on = false, asked = false;
 /** Runs until it has nothing left to do. `wake` starts it again. */
-export function loop(f: Loop) { loops.add(f); wake(); return () => loops.delete(f); }
+export function loop(f: Loop, stays = false) { loops.set(f, stays); wake(); return () => void loops.delete(f); }
+/** Ends what the screen before this one was drawing. */
+export const clearLoops = () => { for (const [f, stays] of loops) if (!stays) loops.delete(f); };
 export function wake() { asked = true; if (!on) { on = true; last = now(); requestAnimationFrame(frame); } }
 function frame() {
   const t = now(), dt = Math.min(0.05, (t - last) / 1000);
   last = t; asked = false;
   let busy = false;
-  for (const f of loops) if (f(dt)) busy = true;
+  for (const f of [...loops.keys()]) if (f(dt)) busy = true;
   if (busy || asked) requestAnimationFrame(frame); else on = false;
 }
 

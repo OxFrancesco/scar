@@ -66,8 +66,8 @@ const SCRIPT: string[][] = [
   ],
 ];
 
-export type Word = { i: number; text: string; t0: number; t1: number; section: number; filler: boolean; line: number };
-export const WORDS: Word[] = [];
+type Said = { i: number; text: string; t0: number; t1: number; section: number; filler: boolean };
+export const WORDS: Said[] = [];
 export const LINES: { a: number; b: number; kept: boolean; section: number; from: number; to: number }[] = [];
 
 // A small repeatable random, so every visit shows the same recording.
@@ -89,7 +89,7 @@ SCRIPT.forEach((lines, section) => {
       const letters = tok.replace(/[^a-z]/gi, "").length;
       const len = (0.115 + 0.047 * letters + rnd() * 0.05) * 1.1;
       if (filler) t += 0.12;
-      WORDS.push({ i: WORDS.length, text: tok, t0: t, t1: t + len, section, filler: filler || /^um,?$/i.test(tok), line: LINES.length });
+      WORDS.push({ i: WORDS.length, text: tok, t0: t, t1: t + len, section, filler: filler || /^um,?$/i.test(tok) });
       t += len + 0.025;
       if (/[.]$/.test(tok)) t += 0.34 + rnd() * 0.12;
       else if (/,$/.test(tok)) t += 0.15 + rnd() * 0.08;
@@ -103,25 +103,7 @@ SCRIPT.forEach((lines, section) => {
 });
 export const LENGTH = t + 0.4;
 
-/** Where to cut between word k-1 and word k: just before k starts, never inside either. */
-export function border(k: number): number {
-  if (k <= 0) return Math.max(0, WORDS[0]!.t0 - 0.12);
-  if (k >= WORDS.length) return Math.min(LENGTH, WORDS[WORDS.length - 1]!.t1 + 0.18);
-  const a = WORDS[k - 1]!.t1, b = WORDS[k]!.t0;
-  return b - a < 0.2 ? (a + b) / 2 : b - 0.1;
-}
-/** Where a clip that ends with word k stops. */
-export function tail(k: number): number {
-  const next = WORDS[k + 1]?.t0 ?? LENGTH;
-  return Math.min(WORDS[k]!.t1 + 0.14, (WORDS[k]!.t1 + next) / 2);
-}
-
-/** First word that ends after this moment of the recording. */
-export function wordAfter(s: number): number {
-  let lo = 0, hi = WORDS.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (WORDS[m]!.t1 > s) hi = m; else lo = m + 1; }
-  return lo;
-}
+const wordAfter = (s: number) => { let lo = 0, hi = WORDS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (WORDS[m]!.t1 > s) hi = m; else lo = m + 1; } return lo; };
 
 /** Loudness of the voice, 0 to 1. */
 export function loud(s: number): number {
