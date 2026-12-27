@@ -1,6 +1,6 @@
 // One decoder on one video track. It finds the exact picture for a moment, or hands out pictures in order.
 //
-// The rules are those of the native engine (blotion/native.c): the picture at `t` is the last one that starts at or before it. After a jump,
+// The rules are those of the native engine (scar/native.c): the picture at `t` is the last one that starts at or before it. After a jump,
 // only pictures from the keyframe on count. When a keyframe turns out to be none, the decoder starts at an earlier one.
 
 import { EncodedPacket, EncodedPacketSink, type InputVideoTrack } from "mediabunny"
