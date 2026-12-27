@@ -140,7 +140,10 @@ fn words_of(l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs } fails { bloti
 /// What fits into a group of words. Widths are at full size, times in milliseconds of the video.
 @derive(Copy)
 struct Room { width: f64, gap: f64, lines: u64, hold: f64 }
-/// A pause this long, in milliseconds, ends a group.
+/// A silence this long in the recording, in milliseconds, ends a phrase and so a group, whether it's cut out or not. `--tight` cuts at such silences,
+/// so there most groups belong to one clip.
+const BREATH: f64 = 500.0
+/// A silence this long in the video keeps words apart in any case.
 const PAUSE: f64 = 700.0
 
 /// How full the words `from` to `to` make a group, 1 being all of it, or `.None` when they don't fit.
@@ -175,7 +178,7 @@ fn groups(words: Vec<blotion.Caption>, wide: [f64], m: Room, speed: f64) -> Vec<
     let a: u64 = 0
     while a < n {
         let b = a + 1
-        while b < n && !ends_sentence(words[b - 1].text) && (words[b].startMs - words[b - 1].endMs) / speed <= PAUSE { b += 1 }
+        while b < n && !ends_sentence(words[b - 1].text) && (words[b].startMs - words[b - 1].endMs) / speed < BREATH { b += 1 }
         // The cheapest way to each word, from the start on.
         let best: Vec<f64> = Vec.filled<f64>(b - a + 1, 1.0e18f64)
         let back: Vec<u64> = Vec.filled<u64>(b - a + 1, 0u64)
