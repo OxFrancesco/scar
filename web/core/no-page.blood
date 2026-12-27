@@ -1,0 +1,7 @@
+namespace edit
+
+// Takes the place of `edit/page.blood` and `page.blood` in the small core, which has no HTML.
+
+fn no_pages() -> scar.Refused { scar.Refused { why: "this core has no HTML. Use core.wasm for timelines with html layers" } }
+fn Stage.page(mut s: Stage, mut f: scar.Frame, i: u64, t: f64, whole: bool, look: scar.Look) needs { scar.Native, std.sys.Fs } fails { scar.Refused } { let _ = (s.w, f.w, i, t, whole, look.opacity); fail no_pages() }
+fn Core.html(mut c: Core, i: u64, t: f64, w: u64, h: u64, mut out: [u8]) -> u32 needs { scar.Native, std.sys.Fs } fails { scar.Refused } { let _ = (c.scale, i, t, w, h, out.len); fail no_pages() }

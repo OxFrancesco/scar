@@ -1,10 +1,10 @@
-// words.ts TIMELINE.json …: the core and `blotion check --json` have to say the same about each file, word for word.
+// words.ts TIMELINE.json …: the core and `scar check --json` have to say the same about each file, word for word.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { basename, dirname } from "node:path"
 import { Core, type Facts } from "../core/core"
 
-const blotion = process.env.BLOTION ?? "blotion"
-const ask = (dir: string, ...words: ReadonlyArray<string>) => JSON.parse(Bun.spawnSync([blotion, ...words, "--json"], { cwd: dir }).stdout.toString())
+const scar = process.env.SCAR_COMMAND ?? "scar"
+const ask = (dir: string, ...words: ReadonlyArray<string>) => JSON.parse(Bun.spawnSync([scar, ...words, "--json"], { cwd: dir }).stdout.toString())
 const module = await WebAssembly.compile(readFileSync(new URL("../build/core.wasm", import.meta.url)))
 let bad = 0
 for (const file of process.argv.slice(2)) {

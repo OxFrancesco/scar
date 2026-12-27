@@ -1,9 +1,9 @@
-// Serves the proof page, the core, and the files beside a timeline. `blotion` tells what's in them.
+// Serves the proof page, the core, and the files beside a timeline. `scar` tells what's in them.
 import { basename, resolve } from "node:path"
 import { type Browser, chromium } from "playwright-core"
 import type { Page } from "./page"
 
-export const blotion = process.env.BLOTION ?? "blotion"
+export const scar = process.env.SCAR_COMMAND ?? "scar"
 export const run = (cmd: ReadonlyArray<string>) => { const r = Bun.spawnSync([...cmd]); return { out: r.stdout.toString(), err: r.stderr.toString(), code: r.exitCode } }
 
 export const serve = async (dir: string) => {
@@ -18,7 +18,7 @@ export const serve = async (dir: string) => {
       if (u.pathname === "/") return new Response(`<!doctype html><meta charset=utf-8><title>Scar proof</title><style>body{margin:0;background:#222}canvas{display:block;max-width:100vw;max-height:100vh}</style><canvas></canvas><script type=module src=/page.js></script>`, { headers: { "content-type": "text/html" } })
       if (u.pathname === "/page.js") return new Response(script, { headers: { "content-type": "text/javascript" } })
       if (u.pathname === "/core.wasm") return new Response(Bun.file(process.env.CORE ?? `${import.meta.dir}/../build/core.wasm`), { headers: { "content-type": "application/wasm" } })
-      if (u.pathname === "/probe") { const a = JSON.parse(run([blotion, "probe", path, "--json"]).out); return Response.json(a.ok ? a.files[0] : a.errors[0].message) }
+      if (u.pathname === "/probe") { const a = JSON.parse(run([scar, "probe", path, "--json"]).out); return Response.json(a.ok ? a.files[0] : a.errors[0].message) }
       if (u.pathname === "/file") {
         const f = Bun.file(path)
         if (!await f.exists()) return new Response(null, { status: 404 })

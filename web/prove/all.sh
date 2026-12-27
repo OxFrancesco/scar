@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# all.sh DIR OUT: builds both cores, makes the footage in DIR, and runs every proof. Pictures go to OUT. Needs `blotion` in the PATH, bun and Chromium.
+# all.sh DIR OUT: builds both cores, makes the footage in DIR, and runs every proof. Pictures go to OUT. Needs `scar` in the PATH, bun and Chromium.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); d=$1; o=$2
 "$here/../core/build.sh"; "$here/../core/build.sh" --no-html

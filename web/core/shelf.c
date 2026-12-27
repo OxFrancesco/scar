@@ -1,5 +1,5 @@
 // What the core needs from outside Blood when there's no ffmpeg and no disk: the files and facts that the page hands over, and FreeType and HarfBuzz.
-// `build.sh` puts the part of `blotion/native.c` that sets type into `type.inc`, so letters come out as they do in a render.
+// `scar/type.c` is the file that native renders are built from, so letters come out as they do there.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -87,8 +87,8 @@ size_t PAGE(shelf_wants)(uint8_t *out, size_t room) {
 }
 void shelf_take(const uint8_t *path, size_t n, uint8_t *out, size_t room) { Item *x = item(path, n, 0); if (x && x->data) memcpy(out, x->data, room < x->n ? room : x->n); }
 
-uint64_t blot_why(uint8_t *out, size_t n) { size_t k = strlen(why); if (k > n) k = n; memcpy(out, why, k); return k; }
-uint64_t edit_why(uint8_t *out, size_t n) { return blot_why(out, n); }
+uint64_t scar_why(uint8_t *out, size_t n) { size_t k = strlen(why); if (k > n) k = n; memcpy(out, why, k); return k; }
+uint64_t edit_why(uint8_t *out, size_t n) { return scar_why(out, n); }
 int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, size_t n, uint8_t *names, size_t room) {
   Item *x = item(path, pn, 0); (void)all;
   if (!x || !x->known || n < 15) FAIL("the page has said nothing about it");
@@ -101,14 +101,14 @@ int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, si
 int32_t edit_same(const uint8_t *a, size_t n, const uint8_t *b, size_t m) { return n == m && !memcmp(a, b, n); }
 
 // A dry run opens a file to learn its size, and never asks for its pictures.
-int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads) { Item *x = item(path, n, 0); (void)threads; if (!x || !x->known) FAIL("the page has said nothing about it"); return x - shelf + 1; }
-int32_t blot_video_info(int64_t h, int64_t *out, size_t n) {
+int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads) { Item *x = item(path, n, 0); (void)threads; if (!x || !x->known) FAIL("the page has said nothing about it"); return x - shelf + 1; }
+int32_t scar_video_info(int64_t h, int64_t *out, size_t n) {
   if (n < 6) return -1;
   const int64_t *f = shelf[h - 1].facts;
   out[0] = f[0]; out[1] = f[1]; out[2] = f[5]; out[3] = f[4]; out[4] = f[8]; out[5] = f[10];
   return 0;
 }
-double blot_clock(void) { return 0; }
+double scar_clock(void) { return 0; }
 
 // There's no disk and no clock here. Without these the C library asks the page for both.
 #define NO(name, ...) uint16_t __wasi_##name(__VA_ARGS__) { return 52; }
@@ -122,7 +122,7 @@ _Noreturn void abort(void) { __builtin_trap(); }
 
 // How loud a file is, a number for every 10 ms, which the page keeps here as `NAME levels`. One at a time.
 static struct { const float *at; size_t n; } heard;
-int64_t blot_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, size_t fn, double from, double len, int32_t rate) {
+int64_t scar_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, size_t fn, double from, double len, int32_t rate) {
   uint8_t name[1024]; (void)filter; (void)fn; (void)len;
   Item *x = NULL;
   if (n + 7 <= sizeof name) { memcpy(name, path, n); memcpy(name + n, " levels", 7); x = item(name, n + 7, 1); }
@@ -131,24 +131,29 @@ int64_t blot_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, si
   heard.at = (const float *)x->data + (at < all ? at : all); heard.n = at < all ? all - at : 0;
   return 1;
 }
-void blot_audio_take(int64_t h, float *out, size_t n) { (void)h; memset(out, 0, n * 4); memcpy(out, heard.at, (n < heard.n ? n : heard.n) * 4); }
+void scar_audio_take(int64_t h, float *out, size_t n) { (void)h; memset(out, 0, n * 4); memcpy(out, heard.at, (n < heard.n ? n : heard.n) * 4); }
 
 // ---------------------------------------------------------------- type
 
-static char *checked_text(const uint8_t *path, size_t n, int font) { (void)font; char *t = malloc(n + 1); if (t) { memcpy(t, path, n); t[n] = 0; } return t; }
+void scar_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+void scar_say(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(why, sizeof why, f, a); va_end(a); }
+char *scar_checked_font(const uint8_t *path, size_t n) { char *t = malloc(n + 1); if (t) { memcpy(t, path, n); t[n] = 0; } return t; }
 static FT_Error shelf_face(FT_Library lib, const char *path, FT_Long i, FT_Face *f) {
   Item *x = item((const uint8_t *)path, strlen(path), 0);
   return x && x->data ? FT_New_Memory_Face(lib, x->data, x->n, i, f) : 1;
 }
+#undef FAIL
+#undef P
+#undef H
 #define FT_New_Face shelf_face
-#define blot_font_open open_font
-#define blot_shape shape_line
-#include "type.inc"
-#undef blot_font_open
-#undef blot_shape
+#define scar_font_open open_font
+#define scar_shape shape_line
+#include "type.c"
+#undef scar_font_open
+#undef scar_shape
 
 // A font is opened once, however often the timeline is read again.
-int64_t blot_font_open(const uint8_t *path, size_t n) {
+int64_t scar_font_open(const uint8_t *path, size_t n) {
   Item *x = item(path, n, 0);
   if (x && x->font) return x->font;
   int64_t h = open_font(path, n);
@@ -162,7 +167,7 @@ typedef struct { uint64_t key; int64_t h; double size, weight, tracking; uint32_
 static Shaped *kept;
 static uint32_t kept_n;
 static uint64_t stir(uint64_t h, const void *p, size_t n) { const uint8_t *b = p; for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3; return h ^ h >> 29; }
-int64_t blot_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
+int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
   Face *f = P(h);
   if (*f->tune || f->back || n > 64) return shape_line(h, size, weight, tracking, s, n, out, cap);
   double set[4] = {size, weight, tracking, (double)h};

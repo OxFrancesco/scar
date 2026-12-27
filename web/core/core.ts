@@ -27,7 +27,7 @@ interface Exports {
   readonly core_sounds: (h: bigint) => number
 }
 
-/** What a file holds, as `blotion probe` tells it. Sizes are upright and times are seconds. */
+/** What a file holds, as `scar probe` tells it. Sizes are upright and times are seconds. */
 export interface Facts {
   readonly kind: "video" | "picture" | "sound"
   readonly width?: number
@@ -168,7 +168,7 @@ export class Core {
     if (answer.ok) this.answer = answer
     return answer
   }
-  /** Takes in a timeline, with the checks and the words of `blotion check`. With a mistake in it, the one before stays. */
+  /** Takes in a timeline, with the checks and the words of `scar check`. With a mistake in it, the one before stays. */
   load(doc: string): Answer {
     const b = encoder.encode(doc)
     const [at] = this.put(b)

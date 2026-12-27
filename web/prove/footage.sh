@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # footage.sh DIR: footage and timelines for the comparisons. The clips of `edit/prove/footage.sh`, which count their frames in squares, and others with
-# the colours spelled out: BT.709 in limited and in full range, BT.601, and one that says nothing. Needs `blotion` for the font.
+# the colours spelled out: BT.709 in limited and in full range, BT.601, and one that says nothing. Needs `scar` for the font.
 set -euo pipefail
 d=$1; here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$d"
 bash "$here/../../edit/prove/footage.sh" "$d" 12

@@ -17,7 +17,7 @@ flags="--target=wasm32-wasip1 -O2 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-lega
 mkdir -p "$ob"
 if ! [ -s "$ob/type.a" ]; then
   mkdir -p "$ob/ft"
-  # Outlines only: TrueType and CFF, with variable fonts, as `native.c` uses them.
+  # Outlines only: TrueType and CFF, with variable fonts, as `type.c` uses them.
   printf '%s\n' 'FT_USE_MODULE( FT_Driver_ClassRec, tt_driver_class )' 'FT_USE_MODULE( FT_Driver_ClassRec, cff_driver_class )' 'FT_USE_MODULE( FT_Module_Class, psaux_module_class )' 'FT_USE_MODULE( FT_Module_Class, psnames_module_class )' 'FT_USE_MODULE( FT_Module_Class, sfnt_module_class )' 'FT_USE_MODULE( FT_Renderer_Class, ft_smooth_renderer_class )' > "$ob/ft/modules.h"
   for f in base/ftsystem base/ftinit base/ftdebug base/ftbase base/ftbitmap base/ftmm base/ftsynth base/ftglyph truetype/truetype cff/cff psaux/psaux psnames/psnames sfnt/sfnt smooth/smooth gzip/ftgzip; do
     $cc -DFT2_BUILD_LIBRARY -DFT_CONFIG_MODULES_H='"'"$ob/ft/modules.h"'"' -I"$ft/include" -w -c "$ft/src/$f.c" -o "$ob/ft/$(basename $f).o" &
@@ -26,8 +26,8 @@ if ! [ -s "$ob/type.a" ]; then
   "$kit/$sdk/bin/llvm-ar" rcs "$ob/type.a" "$ob"/ft/*.o "$ob/harfbuzz.o"
 fi
 node "$here/assemble.mjs" "$root" "$ws" $less
-node "$here/stubs.mjs" "$root/blotion/native.blood" "$root/edit/files.blood" "$here/shelf.c" "$ws/type.inc" > "$ob/stubs.c"
-$cc -std=gnu2x -Wall -I"$ws" -I"$ft/include" -I"$hb/src" -c "$here/shelf.c" -o "$ob/shelf.o"
+node "$here/stubs.mjs" "$root/scar/native.blood" "$root/edit/files.blood" "$here/shelf.c" "$root/scar/type.c" > "$ob/stubs.c"
+$cc -std=gnu2x -Wall -I"$root/scar" -I"$ft/include" -I"$hb/src" -c "$here/shelf.c" -o "$ob/shelf.o"
 $cc -std=gnu2x -w -c "$ob/stubs.c" -o "$ob/stubs.o"
 # Blood brings its own small C library, malloc included, and the rest comes from wasi-libc. Where both have something, Blood's comes first.
 lib=$kit/$sdk/share/wasi-sysroot/lib/wasm32-wasip1

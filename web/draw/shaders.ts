@@ -1,5 +1,5 @@
 // The shaders. Pixels are counted from the top left, as Scar counts them, and colours are multiplied by how solid they are.
-// The rules for edges, for sampling and for pictures that shrink are those of `blotion/frame.blood`, `video.blood` and `warp.blood`.
+// The rules for edges, for sampling and for pictures that shrink are those of `scar/frame.blood`, `video.blood` and `warp.blood`.
 
 export const VERTEX = `#version 300 es
 uniform vec4 u_area;
@@ -153,7 +153,7 @@ void main() {
 }`
 
 // Transitions. The mixes come from GL Transitions (https://github.com/gl-transitions/gl-transitions), each under the MIT licence, as Scar has them in
-// `blotion/gl.blood`, where their authors are named. `x` and `y` run from the bottom left there.
+// `scar/gl.blood`, where their authors are named. `x` and `y` run from the bottom left there.
 const JOIN = `${HEAD}
 uniform sampler2D u_a, u_b;
 uniform vec2 u_size;

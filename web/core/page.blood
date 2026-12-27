@@ -1,0 +1,15 @@
+namespace edit
+
+// Pages of HTML as pictures, beside `edit/page.blood`. The small core has `no-page.blood` in place of both.
+
+/// Draws the page of layer `i` by itself, `w` by `h` pixels large. The list only says where it goes.
+fn Core.html(mut c: Core, i: u64, t: f64, w: u64, h: u64, mut out: [u8]) -> u32 needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let g = scar.Frame.glass(w, h)
+    let l = c.stage[0].t.layers[i].clone()
+    let (kx, ky) = (c.stage[0].kx, c.stage[0].ky)
+    let o = l.shot.box
+    let words = if kx == 1.0 && ky == 1.0 { l.words.clone() } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale($kx,$ky)\">${l.words}</div>" }
+    c.stage[0].web.time = .Some(t)
+    g.html_in(mut c.stage[0].web, words, scar.Place { x: 0.0, y: 0.0, w: o.w * kx, h: o.h * ky })?
+    planes(g.px.view_of(), g.alpha.view_of(), mut out)
+}

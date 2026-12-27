@@ -1,6 +1,6 @@
 namespace edit
 
-// The editor's timeline for a page: it reads and checks like `blotion check`, and says for every frame what to draw instead of drawing it.
+// The editor's timeline for a page: it reads and checks like `scar check`, and says for every frame what to draw instead of drawing it.
 // The page hands over files by the names the timeline uses, and what it found out about footage. Nothing here opens anything.
 
 shareable extern service Shelf {
@@ -41,42 +41,31 @@ layer Named: std.sys.Process needs { std.sys.Process, Shelf } {
     ..
 }
 
-/// How loud a file is in steps of 10 ms. The page listens to it once and hands that over beside the file, as if it were sound with 100 samples a second.
-fn levels(path: str, from: f64, seconds: f64) -> Vec<f64> needs { blotion.Native } fails { blotion.Refused } {
-    let p = std.bytes.of_str(path)
-    let h = blotion.Native.audio_open(p.view_of(), p.view_of()[0..0], from, seconds, 100)
-    if h < 0 { fail blotion.Refused { why: "the page hasn't listened to $path" } }
-    let n = (seconds * 100.0 + 0.5).to_u64()
-    let b: Vec<f32> = Vec.filled<f32>(n, 0.0f32)
-    blotion.Native.audio_take(h, mut b.items.slice_mut(0, n))
-    [x.to_f64() for x in b]
-}
-
 /// Letters that are drawn: line `line` of layer `layer`. Only the latest stay, because a mask of every word doesn't fit in a phone.
 @derive(Copy)
 struct Drawn { layer: u64, line: u64 }
 const DRAWN: u64 = 24
 
 /// A timeline and everything made from it. `stage` is empty until a timeline without mistakes came in.
-struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: blotion.Setter, slots: Vec<str>, frame: blotion.Frame, names: Vec<f64>, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
+struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
 
 fn Core.new(scale: f64) -> Core {
-    let f = blotion.Frame.new(2, 2)
+    let f = scar.Frame.new(2, 2)
     f.plan = true
     f.telling = true
-    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: blotion.Setter.new(), slots: [], frame: move f, names: [], drawn: [], list: [], head: 0, reply: "" }
+    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [] }, frame: move f, names: [], drawn: [], list: [], head: 0, reply: "" }
 }
 
-/// The answer to a page, with the words and the members that `blotion check --json` has.
+/// The answer to a page, with the words and the members that `scar check --json` has.
 fn Core.say(mut c: Core, problems: Vec<Problem>, warnings: Vec<Problem>, more: str) { c.reply = "{\"ok\":${problems.len() == 0}$more,\"errors\":[${listed(problems)}],\"warnings\":[${listed(warnings)}]}" }
 
 /// Takes in a timeline. With a mistake in it, the one before stays.
-fn Core.take(mut c: Core, v: std.json.Value) needs { blotion.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
+fn Core.take(mut c: Core, v: std.json.Value) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
     let d = Desk.new("")
     d.walk(v, c.schema, c.schema, "")
     let t = d.timeline(v)
     if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
-    let made: Option<Stage> = try { .Some(c.staged(mut d, move t, v)?) } catch { blotion.Refused { why } => { d.bad("", why); .None } }
+    let made: Option<Stage> = try { .Some(c.staged(mut d, move t, v)?) } catch { scar.Refused { why } => { d.bad("", why); .None } }
     let .Some(s) = made else { c.say(d.problems, d.warnings, ""); return }
     if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
     c.names = [std.hash.wyhash(f.path, 6).to_f64() for f in s.files]
@@ -88,60 +77,31 @@ fn Core.take(mut c: Core, v: std.json.Value) needs { blotion.Native, Probe, Shel
     c.v = v.clone()
 }
 
-/// What `Stage.new` does, but for what only shows on some frames: letters wait until they're on screen. Colour tables, drawings, pages and letters
-/// that stay the same come from the stage before.
-fn Core.staged(mut c: Core, mut d: Desk, move t: Timeline, v: std.json.Value) -> Stage needs { blotion.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { blotion.Refused } {
+/// What `Stage.new` does, but letters wait until they're on screen, and drawings, colour tables and fonts come from the stage before.
+fn Core.staged(mut c: Core, mut d: Desk, move t: Timeline, v: std.json.Value) -> Stage needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { scar.Refused } {
     // Photographs go to the graphics card as the browser read them, so they're laid like footage with one picture.
     for f in mut d.files { if f.codec != "svg" { f.picture = false } }
-    let (w, h) = (even(t.w * c.scale), even(t.h * c.scale))
-    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), art: true, named: d.named.clone(), t: move t }
-    let had = c.stage.len() > 0
-    if had { std.mem.swap(mut s.pics, mut c.stage[0].pics); std.mem.swap(mut s.luts, mut c.stage[0].luts) }
-    for i in 0..s.t.clips.len() {
-        let pic = s.picture_of(s.t.clips[i].file, s.t.clips[i].shot.clone())?
-        s.clip_pics.push(pic)
-        let lut = s.lut_of(s.t.clips[i].grade.clone())?
-        s.clip_luts.push(lut)
-        s.sides.push(blotion.Options.parse(if s.t.clips[i].side == "" { "{}" } else { "{\"direction\":\"${s.t.clips[i].side}\"}" })?)
-    }
-    let pages = false
-    for i in 0..s.t.layers.len() {
-        let l = s.t.layers[i].clone()
-        let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: s.lut_of(l.grade.clone())? }
-        if l.kind == "image" { a.pic = s.picture_of(l.file, l.shot.clone())? }
-        if l.kind == "html" { pages = true }
-        if (l.kind == "text" || l.kind == "captions") && l.type.font != "" {
-            let slot = c.slot_of(l.type.font)?
-            let path = "layers[$i]"
-            s.art = l.kind == "captions"
-            if l.kind == "text" { s.set_text(mut d, c.type, l, slot, path, mut a)? } else { s.set_captions(mut d, c.type, l, slot, path, mut a)? }
-            s.art = true
-        }
-        s.arts.push(move a)
-    }
-    if pages { s.dress(d.dir, v)? }
+    let s = Stage.bare(d, move t, c.scale, true)
+    s.late = true
+    if c.stage.len() > 0 { std.mem.swap(mut s.pics, mut c.stage[0].pics); std.mem.swap(mut s.luts, mut c.stage[0].luts) }
+    s.fill(mut d, mut c.type, v)?
     s
-}
-fn Core.slot_of(mut c: Core, font: str) -> u64 needs { blotion.Native } fails { blotion.Refused } {
-    for q in 0..c.slots.len() { if c.slots[q] == font { return q } }
-    // Written down once it's open: a font that isn't here yet is asked for again.
-    let slot = c.type.font(font)?
-    c.slots.push(font.clone())
-    slot
 }
 
 /// Draws the letters that show on frame `n`, and forgets those that were on screen longest ago.
-fn Core.letter(mut c: Core, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn Core.letter(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     for i in 0..c.stage[0].t.layers.len() {
         if n < c.stage[0].t.layers[i].first || n >= c.stage[0].t.layers[i].last { continue }
         if c.stage[0].t.layers[i].kind == "text" {
             if c.stage[0].arts[i].lines.len() == 0 {
                 let l = c.stage[0].t.layers[i].clone()
                 if l.type.font == "" { continue }
-                let slot = c.slot_of(l.type.font)?
+                let slot = c.type.slot(l.type.font)?
                 let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: .None }
                 let d = Desk.new("")
-                c.stage[0].set_text(mut d, c.type, l, slot, "", mut a)?
+                c.stage[0].late = false
+                defer c.stage[0].late = true
+                c.stage[0].set_text(mut d, c.type.type, l, slot, "", mut a)?
                 std.mem.swap(mut c.stage[0].arts[i].lines, mut a.lines)
             }
             c.seen(Drawn { layer: i, line: 0 })
@@ -149,7 +109,7 @@ fn Core.letter(mut c: Core, n: u64) needs { blotion.Native, std.sys.Fs } fails {
         if c.stage[0].t.layers[i].kind == "captions" {
             for j in 0..c.stage[0].arts[i].said.len() {
                 if n < c.stage[0].arts[i].said[j].first || n >= c.stage[0].arts[i].said[j].last { continue }
-                c.stage[0].arts[i].said[j].art.draw(c.type)?
+                c.stage[0].arts[i].said[j].art.draw(c.type.type)?
                 c.seen(Drawn { layer: i, line: j })
             }
         }
@@ -198,8 +158,8 @@ fn Core.tell(mut c: Core, n: u64) {
         // Things laid somewhere are followed by their look.
         let look = next + 3
         let looks = look + 20 <= t.len() && t[next] == 0.0 && t[next + 2] == 20.0
-        if hi == 0.0 && lo == blotion.TOLD_OPEN { c.add(OPEN, [t[a]], t, 0, 0); deep += 1 }
-        else if hi == 0.0 && lo == blotion.TOLD_CLOSE { deep -= 1 }
+        if hi == 0.0 && lo == scar.TOLD_OPEN { c.add(OPEN, [t[a]], t, 0, 0); deep += 1 }
+        else if hi == 0.0 && lo == scar.TOLD_CLOSE { deep -= 1 }
         else if hi == 0.0 && lo == 2.0 && many == 3 { c.add(CLEAR, [], t, a, 3) }
         else if hi == 0.0 && lo == 3.0 && many == 7 { c.add(RECT, [], t, a, 7); if looks { c.more(t, look); i = look + 20 } }
         else if hi == 0.0 && lo == 6.0 && many == 6 {
@@ -210,7 +170,7 @@ fn Core.tell(mut c: Core, n: u64) {
         }
         else if hi == 0.0 && lo == 7.0 && many == 1 {
             i = look + 20
-            if join is .Some(j) { if j.2 == deep { let (x, y) = blotion.step_of(blotion.from_name(c.coming(n))); c.add(JOIN, [j.0, j.1, x, y], t, 0, 0); join = .None; continue } }
+            if join is .Some(j) { if j.2 == deep { let (x, y) = scar.step_of(scar.from_name(c.coming(n))); c.add(JOIN, [j.0, j.1, x, y], t, 0, 0); join = .None; continue } }
             c.add(CLOSE, [], t, 0, 0)
             c.more(t, look)
         }
@@ -221,7 +181,7 @@ fn Core.tell(mut c: Core, n: u64) {
             if page < pages.len() { let l = pages[page]; c.add(HTML, [t[a], t[a + 1], l.to_f64(), (n - c.stage[0].t.layers[l].first).to_f64() / fps], t, a + 2, 4); page += 1 }
         }
         else if many == 2 && t[a] == 30.0 {
-            for q in c.stage[0].luts { if (q.1.key >> 32).to_f64() == hi && (q.1.key & 0xFFFF_FFFF).to_f64() == lo { c.add(LOOK, [hi, lo, q.1.side().to_f64(), t[a + 1]], t, 0, 0); break } }
+            for q in c.stage[0].luts { if (q.1.key >> 32).to_f64() == hi && (q.1.key & 0xFFFF_FFFF).to_f64() == lo { c.add(LOOK, [hi, lo, side_of(q.1).to_f64(), t[a + 1]], t, 0, 0); break } }
         }
         else if many == 7 && looks { c.add(STAMP, [hi, lo], t, a, 7); c.more(t, look); i = look + 20 }
         else if many == 4 && looks {
@@ -282,7 +242,7 @@ pub fn core_new(scale: f64) -> u64 { std.hot.box_new<Core>(Core.new(scale)) }
 @export("core_load")
 pub fn core_load(h: u64, doc: [u8]) -> u32 {
     let c = std.hot.box_take<Core>(h)
-    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, blotion.Native } {
+    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
         try { let v = parsed(std.text.from_utf8_lossy(doc))?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
     }
     let n = c.reply.len().to_u32()
@@ -305,7 +265,7 @@ pub fn core_change(h: u64, words: [u8]) -> u32 {
     let c = std.hot.box_take<Core>(h)
     let a = std.json.decode<Vec<str>>(std.text.from_utf8_lossy(words)) catch { _ => [] }
     if a.len() == 0 { a.push("") }
-    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, blotion.Native } {
+    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
         try { let v = c.changed(a)?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
     }
     let n = c.reply.len().to_u32()
@@ -362,13 +322,13 @@ pub fn core_frame(h: u64, n: u32) -> u32 {
     c.list.clear()
     c.reply = ""
     if c.stage.len() > 0 {
-        provide { std.sys.Fs.Empty, Handed, Shelf, blotion.Native } { try { c.draw(n.to_u64())? } catch { blotion.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
+        provide { std.sys.Fs.Empty, Handed, Shelf, scar.Native } { try { c.draw(n.to_u64())? } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
     }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)
     k
 }
-fn Core.draw(mut c: Core, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn Core.draw(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     if n >= c.stage[0].t.frames { return }
     c.letter(n)?
     c.frame.w = c.stage[0].w
@@ -411,7 +371,7 @@ pub fn core_stamp(h: u64, hi: u32, lo: u32, mut out: [u8]) -> u32 {
     std.hot.box_put<Core>(h, move c)
     found
 }
-fn give(s: blotion.Stamp, mut out: [u8]) -> u32 { if out.len != s.mask.len() { return 0 }; let _ = std.slice.copy_bytes(mut out, s.mask.view_of()); 1 }
+fn give(s: scar.Stamp, mut out: [u8]) -> u32 { if out.len != s.mask.len() { return 0 }; let _ = std.slice.copy_bytes(mut out, s.mask.view_of()); 1 }
 
 /// A drawing or a page as video stores it: light, both colours at half size, then how solid it is. Colours are multiplied by that.
 fn planes(px: [u8], al: [u8], mut out: [u8]) -> u32 {
@@ -435,27 +395,26 @@ pub fn core_html(h: u64, i: u32, t: f64, w: u32, hh: u32, mut out: [u8]) -> u32 
     let c = std.hot.box_take<Core>(h)
     let found: u32 = 0
     if c.stage.len() > 0 {
-        provide { std.sys.Fs.Empty, Handed, Shelf, blotion.Native } { try { found = c.html(i.to_u64(), t, w.to_u64(), hh.to_u64(), mut out)? } catch { blotion.Refused { why } => { c.reply = why.clone() } } }
+        provide { std.sys.Fs.Empty, Handed, Shelf, scar.Native } { try { found = c.html(i.to_u64(), t, w.to_u64(), hh.to_u64(), mut out)? } catch { scar.Refused { why } => { c.reply = why.clone() } } }
     }
     std.hot.box_put<Core>(h, move c)
     found
 }
-fn Core.html(mut c: Core, i: u64, t: f64, w: u64, h: u64, mut out: [u8]) -> u32 needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
-    let g = blotion.Frame.glass(w, h)
-    let l = c.stage[0].t.layers[i].clone()
-    let (kx, ky) = (c.stage[0].kx, c.stage[0].ky)
-    let o = l.shot.box
-    let words = if kx == 1.0 && ky == 1.0 { l.words.clone() } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale($kx,$ky)\">${l.words}</div>" }
-    c.stage[0].web.time = .Some(t)
-    g.html_in(mut c.stage[0].web, words, blotion.Place { x: 0.0, y: 0.0, w: o.w * kx, h: o.h * ky })?
-    planes(g.px.view_of(), g.alpha.view_of(), mut out)
+/// The table as a cube of `n` colours a side, red first, whatever shape it was written in.
+fn cube(l: scar.Lut, n: u64) -> Vec<f32> {
+    let o: Vec<f32> = Vec.with_capacity<f32>(n * n * n * 3)
+    let k = (n - 1).to_f32()
+    for b in 0..n { for g in 0..n { for r in 0..n { let c = l.at(scar.Rgb { r: r.to_f32() / k, g: g.to_f32() / k, b: b.to_f32() / k }); o.push(c.r); o.push(c.g); o.push(c.b) } } }
+    o
 }
+/// How many colours a side show the table as it is.
+fn side_of(l: scar.Lut) -> u64 { if l.line.len() > 0 { 64 } else { l.size } }
 /// A colour table as `side` by `side` by `side` colours, red first.
 @export("core_look")
 pub fn core_look(h: u64, hi: u32, lo: u32, side: u32, mut out: [f32]) -> u32 {
     let c = std.hot.box_take<Core>(h)
     let found: u32 = 0
-    if c.stage.len() > 0 { for q in c.stage[0].luts { if is_key(q.1.key, hi, lo) { let t = q.1.cube(side.to_u64()); if t.len() == out.len { for i in 0..out.len { out[i] = t[i] }; found = 1 } } } }
+    if c.stage.len() > 0 { for q in c.stage[0].luts { if is_key(q.1.key, hi, lo) { let t = cube(q.1, side.to_u64()); if t.len() == out.len { for i in 0..out.len { out[i] = t[i] }; found = 1 } } } }
     std.hot.box_put<Core>(h, move c)
     found
 }
@@ -468,7 +427,7 @@ pub fn core_sounds(h: u64) -> u32 {
     c.list.clear()
     c.reply = ""
     if c.stage.len() > 0 {
-        provide { Shelf, blotion.Native } { try {
+        provide { Shelf, scar.Native } { try {
             let t = c.stage[0].t
             for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames })? {
                 let file: f64 = -1.0
@@ -477,7 +436,7 @@ pub fn core_sounds(h: u64) -> u32 {
                 for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, if p.gains.len() > p.frames { long } else { std.num.max(long - SEAM, 0.0) }, p.gains.len().to_f64()] { c.list.push(x) }
                 for g in p.gains { c.list.push(g) }
             }
-        } catch { blotion.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
+        } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
     }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)

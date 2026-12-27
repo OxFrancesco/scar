@@ -1,8 +1,8 @@
-// compare.ts OUT TIMELINE.json … [--planes] [--at 0.5,2]: draws ten moments of each timeline in the page and with `blotion still`, and measures how alike they are.
+// compare.ts OUT TIMELINE.json … [--planes] [--at 0.5,2]: draws ten moments of each timeline in the page and with `scar still`, and measures how alike they are.
 // Writes both pictures side by side, with the difference made eight times as strong, into OUT.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
-import { basename, blotion, browse, run, serve } from "./serve"
+import { basename, scar, browse, run, serve } from "./serve"
 
 /** Compared as video stores it. A PNG of a frame has its colour planes stretched in one of several ways, and that would count as a difference. */
 const STORED = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+area,format=yuv420p"
@@ -19,7 +19,7 @@ for (const file of files) {
     const n = Math.min(Math.floor(at * a.fps + 1e-6), a.frames - 1), id = `${out}/${name}-${String(n).padStart(4, "0")}`
     const seen = await tab.evaluate(async (n) => ({ ...await page.show(n), png: page.png() }), n)
     writeFileSync(`${id}-page.png`, Buffer.from(seen.png.split(",")[1]!, "base64"))
-    const still = run([blotion, "still", file, String(n / a.fps + 0.0001), `${id}-native.png`])
+    const still = run([scar, "still", file, String(n / a.fps + 0.0001), `${id}-native.png`])
     if (still.code) throw new Error(still.err)
     const m = run(["ffmpeg", "-nostdin", "-hide_banner", "-i", `${id}-page.png`, "-i", `${id}-native.png`, "-lavfi", `[0]${STORED},split[a][c];[1]${STORED},split[b][d];[a][b]ssim;[c][d]psnr`, "-f", "null", "-"]).err
     const ssim = +/All:([\d.]+) \(/.exec(m)![1]!, psnr = /average:(\S+)/.exec(m)![1]

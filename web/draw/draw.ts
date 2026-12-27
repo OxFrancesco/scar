@@ -409,14 +409,14 @@ const tilt = (x: number, y: number, deep: number) => {
   const sx = Math.sin(x * Math.PI / 180), cx = Math.cos(x * Math.PI / 180), sy = Math.sin(y * Math.PI / 180), cy = Math.cos(y * Math.PI / 180)
   return [cy, 0, 0, sx * sy, cx, 0, sy * cx / deep, -sx / deep, 1]
 }
-/** One side of the cube, as `cube_face` in `blotion/transition.blood` folds it. */
+/** One side of the cube, as `cube_face` in `scar/transition.blood` folds it. */
 const face = (w: number, h: number, x: number, y: number, p: number, next: boolean) => {
   const sideways = x !== 0, long = sideways ? w : h, forth = x + y > 0, hinge = forth ? p * long : (1 - p) * long
   const turn = (next ? 1 - p : p) * Math.PI / 2, s = Math.sin(turn), c = Math.cos(turn), near = forth !== next, at = near ? 0 : long, away = near ? 1 : -1
   const m = sideways ? [c, 0, hinge - at * c - w / 2, 0, 1, -h / 2, away * s / 1000, 0, 1 - away * at * s / 1000] : [1, 0, -w / 2, 0, c, hinge - at * c - h / 2, 0, away * s / 1000, 1 - away * at * s / 1000]
   return then(m, [1, 0, w / 2, 0, 1, h / 2, 0, 0, 1])
 }
-/** What a film burn works out once a frame, from `Burn.new` in `blotion/gl.blood`. */
+/** What a film burn works out once a frame, from `Burn.new` in `scar/gl.blood`. */
 const burn = (p: number) => {
   const seed = 2.31, f = Math.fround
   const noise = (x: number) => { const s = f(f(Math.sin(x)) * f(43758.5453)); return f(s - Math.floor(s)) }
