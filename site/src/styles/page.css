@@ -1,8 +1,8 @@
 /* Colours, corner, shadows and fonts are TTheme's. ttheme.tokens.css is a copy of the design system's own file, so change them there. */
 @import "./ttheme.tokens.css";
 
-@font-face { font-family: "Inter Variable"; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 400 700; font-display: swap }
-@font-face { font-family: "IBM Plex Mono"; src: url("/fonts/plex-mono.woff2") format("woff2"); font-display: swap }
+@font-face { font-family: "Inter Variable"; src: url("../fonts/inter.woff2") format("woff2"); font-weight: 400 700; font-display: swap }
+@font-face { font-family: "IBM Plex Mono"; src: url("../fonts/plex-mono.woff2") format("woff2"); font-display: swap }
 /* Stand-ins with the same widths and heights, so nothing moves when the fonts arrive. */
 @font-face { font-family: "Inter Fallback"; src: local("Arial"), local("ArialMT"), local("Helvetica"), local("Liberation Sans"), local("Arimo"); font-weight: 100 549; size-adjust: 107.48%; ascent-override: 90.14%; descent-override: 22.44%; line-gap-override: 0% }
 @font-face { font-family: "Inter Fallback"; src: local("Arial Bold"), local("Arial-BoldMT"), local("Helvetica Bold"), local("Liberation Sans Bold"), local("Arimo Bold"); font-weight: 550 900; size-adjust: 101.32%; ascent-override: 95.61%; descent-override: 23.81%; line-gap-override: 0% }
@@ -72,9 +72,12 @@ code { font-family: var(--font-mono); font-size: 0.88em }
 .code .line { display: inline-block; min-width: 100%; padding: 0 20px }
 /* Code that goes on to the right fades out at the edge. */
 .code::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 32px; background: linear-gradient(90deg, transparent, var(--secondary)); pointer-events: none }
-/* The clip that is playing: a soft fill, like any selected row. */
+/* The clip that is playing. The page's own colour keeps every colour of the code above 4.5 to 1. */
 .code .line[data-clip] { transition: background-color var(--duration-fast) var(--ease-out) }
-.code .line.on { background: color-mix(in oklab, var(--foreground) 9%, transparent) }
+.code .line.on { background: var(--background) }
+/* The panel cuts off what lies outside it, so the focus ring goes inside. */
+.code pre:focus-visible { outline-offset: -3px }
+.code:has(pre:focus-visible)::after { display: none }
 
 /* One sheet with one straight cut through it. On a wide screen the two pieces lie side by side, on a narrow one under each other. */
 .sheet { --lean: 34px; --gap: 12px; display: grid; margin-top: clamp(28px, 4vw, 48px) }
@@ -82,6 +85,9 @@ code { font-family: var(--font-mono); font-size: 0.88em }
 .sheet .player { display: contents }
 .sheet .one { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--lean)), 0 100%) }
 .sheet .two { margin-top: calc(var(--gap) - var(--lean)); clip-path: polygon(0 var(--lean), 100% 0, 100% 100%, 0 100%) }
+/* On a cut panel the ring follows the cut. */
+.sheet .code.one pre:focus-visible { outline: none }
+.sheet .code.one:has(pre:focus-visible)::before { content: ""; position: absolute; inset: 0; z-index: 1; background: var(--ring); pointer-events: none; clip-path: polygon(evenodd, 0 0, 100% 0, 100% calc(100% - var(--lean)), 0 100%, 0 0, 3px 3px, calc(100% - 3px) 3px, calc(100% - 3px) calc(100% - var(--lean) - 3px), 3px calc(100% - 4px), 3px 3px) }
 .sheet .code.one pre { padding-bottom: calc(20px + var(--lean)) }
 .sheet .note { margin: 6px 0 0; order: 3 }
 .twins.sheet .film { clip-path: none; margin: 0 }
@@ -97,6 +103,7 @@ code { font-family: var(--font-mono); font-size: 0.88em }
   .sheet .one, .twins.sheet .film.one { margin-right: calc(var(--lean) / -2); clip-path: polygon(0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%) }
   .sheet .two, .twins.sheet .film.two { margin: 0 0 0 calc(var(--gap) - var(--lean) / 2); clip-path: polygon(var(--lean) 0, 100% 0, 100% 100%, 0 100%) }
   .sheet .code.one { display: grid; align-content: center }
+  .sheet .code.one:has(pre:focus-visible)::before { clip-path: polygon(evenodd, 0 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%, 0 0, 3px 3px, calc(100% - 4px) 3px, calc(100% - var(--lean) - 3px) calc(100% - 3px), 3px calc(100% - 3px), 3px 3px) }
   .sheet .code.one pre { padding: 20px 0 }
   .sheet .code .line { padding: 0 calc(var(--lean) + 12px) 0 28px }
   .sheet .code::after { display: none }
@@ -112,3 +119,6 @@ code { font-family: var(--font-mono); font-size: 0.88em }
 }
 @media (prefers-reduced-motion: reduce) { .js .sheet .one, .js .sheet .two { transition: none; transform: none } }
 @media (min-width: 1280px) { .sheet .code.one pre { font-size: 14px } }
+/* Without scripts these do nothing. The bar keeps its place in the grid, without a height. */
+html:not(.js) .copy .button { display: none }
+html:not(.js) .player .bar { visibility: hidden; height: 0; margin: 0; overflow: hidden }

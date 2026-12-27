@@ -59,23 +59,50 @@ const curve = (x1: number, y1: number, x2: number, y2: number) => (x: number) =>
 // The design system's --ease-out, --ease-in-out and --ease-spring.
 const EASE_OUT = curve(0.23, 1, 0.32, 1), EASE_IN_OUT = curve(0.77, 0, 0.175, 1), STIFFNESS = 320, DAMPING = 20;
 
-export function start(hero: HTMLElement): boolean {
-  const canvas = hero.querySelector("canvas")!, title = hero.querySelector("h1")!, video = hero.querySelector("video")!;
+/** The video behind the canvas, and its button. */
+function film(hero: HTMLElement) {
+  const video = hero.querySelector("video")!, button = hero.querySelector<HTMLButtonElement>("[data-pause]")!, still = matchMedia("(prefers-reduced-motion: reduce)");
+  let wanted = !still.matches;
+  const tell = () => { button.textContent = video.paused ? "Play video" : "Pause video"; };
+  // A browser may refuse to start a video by itself.
+  const play = () => { if (!video.src) video.src = video.dataset.src!; video.play().then(tell, tell); };
+  video.addEventListener("play", tell); video.addEventListener("pause", tell); tell();
+  button.addEventListener("click", () => { wanted = video.paused; if (wanted) play(); else video.pause(); });
+  new IntersectionObserver(([e]) => { if (!e!.isIntersecting) video.pause(); else if (wanted && video.src) play(); }).observe(hero);
+  const first = () => { if (wanted) play(); };
+  if (document.readyState === "complete") first(); else addEventListener("load", first, { once: true });
+}
+
+export function start(hero: HTMLElement) {
+  const page = document.documentElement.classList;
+  film(hero);
+  if (!cloth(hero)) page.add("flat");
+}
+
+/** The cloth itself. False when there is no WebGL. */
+function cloth(hero: HTMLElement): boolean {
+  const canvas = hero.querySelector("canvas")!, title = hero.querySelector("h1")!;
   const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: "low-power" });
   if (!gl) return false;
   const still = matchMedia("(prefers-reduced-motion: reduce)"), dark = matchMedia("(prefers-color-scheme: dark)");
   const part = (kind: number, text: string) => { const s = gl.createShader(kind)!; gl.shaderSource(s, text); gl.compileShader(s); return s; };
-  const program = gl.createProgram()!;
-  gl.attachShader(program, part(gl.VERTEX_SHADER, "attribute vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }"));
-  gl.attachShader(program, part(gl.FRAGMENT_SHADER, SHADER));
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
-  gl.useProgram(program);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.bindAttribLocation(program, 0, "at"); gl.vertexAttribPointer(gl.getAttribLocation(program, "at"), 2, gl.FLOAT, false, 0, 0);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  const at = Object.fromEntries(["size", "dpr", "cut", "open", "cloth", "word", "relief"].map((n) => [n, gl.getUniformLocation(program, n)]));
+  let at: Record<string, WebGLUniformLocation | null> = {};
+  /** Everything the graphics card keeps. It runs again after the card took it away. */
+  const build = () => {
+    const program = gl.createProgram()!;
+    gl.attachShader(program, part(gl.VERTEX_SHADER, "attribute vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }"));
+    gl.attachShader(program, part(gl.FRAGMENT_SHADER, SHADER));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.bindAttribLocation(program, 0, "at"); gl.vertexAttribPointer(gl.getAttribLocation(program, "at"), 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    at = Object.fromEntries(["size", "dpr", "cut", "open", "cloth", "word", "relief"].map((n) => [n, gl.getUniformLocation(program, n)]));
+    return true;
+  };
+  if (!build()) return false;
 
   const token = (name: string) => { const v = parseInt(getComputedStyle(document.documentElement).getPropertyValue(name).trim().slice(1), 16); return [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]; };
 
@@ -162,19 +189,13 @@ export function start(hero: HTMLElement): boolean {
     slice([x + lean / 2, top], [x - lean / 2, end]);
   });
 
-  const pause = hero.querySelector<HTMLButtonElement>("[data-pause]")!;
-  let wanted = !still.matches;
-  const tell = () => { pause.textContent = video.paused ? "Play video" : "Pause video"; };
-  video.addEventListener("play", tell); video.addEventListener("pause", tell);
-  pause.addEventListener("click", () => { wanted = video.paused; if (!video.src) video.src = video.dataset.src!; if (wanted) void video.play().catch(() => {}); else video.pause(); });
-  new IntersectionObserver(([e]) => { if (e!.isIntersecting && wanted) void (video.src && video.play().catch(() => {})); else video.pause(); }).observe(hero);
-  const film = () => { if (still.matches) return; video.src = video.dataset.src!; if (wanted) void video.play().catch(() => {}); };
-  if (document.readyState === "complete") film(); else addEventListener("load", film, { once: true });
-
-  canvas.addEventListener("webglcontextlost", () => { document.documentElement.classList.remove("cloth"); });
+  const page = document.documentElement.classList;
+  // The still cuts stand in until the card is back. The cuts and scars somebody made are kept.
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); cancelAnimationFrame(frame); frame = 0; held = undefined; page.remove("cloth"); page.add("flat"); });
+  canvas.addEventListener("webglcontextrestored", () => { if (!build()) return; fit(); page.remove("flat"); page.add("cloth"); go(); });
   dark.addEventListener("change", draw);
   void document.fonts.load('600 100px "Inter Variable"', "Make videos").finally(() => {
-    fit(); document.documentElement.classList.add("cloth");
+    fit(); if (!gl.isContextLost()) page.add("cloth");
     new ResizeObserver(fit).observe(canvas);
     const first: [[number, number], [number, number]][] = w < 700
       ? [[[0.94, 0.12], [0.76, 0.5]], [[0.93, 0.5], [0.72, 0.87]]]

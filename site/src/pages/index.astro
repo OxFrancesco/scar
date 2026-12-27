@@ -1,11 +1,13 @@
 ---
 import "../styles/page.css";
 import { Code } from "astro:components";
+import inter from "../fonts/inter.woff2?url";
+import mono from "../fonts/plex-mono.woff2?url";
 import Player from "../components/Player.astro";
 import helloFile from "../../videos/hello/main.blood?raw";
 import dayFile from "../../videos/day.json?raw";
 import { blood } from "../blood.ts";
-import { rows, rounds, least, most } from "../speed.ts";
+import { rows } from "../speed.ts";
 
 const REPO = "https://github.com/OxFrancesco/scar", FILE = `${REPO}/blob/main`;
 
@@ -64,8 +66,8 @@ const about = "Scar renders videos from code or from one JSON file, without a br
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Make videos with code, printed on a canvas that is cut open. A pattern of coloured shapes shows through." />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preload" href="/fonts/plex-mono.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={mono} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={inter} as="font" type="font/woff2" crossorigin />
     <script is:inline>document.documentElement.classList.add("js")</script>
   </head>
   <body>
@@ -78,7 +80,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
       </div>
       <h1><span>Make </span><span>videos </span><br /><span>with </span><span>code</span></h1>
       <div class="hands">
-        <button type="button" class="button" data-cut>Cut</button><p>Or drag across the canvas. Every cut leaves a scar.</p>
+        <button type="button" class="button" data-cut>Cut</button><p><span>Or drag to cut.</span> <span>Every cut leaves a scar.</span></p>
         <button type="button" class="button" data-pause>Pause video</button>
       </div>
     </header>
@@ -104,7 +106,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
 
       <section class="part">
         <h2>Cut footage from one JSON file</h2>
-        <p class="lead">The <code>scar</code> command reads the file and renders it. There's nothing to compile. It also does captions, zooms, transitions, and music that gets quieter under a voice. After a change, it draws only the frames that changed.</p>
+        <p class="lead">The <code>scar</code> command reads the file and renders it. You don't write or compile a program. It also does captions, zooms, transitions, and music that gets quieter under a voice. After a change, it draws only the frames that changed.</p>
         <div class="sheet wide" id="day">
           <div class="code one" data-for="day"><Code code={dayFile.trimEnd()} lang="json" theme="css-variables" transformers={[lightUp]} /></div>
           <Player name="day" width={720} height={900} seconds={end} cuts={cuts} label="A boat at dawn, a train on a bridge and a lighthouse at night, each with a title" />
@@ -125,8 +127,8 @@ const about = "Scar renders videos from code or from one JSON file, without a br
       </section>
 
       {rows.length > 0 && <section class="part">
-        <h2>{least.toFixed(1)} to {most.toFixed(1)} times faster than Remotion</h2>
-        <p class="lead">Both rendered the same eight videos. A whole bar is the time Remotion took, and Scar was done at the cut.</p>
+        <h2>Faster than Remotion in all eight test videos</h2>
+        <p class="lead">Both rendered the same eight videos. A whole bar is the time Remotion took. The coral part is Scar's time.</p>
         <table>
           <thead><tr><th scope="col">Video</th><th scope="col">Scar</th><th scope="col">Remotion</th></tr></thead>
           <tbody>
@@ -136,7 +138,8 @@ const about = "Scar renders videos from code or from one JSON file, without a br
             </tr>)}
           </tbody>
         </table>
-        <p class="lead">The middle of at least {rounds} runs each, on free Google Colab machines with two processors and no graphics card, 27 December 2026. Remotion 4.0.550 was tried in three or four setups for each video, and the fastest one counts. More processors change the lead. <a href={`${FILE}/site/measured/duel.py`}>How it's measured</a> and <a href={`${FILE}/site/measured/colab.jsonl`}>every run</a>.</p>
+        <p class="lead">The middle of two or three runs each, on Google Colab machines with two processors and no graphics card, 27 December 2026. Remotion 4.0.550 ran in three or four setups for each video, and the fastest one counts. The lead was {rows.at(-1)!.times.toFixed(1)} to {rows[1]!.times.toFixed(1)} times on seven videos and {rows[0]!.times.toFixed(1)} times on picture effects. Remotion can use a graphics card for some effects. <a href={`${FILE}/bench/duel/README.md`}>In an earlier test on machines with 4 to 16 processors, with nine or ten runs each, the lead was 1.5 to 10.9 times.</a></p>
+        <p class="lead"><a href={`${FILE}/site/measured/duel.py`}>How it's measured</a> and <a href={`${FILE}/site/measured/colab.jsonl`}>every run</a>.</p>
       </section>}
 
       <section class="part">
@@ -154,7 +157,8 @@ const about = "Scar renders videos from code or from one JSON file, without a br
         <div class="pair">
           <div class="code copy"><Code code={install} lang="sh" theme="css-variables" /><button type="button" class="button" data-copy={install}>Copy</button></div>
           <div>
-            <p class="lead first">On Debian 13 and Ubuntu 24.04, <code>setup.sh</code> installs the packages it needs. On Arch it installs no packages, and prints the <code>pacman</code> command for what's missing.</p>
+            <p class="lead first">Put two videos of your own in the folder first. The first <code>scar</code> command builds the editor, which can take up to a minute.</p>
+            <p class="lead">On Debian 13 and Ubuntu 24.04, <code>setup.sh</code> installs the packages it needs. On Arch it installs no packages, and prints the <code>pacman</code> command for what's missing.</p>
             <p class="lead">Debian and Ubuntu need an x86-64 processor. Arch works on ARM too. Blood is pre-alpha, so Scar is pinned to one version of it, which <code>setup.sh</code> downloads.</p>
           </div>
         </div>
@@ -172,7 +176,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
       // The sheets are cut when they come into view.
       const cut = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) { e.target.classList.add("apart"); cut.unobserve(e.target); } }, { rootMargin: "0px 0px -25% 0px" });
       for (const s of document.querySelectorAll(".sheet")) cut.observe(s);
-      if (!start(document.querySelector<HTMLElement>(".hero")!)) document.documentElement.classList.add("flat");
+      start(document.querySelector<HTMLElement>(".hero")!);
       for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
         let back = 0;
         b.addEventListener("click", async () => {
@@ -197,7 +201,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   .cloth .hero canvas { opacity: 1 }
   .cloth h1 { color: transparent }
   .top { position: relative; display: flex; justify-content: space-between; align-items: center; padding: calc(12px + env(safe-area-inset-top, 0px)) var(--edge) 0; pointer-events: none }
-  .top a { pointer-events: auto; margin-right: -14px; color: var(--foreground) }
+  .top a { pointer-events: auto; background: var(--background); color: var(--foreground) }
   .name { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em }
   .name img { display: block }
   h1 { position: relative; margin: auto 0; padding: 0 var(--edge); font-family: "Inter Variable", "Inter Large Fallback", sans-serif; font-weight: 600; font-size: min(15.8vw, 27svh, 270px); line-height: 0.98; letter-spacing: -0.055em; pointer-events: none }
@@ -206,10 +210,16 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   @media (min-width: 700px) { h1 span:first-child { width: 2.421em } h1 br + span { width: 1.89em } }
   @media (max-width: 699px) { h1 { font-size: min(27vw, 14.5svh); line-height: 0.94 } h1 span { display: block; width: max-content } h1 br { display: none } }
   .hands { position: relative; display: flex; align-items: center; gap: 12px; height: 64px; flex: none; padding: 0 var(--edge) 20px; pointer-events: none; font-size: 14px; line-height: 1.4; color: var(--foreground) }
+  /* A cut may run under these, so they stand on a fill of their own. */
+  .hands p { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; min-height: 36px; padding: 2px 12px; border-radius: var(--radius); corner-shape: squircle; background: var(--background) }
+  @media (max-width: 479px) { .hands { gap: 8px } .hands p { padding: 2px 8px } }
   .hands .button { pointer-events: auto; background: var(--background); color: var(--foreground) }
   .hands .button { flex: none }
   .hands [data-pause] { margin-left: auto; width: 104px }
   html:not(.cloth) .hands { visibility: hidden }
+  /* Without the cloth nothing can be cut, but the video can still be paused. */
+  .flat .hands [data-pause] { visibility: visible }
+  .flat .hero canvas { pointer-events: none }
 
   .intro { display: grid; gap: 24px; padding: clamp(24px, 3.4vw, 48px) var(--edge) 0; max-width: 1440px; margin: 0 auto }
   .what { font-size: clamp(22px, 2.5vw, 34px); line-height: 1.25; font-weight: 500; letter-spacing: -0.022em; text-wrap: pretty }
