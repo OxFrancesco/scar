@@ -3,7 +3,8 @@ namespace cache
 @derive(std.Json)
 struct Clip { file: str, @std.Json(default: true) from: Option<f64>, frames: u64 }
 
-/// `title`, `picture`, `page` and `own` show from frame `at` on, for `long` frames.
+/// `title`, `picture`, `page` and `own` show from frame `at` on, for `long` frames. A clip without a file is black. `timed` tells the page the time, as
+/// `blotion render` does.
 @derive(std.Json)
 struct Props {
     w: u64, h: u64, clips: Vec<Clip>, font: str
@@ -11,6 +12,7 @@ struct Props {
     @std.Json(default: true) picture: Option<str>
     @std.Json(default: true) page: Option<str>
     @std.Json(default: true) lottie: Option<str>
+    @std.Json(default: true) timed: Option<bool>
     @std.Json(default: true) own: Option<u64>
     @std.Json(default: true) at: Option<u64>
     @std.Json(default: true) long: Option<u64>
@@ -37,7 +39,7 @@ fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused, std.jso
     while j.next(mut f)? is .Some(n) {
         let from: u64 = 0
         for k in p.clips {
-            if n >= from && n < from + k.frames {
+            if k.file != "" && n >= from && n < from + k.frames {
                 let i = f.video_info(k.file)?
                 f.video(k.file, (k.from ?? 0.0) + (n - from).to_f64() / 30.0, blotion.place(0, 0, p.w, p.h).fit(i.w, i.h, true), blotion.Look {})?
                 if i.has_sound { f.sound(k.file, (k.from ?? 0.0) + (n - from).to_f64() / 30.0, blotion.Sound {}) }
@@ -48,6 +50,7 @@ fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused, std.jso
         if p.title is .Some(_) { f.stamp(title, p.w.to_f64() / 20.0, p.h.to_f64() * 0.8, blotion.ink(0xffffff), blotion.Look {}) }
         for q in pics { f.picture(q, blotion.place(p.w / 4, p.h / 4, p.w / 4, p.h / 4), blotion.Look {}) }
         for q in lotties { f.lottie(q, (n - first).to_f64() / 30.0, blotion.place(p.w / 2, p.h / 4, p.w / 4, p.h / 4), blotion.Look {}) }
+        if p.timed ?? false { web.time = .Some((n - first).to_f64() / 30.0) }
         if p.page is .Some(q) { f.html(mut web, q)? }
         if p.own is .Some(v) && !f.custom([n.to_f64()]) { for i in 0..p.w * 20 { f.px[i] = v.to_u8() } }
     }
