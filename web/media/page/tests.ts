@@ -238,6 +238,25 @@ export const loudness = async (_: unknown, signal: AbortSignal, say: Say): Promi
 
 // ---------------------------------------------------------------- losing the decoder, and long use
 
+/** The same file from an address instead of from the disk: pictures, small pictures and sound have to come out the same. */
+export const remote = async (args: { url: string; size: number }): Promise<Answer> => {
+  const { source: own, file } = need(), from = { url: args.url, size: file.size, name: file.name, headers: { "x-scar-key": "test" } }
+  return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const began = performance.now(), s = yield* open(from), h = yield* openSound(from), mine = yield* openSound(file)
+    const first = yield* s.picture(0); drop(first)
+    const opened = performance.now() - began
+    return yield* Effect.promise(async () => {
+      let wrong = 0
+      const took: number[] = []
+      for (let i = 0; i < 20; i++) { const t = own.facts.length * ((i * 0.381966) % 1), a = performance.now(), f = await picture(s, t); took.push(performance.now() - a); if (again && await read(f) !== expected(own, t)) wrong++; drop(f) }
+      const a = await h.sound(1000, 48000, 48000), b = await mine.sound(1000, 48000, 48000), same = a[0].every((x, i) => x === b[0][i])
+      const at = performance.now(), all = await h.levels(), heard = (performance.now() - at) / 1000
+      const j = spread(took)
+      return { ok: !wrong && same, numbers: { opened, wrong, same, jumps: j, heard, steps: all.length }, words: `From an address the first picture takes ${ms(opened)} and a jump ${ms(j.middle)}. ${wrong ? `${wrong} of 20 pictures are wrong` : "All 20 pictures are right"}, and the sound is ${same ? "the same" : "different"}. Its loudness takes ${clock(heard)}.` }
+    })
+  })))
+}
+
 export const loseDecoder = async (): Promise<Answer> => {
   const { source: s } = need(), r = s.reader(4)
   try {

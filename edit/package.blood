@@ -7,7 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["edit_*"]
         linux: Link {
-            c_sources: ["probe.c"]
+            c_sources: ["probe.c", "serve.c"]
             c_flags: ["-std=gnu2x", "-O2"]
             libs: ["avformat", "avcodec", "swscale", "avutil", "m"]
         }

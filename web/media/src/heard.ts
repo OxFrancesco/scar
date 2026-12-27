@@ -2,6 +2,7 @@
 
 import { Effect, type Scope } from "effect"
 import { ALL_FORMATS, type AudioSample, AudioSampleSink, CustomSource, Input, type InputAudioTrack } from "mediabunny"
+import { type Footage, part } from "./bytes.ts"
 import { attempt, fail, type MediaError } from "./errors.ts"
 import { Paced } from "./paced.ts"
 
@@ -70,7 +71,7 @@ export const soundOf = async (a: InputAudioTrack, origin?: number): Promise<Hear
 }
 
 /** Opens a file only for its sound, which may be all it has. */
-export const listen = (file: Blob): Effect.Effect<Heard & { readonly read: () => number }, MediaError, Scope.Scope> => Effect.gen(function* () {
+export const listen = (file: Footage): Effect.Effect<Heard & { readonly read: () => number }, MediaError, Scope.Scope> => Effect.gen(function* () {
   let bytes = 0
   // Sound lies in small bits between the pictures. Reading ahead, as for pictures, would read the file twice over, and bit by bit takes 170,000
   // reads for an hour. So it reads blocks: small ones for big files, whose cameras put a second of sound together.
@@ -78,14 +79,14 @@ export const listen = (file: Blob): Effect.Effect<Heard & { readonly read: () =>
   const get = (k: number) => {
     let b = kept.get(k)
     if (b) kept.delete(k)
-    else { b = file.slice(k * block, (k + 1) * block).arrayBuffer().then((x) => { bytes += x.byteLength; return new Uint8Array(x) }); if (kept.size >= 24) kept.delete(kept.keys().next().value!) }
+    else { b = part(file, k * block, (k + 1) * block).then((x) => { bytes += x.byteLength; return x }); if (kept.size >= 24) kept.delete(kept.keys().next().value!) }
     kept.set(k, b)
     return b
   }
   const blob = new CustomSource({
     getSize: () => file.size, maxCacheSize: 2 ** 20, prefetchProfile: "none",
     read: async (start, end) => {
-      if (end - start > block) { bytes += end - start; return new Uint8Array(await file.slice(start, end).arrayBuffer()) }
+      if (end - start > block) { bytes += end - start; return part(file, start, end) }
       const a = Math.floor(start / block), b = Math.floor((end - 1) / block), first = await get(a)
       if (a === b) return first.subarray(start - a * block, end - a * block)
       const out = new Uint8Array(end - start), left = first.subarray(start - a * block)

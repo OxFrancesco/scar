@@ -3,6 +3,7 @@
 
 import type { EncodedPacket } from "mediabunny"
 import type { Source } from "./source.ts"
+import { type Footage, part } from "./bytes.ts"
 import { drop } from "./reader.ts"
 
 export const WIDTH = 256
@@ -12,8 +13,8 @@ const ALL = 500e6
 
 interface Row { readonly time: number; readonly at: number; readonly size: number }
 
-const hash = async (source: Source, file: Blob) => {
-  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer()), name = new TextEncoder().encode(`${source.facts.name} ${file.size} ${source.facts.length}`)
+const hash = async (source: Source, file: Footage) => {
+  const head = await part(file, 0, 65536), name = new TextEncoder().encode(`${source.facts.name} ${file.size} ${source.facts.length}`)
   const all = new Uint8Array(head.length + name.length); all.set(head); all.set(name, head.length)
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", all)).subarray(0, 12), (b) => b.toString(16).padStart(2, "0")).join("")
 }
@@ -62,7 +63,7 @@ export class Previews {
     this.#canvas = new OffscreenCanvas(WIDTH, Math.max(2, Math.round(WIDTH * height / width)))
   }
 
-  static async open(source: Source, file: Blob): Promise<Previews> {
+  static async open(source: Source, file: Footage): Promise<Previews> {
     const name = await hash(source, file)
     const dir = await (await folder()).getDirectoryHandle(name, { create: true })
     const [pictures, index] = await Promise.all(["pictures", "index"].map(async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle()))

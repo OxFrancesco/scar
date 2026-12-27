@@ -1,9 +1,9 @@
 // assemble.mjs ROOT OUT [--no-html]: Scar and its editor as packages without ffmpeg, for the core. Their source is copied as it is. Only whole files
-// differ: tests stay out, and the files of `own` come from here, two of them in place of the editor's.
+// differ: tests stay out, and the files of `own` come from here, some of them in place of the editor's.
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 const [root, out, less] = process.argv.slice(2)
 const small = less === "--no-html"
-const own = { "core.blood": "core.blood", "past.blood": "past.blood", "levels.blood": "levels.blood", ...(small ? { "page.blood": "no-page.blood" } : { "core_page.blood": "page.blood" }) }
+const own = { "core.blood": "core.blood", "past.blood": "past.blood", "boxes.blood": "boxes.blood", "levels.blood": "levels.blood", "known.blood": "known.blood", "pc.blood": "pc.blood", ...(small ? { "page.blood": "no-page.blood" } : { "core_page.blood": "page.blood" }) }
 rmSync(out, { recursive: true, force: true })
 for (const p of ["scar", "edit"]) {
   mkdirSync(`${out}/${p}`, { recursive: true })

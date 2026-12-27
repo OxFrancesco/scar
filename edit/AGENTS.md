@@ -31,13 +31,18 @@ A recording with a transcript can be edited like a text.
 scar words edit.json                           # the text with word numbers. [Struck words] stand in brackets
 scar strike edit.json 12-18 40 "you know"      # cuts words out
 scar strike edit.json "so this … anyway"       # from the first of these words to the last
+scar strike edit.json 52/53 --pauses 0.8       # shortens the pause between two words, and all of 0.8 s or more
 scar restore edit.json 12-18                   # brings them back, and the file is as it was before
 scar move edit.json 120-164 --before 12
 ```
 
 Numbers are those of the recording and never change, so several edits can be planned from one `words`. Below the text, `words` lists what may be worth striking: `filler`, `maybe` (words such as "like" that sometimes matter), `broken` words, `noise`, words `doubled` in a row, and a `take` that was said again, with where. It strikes nothing itself. Read around each one, and keep the last complete take. After a round of edits, read `words` once more from start to end, without the brackets.
 
-Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
+Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. A pause that's cut keeps what's natural between two words, and in the text it stands in brackets too. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
+
+## Together with a person
+
+`scar edit film.json` opens the editor in the browser and runs until it's stopped, so start it in the background. Commands can change the same file meanwhile: the page takes them over, as your changes, and the person can undo theirs without undoing yours.
 
 ## More
 
@@ -76,6 +81,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
+- `files` says what footage is by its content: `scar files edit.json --note` writes it. A video, sound or picture that was moved within the timeline's folder, or renamed, is found again by it. Without it only the path counts.
 - `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.

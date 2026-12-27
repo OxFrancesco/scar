@@ -1,0 +1,86 @@
+namespace edit
+
+// Footage by what it is. A timeline's `src` is a name, and on a disk that's a path. Its `files` can say more about a name: how large that file is and a sum
+// over its content. So the same timeline works on another computer, on a phone or in the cloud, where the bytes are kept somewhere else, and a file that was
+// moved or renamed is found again.
+
+/// The most that's read for a sum, in blocks of this size.
+const BLOCK: u64 = 65536
+const BLOCKS: u64 = 64
+
+/// The sum over a file and its size: the first 16 bytes of SHA-256, as hexadecimal digits, over the size as 8 bytes, the lowest first, and then the content.
+/// Of more than 4 MB only 64 blocks of 64 KB count, spread evenly from the first to the last, so an hour of 4K takes no longer
+/// than a song. `web/core/sum.ts` makes the same one.
+fn sum_of(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let h = std.crypto.Sha256.new()
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(size)
+    h.update(b.view_of())
+    b.clear()
+    if size <= BLOCK * BLOCKS { let _ = std.sys.Fs.read_at(fd, 0, size, mut b)?; h.update(b.view_of()) }
+    else { for k in 0..BLOCKS { b.clear(); let _ = std.sys.Fs.read_at(fd, k * (size - BLOCK) / (BLOCKS - 1), BLOCK, mut b)?; h.update(b.view_of()) } }
+    let o = ""
+    for x in h.finish()[0..16] { for q in [x / 16, x % 16] { o.push("${"0123456789abcdef"[q.to_u64()..q.to_u64() + 1]}") } }
+    (o, size)
+}
+
+/// Where the file behind a name is: at its path, or wherever in the timeline's folder something with the same content lies.
+fn Desk.whereabouts(mut d: Desk, name: str) -> str needs { std.sys.Fs } {
+    let path = full_path(d.dir, name)
+    let .Some(k) = d.known_as(name) else { return path }
+    let there = try std.sys.Fs.stat(std.sys.Fs.resolve(path) catch { _ => path.clone() })
+    if there is .Ok(x) {
+        if k.size > 0 && x.len != k.size { d.warn("files.$name", "$name isn't the file this was made with: it has ${shown(x.len.to_f64() / 1.0e6)} MB and not ${shown(k.size.to_f64() / 1.0e6)}. `scar files` takes it for the right one with --note") }
+        return path
+    }
+    if k.sum == "" { return path }
+    let left: u64 = 4000
+    let found = like_this(if d.dir == "" { "." } else { d.dir }, k, 3, mut left)
+    if found == "" { return path }
+    let at = if found.starts_with("./") { "${found[2..]}" } else { found }
+    d.warn("files.$name", "$name isn't at $path any more. The same file is at $at, so that one is used")
+    at
+}
+/// A file with this content in a folder or those inside it. `left` is how many names may still be looked at.
+fn like_this(dir: str, k: Known, deep: u64, mut left: u64) -> str needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { _ => return "" }
+    for e in all {
+        if left == 0 { return "" }
+        left -= 1
+        if e.name.starts_with(".") || !(e.kind is .File) { continue }
+        let p = "$dir/${e.name}"
+        if (try std.sys.Fs.stat(p)) is .Ok(x) { if x.len == k.size { if (try sum_of(p)) is .Ok(s) { if s.0 == k.sum { return p } } } }
+    }
+    if deep == 0 { return "" }
+    for e in all { if !(e.name.starts_with(".")) && e.kind is .Dir { let p = like_this("$dir/${e.name}", k, deep - 1, mut left); if p != "" { return p } } }
+    ""
+}
+
+/// `files`: what a timeline's footage is and where it lies. With --note, the timeline remembers it by its content from now on.
+fn do_files(mut a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
+    let note = took(mut a, "--note")
+    plain(a, "files", 1, 1, ["--note", "--json"])?
+    if note { hold(a[0])? }
+    let v = read_json(a[0])?
+    let (d, _) = load(v, folder(a[0]))
+    let say = ""
+    let list = ""
+    let table = std.json.object()
+    let missing: u64 = 0
+    for f in d.files {
+        let s: Option<(str, u64)> = if f.why == "" { try { .Some(sum_of(f.path)?) } catch { _ => .None } } else { .None }
+        if list != "" { list.push(",") }
+        let (sum, size) = s ?? ("", 0u64)
+        let moved = full_path(d.dir, f.name) != f.path
+        if s is .None { missing += 1; if d.known_as(f.name) is .Some(k) { table.push(f.name, k.told()) } } else { table.push(f.name, Known { name: f.name.clone(), sum: sum.clone(), size, called: leaf(f.path) }.told()) }
+        list.push("{\"name\":${quote(f.name)},\"path\":${if s is .None { "null" } else { quote(f.path) }},\"size\":${if s is .None { "null" } else { "$size" }},\"sum\":${if s is .None { "null" } else { quote(sum) }}}")
+        say.push("  ${f.name}  ${if s is .None { "missing" } else { "${shown(size.to_f64() / 1.0e6)} MB  $sum${if moved { "  at ${f.path}" } else { "" }}" }}\n")
+    }
+    if note { save(a[0], put(v, "files", .Some(table.finish()))?)? }
+    if say == "" { say.push("${a[0]} uses no footage\n") }
+    Reply { say: "${say.trim_end()}${if missing > 0 { "\n$missing missing. Put them into the timeline's folder: with a sum they're found under any name" } else { "" }}", json: "\"file\":${quote(a[0])},\"files\":[$list],\"missing\":$missing", warnings: d.warnings }
+}
+fn leaf(path: str) -> str { let p = path.split("/"); p[p.len() - 1].clone() }

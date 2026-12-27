@@ -12,5 +12,6 @@ bun words.ts "$d"/{broken,duck,hard,minute,mix,tel,ten,mixed,type,joins,looks,co
 bun compare.ts "$o" "$d"/{mixed,colours,looks,type,joins}.json
 CORE=$here/../build/core-small.wasm bun compare.ts "$o/small" "$d"/{mixed,looks}.json
 bun edits.ts "$d" "$o/words"
+bun pc.ts "$d" "$o"
 bun long.ts
 bun hour.ts

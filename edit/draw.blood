@@ -7,8 +7,8 @@ struct LineArt { ink: scar.Stamp, edge: Option<scar.Stamp>, shade: Option<scar.S
 /// One group of words as it's shown: from frame `first` to `last`, with times that count from frame `base`. That's the first frame of the clip it's
 /// said in, so a group looks the same to a cache wherever its clip goes.
 struct Line { first: u64, last: u64, base: u64, art: scar.Captions }
-/// What a layer needs besides its numbers.
-struct Art { lines: Vec<LineArt>, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
+/// What a layer needs besides its numbers. `area` is where its text lies.
+struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. With `late`, letters are
 /// measured and placed but not drawn yet.
@@ -118,6 +118,7 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64,
         let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
         a.lines.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((x + l.pad + (wide - widths[i]) * l.align) * s.kx + 0.5), y: std.f64.floor((y + l.pad + step * i.to_f64()) * k + 0.5) })
     }
+    a.area = .Some(scar.Place { x, y, w: bw, h: bh })
     if l.plate is .Some(_) { a.plate = .Some(scar.Place { x, y, w: bw, h: bh }) }
     let z = zone(s.t.w, s.t.h, y + bh)
     if wide > l.width + 1.0 { d.warn(path, "$path has a word wider than its width of ${shown(l.width)}. Make size smaller than ${shown(l.type.size * l.width / wide)}") }
@@ -468,7 +469,10 @@ fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.
     for i in 0..s.t.layers.len() { if n >= s.t.layers[i].first && n < s.t.layers[i].last { s.layer(mut f, i, n)? } }
 }
 
-fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+/// How far a layer is on its way in or out on a frame: `t` seconds after it came on, how solid, how far from its place, and how large.
+@derive(Copy)
+struct Motion { t: f64, opacity: f64, dx: f64, dy: f64, k: f64 }
+fn Stage.motion(s: Stage, i: u64, n: u64) -> Motion {
     let fps = s.t.fps.to_f64()
     let t = (n - s.t.layers[i].first).to_f64() / fps
     let left = (s.t.layers[i].last - n).to_f64() / fps
@@ -482,7 +486,12 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
     let dx = if kind == 4 { 0.0 - far } else if kind == 5 { far } else { 0.0 }
     let dy = if kind == 2 { far } else if kind == 3 { 0.0 - far } else { 0.0 }
     let k = if kind == 6 { 0.9 + 0.1 * p } else { 1.0 }
-    let opacity = s.t.layers[i].opacity * p
+    Motion { t, opacity: s.t.layers[i].opacity * p, dx, dy, k }
+}
+fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let fps = s.t.fps.to_f64()
+    let m = s.motion(i, n)
+    let (t, opacity, dx, dy, k) = (m.t, m.opacity, m.dx, m.dy, m.k)
     if s.t.layers[i].kind == "image" || s.t.layers[i].kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }

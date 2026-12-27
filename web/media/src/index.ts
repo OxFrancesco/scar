@@ -1,3 +1,4 @@
+export type { Footage, Remote } from "./bytes.ts"
 export { coloursOf } from "../../core/colour.ts"
 export { MediaError, Reason } from "./errors.ts"
 export { type Heard, listen, type SoundInfo } from "./heard.ts"
