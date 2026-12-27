@@ -11,3 +11,4 @@ void blot_look(const char *path);                                               
 void blot_saw(const char *path, int font);
 int32_t blot_keep_piece(const char *part, const char *dir, const char *key, int64_t frames);
 int blot_piece_ends(int64_t first);
+uint64_t blot_sum(const void *at, size_t n, uint64_t seed);

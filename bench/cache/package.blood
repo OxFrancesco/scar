@@ -1,0 +1,7 @@
+/// Clips after each other with a title, a picture and a page over them, all from `--props`. `check.sh` changes one thing after another
+/// and looks whether the cache notices.
+Package {
+    name: "cache"
+    entry: "cache.main"
+    deps: [Dep { name: "blotion", allow_ffi: true }]
+}

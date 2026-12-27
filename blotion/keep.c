@@ -35,6 +35,7 @@ static uint64_t sum_of(const void *at, size_t n, uint64_t k) {
   if (n) { v = 0; memcpy(&v, s, n); k = fold(k, v); }
   return k;
 }
+uint64_t blot_sum(const void *at, size_t n, uint64_t seed) { return sum_of(at, n, seed); }
 static uint64_t sum_text(const char *s, uint64_t k) { return sum_of(s, strlen(s), k); }
 
 // ---------------------------------------------------------------- the files a render reads
@@ -375,6 +376,12 @@ int32_t blot_keep_piece(const char *part, const char *dir, const char *key, int6
   char t[PATH_MAX + 32]; snprintf(t, sizeof t, "%s.new-%d", part, getpid());
   if (copy_file(part, t) || rename(t, p)) { unlink(t); return 0; }
   return 1;
+}
+int32_t blot_keep_put(const uint8_t *part, size_t pn, const uint8_t *dir, size_t dn, const uint8_t *key, size_t kn, int64_t frames) {
+  char *p = text(part, pn), *d = text(dir, dn), *k = text(key, kn);
+  int r = blot_keep_piece(p, d, k, frames);
+  free(p); free(d); free(k);
+  return r;
 }
 int blot_piece_ends(int64_t first) { return first == ENDED; }
 

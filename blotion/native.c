@@ -583,6 +583,119 @@ static int64_t held_back(FILE *in) {
   return r;
 }
 
+// ---------------------------------------------------------------- writing sound
+
+// Encoded sound waits in a file of its own until the video is done, so both can be made at the same time.
+typedef struct { int64_t id, tag, format, bits, coded, raw, profile, level, rate, align, frame, before, after, roll, extra; } Said;
+static int sound_flush(AVCodecContext *a, AVPacket *p, FILE *o) {
+  while (avcodec_receive_packet(a, p) == 0) {
+    int64_t q[6] = {p->pts, p->dts, p->flags, p->size, p->duration, p->side_data_elems};
+    if (fwrite(q, sizeof q, 1, o) != 1 || fwrite(p->data, 1, p->size, o) != (size_t)p->size) return -1;
+    for (int i = 0; i < p->side_data_elems; i++) { int64_t d[2] = {p->side_data[i].type, p->side_data[i].size}; if (fwrite(d, sizeof d, 1, o) != 1 || fwrite(p->side_data[i].data, 1, d[1], o) != (size_t)d[1]) return -1; }
+    av_packet_unref(p);
+  }
+  return 0;
+}
+static int sound_says(FILE *in, AVCodecParameters *c) {
+  Said s;
+  if (fread(&s, sizeof s, 1, in) != 1) return -1;
+  c->codec_type = AVMEDIA_TYPE_AUDIO; c->codec_id = s.id; c->codec_tag = s.tag; c->format = s.format; c->bit_rate = s.bits; c->bits_per_coded_sample = s.coded; c->bits_per_raw_sample = s.raw; c->profile = s.profile; c->level = s.level;
+  c->sample_rate = s.rate; c->block_align = s.align; c->frame_size = s.frame; c->initial_padding = s.before; c->trailing_padding = s.after; c->seek_preroll = s.roll;
+  av_channel_layout_default(&c->ch_layout, 2);
+  if (s.extra) { c->extradata = av_mallocz(s.extra + AV_INPUT_BUFFER_PADDING_SIZE); c->extradata_size = s.extra; if (fread(c->extradata, 1, s.extra, in) != (size_t)s.extra) return -1; }
+  return 0;
+}
+// 1 with the next packet, 0 behind the last.
+static int sound_next(FILE *in, AVPacket *p) {
+  int64_t q[6], d[2];
+  if (fread(q, sizeof *q * 5, 1, in) != 1 || blot_piece_ends(q[0]) || fread(q + 5, sizeof *q, 1, in) != 1) return 0;
+  if (av_new_packet(p, q[3]) < 0 || fread(p->data, 1, q[3], in) != (size_t)q[3]) return 0;
+  p->pts = q[0]; p->dts = q[1]; p->flags = q[2]; p->duration = q[4];
+  for (int64_t i = 0; i < q[5]; i++) { if (fread(d, sizeof d, 1, in) != 1) return 0; uint8_t *x = av_packet_new_side_data(p, d[0], d[1]); if (!x || fread(x, 1, d[1], in) != (size_t)d[1]) return 0; }
+  return 1;
+}
+// A number for a sound, to know it by.
+int64_t blot_sound_sum(const float *audio, size_t n, int32_t seed) { return blot_sum(audio, n * sizeof *audio, seed) >> 1; }
+
+// Encodes stereo floats at `rate` for the file `out`, into `part`. The number of packets' worth of samples it took.
+int64_t blot_sound(const uint8_t *part, size_t tn, const uint8_t *out, size_t on, const float *audio, size_t an, uint64_t samples, int32_t rate, const uint8_t *acodec, size_t kn, int64_t abits, const uint8_t *comment, size_t mn) {
+  if (an < samples * 2) FAIL("the sound is shorter than it says");
+  char *path = text_of(out, on), *ac = text_of(acodec, kn), *note = text_of(comment, mn), *at_path = text_of(part, tn);
+  float *made = NULL;
+  const char *hz = strstr(note, "-rate=");
+  if (hz && samples && atoi(hz + 6) > 0 && atoi(hz + 6) != rate) {
+    // Another sample rate than the one sounds are mixed at.
+    int to = atoi(hz + 6);
+    SwrContext *s = NULL;
+    AVChannelLayout two = AV_CHANNEL_LAYOUT_STEREO;
+    int64_t room = av_rescale_rnd(samples, to, rate, AV_ROUND_UP) + 4096;
+    made = malloc(room * 2 * sizeof(float));
+    if (swr_alloc_set_opts2(&s, &two, AV_SAMPLE_FMT_FLT, to, &two, AV_SAMPLE_FMT_FLT, rate, 0, NULL) < 0 || swr_init(s) < 0 || !made) FAIL("cannot change the sample rate");
+    uint8_t *o = (uint8_t *)made;
+    const uint8_t *in = (const uint8_t *)audio;
+    int got = swr_convert(s, &o, (int)room, &in, (int)samples);
+    o = (uint8_t *)(made + (size_t)got * 2);
+    got += swr_convert(s, &o, (int)(room - got), NULL, 0);
+    swr_free(&s);
+    audio = made; samples = got; rate = to;
+  }
+  const AVOutputFormat *to = av_guess_format(NULL, path, NULL);
+  AVCodecContext *a = NULL;
+  int e;
+  const AVCodec *k = avcodec_find_encoder_by_name(ac);
+  if (!k) FAIL("this ffmpeg has no encoder called %.60s", ac);
+  a = avcodec_alloc_context3(k);
+  a->sample_rate = rate; a->bit_rate = abits;
+  const enum AVSampleFormat *fm = NULL;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+  avcodec_get_supported_config(a, k, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, (const void **)&fm, NULL);
+#else
+  fm = k->sample_fmts; // ffmpeg before 7.1, such as Ubuntu 24.04's
+#endif
+  a->sample_fmt = fm ? fm[0] : AV_SAMPLE_FMT_FLTP;
+  av_channel_layout_default(&a->ch_layout, 2);
+  a->time_base = (AVRational){1, rate};
+  if (!to || to->flags & AVFMT_GLOBALHEADER) a->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+  a->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
+  if ((e = avcodec_open2(a, k, NULL)) < 0) FAIL("the sound encoder would not start: %s", av_err2str(e));
+  AVFrame *af = av_frame_alloc(); AVPacket *p = av_packet_alloc();
+  AVCodecParameters *c = avcodec_parameters_alloc();
+  avcodec_parameters_from_context(c, a);
+  FILE *o = fopen(at_path, "wb");
+  if (!o) FAIL("cannot write %.300s: %s", at_path, strerror(errno));
+  Said s = {c->codec_id, c->codec_tag, c->format, c->bit_rate, c->bits_per_coded_sample, c->bits_per_raw_sample, c->profile, c->level, c->sample_rate, c->block_align, c->frame_size, c->initial_padding, c->trailing_padding, c->seek_preroll, c->extradata_size};
+  int bad = fwrite(&s, sizeof s, 1, o) != 1 || (s.extra && fwrite(c->extradata, 1, s.extra, o) != (size_t)s.extra);
+  for (size_t at = 0; at < samples && !bad;) {
+    int want = a->frame_size ? a->frame_size : 1024;
+    size_t left = samples - at;
+    av_frame_unref(af);
+    af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = rate;
+    av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
+    av_frame_get_buffer(af, 0);
+    for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
+      float s = audio[(at + i) * 2 + c];
+      s = s > 1 ? 1 : s < -1 ? -1 : s;
+      switch (a->sample_fmt) {
+        case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
+        case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
+        case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
+        case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
+        case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
+        case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
+        default: FAIL("the sound encoder wants an unusual format");
+      }
+    }
+    af->pts = at; at += af->nb_samples;
+    if (avcodec_send_frame(a, af) < 0) FAIL("the sound could not be encoded");
+    if (at >= samples) avcodec_send_frame(a, NULL);
+    bad = sound_flush(a, p, o) < 0;
+  }
+  if (fclose(o) || bad) FAIL("cannot write the sound: %s", strerror(errno));
+  avcodec_parameters_free(&c); av_packet_free(&p); av_frame_free(&af); avcodec_free_context(&a);
+  free(path); free(ac); free(note); free(at_path); free(made);
+  return samples;
+}
+
 // Adds the parameter sets of `x` (H.264 with start codes) that `o` doesn't have yet.
 static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
   for (size_t i = 0; i + 4 < len;) {
@@ -606,39 +719,18 @@ static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
 // Where in the video a part begins. Cuts that off the path.
 static int64_t part_from(char *one) { char *t = strchr(one, '\t'); if (!t) return 0; *t = 0; return atoll(t + 1); }
 
-// Joins parts (paths split by newlines, in order) and the sound into one file. `audio` is stereo floats at `rate`.
+// Joins parts (paths split by newlines, in order) and the sound (a file from `blot_sound`, or nothing) into one file.
 // A number after a path and a tab says where in the video that part begins, for parts that count from 0.
-int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const float *audio, size_t an, uint64_t samples, int32_t rate, const uint8_t *acodec, size_t kn, int64_t abits, const uint8_t *comment, size_t mn) {
-  if (an < samples * 2) FAIL("the sound is shorter than it says");
-  char *path = text_of(out, on), *list = text_of(parts, pn), *ac = text_of(acodec, kn), *note = text_of(comment, mn);
-  float *made = NULL;
-  const char *hz = strstr(note, "-rate=");
-  if (hz && samples && atoi(hz + 6) > 0 && atoi(hz + 6) != rate) {
-    // Another sample rate than the one sounds are mixed at.
-    int to = atoi(hz + 6);
-    SwrContext *s = NULL;
-    AVChannelLayout two = AV_CHANNEL_LAYOUT_STEREO;
-    int64_t room = av_rescale_rnd(samples, to, rate, AV_ROUND_UP) + 4096;
-    made = malloc(room * 2 * sizeof(float));
-    if (swr_alloc_set_opts2(&s, &two, AV_SAMPLE_FMT_FLT, to, &two, AV_SAMPLE_FMT_FLT, rate, 0, NULL) < 0 || swr_init(s) < 0 || !made) FAIL("cannot change the sample rate");
-    uint8_t *o = (uint8_t *)made;
-    const uint8_t *in = (const uint8_t *)audio;
-    int got = swr_convert(s, &o, (int)room, &in, (int)samples);
-    o = (uint8_t *)(made + (size_t)got * 2);
-    got += swr_convert(s, &o, (int)(room - got), NULL, 0);
-    swr_free(&s);
-    audio = made; samples = got; rate = to;
-  }
+int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn, const uint8_t *heard, size_t hn, const uint8_t *comment, size_t mn) {
+  char *path = text_of(out, on), *list = text_of(parts, pn), *said = text_of(heard, hn), *note = text_of(comment, mn);
   AVFormatContext *f = NULL;
   int e = avformat_alloc_output_context2(&f, NULL, NULL, path);
   if (e < 0) FAIL("cannot tell what kind of file %.300s should be", path);
   AVStream *vs = NULL, *as = NULL;
-  AVCodecContext *a = NULL;
-  AVPacket *p = av_packet_alloc();
-  AVFrame *af = NULL;
-  size_t at = 0;
+  FILE *sound = NULL;
+  AVPacket *p = av_packet_alloc(), *ap = NULL;
   int64_t shift = 0, seen = 0, vend = 0, hold = 0;
-  int uneven = 0; uint8_t *sets = NULL; size_t set_bytes = 0;  // whether parts keep back different numbers of pictures, and all their parameter sets
+  int rate = 1, uneven = 0; uint8_t *sets = NULL; size_t set_bytes = 0;  // whether parts keep back different numbers of pictures, and all their parameter sets
   double fps = 1;
   AVRational tick = {1, 1};
   if (*list) vs = avformat_new_stream(f, NULL);
@@ -661,27 +753,14 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
     }
     av_free(was); free(all);
   }
-  if (samples) {
-    const AVCodec *k = avcodec_find_encoder_by_name(ac);
-    if (!k) FAIL("this ffmpeg has no encoder called %.60s", ac);
-    a = avcodec_alloc_context3(k);
-    a->sample_rate = rate; a->bit_rate = abits;
-    const enum AVSampleFormat *fm = NULL;
-#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
-    avcodec_get_supported_config(a, k, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, (const void **)&fm, NULL);
-#else
-    fm = k->sample_fmts; // ffmpeg before 7.1, such as Ubuntu 24.04's
-#endif
-    a->sample_fmt = fm ? fm[0] : AV_SAMPLE_FMT_FLTP;
-    av_channel_layout_default(&a->ch_layout, 2);
-    a->time_base = (AVRational){1, rate};
-    if (f->oformat->flags & AVFMT_GLOBALHEADER) a->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    a->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
-    if ((e = avcodec_open2(a, k, NULL)) < 0) FAIL("the sound encoder would not start: %s", av_err2str(e));
+  if (*said) {
+    if (!(sound = fopen(said, "rb"))) FAIL("the sound is missing");
+    setvbuf(sound, NULL, _IOFBF, 1 << 18);
     as = avformat_new_stream(f, NULL);
-    as->time_base = a->time_base;
-    avcodec_parameters_from_context(as->codecpar, a);
-    af = av_frame_alloc();
+    if (sound_says(sound, as->codecpar) < 0) FAIL("the sound is cut short");
+    rate = as->codecpar->sample_rate; as->time_base = (AVRational){1, rate};
+    ap = av_packet_alloc();
+    if (!sound_next(sound, ap)) av_packet_free(&ap);
   }
   int open = 0;
   char *save = NULL, *one = *list ? strtok_r(list, "\n", &save) : NULL;
@@ -732,34 +811,11 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
       if (got) { q[0] += shift; q[1] = uneven ? seen - hold : q[1] + shift; }
       double vt = got ? (double)q[1] / fps : in ? (double)vend / fps : 1e18;
       // Sound goes in just ahead of the pictures it belongs to.
-      while (a && at < samples && (double)at / rate <= vt + .5) {
-        int want = a->frame_size ? a->frame_size : 1024;
-        size_t left = samples - at;
-        av_frame_unref(af);
-        af->nb_samples = left < (size_t)want ? (int)left : want; af->format = a->sample_fmt; af->sample_rate = rate;
-        av_channel_layout_copy(&af->ch_layout, &a->ch_layout);
-        av_frame_get_buffer(af, 0);
-        for (int i = 0; i < af->nb_samples; i++) for (int c = 0; c < 2; c++) {
-          float s = audio[(at + i) * 2 + c];
-          s = s > 1 ? 1 : s < -1 ? -1 : s;
-          switch (a->sample_fmt) {
-            case AV_SAMPLE_FMT_FLTP: ((float *)af->data[c])[i] = s; break;
-            case AV_SAMPLE_FMT_FLT: ((float *)af->data[0])[i * 2 + c] = s; break;
-            case AV_SAMPLE_FMT_S16: ((int16_t *)af->data[0])[i * 2 + c] = lrintf(s * 32767); break;
-            case AV_SAMPLE_FMT_S16P: ((int16_t *)af->data[c])[i] = lrintf(s * 32767); break;
-            case AV_SAMPLE_FMT_S32: ((int32_t *)af->data[0])[i * 2 + c] = (int32_t)lrint(s * 2147483647.0); break;
-            case AV_SAMPLE_FMT_S32P: ((int32_t *)af->data[c])[i] = (int32_t)lrint(s * 2147483647.0); break;
-            default: FAIL("the sound encoder wants an unusual format");
-          }
-        }
-        af->pts = at; at += af->nb_samples;
-        if (avcodec_send_frame(a, af) < 0) FAIL("the sound could not be encoded");
-        if (at >= samples) avcodec_send_frame(a, NULL);
-        while (avcodec_receive_packet(a, p) == 0) {
-          p->stream_index = as->index;
-          av_packet_rescale_ts(p, a->time_base, as->time_base);
-          if ((e = av_interleaved_write_frame(f, p)) < 0) FAIL("cannot write the sound: %s", av_err2str(e));
-        }
+      while (ap && (double)ap->pts / rate <= vt + .5) {
+        ap->stream_index = as->index;
+        av_packet_rescale_ts(ap, (AVRational){1, rate}, as->time_base);
+        if ((e = av_interleaved_write_frame(f, ap)) < 0) FAIL("cannot write the sound: %s", av_err2str(e));
+        if (!sound_next(sound, ap)) av_packet_free(&ap);
       }
       if (!got) break;
       if (av_new_packet(p, q[3]) < 0 || fread(p->data, 1, q[3], in) != (size_t)q[3]) FAIL("a part of the video is cut short");
@@ -775,8 +831,9 @@ int64_t blot_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
   } while (one);
   if ((e = av_write_trailer(f)) < 0) FAIL("cannot finish %.300s: %s", path, av_err2str(e));
   if (f->pb) avio_closep(&f->pb);
-  avformat_free_context(f); av_packet_free(&p); av_frame_free(&af); avcodec_free_context(&a);
-  free(path); free(list); free(ac); free(note); free(made); av_free(sets);
+  avformat_free_context(f); av_packet_free(&p); av_packet_free(&ap);
+  if (sound) fclose(sound);
+  free(path); free(list); free(said); free(note); av_free(sets);
   return seen;
 }
 

@@ -14,6 +14,7 @@ Workspace {
         "bench/mix",
         "bench/page",
         "bench/duel/scenes",
+        "bench/cache",
         "teaching/examples/sound",
         "bench/match",
         "bench/lottie",

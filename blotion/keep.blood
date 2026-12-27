@@ -85,6 +85,11 @@ fn Kept.tell(k: Kept, all: u64) needs { Native, std.sys.Stdio } {
 }
 
 const HEX: str = "0123456789abcdef"
+fn name_of(sum: [u8; 32]) -> str {
+    let o = std.bytes.Bytes.with_capacity(64)
+    for x in sum { o.push_byte(HEX.byte((x >> 4).to_u64())); o.push_byte(HEX.byte((x & 15).to_u64())) }
+    std.text.from_utf8_lossy(o.view_of())
+}
 
 fn kept_lanes(cores: u64) -> u64 { std.num.max(1, (cores + 4) / 8) }
 
@@ -127,10 +132,7 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
             b.push_u64_le(if odd { std.hash.wymix(j.kept.salt, k + 1) } else { 0 })
         }
         h.update(b.view_of())
-        let name_of = std.bytes.Bytes.new()
-        let sum = h.finish()
-        for x in sum { name_of.push_byte(HEX.byte((x >> 4).to_u64())); name_of.push_byte(HEX.byte((x & 15).to_u64())) }
-        let key = std.text.from_utf8_lossy(name_of.view_of())
+        let key = name_of(h.finish())
         let at = std.bytes.of_str(j.part(s.from))
         if Native.keep_take(dir.view_of(), key, at.view_of(), (s.to - s.from).to_i64()) > 0 { j.kept.reused += s.to - s.from }
         else { made.push(s); j.kept.names.push((s.from, move key)) }
