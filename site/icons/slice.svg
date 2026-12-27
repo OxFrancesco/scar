@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Scar</title>
-  <path fill="#E8654F" d="M0 168C0 32 32 0 168 0H344C480 0 512 32 512 168V344C512 480 480 512 344 512H168C32 512 0 480 0 344Z"/>
-  <!-- A play mark in two pieces: one clean cut, and the right piece has slipped down along it. -->
-  <g stroke-width="28" stroke-linejoin="round">
-    <path fill="#111214" stroke="#111214" d="M152 122V352L250 178Z"/>
-    <path fill="#FFFFFF" stroke="#FFFFFF" d="M290 222L176 424L416 296Z"/>
-  </g>
-</svg>

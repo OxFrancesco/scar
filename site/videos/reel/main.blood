@@ -23,23 +23,23 @@ fn tile(x: u64, y: u64, t: f64) -> str {
     // Seconds since this tile's first turn, counted round the loop.
     let s = t + 8.0 - late
     let turns = std.f64.floor(s / 2.0)
-    let turn = turns + blotion.track(s - turns * 2.0, [0.0, 1.15], [0.0, 1.0], blotion.bezier(0.77, 0.0, 0.175, 1.0))
+    let turn = turns + scar.track(s - turns * 2.0, [0.0, 1.15], [0.0, 1.0], scar.bezier(0.77, 0.0, 0.175, 1.0))
     let way = if (x + y) % 2 == 0 { 90.0 } else { 0.0 - 90.0 }
     "<g transform='translate(${x * 200} ${y * 200})' clip-path='url(#t)'><rect width='201' height='201' fill='${INK[UNDER[k]]}'/><path transform='rotate(${(turn + (k % 4).to_f64()) * way} 100 100)' fill='${INK[ON[k]]}' d='${SHAPE[shape]}'/></g>"
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    let j = c.start(blotion.Video { w: 1600, h: 1000, fps: 30, frames: 240 })?
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    let j = c.start(scar.Video { w: 1600, h: 1000, fps: 30, frames: 240 })?
     let f = j.frame()
-    let web = blotion.Web.new()
+    let web = scar.Web.new()
     while j.next(mut f)? is .Some(n) {
         let all = ""
         for y in 0..5u64 { for x in 0..8u64 { all = "${all}${tile(x, y, n.to_f64() / 30.0)}" } }
-        f.svg(mut web, "<svg viewBox='0 0 1600 1000'><defs><clipPath id='t'><rect width='200' height='200'/></clipPath></defs>${all}</svg>", blotion.place(0, 0, 1600, 1000))?
+        f.svg(mut web, "<svg viewBox='0 0 1600 1000'><defs><clipPath id='t'><rect width='200' height='200'/></clipPath></defs>${all}</svg>", scar.place(0, 0, 1600, 1000))?
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } { try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
 }

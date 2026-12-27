@@ -95,19 +95,19 @@ fn lighthouse(t: f64) -> str {
     """
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    let j = c.start_one([blotion.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "boat" }, blotion.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "train" }, blotion.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "lighthouse" }])?
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    let j = c.start_one([scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "boat" }, scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "train" }, scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "lighthouse" }])?
     let name = j.video.name.clone()
     let f = j.frame()
-    let web = blotion.Web.new()
+    let web = scar.Web.new()
     while j.next(mut f)? is .Some(n) {
         let t = n.to_f64() / 30.0
         let art = if name == "boat" { boat(t) } else if name == "train" { train(t) } else { lighthouse(t) }
-        f.svg(mut web, "<svg viewBox='0 0 1200 1200'>${art}</svg>", blotion.place(0, 0, 1200, 1200))?
+        f.svg(mut web, "<svg viewBox='0 0 1200 1200'>${art}</svg>", scar.place(0, 0, 1200, 1200))?
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } { try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
 }

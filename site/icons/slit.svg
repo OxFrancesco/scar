@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Scar</title>
-  <path fill="#E8654F" d="M0 168C0 32 32 0 168 0H344C480 0 512 32 512 168V344C512 480 480 512 344 512H168C32 512 0 480 0 344Z"/>
-  <!-- One cut from top to bottom. Its right edge is pulled open, and the opening is a play mark. -->
-  <path fill="#111214" d="M166 48C186 152 280 218 432 256C280 294 186 360 166 464C130 330 130 182 166 48Z"/>
-</svg>

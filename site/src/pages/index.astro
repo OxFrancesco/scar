@@ -10,7 +10,7 @@ import { rows, rounds, least, most } from "../speed.ts";
 const REPO = "https://github.com/OxFrancesco/scar", FILE = `${REPO}/blob/main`;
 
 // Both examples are read from the very files the videos were rendered from.
-const inside = helloFile.split("// page:start\n")[1]!.split(/ *\/\/ page:end/)[0]!.replaceAll("blotion", "scar").trimEnd().split("\n");
+const inside = helloFile.split("// page:start\n")[1]!.split(/ *\/\/ page:end/)[0]!.trimEnd().split("\n");
 const indent = Math.min(...inside.filter((l) => l.trim()).map((l) => l.search(/\S/)));
 const rest = helloFile.trimEnd().split("\n").length - inside.length;
 const hello = inside.map((l) => l.slice(indent)).join("\n");
@@ -207,6 +207,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   @media (max-width: 699px) { h1 { font-size: min(27vw, 14.5svh); line-height: 0.94 } h1 span { display: block; width: max-content } h1 br { display: none } }
   .hands { position: relative; display: flex; align-items: center; gap: 12px; height: 64px; flex: none; padding: 0 var(--edge) 20px; pointer-events: none; font-size: 14px; line-height: 1.4; color: var(--foreground) }
   .hands .button { pointer-events: auto; background: var(--background); color: var(--foreground) }
+  .hands .button { flex: none }
   .hands [data-pause] { margin-left: auto; width: 104px }
   html:not(.cloth) .hands { visibility: hidden }
 

@@ -10,8 +10,8 @@ const { name, width, height, label, seconds, cuts = [], side = "two" } = Astro.p
   </div>
   <div class="bar">
     <button type="button" class="button ghost icon" aria-label="Play">
-      <!-- Scar's own icons: 24 by 24, 1.75 stroke, round ends. Play is the open cut of the app icon. -->
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="go" fill="currentColor" d="M7.5 3.75C8.4 8 12.5 10.9 19 12C12.5 13.1 8.4 16 7.5 20.25C6 14.7 6 9.3 7.5 3.75Z" /><path class="wait" d="M8.5 5v14M15.5 5v14" /></svg>
+      <!-- On the design system's grid: 24 by 24, 1.75 stroke, round ends. -->
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="go" fill="currentColor" d="M8 5.5v13L18.25 12Z" /><path class="wait" d="M8.5 5v14M15.5 5v14" /></svg>
     </button>
     <span class="line">
       {cuts.map((t) => <svg class="cut" viewBox="0 0 8 32" aria-hidden="true" style={`left: ${(t / seconds) * 100}%`}><path d="M4 0C8 10 8 22 4 32C0 22 0 10 4 0Z" /></svg>)}
