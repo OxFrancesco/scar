@@ -204,6 +204,7 @@ const tests: (Test & { extra?: Node[] })[] = [
     const url = URL.createObjectURL(film); el("a", { href: url, download: film.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000)
     return { ok: true, numbers: { by: "download" }, words: "Downloaded." }
   } },
+  ...(query.has("remote") ? [{ key: "remote", name: "The same file from an address", button: "Test", needsVideo: true, go: () => test("remote", { url: new URL(query.get("remote")!, location.href).href }) }] : []),
   { key: "lose", name: "When the decoder is taken away", button: "Test", all: true, needsVideo: true, go: () => ask<Answer>("lose") },
   { key: "away", name: "While you're in another app", button: "Start", needsVideo: true, go: away },
   { key: "use", name: "Ten minutes of use", button: "Start", needsVideo: true, go: (say, job) => use(Number(query.get("use") ?? 10), say, job) },

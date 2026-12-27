@@ -156,7 +156,7 @@ const sounds = ({ plays, files, fps }: { plays: Play[]; files: string[]; fps: nu
 
 // ---------------------------------------------------------------- export
 
-const exportFilm = async (o: { name: string; doc: string; options: Options }, say: Say, signal: AbortSignal): Promise<Exported> => {
+const exportFilm = async (o: { name: string; doc: string; options: Options; copy: boolean }, say: Say, signal: AbortSignal): Promise<Exported> => {
   const canvas = new OffscreenCanvas(16, 16), core = await newCore(1), dir = await navigator.storage.getDirectory()
   const s = new Show(canvas, core, material, 4), handle = async (n: string): Promise<Disk> => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle()
   let files: { data: Disk; log: Disk } | undefined
@@ -168,6 +168,7 @@ const exportFilm = async (o: { name: string; doc: string; options: Options }, sa
     const film: Film = {
       print: `${o.name} ${await sum(o.doc)}`, width: canvas.width, height: canvas.height, fps: a.fps, frames: a.frames,
       picture: async (n, stop) => { await s.exact(n, stop); return adopt(new VideoFrame(canvas, { timestamp: Math.round(n / a.fps * 1e6), duration: Math.round(1e6 / a.fps) })) },
+      ...(o.copy ? { original: (n: number) => { const p = s.plain(s.list(n), canvas.width, canvas.height), x = p && material(p.file); return p && x && !("photo" in x) ? { source: x, t: p.t } : undefined } } : {}),
       ...(m.plays.length ? { sound: (first, count, rate) => m.block(first, count, rate) } : {})
     }
     files = { data: await handle(o.name), log: await handle(`${o.name}.log`) }

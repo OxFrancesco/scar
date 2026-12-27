@@ -24,6 +24,9 @@ export interface Heads {
   readonly fps: number
   readonly codec: "avc" | "hevc" | "av1"
   readonly picture?: number[]
+  /** What the encoder said about its own pictures, and what each kind of copied footage says. `picture` is made from both. */
+  readonly own?: number[]
+  readonly kinds?: number[][]
   /** AAC. `each` is the samples in a packet, `skip` the ones the encoder puts in front. */
   readonly sound?: { readonly rate: number; readonly each: number; readonly skip: number; readonly description: number[] }
 }

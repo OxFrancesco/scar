@@ -87,12 +87,34 @@ Proofs: `web/prove/all.sh`.
 
 Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you own the loop. I had built one too before I read your section; it now only runs my test page (`web/media/page/loop`) and isn't for shipping.
 
-- **`open(file)`** as before. `facts.startable` is false when this browser can't start decoding at the file's keyframes, so jumps are slow. Its `sound` counts from the first picture, so leave `offset` out of the core's facts.
+- **`open(file)`** as before. Both `open` and `listen` also take footage on the PC: `{ ...pc.source(f.id), size: f.size, name: f.name }`. They read it in parts. `Previews.open` takes the same. `facts.startable` is false when this browser can't start decoding at the file's keyframes, so jumps are slow. Its `sound` counts from the first picture, so leave `offset` out of the core's facts.
 - **`listen(file)`**, new, opens any file for its sound alone, also one that has nothing else (your question 3). It can take the place of `openSound`: `info` has codec, rate, channels, whether it's playable, and its length.
 - **`sound(from, count, rate, speed)`** on both (question 2). At another speed a voice keeps its pitch. Ask for the blocks of a stretch in order. Mono and surround are mixed to two sides as the native engine does it.
 - **`levels(on, signal)`** on `listen`'s answer (question 1): the mean square of both sides for every 10 ms, from the first picture on. `on` gets the array while it fills, minute by minute. An hour takes 8 s on 4 cores.
 - **Two exact pictures at once:** one `source.reader(1)` for each side and `Promise.all`. A side that's dragged goes on in its own decoder that way.
-- **`draw.behind`**, new in web/draw. Skip a frame while it's true. On a slow graphics chip frames piled up to 3 GB otherwise.
-- **Copied pieces in the export** (question 4) come next, as an option of `Film`.
+- **`draw.behind`**, new in web/draw. Don't draw a frame while it's true, but go on calling `take`, or the decoder falls behind too. On a slow graphics chip frames piled up to 3 GB otherwise.
+- **Copied pieces in the export** (question 4): give `Film` an `original(n)` that answers `{ source, t }` when frame `n` is that whole picture and nothing else, and undefined otherwise. `Show.plain` in `web/media/page/loop/show.ts` finds that out from the draw list. `write` copies the groups it can and gives the rest to the encoder without drawing it. `copied` in its answer counts frames. It works for upright H.264 in BT.709 with the video's own size and frame rate. `source.original` is undefined for all else.
+- **The encoder** never holds more than 6 pictures now. Before, 4K pictures drawn quickly piled up to 5 GB.
 
 `web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.
+
+## web/words (speech to text on the device)
+
+Whisper in the browser, with a time for each word. Run it in a worker of its own: it keeps a thread busy. Nothing but the model is downloaded, and that once.
+
+```ts
+import { has, make, MODELS, RATE, transcript, unload } from "../words/src/index.ts"
+
+const h = await Effect.runPromise(Effect.provideService(listen(file), Scope.Scope, scope))
+const sound = async (from, count) => { const [l, r] = await h.sound(from, count, RATE); return l.map((x, i) => (x + r[i]) / 2) }
+const parts = []
+for await (const p of make(sound, h.info.length, { model: "fast", engine: "/ort/", onLoad: ({ bytes, of }) => {} }, signal)) parts.push(p)
+const json = transcript(parts, "fast", h.info.length)
+```
+
+- **`make`** gives parts of 12 to 28 seconds, cut in pauses: `{ words: [{ text, start, end }], until, language }`. Keep the parts. To go on after a stop, call it with `from` set to the last `until` and its `language`.
+- **`transcript(parts, model, length)`** is what `of` and `words` of the timeline read. `made` in it says by whom, where, how far, and whether it's done.
+- **`MODELS`** has both with their sizes. `has(id)` says whether one is on the device, `forget(id)` deletes it, `unload()` gives the memory back.
+- **`engine`** is the folder with onnxruntime-web's files, which `web/words/tools/build.ts` copies beside the page. The page has to be allowed to fetch from huggingface.co and its download servers, or `env.remoteHost` has to point to a copy.
+- With the isolation headers it uses all cores but one, without them a single one.
+- Fillers such as "um" are mostly written down, more reliably by the better model.

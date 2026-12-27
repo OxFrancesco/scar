@@ -1,10 +1,12 @@
 // A file on the device, opened without reading it whole.
 
 import { Effect, type Scope } from "effect"
-import { ALL_FORMATS, BlobSource, type EncodedPacket, EncodedPacketSink, Input, type InputVideoTrack } from "mediabunny"
+import { ALL_FORMATS, type EncodedPacket, EncodedPacketSink, Input, type InputVideoTrack } from "mediabunny"
+import { type Footage, nameOf, stream } from "./bytes.ts"
 import { colours } from "./colour.ts"
 import { attempt, fail, MediaError } from "./errors.ts"
 import { type SoundInfo, type Heard, soundOf } from "./heard.ts"
+import { Original, settings } from "./copy.ts"
 import { drop, Reader } from "./reader.ts"
 
 export interface Facts {
@@ -48,6 +50,8 @@ export interface Source {
   readonly codec: string | null
   /** What the decoder for single pictures went through. */
   readonly trouble: () => { readonly jumps: number; readonly refused: number; readonly lost: number }
+  /** Its groups of pictures for an export that takes them over as they are. Only for upright H.264 in the usual colours. */
+  readonly original: Original | undefined
   /** Bytes read from the file so far. */
   readonly read: () => number
 }
@@ -65,7 +69,7 @@ export interface Playing {
 /** How many decoded 4K pictures to keep ready while playing. Phones have fewer buffers and less memory. */
 export const AHEAD = typeof navigator !== "undefined" && /Android|iPhone|iPad/.test(navigator.userAgent) ? 4 : 8
 
-const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Heard | undefined): Promise<{ facts: Facts; config: VideoDecoderConfig; origin: number }> => {
+const facts = async (file: Footage, input: Input, v: InputVideoTrack, h: Heard | undefined): Promise<{ facts: Facts; config: VideoDecoderConfig; origin: number }> => {
   const said = await v.getDecoderConfig()
   if (!said) throw fail("codec", "This browser doesn't know how the pictures are compressed")
   const colorSpace = colours(await v.getCodec(), said, await v.getCodedHeight()), config = colorSpace ? { ...said, colorSpace } : said
@@ -83,7 +87,7 @@ const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Hea
   return {
     config, origin,
     facts: {
-      name: file instanceof File ? file.name : "video", bytes: file.size,
+      name: nameOf(file), bytes: file.size,
       container: (await input.getFormat()).name,
       length: last ? last.timestamp + last.duration - origin : 0,
       width: await v.getDisplayWidth(), height: await v.getDisplayHeight(), rotation: await v.getRotation(),
@@ -96,9 +100,9 @@ const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Hea
 }
 
 /** Reads the index and nothing else. The scope closes the file and its decoder. */
-export const open = (file: File | Blob): Effect.Effect<Source, MediaError, Scope.Scope> => Effect.gen(function* () {
+export const open = (file: Footage): Effect.Effect<Source, MediaError, Scope.Scope> => Effect.gen(function* () {
   let bytes = 0
-  const blob = new BlobSource(file, { maxCacheSize: 8 * 2 ** 20 })
+  const blob = stream(file)
   blob.on("read", ({ start, end }) => { bytes += end - start })
   const input = yield* Effect.acquireRelease(
     Effect.sync(() => new Input({ source: blob, formats: ALL_FORMATS })),
@@ -113,8 +117,13 @@ export const open = (file: File | Blob): Effect.Effect<Source, MediaError, Scope
   const { origin } = known, reader = (ahead: number) => new Reader(v, codec, known.config, origin, ahead)
   const packets = new EncodedPacketSink(v)
   const still = yield* Effect.acquireRelease(Effect.sync(() => reader(1)), (r) => Effect.sync(() => r.close()))
+  const { facts: f, config } = known, d = config.description, avcc = d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))
+  const sets = codec === "avc" && avcc && f.rotation === 0 && !f.hdr ? settings(avcc) : undefined, c = config.colorSpace
+  // High profile at most, so 8 bits and colours at half size. A file with several settings changes them on the way.
+  const usual = sets?.sets.length === 1 && [66, 77, 88, 100].includes(sets.profile) && !c?.fullRange && c?.matrix === "bt709" && (!c.primaries || c.primaries === "bt709") && (!c.transfer || c.transfer === "bt709")
+  const original = usual && avcc ? new Original(packets, origin, sets, avcc, f.width, f.height) : undefined
   return {
-    read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
+    original, read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
     key: async (t, which) => {
       const p = await packets.getKeyPacket(t + origin + 1e-4, which === "time" ? { metadataOnly: true } : { verifyKeyPackets: which === "real" })
       return p && p.clone({ timestamp: p.timestamp - origin })

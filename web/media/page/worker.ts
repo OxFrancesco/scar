@@ -14,5 +14,6 @@ Object.assign(jobs, {
   "t edit": (a: never) => tests.edit(a), "t watch": () => tests.watch(), "t watched": () => tests.watched(),
   "t check": (a: never, say: Say, stop: AbortSignal) => tests.checkExport(a, stop, say),
   "t loudness": (a: never, say: Say, stop: AbortSignal) => tests.loudness(a, stop, say),
+  "t remote": (a: never) => tests.remote(a),
   "t lose": () => tests.loseDecoder(), "t memory": () => tests.memory(), "t clean": () => tests.clean()
 })

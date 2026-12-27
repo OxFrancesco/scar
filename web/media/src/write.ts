@@ -5,7 +5,9 @@ import { Effect } from "effect"
 import { AudioSample, AudioSampleSource, canEncodeAudio, Mp4OutputFormat, NullTarget, Output } from "mediabunny"
 import { attempt, fail, type MediaError } from "./errors.ts"
 import { type Disk, Mp4 } from "./mp4.ts"
-import { drop } from "./reader.ts"
+import { type Piece, together } from "./copy.ts"
+import { adopt, drop, type Reader } from "./reader.ts"
+import type { Source } from "./source.ts"
 
 export interface Film {
   /** Names the edit and its settings. Only the same one is carried on. */
@@ -16,6 +18,9 @@ export interface Film {
   readonly frames: number
   /** Picture `n` of the finished video. The export closes it. */
   readonly picture: (n: number, signal: AbortSignal) => Promise<VideoFrame>
+  /** The file and second that frame `n` shows, when it's that whole picture and nothing else. With it, untouched stretches are copied as they were
+   *  filmed, which takes hardly any time and loses nothing. What can't be copied goes to the encoder straight from the decoder. */
+  readonly original?: (n: number) => { readonly source: Source; readonly t: number } | undefined
   /** Stereo samples from sample `first` on. */
   readonly sound?: (first: number, count: number, rate: number) => Promise<[Float32Array, Float32Array]>
 }
@@ -23,8 +28,6 @@ export interface Film {
 export interface Options {
   readonly codec?: "avc" | "hevc" | "av1"
   readonly bitrate?: number
-  /** Take over whole groups of untouched H.264 pictures as they were filmed. */
-  readonly copy?: boolean
   readonly onProgress?: (p: Progress) => void
 }
 
@@ -36,7 +39,7 @@ export interface Progress {
   readonly encoder: number
 }
 
-export interface Written extends Progress { readonly resumedAt: number; readonly copied: number; readonly hardware: string }
+export interface Written extends Progress { readonly resumedAt: number; readonly copied: number; /** The colours the encoder says it wrote. */ readonly colours: VideoColorSpaceInit | undefined; readonly hardware: string }
 
 const RATE = 48000
 /** Seconds between keyframes, which is what a stop can lose. */
@@ -120,19 +123,56 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
   const print = `${film.print} ${codec} ${bitrate}`
   const mp4 = Mp4.resume(data, log, print) ?? Mp4.start(data, log, { print, width: film.width, height: film.height, fps: film.fps, codec })
   const from = mp4.pictures
+  let said: VideoColorSpaceInit | undefined
   let broken: unknown, picture = 0, waited = 0, stir = Promise.withResolvers<void>()
   const wake = () => { const s = stir; stir = Promise.withResolvers<void>(); s.resolve() }
   const guard = () => { signal.throwIfAborted(); if (broken !== undefined) throw broken }
+
+  let own = mp4.heads.own && Uint8Array.from(mp4.heads.own), copied = 0
+  const kinds: Uint8Array[] = (mp4.heads.kinds ?? []).map((k) => Uint8Array.from(k))
+  const settle = () => mp4.describe({ ...(own ? { own: Array.from(own) } : {}), kinds: kinds.map((k) => Array.from(k)), picture: Array.from(together(own, kinds)) })
+  /** Which footage a stretch is of, as a number for its settings. Undefined when there are too many. */
+  const kindOf = (avcc: Uint8Array) => {
+    let k = kinds.findIndex((x) => x.length === avcc.length && x.every((b, i) => b === avcc[i]))
+    if (k < 0 && kinds.length < 16) { k = kinds.push(avcc) - 1; settle() }
+    return k < 0 ? undefined : k
+  }
+  const pieces = new Map<number, Piece>()
+  let looked = from
+  /** Looks some twenty seconds ahead for stretches that can be copied. */
+  const pieceAt = async (n: number): Promise<Piece | undefined> => {
+    const at = codec === "avc" ? film.original?.(n) : undefined
+    if (at && n >= looked) {
+      const o = at.source.original, t: number[] = [], most = Math.min(film.frames, n + film.fps * 20)
+      looked = n
+      for (; looked < most; looked++) { const x = film.original!(looked); if (!x || x.source !== at.source || looked > n && x.t < t.at(-1)!) break; t.push(x.t) }
+      if (o && o.width === film.width && o.height === film.height) for (const p of await o.pieces(t, n, signal)) pieces.set(p.first, p)
+      // The last group may only be cut off by the end of the look, so the next one starts there.
+      if (looked === most && most < film.frames) { const end = Math.max(n + 1, ...[...pieces.values()].map((p) => p.first + p.count)); looked = Math.min(looked, Math.max(end, looked - film.fps * 10)) }
+    }
+    const p = pieces.get(n); pieces.delete(n)
+    return p
+  }
+  let direct: { source: Source; reader: Reader } | undefined
+  /** An untouched picture that has to be encoded, without drawing it first. */
+  const straight = async (n: number): Promise<VideoFrame | undefined> => {
+    const x = film.original?.(n)
+    if (!x || x.source.facts.width !== film.width || x.source.facts.height !== film.height || x.source.facts.rotation || !x.source.original) return undefined
+    if (direct?.source !== x.source) { direct?.reader.close(); direct = { source: x.source, reader: x.source.reader(4) } }
+    const f = await direct.reader.at(x.t, signal)
+    try { return adopt(new VideoFrame(f, { timestamp: Math.round(n / film.fps * 1e6), duration: Math.round(1e6 / film.fps) })) } finally { drop(f) }
+  }
 
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       if (broken !== undefined || signal.aborted) return
       try {
         const d = meta?.decoderConfig?.description
+        if (d) said = meta?.decoderConfig?.colorSpace
         if (d) {
           const now = Array.from(ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))
-          if (!mp4.heads.picture) mp4.describe({ picture: now })
-          else if (mp4.heads.picture.join() !== now.join()) throw fail("encoder", "The encoder works differently now, so this export has to start again")
+          if (!mp4.heads.own) { own = Uint8Array.from(now); settle() }
+          else if (mp4.heads.own.join() !== now.join()) throw fail("encoder", "The encoder works differently now, so this export has to start again")
         }
         const key = chunk.type === "key"
         if (key && mp4.pictures > from) mp4.save()
@@ -171,13 +211,27 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
 
   const told = (frame: number): Progress => ({ frame, bytes: mp4.bytes, picture, encoder: waited })
   try {
-    for (let n = from; n < film.frames; n++) {
+    for (let n = from, fresh = true, tell = 0; n < film.frames; n++) {
       guard()
-      if (n % film.fps === 0) await feed(n / film.fps + 1)
+      const piece = await pieceAt(n), kind = piece && kindOf(piece.from.avcc)
+      if (piece && kind !== undefined) {
+        // Everything before has to be in the file first.
+        if (!fresh) { await encoder.flush(); guard() }
+        for await (const p of piece.from.packets(piece, kind)) {
+          guard()
+          if (p.key && mp4.pictures > from) mp4.save()
+          mp4.picture(p.data, p.key, p.shown); copied++
+          if (copied % film.fps === 0) { await feed(mp4.pictures / film.fps + 1); options.onProgress?.(told(mp4.pictures)) }
+        }
+        n += piece.count - 1; fresh = true
+        continue
+      }
+      if (n >= tell) { await feed(n / film.fps + 1); tell = n + film.fps }
       let t = performance.now()
-      const f = await film.picture(n, signal)
+      const f = await straight(n) ?? await film.picture(n, signal)
       picture += performance.now() - t
-      try { guard(); encoder.encode(f, { keyFrame: n % (film.fps * PIECE) === 0 }) } finally { drop(f) }
+      try { guard(); encoder.encode(f, { keyFrame: fresh || n % (film.fps * PIECE) === 0 }) } finally { drop(f) }
+      fresh = false
       t = performance.now()
       // Chrome counts a picture as gone from the queue once its encoder has it, however many wait there: 5 GB of them in one test. So this
       // counts what came out. An encoder that wants to see more before it answers gets one more every half second.
@@ -193,7 +247,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     await feed(Infinity); await sound?.flush(); guard()
     if (mp4.pictures !== film.frames) throw fail("encoder", `The encoder gave back ${mp4.pictures} of ${film.frames} pictures`)
     mp4.finish()
-    return { ...told(film.frames), resumedAt: from, copied: 0, hardware: config.hardwareAcceleration ?? "" }
+    return { ...told(film.frames), resumedAt: from, copied, colours: said, hardware: config.hardwareAcceleration ?? "" }
   } catch (e) {
     // What's complete stays on disk for the next time.
     try { mp4.save() } catch { /* the disk is full; the last save still counts */ }
@@ -202,6 +256,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     throw e
   } finally {
     if (encoder.state !== "closed") encoder.close()
+    direct?.reader.close()
   }
 }
 
