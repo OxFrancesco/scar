@@ -9,12 +9,14 @@ pub extern service Probe {
     fn same(a: [u8], b: [u8]) -> i32 = "edit_same"
     fn odd(path: [u8]) -> i32 = "edit_odd"
     fn replace(from: [u8], to: [u8]) -> i32 = "edit_replace"
+    fn target(path: [u8]) -> i32 = "edit_target"
     fn hold(folder: [u8]) -> i32 = "edit_hold"
+    fn let_go() = "edit_let_go"
 }
 
 /// What a file holds. `name` is how the timeline writes it. Sizes are upright. `offset` is how much later its pictures start than Blotion
 /// counts its sound from, so both can be asked for the same moment.
-struct File { name: str, path: str, why: str = "", w: u64 = 0, h: u64 = 0, turn: u64 = 0, video: bool = false, sound: bool = false, clear: bool = false, picture: bool = false, hdr: bool = false, seconds: f64 = 0.0, sound_seconds: f64 = 0.0, fps: f64 = 0.0, finest: f64 = 0.0, offset: f64 = 0.0, channels: u64 = 0, rate: u64 = 0, codec: str = "", sound_codec: str = "" }
+struct File { name: str, path: str, why: str = "", w: u64 = 0, h: u64 = 0, turn: u64 = 0, video: bool = false, sound: bool = false, clear: bool = false, picture: bool = false, hdr: bool = false, seconds: f64 = 0.0, sound_seconds: f64 = 0.0, fps: f64 = 0.0, finest: f64 = 0.0, offset: f64 = 0.0, channels: u64 = 0, rate: u64 = 0, codec: str = "", sound_codec: str = "", read: bool = false }
 
 fn wrong() -> str needs { Probe } { let b: Vec<u8> = Vec.filled<u8>(512, 0u8); let n = Probe.why(mut b.items.slice_mut(0, 512)); std.text.from_utf8_lossy(b.view_of()[0..n]) }
 
@@ -60,10 +62,17 @@ fn full_path(dir: str, name: str) -> str { if name.starts_with("/") || dir == ""
 // ---- files that mustn't be lost
 
 fn same_file(a: str, b: str) -> bool needs { Probe } { let (p, q) = (std.bytes.of_str(a), std.bytes.of_str(b)); a == b || Probe.same(p.view_of(), q.view_of()) != 0 }
+/// Refuses a place that can't be written to, before any work is done.
+fn may_write(out: str) needs { Probe, std.sys.Fs } fails { Stop } {
+    let real = if out == "" || out.ends_with("/") { out.clone() } else { std.sys.Fs.resolve(out) catch { _ => out.clone() } }
+    let b = std.bytes.of_str(real)
+    if Probe.target(b.view_of()) != 0 { fail stop("${if out == "" { "the result" } else { out.clone() }} can't be written: ${wrong()}") }
+}
 /// Refuses to write over anything a video is made from. The first of `made_from` is the timeline, or empty.
-fn spare(outs: Vec<str>, made_from: Vec<str>) needs { Probe } fails { Stop } {
+fn spare(outs: Vec<str>, made_from: Vec<str>) needs { Probe, std.sys.Fs } fails { Stop } {
     for i in 0..outs.len() {
         if outs[i] == "" { continue }
+        may_write(outs[i])?
         for k in 0..made_from.len() { if made_from[k] != "" && same_file(outs[i], made_from[k]) { fail stop("${outs[i]} is ${if k == 0 { "the timeline itself" } else { "one of the files this is made from" }}, and would be lost. Write to another name") } }
         for k in 0..i { if same_file(outs[i], outs[k]) { fail stop("${outs[i]} is asked for twice. Give each result a name of its own") } }
     }
@@ -78,7 +87,10 @@ fn aside(out: str) -> str needs { Probe, std.sys.Fs, std.sys.Process } {
     let leaf = parts[parts.len() - 1].clone()
     let dots = leaf.split(".")
     let end = if dots.len() > 1 { ".${dots[dots.len() - 1]}" } else { "" }
-    "${real[0..real.len() - leaf.len()]}.${leaf[0..leaf.len() - end.len()]}.${std.sys.Process.pid()}$end"
+    // Names have a limit, and one that's near it has no room for more.
+    let stem = "${leaf[0..leaf.len() - end.len()]}"
+    if stem.len() > 80 { stem = "${stem[0..stem.floor_char_boundary(80)]}" }
+    "${real[0..real.len() - leaf.len()]}.$stem.${std.sys.Process.pid()}$end"
 }
 fn arrive(from: str, out: str) needs { Probe, std.sys.Fs } fails { Stop } {
     if from == out || !(std.sys.Fs.exists(from) catch { _ => false }) { return }
@@ -121,6 +133,8 @@ fn files_in(page: str) -> Vec<str> {
             let v = "${page[begin..at]}".replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
             if quoted { at += 1 }
             if name == "src" || name == "poster" || (name == "href" || name == "xlink:href") && tag != "a" && tag != "link" && tag != "base" { keep_name(v, mut o) }
+            // Several sizes of a picture, each with what it's for after a space.
+            if name == "srcset" || name == "imagesrcset" { for q in v.split(",") { keep_name(q.trim().split(" ")[0], mut o) } }
             if name == "style" { urls_in(v, mut o) }
         }
         i = at
@@ -149,7 +163,7 @@ fn Desk.page(mut d: Desk, page: str, at: str) needs { Probe, std.sys.Fs } {
         let font = false
         for e in [".ttf", ".otf", ".woff", ".woff2", ".eot"] { if l.ends_with(e) { font = true } }
         if font || l.ends_with(".json") || l.ends_with(".css") {
-            if std.sys.Fs.exists(path) catch { _ => false } { d.named.push(path) }
+            if std.sys.Fs.exists(path) catch { _ => false } { if l.ends_with(".json") { d.lottie(path) }; d.named.push(path) }
             else if font { d.warn(at, "$at names the font $name, and there's no file at $path${like_it(path)}") } else { d.bad(at, "$at names $name, and there's no file at $path${like_it(path)}") }
             continue
         }
@@ -157,15 +171,39 @@ fn Desk.page(mut d: Desk, page: str, at: str) needs { Probe, std.sys.Fs } {
     }
 }
 
-/// The file a timeline names at `at`, looked into once. `.None` when it can't be used, which is then a problem.
-fn Desk.file(mut d: Desk, name: str, at: str) -> Option<u64> needs { Probe, std.sys.Fs } {
-    for i in 0..d.files.len() { if d.files[i].name == name { let why = d.files[i].why.clone(); if why != "" { d.bad(at, "$at: $why"); return .None }; return .Some(i) } }
+/// The pictures that a Lottie file keeps beside it.
+fn Desk.lottie(mut d: Desk, path: str) needs { std.sys.Fs } {
+    let v = std.json.Value.parse(std.sys.Fs.read_text(path) catch { _ => return }) catch { _ => return }
+    for i in 0..many(v, "assets") { let q = nth(v, "assets", i); let p = text(q, "p"); if p != "" && !p.starts_with("data:") { d.named.push(full_path(folder(path), "${text(q, "u")}$p")) } }
+}
+
+/// The number of a file among those looked into, looking into it when it's new.
+fn Desk.look(mut d: Desk, name: str) -> u64 needs { Probe, std.sys.Fs } {
+    for i in 0..d.files.len() { if d.files[i].name == name { return i } }
     let f = File.open(name, full_path(d.dir, name), false)
     d.named.push(f.path.clone())
-    let why = f.why.clone()
     d.files.push(move f)
+    d.files.len() - 1
+}
+/// The file a timeline names at `at`. `.None` when it can't be used, which is then a problem.
+fn Desk.file(mut d: Desk, name: str, at: str) -> Option<u64> needs { Probe, std.sys.Fs } {
+    let i = d.look(name)
+    let why = d.files[i].why.clone()
     if why != "" { d.bad(at, "$at: $why"); return .None }
-    .Some(d.files.len() - 1)
+    // A drawing can name pictures too, counted from its own folder, and those can be drawings again. Each is read once.
+    if d.files[i].codec == "svg" && !d.files[i].read {
+        d.files[i].read = true
+        let doc = std.sys.Fs.read_text(d.files[i].path) catch { _ => "" }
+        for n in files_in(doc) { let _ = d.file(if n.starts_with("/") { n.clone() } else { std.path.normalize("${if folder(name) == "" { "." } else { folder(name) }}/$n") }, at) }
+    }
+    .Some(i)
+}
+
+/// Drawings are drawn by themselves in clips and image layers, and only a page also shows the pictures they name.
+fn Desk.flat(mut d: Desk, i: u64, at: str) needs { std.sys.Fs } {
+    if d.files[i].codec != "svg" { return }
+    let inside = files_in(std.sys.Fs.read_text(d.files[i].path) catch { _ => "" })
+    if inside.len() > 0 { d.warn(at, "$at: ${d.files[i].name} has ${inside[0]} inside, which only an html layer shows. Use one with <img src=\"${d.files[i].name}\">") }
 }
 
 /// A still picture, upright and no larger than it needs to be to cover `w` by `h`.

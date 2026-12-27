@@ -103,6 +103,7 @@ Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `s
 
 ## Limits
 
+- An SVG shows pictures inside it only in an `html` layer.
 - It writes no GIFs, though it can show them, and reads no HEIC photos.
 - Sound at another `speed` can be up to about 20 ms off the picture.
 - Loops of music are cut to whole frames, so a beat can slip by up to a frame each round.

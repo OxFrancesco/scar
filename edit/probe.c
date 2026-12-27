@@ -217,10 +217,31 @@ int32_t edit_same(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
 }
 // Whether something stands there that isn't a plain file, such as /dev/null, and so has to be written to as it is.
 int32_t edit_odd(const uint8_t *path, size_t n) { char *p = text_of(path, n); struct stat x; int odd = !stat(p, &x) && !S_ISREG(x.st_mode); free(p); return odd; }
+// Whether a result may go there: 0, or -1 with the reason. A file that's write-protected stays as it is, even for somebody who could replace it.
+int32_t edit_target(const uint8_t *path, size_t n) {
+  char *p = text_of(path, n);
+  struct stat x;
+  int e = 0;
+  if (!n || p[n - 1] == '/') { snprintf(why, sizeof why, "it's the name of a folder"); e = -1; }
+  else if (!stat(p, &x)) {
+    if (S_ISDIR(x.st_mode)) { snprintf(why, sizeof why, "it's a folder"); e = -1; }
+    else if (!(x.st_mode & 0222) || faccessat(AT_FDCWD, p, W_OK, AT_EACCESS)) { snprintf(why, sizeof why, "it's there already and write-protected"); e = -1; }
+  }
+  if (!e && (stat(p, &x) || S_ISREG(x.st_mode))) {
+    // Both a new file and a replaced one need a folder that takes files.
+    char *s = strrchr(p, '/');
+    const char *at = !s ? "." : s == p ? "/" : (*s = 0, p);
+    if (faccessat(AT_FDCWD, at, W_OK | X_OK, AT_EACCESS)) { snprintf(why, sizeof why, "the folder %.300s: %s", at, strerror(errno)); e = -1; }
+  }
+  free(p);
+  return e;
+}
 // Puts a finished file in another's place in one step. It gets the permissions and the group of the one it replaces.
 int32_t edit_replace(const uint8_t *from, size_t fn, const uint8_t *to, size_t tn) {
   char *p = text_of(from, fn), *q = text_of(to, tn);
   struct stat x;
+  // It may have been protected since the work began.
+  if (edit_target(to, tn)) { free(p); free(q); return -1; }
   // The group first, because changing it can take permissions away.
   if (!stat(q, &x)) { if (chown(p, -1, x.st_gid)) { /* not a member of it */ } if (chmod(p, x.st_mode & 07777)) { /* a file system without permissions */ } }
   int e = rename(p, q);
@@ -228,13 +249,16 @@ int32_t edit_replace(const uint8_t *from, size_t fn, const uint8_t *to, size_t t
   free(p); free(q);
   return e;
 }
-// Waits until nobody else changes timelines in this folder, and keeps others waiting until this program ends. The folder itself is locked, so
+// Waits until nobody else changes timelines in this folder, and keeps others waiting until `edit_let_go`, or until this program ends. The folder itself is locked, so
 // there's no lock file to leave behind.
+static int held = -1;
+void edit_let_go(void) { if (held >= 0) { flock(held, LOCK_UN); close(held); held = -1; } }
 int32_t edit_hold(const uint8_t *folder, size_t n) {
   char *p = text_of(folder, n);
   int f = open(*p ? p : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), e = f < 0;
   free(p);
   while (!e && flock(f, LOCK_EX)) if (errno != EINTR) e = 1;
   if (e) { snprintf(why, sizeof why, "%s", strerror(errno)); if (f >= 0) close(f); return -1; }
+  held = f;
   return 0;
 }

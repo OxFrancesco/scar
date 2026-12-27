@@ -186,11 +186,9 @@ fn nth(v: std.json.Value, k: str, i: u64) -> view std.json.Value from { v } { if
 /// Reads a timeline that `walk` has been over. What's wrong goes to the desk, and the rest is read all the same, so every problem shows at once.
 fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.sys.Fs, std.sys.Process } {
     let t = Timeline { w: 0.0, h: 0.0, fps: 0, frames: 0, seconds: 0.0, back: d.colour(v, "background", "") ?? Colour { rgb: 0, a: 1.0 }, clips: [], layers: [], tracks: [] }
-    // Size and speed come from the first clip that has any. Its problems are told further down, with all others.
-    let before = d.problems.len()
+    // Size and speed come from the first clip that has any. What's wrong with it is told further down.
     let first: Option<u64> = .None
-    for i in 0..many(v, "clips") { let s = text(nth(v, "clips", i), "src"); if s != "" && first is .None { if d.file(s, "clips[$i].src") is .Some(f) { if d.files[f].video { first = .Some(f) } } } }
-    d.problems.truncate(before)
+    for i in 0..many(v, "clips") { let s = text(nth(v, "clips", i), "src"); if s != "" && first is .None { let f = d.look(s); if d.files[f].video { first = .Some(f) } } }
     if first is .Some(f) { t.w = d.files[f].w.to_f64(); t.h = d.files[f].h.to_f64(); let r = std.f64.floor(d.files[f].fps + 0.5); t.fps = if d.files[f].picture || r < 1.0 { 30 } else { std.num.min(r, 60.0).to_u64() } } else { t.w = 1080.0; t.h = 1920.0; t.fps = 30 }
     if v.get_view("size") is .Some(s) { if s is .List { items } { if items.len() == 2 {
         t.w = as_num(items.get(0)) ?? t.w; t.h = as_num(items.get(1)) ?? t.h
@@ -246,6 +244,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     let c = Clip { id: d.name(v, path, mut ids), src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
     let still = src == ""
+    if f is .Some(k) { d.flat(k, "$path.src") }
     if f is .Some(k) {
         let name = d.files[k].name.clone()
         let long = d.files[k].seconds
@@ -318,6 +317,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
     let from = std.num.max(num(v, "in") ?? 0.0, 0.0)
     let speed = std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0)
     let natural: f64 = 0.0
+    if f is .Some(k) { d.flat(k, "$path.src") }
     if f is .Some(k) {
         let name = d.files[k].name.clone()
         if !d.files[k].video { d.bad("$path.src", "$path.src: $name is sound without pictures. Put it in audio"); f = .None }
