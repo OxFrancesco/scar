@@ -10,6 +10,8 @@ BLOOD=0.0.19
 json=; for a in "$@"; do [ "$a" != --json ] || json=1; done
 refuse() { echo "scar: $2" >&2; [ -z "$json" ] || printf '{"ok":false,"command":"","errors":[{"path":"","message":"%s"}],"warnings":[]}\n' "$2"; exit "$1"; }
 
+# The setting under the old name still counts.
+[ -n "${SCAR_CACHE+x}" ] || [ -z "${BLOTION_CACHE+x}" ] || export SCAR_CACHE=$BLOTION_CACHE
 here=$(readlink -f "${BASH_SOURCE[0]}"); root=${here%/*/*}; bin=$root/out/bin/edit.main
 case ${1:-} in react|font|emoji|whisper) exec "$root/scar.sh" "$@" ;; esac
 
@@ -37,7 +39,7 @@ if stale 2>/dev/null; then
   fi
   exec 9>&-
 fi
-[ -n "$json" ] || # A render gives way to other programs. A low priority only counts among programs of the same group, and a desktop gives each program a group of its
+# A render gives way to other programs. A low priority only counts among programs of the same group, and a desktop gives each program a group of its
 # own, so a render gets one that weighs next to nothing. Not when it's in such a group already, and not where there's no systemd.
 behind() {
   case ${1:-} in render|cut) ;; *) return 1 ;; esac
@@ -52,10 +54,10 @@ behind() {
   done
   systemd-run --user --scope -q -p CPUWeight=1 -- true 2>/dev/null
 }
-if behind "$@" 2>/dev/null; then exec systemd-run --user --scope -q -p CPUWeight=1 -- "$bin" "$@"; fi
-exec "$bin" "$@"
+run=("$bin"); if behind "$@" 2>/dev/null; then run=(systemd-run --user --scope -q -p CPUWeight=1 -- "$bin"); fi
+[ -n "$json" ] || exec "${run[@]}" "$@"
 # A program that crashed or was killed can't say so itself. Somebody who stops this stops it too.
-"$bin" "$@" <&0 & p=$!; stop=; trap 'stop=1; kill -TERM "$p" 2>/dev/null' TERM INT HUP
+"${run[@]}" "$@" <&0 & p=$!; stop=; trap 'stop=1; kill -TERM "$p" 2>/dev/null' TERM INT HUP
 code=0; while :; do wait "$p" && code=0 || code=$?; kill -0 "$p" 2>/dev/null || break; done
 [ -z "$stop" ] || refuse 143 "it was stopped"
 [ "$code" -le 2 ] || refuse "$code" "it crashed with code $code. This is a mistake in Scar, and what it said is on stderr"

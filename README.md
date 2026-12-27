@@ -4,7 +4,7 @@
 
 A port of [Remotion](https://www.remotion.dev) to [Blood](https://github.com/anomalyco/blood). Make videos with code, where a frame is a function of its number, with no browser and no graphics card.
 
-> Scar was called Blotion until December 2026. The `blotion` command still works, and `tools/from-blotion.sh FOLDER` moves a program written for it.
+> Scar was called Blotion until December 2026. The `blotion` command still works, and `tools/from-blotion.sh FOLDER` moves a program written for it. You can delete `~/.cache/blotion` if it's there.
 >
 > Unofficial. Scar isn't affiliated with or endorsed by Remotion, and contains none of its code. You can write a video in Blood, [edit footage from one JSON file](#edit-videos-from-one-json-file), or [run a project written for Remotion](#remotion-projects-in-react). Blood is pre-alpha, and Scar is pinned to version 0.0.19.
 
