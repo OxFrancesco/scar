@@ -1,0 +1,113 @@
+namespace clips
+
+// Three clips of six seconds, drawn as SVG from the time alone: a boat in the morning, a train at noon and a lighthouse at night.
+// They are the footage that day.json cuts.
+
+fn sin(x: f64) -> f64 { std.f64.sin(x) }
+
+/// A wave from edge to edge, filled down to the bottom.
+fn wave(y: f64, high: f64, long: f64, shift: f64, colour: str) -> str {
+    let d = "M0 1200"
+    for i in 0..61u64 {
+        let x = i.to_f64() * 20.0
+        d = "${d}L${x} ${y + high * sin(x / long + shift) + high * 0.4 * sin(x / long * 2.3 - shift * 0.7)}"
+    }
+    "<path fill='${colour}' d='${d}L1200 1200Z'/>"
+}
+
+fn cloud(x: f64, y: f64, s: f64, colour: str) -> str {
+    "<g transform='translate(${x} ${y}) scale(${s})' fill='${colour}'><rect x='0' y='40' width='260' height='56' rx='28'/><circle cx='90' cy='44' r='44'/><circle cx='160' cy='34' r='58'/></g>"
+}
+
+fn boat(t: f64) -> str {
+    let bob = 10.0 * sin(t * 1.7)
+    let lean = 4.0 * sin(t * 1.7 + 0.8)
+    let x = 500.0 + t * 34.0
+    let glints = ""
+    for i in 0..7u64 {
+        let k = i.to_f64()
+        glints = "${glints}<rect x='${600.0 - 90.0 + k * 11.0 + 14.0 * sin(t * 2.0 + k)}' y='${742.0 + k * 26.0}' width='${180.0 - k * 22.0}' height='8' rx='4' fill='#ffe3b8'/>"
+    }
+    """
+    <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#7fb2e8"/><stop offset=".62" stop-color="#ffd9b0"/></linearGradient></defs>
+    <rect width="1200" height="1200" fill="url(#sky)"/>
+    <circle cx="600" cy="${640.0 - t * 16.0}" r="120" fill="#fff3d6"/>
+    ${cloud(160.0 - t * 12.0, 400.0, 0.9, "#ffffff")}${cloud(800.0 - t * 18.0, 290.0, 1.1, "#ffffff")}
+    <path d="M0 730L150 640L280 690L420 610L560 700L640 730Z" fill="#7c93c9"/>
+    ${wave(730.0, 5.0, 90.0, t * 0.8, "#4f7fd0")}
+    ${glints}
+    ${wave(800.0, 10.0, 80.0, t * 1.2, "#2f5bea")}
+    <g transform="translate(${x} ${860.0 + bob}) rotate(${lean})">
+      <path d="M-6 -30V-400" stroke="#111214" stroke-width="10"/>
+      <path d="M4 -400C22 -300 100 -240 220 -200C120 -170 30 -120 4 -50Z" fill="#e8654f"/>
+      <path d="M-18 -370C-60 -240 -110 -140 -150 -60H-18Z" fill="#ffffff"/>
+      <path d="M-190 -30H200C180 40 130 70 90 70H-90C-140 70 -175 30 -190 -30Z" fill="#111214"/><path d="M-190 -30H200L194 -6H-184Z" fill="#ffc53d"/>
+    </g>
+    ${wave(900.0, 14.0, 95.0, t * 1.7 + 1.0, "#2348c4")}
+    ${wave(1010.0, 18.0, 120.0, t * 2.2 + 2.0, "#183594")}
+    """
+}
+
+fn train(t: f64) -> str {
+    let arches = ""
+    for i in 0..9u64 { arches = "${arches}<path d='M${i * 160 + 20} 1000V800A60 60 0 0 1 ${i * 160 + 140} 800V1000Z' fill='#0e8f7e'/>" }
+    let x = 0.0 - 900.0 + t * 330.0
+    let cars = ""
+    for i in 0..4u64 {
+        let left = i * 262
+        let paint = ["#ffffff", "#ffc53d", "#ffffff", "#e8654f"][i]
+        let panes = ""
+        for k in 0..4u64 { panes = "${panes}<rect x='${left + 22 + k * 55}' y='-104' width='40' height='42' rx='6' fill='#111214'/>" }
+        cars = "${cars}<rect x='${left}' y='-130' width='250' height='116' rx='16' fill='${paint}'/>${panes}<circle cx='${left + 50}' cy='-10' r='18' fill='#111214'/><circle cx='${left + 200}' cy='-10' r='18' fill='#111214'/>"
+    }
+    """
+    <rect width="1200" height="1200" fill="#9ec5ff"/>
+    <circle cx="900" cy="370" r="80" fill="#ffc53d"/>
+    ${cloud(130.0 + t * 14.0, 290.0, 1.1, "#ffffff")}${cloud(560.0 + t * 20.0, 250.0, 0.7, "#ffffff")}
+    <path d="M0 620L220 380L380 520L600 300L820 540L980 430L1200 640V900H0Z" fill="#6f8fd8"/><path d="M600 300L680 387L620 400L570 380L530 370Z" fill="#ffffff"/>
+    <path d="M0 700C200 560 420 640 620 700S1000 620 1200 690V1000H0Z" fill="#3fae8c"/>
+    <path d="M0 800C300 720 700 800 1200 740V1200H0Z" fill="#0e8f7e"/>
+    <g transform="translate(${x} 700)">${cars}</g>
+    <path d="M0 700H1200V1010H0Z" fill="#e9c9a6"/><rect y="700" width="1200" height="22" fill="#c99b73"/>${arches}
+    ${wave(985.0, 10.0, 90.0, t * 1.5, "#2f5bea")}${wave(1070.0, 14.0, 120.0, t * 2.0 + 1.0, "#2348c4")}
+    """
+}
+
+fn lighthouse(t: f64) -> str {
+    let stars = ""
+    for i in 0..60u64 {
+        let k = i.to_f64()
+        stars = "${stars}<circle cx='${(i * 379) % 1200}' cy='${(i * 211) % 640}' r='${2.0 + (i % 3).to_f64()}' fill='#ffffff' opacity='${0.55 + 0.45 * sin(t * 2.0 + k)}'/>"
+    }
+    // The lamp turns, so the beam gets longer and shorter as seen from here.
+    let far = std.f64.cos(t * 1.5) * 1700.0
+    let wide: f64 = 210.0
+    """
+    <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0c1230"/><stop offset=".7" stop-color="#2b3f8f"/></linearGradient></defs>
+    <rect width="1200" height="1200" fill="url(#sky)"/>${stars}
+    <path d="M330 260A80 80 0 1 0 424 354A64 64 0 0 1 330 260Z" fill="#ffffff"/>
+    <path d="M700 400L${700.0 + far} ${400.0 - wide}V${400.0 + wide}Z" fill="#ffc53d" opacity=".45"/><path d="M700 400L${700.0 - far} ${400.0 - wide}V${400.0 + wide}Z" fill="#ffc53d" opacity=".45"/>
+    ${wave(860.0, 8.0, 90.0, t * 1.0, "#233a9c")}
+    <path d="M640 450H760L790 900H610Z" fill="#ffffff"/><path d="M632 570H768L775 670H625ZM619 770H781L788 870H612Z" fill="#e8654f"/>
+    <rect x="620" y="436" width="160" height="22" rx="6" fill="#111214"/><rect x="655" y="362" width="90" height="76" fill="#ffc53d"/><path d="M640 366L700 300L760 366Z" fill="#111214"/>
+    <path d="M420 960C520 860 600 850 700 850S930 880 1010 960Z" fill="#111214"/>
+    ${wave(930.0, 12.0, 95.0, t * 1.5 + 1.0, "#1a2b78")}${wave(1030.0, 16.0, 120.0, t * 2.0 + 2.0, "#111d56")}
+    """
+}
+
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    let j = c.start_one([scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "boat" }, scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "train" }, scar.Video { w: 1200, h: 1200, fps: 30, frames: 180, name: "lighthouse" }])?
+    let name = j.video.name.clone()
+    let f = j.frame()
+    let web = scar.Web.new()
+    while j.next(mut f)? is .Some(n) {
+        let t = n.to_f64() / 30.0
+        let art = if name == "boat" { boat(t) } else if name == "train" { train(t) } else { lighthouse(t) }
+        f.svg(mut web, "<svg viewBox='0 0 1200 1200'>${art}</svg>", scar.place(0, 0, 1200, 1200))?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+}

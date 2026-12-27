@@ -1,0 +1,6 @@
+/// The three clips that day.json cuts. `clips render OUT.mp4 --comp boat`
+Package {
+    name: "clips"
+    entry: "clips.main"
+    deps: [Dep { name: "scar", allow_ffi: true }]
+}

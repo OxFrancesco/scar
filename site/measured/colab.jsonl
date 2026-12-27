@@ -1,0 +1,79 @@
+{"scene": "dots", "side": "remotion, 2 pages and processes", "seconds": 46.717, "ok": true, "at": 1798376547, "said": "", "machine": "A", "excluded": "made before the clean restart of machine A, and the other runs of this scene are from machine B"}
+{"scene": "mix", "side": "remotion", "seconds": 432.343, "ok": true, "at": 1798376980, "said": "", "machine": "A", "excluded": "made before the clean restart of machine A"}
+{"scene": "effects", "side": "scar", "seconds": 520.349, "ok": true, "at": 1798377745, "said": "", "machine": "A", "excluded": "made before the clean restart of machine A, while a Remotion render left over from a stopped run was still using it"}
+{"scene": "footage", "side": "remotion, 2 pages", "seconds": 182.25, "ok": true, "at": 1798377935, "said": "", "machine": "B"}
+{"scene": "credits", "side": "scar", "seconds": 18.882, "ok": true, "at": 1798377954, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion, 2 pages", "seconds": 57.116, "ok": true, "at": 1798378012, "said": "", "machine": "B"}
+{"scene": "slides", "side": "remotion", "seconds": 326.397, "ok": true, "at": 1798378073, "said": "", "machine": "A"}
+{"scene": "mix", "side": "scar", "seconds": 59.385, "ok": true, "at": 1798378134, "said": "", "machine": "A"}
+{"scene": "footage", "side": "remotion", "seconds": 137.16, "ok": true, "at": 1798378150, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion", "seconds": 62.812, "ok": true, "at": 1798378214, "said": "", "machine": "B"}
+{"scene": "footage", "side": "scar", "seconds": 69.581, "ok": true, "at": 1798378285, "said": "", "machine": "B"}
+{"scene": "footage", "side": "remotion, 2 pages, offthread", "seconds": 341.424, "ok": true, "at": 1798378628, "said": "", "machine": "B"}
+{"scene": "effects", "side": "remotion, 2 pages", "seconds": 663.763, "ok": true, "at": 1798378798, "said": "", "machine": "A"}
+{"scene": "footage", "side": "remotion, 2 pages and processes", "seconds": 185.646, "ok": true, "at": 1798378814, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion, 2 pages and processes", "seconds": 56.88, "ok": true, "at": 1798378872, "said": "", "machine": "B"}
+{"scene": "slides", "side": "remotion, 2 pages", "seconds": 177.988, "ok": true, "at": 1798378978, "said": "", "machine": "A"}
+{"scene": "footage", "side": "remotion", "seconds": 140.29, "ok": true, "at": 1798379013, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion", "seconds": 61.42, "ok": true, "at": 1798379075, "said": "", "machine": "B"}
+{"scene": "footage", "side": "remotion, 2 pages and processes", "seconds": 185.249, "ok": true, "at": 1798379261, "said": "", "machine": "B"}
+{"scene": "mix", "side": "remotion, 2 pages", "seconds": 478.75, "ok": true, "at": 1798379457, "said": "", "machine": "A"}
+{"scene": "footage", "side": "remotion, 2 pages, offthread", "seconds": 351.903, "ok": true, "at": 1798379614, "said": "", "machine": "B"}
+{"scene": "footage", "side": "scar", "seconds": 70.058, "ok": true, "at": 1798379685, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion, 2 pages", "seconds": 58.049, "ok": true, "at": 1798379744, "said": "", "machine": "B"}
+{"scene": "footage", "side": "remotion, 2 pages", "seconds": 186.579, "ok": true, "at": 1798379932, "said": "", "machine": "B"}
+{"scene": "credits", "side": "scar", "seconds": 18.94, "ok": true, "at": 1798379951, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion, 2 pages and processes", "seconds": 57.44, "ok": true, "at": 1798380010, "said": "", "machine": "B"}
+{"scene": "titles", "side": "scar", "seconds": 7.26, "ok": true, "at": 1798380020, "said": "", "machine": "B"}
+{"scene": "page", "side": "remotion", "seconds": 32.815, "ok": true, "at": 1798380054, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion, 2 pages", "seconds": 32.294, "ok": true, "at": 1798380087, "said": "", "machine": "B"}
+{"scene": "dots", "side": "scar", "seconds": 23.802, "ok": true, "at": 1798380112, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion, 2 pages", "seconds": 47.026, "ok": true, "at": 1798380159, "said": "", "machine": "B"}
+{"scene": "slides", "side": "remotion, 2 pages and processes", "seconds": 176.957, "ok": true, "at": 1798380187, "said": "", "machine": "A"}
+{"scene": "page", "side": "remotion, 2 pages", "seconds": 28.772, "ok": true, "at": 1798380189, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion, 2 pages and processes", "seconds": 50.235, "ok": true, "at": 1798380240, "said": "", "machine": "B"}
+{"scene": "slides", "side": "scar", "seconds": 54.461, "ok": true, "at": 1798380242, "said": "", "machine": "A"}
+{"scene": "titles", "side": "remotion, 2 pages and processes", "seconds": 33.24, "ok": true, "at": 1798380274, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion", "seconds": 34.22, "ok": true, "at": 1798380309, "said": "", "machine": "B"}
+{"scene": "page", "side": "scar", "seconds": 9.563, "ok": true, "at": 1798380320, "said": "", "machine": "B"}
+{"scene": "page", "side": "remotion, 2 pages and processes", "seconds": 28.568, "ok": true, "at": 1798380349, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion", "seconds": 53.501, "ok": true, "at": 1798380404, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion, 2 pages and processes", "seconds": 50.269, "ok": true, "at": 1798380455, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion, 2 pages", "seconds": 30.533, "ok": true, "at": 1798380486, "said": "", "machine": "B"}
+{"scene": "titles", "side": "scar", "seconds": 7.165, "ok": true, "at": 1798380494, "said": "", "machine": "B"}
+{"scene": "page", "side": "scar", "seconds": 9.583, "ok": true, "at": 1798380505, "said": "", "machine": "B"}
+{"scene": "dots", "side": "scar", "seconds": 25.044, "ok": true, "at": 1798380530, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion, 2 pages and processes", "seconds": 34.259, "ok": true, "at": 1798380566, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion", "seconds": 33.332, "ok": true, "at": 1798380600, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion", "seconds": 53.779, "ok": true, "at": 1798380654, "said": "", "machine": "B"}
+{"scene": "mix", "side": "remotion", "seconds": 435.102, "ok": true, "at": 1798380678, "said": "", "machine": "A"}
+{"scene": "page", "side": "remotion, 2 pages", "seconds": 29.29, "ok": true, "at": 1798380684, "said": "", "machine": "B"}
+{"scene": "page", "side": "remotion, 2 pages and processes", "seconds": 30.954, "ok": true, "at": 1798380746, "said": "", "machine": "B"}
+{"scene": "dots", "side": "remotion, 2 pages", "seconds": 51.564, "ok": true, "at": 1798380799, "said": "", "machine": "B"}
+{"scene": "titles", "side": "scar", "seconds": 6.91, "ok": true, "at": 1798380806, "said": "", "machine": "B"}
+{"scene": "credits", "side": "remotion, 2 pages and processes", "seconds": 59.685, "ok": true, "at": 1798380867, "said": "", "machine": "B"}
+{"scene": "credits", "side": "scar", "seconds": 18.854, "ok": true, "at": 1798380887, "said": "", "machine": "B"}
+{"scene": "titles", "side": "remotion, 2 pages", "seconds": 31.678, "ok": true, "at": 1798380919, "said": "", "machine": "B"}
+{"scene": "footage", "side": "remotion", "seconds": 140.59, "ok": true, "at": 1798381060, "said": "", "machine": "B"}
+{"scene": "page", "side": "remotion, 2 pages", "seconds": 30.949, "ok": true, "at": 1798381092, "said": "", "machine": "B"}
+{"scene": "dots", "side": "scar", "seconds": 25.069, "ok": true, "at": 1798381118, "said": "", "machine": "B"}
+{"scene": "page", "side": "scar", "seconds": 8.957, "ok": true, "at": 1798381128, "said": "", "machine": "B"}
+{"scene": "footage", "side": "scar", "seconds": 69.545, "ok": true, "at": 1798381198, "said": "", "machine": "B"}
+{"scene": "mix", "side": "remotion, 2 pages, offthread", "seconds": 504.357, "ok": true, "at": 1798381214, "said": "", "machine": "A"}
+{"scene": "dots", "side": "remotion, 2 pages", "seconds": 46.935, "ok": true, "at": 1798381246, "said": "", "machine": "B"}
+{"scene": "effects", "side": "remotion", "seconds": 678.198, "ok": true, "at": 1798381894, "said": "", "machine": "A"}
+{"scene": "effects", "side": "scar", "seconds": 35.803, "ok": true, "at": 1798381930, "said": "", "machine": "A"}
+{"scene": "mix", "side": "remotion, 2 pages and processes", "seconds": 465.458, "ok": true, "at": 1798382543, "said": "", "machine": "B"}
+{"scene": "mix", "side": "scar", "seconds": 60.615, "ok": true, "at": 1798382605, "said": "", "machine": "B"}
+{"scene": "effects", "side": "remotion, 2 pages and processes", "seconds": 682.441, "ok": true, "at": 1798382614, "said": "", "machine": "A"}
+{"scene": "slides", "side": "scar", "seconds": 55.619, "ok": true, "at": 1798382694, "said": "", "machine": "A"}
+{"scene": "slides", "side": "remotion, 2 pages and processes", "seconds": 179.712, "ok": true, "at": 1798382876, "said": "", "machine": "A"}
+{"scene": "mix", "side": "remotion", "seconds": 428.533, "ok": true, "at": 1798383034, "said": "", "machine": "B"}
+{"scene": "mix", "side": "scar", "seconds": 60.671, "ok": true, "at": 1798383096, "said": "", "machine": "B"}
+{"scene": "mix", "side": "remotion", "seconds": 430.442, "ok": true, "at": 1798383527, "said": "", "machine": "B"}
+{"scene": "effects", "side": "remotion, 2 pages", "seconds": 670.773, "ok": true, "at": 1798383547, "said": "", "machine": "A"}
+{"scene": "effects", "side": "scar", "seconds": 32.202, "ok": true, "at": 1798383581, "said": "", "machine": "A"}
+{"scene": "slides", "side": "remotion, 2 pages", "seconds": 172.972, "ok": true, "at": 1798383755, "said": "", "machine": "A"}
+{"scene": "slides", "side": "remotion, 2 pages", "seconds": 173.816, "ok": true, "at": 1798383930, "said": "", "machine": "A"}
+{"scene": "slides", "side": "scar", "seconds": 54.687, "ok": true, "at": 1798383986, "said": "", "machine": "A"}
+{"scene": "effects", "side": "scar", "seconds": 33.455, "ok": true, "at": 1798384021, "said": "", "machine": "A"}

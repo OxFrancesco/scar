@@ -1,0 +1,26 @@
+namespace hello
+
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    if c.args.len() == 0 { fail scar.Refused { why: "usage: hello render OUT.mp4 -- FONT.ttf" } }
+    let font = c.args[0].clone()
+    let web = scar.Web.new()
+    web.font("Inter", font, 0.0)?
+    // page:start
+    let job = c.start(scar.Video { w: 960, h: 720, fps: 30, frames: 120 })?
+    let f = job.frame()
+    while job.next(mut f)? is .Some(n) {
+        f.html(mut web, """
+            <div style="
+                height: 100%; display: grid; place-items: center;
+                font: 700 400px Inter; color: black;
+                background: conic-gradient(coral ${n * 3}deg, gold 0)
+            ">${n}</div>
+        """)?
+    }
+    // page:end
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+}
