@@ -7,7 +7,17 @@ pub struct Problem { path: str, message: str }
 
 /// Everything found out about a timeline while reading it: its problems, and the files it names. `named` has the path of every one, also those
 /// that aren't looked into.
-struct Desk { dir: str, problems: Vec<Problem>, warnings: Vec<Problem>, files: Vec<File>, named: Vec<str> }
+struct Desk { dir: str, problems: Vec<Problem>, warnings: Vec<Problem>, files: Vec<File>, named: Vec<str>, known: Vec<Known> = [] }
+
+/// What a timeline says about the file behind a name: the sum over its content, its size, and what it was called.
+struct Known { name: str, sum: str, size: u64, called: str }
+fn known_in(v: std.json.Value) -> Vec<Known> {
+    let o: Vec<Known> = []
+    if v.get_view("files") is .Some(x) { if x is .Object { keys, values } { for i in 0..keys.len() { let q = values.get(i); o.push(Known { name: keys.get(i).clone(), sum: text(q, "sum"), size: std.num.max(num(q, "size") ?? 0.0, 0.0).to_u64(), called: text(q, "name") }) } } }
+    o
+}
+fn Desk.known_as(d: Desk, name: str) -> Option<Known> { for k in d.known { if k.name == name { return .Some(k.clone()) } }; .None }
+fn Known.told(k: Known) -> std.json.Value { let o = std.json.object(); o.push("sum", .Str { value: k.sum.clone() }); o.push("size", std.json.Value.parse("${k.size}") catch { _ => .Null }); o.push("name", .Str { value: k.called.clone() }); o.finish() }
 
 fn Desk.new(dir: str) -> Desk { Desk { dir: dir.clone(), problems: [], warnings: [], files: [], named: [] } }
 fn Desk.bad(mut d: Desk, path: str, message: str) { d.problems.push(Problem { path: path.clone(), message: message.clone() }) }

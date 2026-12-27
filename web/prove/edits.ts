@@ -1,6 +1,6 @@
 // edits.ts DIR OUT: edits the talk that edit/prove/words.py left in DIR by its words, in the page and with the command, side by side. Both have to end up
 // with the same file and the same pictures. Then two people change it at once and undo only what's theirs.
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { browse, run, scar, serve } from "./serve"
 
 const [dir, out] = process.argv.slice(2) as [string, string]
@@ -146,8 +146,30 @@ const all = await tab.evaluate(async (start) => {
   is("a wrong one among them changes nothing", !no.ok && c.text() === start && c.past().filter((x) => !x.undone).length === 0 && Math.abs(c.places().clips.at(-1)!.end - c.answer!.seconds) < 0.04, say(no))
   const no2 = c.do([s.strike(src, [[4, 6]]), s.set("fps", 25), s.split(900)])
   is("nor does one that can't be made", !no2.ok && c.text() === start, say(no2))
+
+  // A page that's closed and opened again.
+  c.load(start)
+  c.do([s.strike(src, [[4, 6]])]); c.do([s.strike(src, [[20, 24]])], { who: "Claude" }); c.do([s.set("fps", 25)]); c.undo(); for (let i = 0; i < 5; i++) c.do([s.trim(0, "end", 31 - i / 10)], { together: "trim" })
+  const log = c.log(), now = c.text(), last = log.at(-1)!.n
+  is("the log has each change once, in order", log.length === 5 && log.every((x, i) => x.n === i + 1) && "undo" in log[3]!, log.map((x) => `${x.n} ${x.who} ${"what" in x ? x.what : "undo" in x ? `undo ${x.undo}` : `redo ${x.redo}`}`).join(", "))
+  c.load(now, { past: JSON.parse(JSON.stringify(log)) })
+  c.undo(); c.undo("Claude"); c.undo()
+  is("undo goes on after opening it again", c.text() === start)
+  is("and so do the numbers", c.log(last + 1).length === 3 && c.log(last + 1)[0]!.n === last + 1)
+  is("a long log is small", JSON.stringify(log).length < 4000, `${JSON.stringify(log).length} bytes for ${log.length}`)
+  // Footage by what it is.
+  const known = await page.sum(src)
+  is("footage gets its sum", c.do([s.footage(src, known)]).ok && JSON.parse(c.text()).files[src].sum === known.sum)
+  c.undo()
+  o.push(["sum", true, JSON.stringify(known)])
   return o
 }, start)
+const sum = JSON.parse(all.pop()![2]!) as { sum: string; size: number }
+const files = command("files", "--note")
+ok("the same sum in the page and on the PC", files.files[0].sum === sum.sum && files.files[0].size === sum.size, sum.sum)
+renameSync(`${dir}/said.mp4`, `${dir}/renamed.mp4`)
+try { const c = command("check"); ok("a renamed file is found by its sum", c.ok && /renamed\.mp4/.test(c.warnings[0]?.message ?? ""), c.warnings[0]?.message) } catch (e) { ok("a renamed file is found by its sum", false, String(e)) }
+renameSync(`${dir}/renamed.mp4`, `${dir}/said.mp4`)
 for (const [what, good, more] of all) ok(what, good, more)
 
 // ---- boxes: a layer's box has to hold everything that changes when the layer goes, and little else

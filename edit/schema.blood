@@ -18,6 +18,7 @@ const SCHEMA: str = r##"{
     "look": {"$ref": "#/$defs/look", "description": "For every clip that has no look of its own."},
     "fonts": {"type": "object", "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": {"type": "string"}}]}, "description": "Names for font files: {\"Brand\": \"brand.ttf\"}, or by weight {\"Brand\": {\"400\": \"a.ttf\", \"700\": \"b.ttf\"}}."},
     "words": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Transcripts for editing by the words: {\"talk.mp4\": \"talk.json\"}. A recording whose captions are in the video doesn't need it."},
+    "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/known"}, "description": "What the footage is, by the names that `src` uses. `scar files --note` writes it. With it a file is found under another name, and on another device."},
     "clips": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/clip"}, "description": "The picture and its sound, one clip after another, with hard cuts."},
     "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "description": "What lies over the clips. Later ones are on top."},
     "audio": {"type": "array", "items": {"$ref": "#/$defs/audio"}, "description": "Music, sound effects and recorded voice."}
@@ -27,6 +28,10 @@ const SCHEMA: str = r##"{
     "colour": {"type": "string", "description": "#rgb, #rrggbb, #rrggbbaa or a CSS colour name."},
     "gain": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 100}, {"type": "string"}], "description": "Loudness: 1 leaves it, 0 is silent, 0.5 is half. Or decibels, as \"-17dB\"."},
     "part": {"type": "number", "minimum": 0, "maximum": 1},
+    "known": {"type": "object", "additionalProperties": false, "properties": {
+      "sum": {"type": "string", "description": "A sum over the content, as `scar files` makes it."},
+      "size": {"type": "integer", "minimum": 0, "maximum": 9000000000000, "description": "In bytes."},
+      "name": {"type": "string", "description": "What the file was called when it came in."}}},
     "length": {"anyOf": [{"type": "number", "minimum": -20000, "maximum": 20000}, {"type": "string"}], "description": "Pixels, or a part of the video such as \"50%\"."},
     "spot": {"type": "array", "items": {"$ref": "#/$defs/part"}, "minItems": 2, "maxItems": 2, "description": "A point of the picture: 0 to 1 across, 0 to 1 down."},
     "four": {"type": "array", "items": {"$ref": "#/$defs/length"}, "minItems": 4, "maxItems": 4, "description": "Left, top, width and height."},
@@ -169,6 +174,9 @@ const SCHEMA: str = r##"{
       "start": {"type": "number", "minimum": -86400, "maximum": 86400},
       "end": {"type": "number", "minimum": -86400, "maximum": 86400},
       "src": {"type": "string", "description": "Remotion's caption JSON, word times from Whisper or ElevenLabs, SRT or VTT."},
+      "enter": {"$ref": "#/$defs/motion"},
+      "exit": {"$ref": "#/$defs/motion"},
+      "opacity": {"$ref": "#/$defs/part"},
       "of": {"type": "string", "description": "The recording these words were said in, as its clips write `src`. They then follow every cut of it. Left out: times count from the start of the video."},
       "at": {"$ref": "#/$defs/at", "description": "bottom when left out."},
       "width": {"$ref": "#/$defs/length"},

@@ -195,7 +195,7 @@ fn Desk.lottie(mut d: Desk, path: str) needs { std.sys.Fs } {
 /// The number of a file among those looked into, looking into it when it's new.
 fn Desk.look(mut d: Desk, name: str) -> u64 needs { Probe, std.sys.Fs } {
     for i in 0..d.files.len() { if d.files[i].name == name { return i } }
-    let f = File.open(name, full_path(d.dir, name), false)
+    let f = File.open(name, d.whereabouts(name), false)
     d.named.push(f.path.clone())
     d.files.push(move f)
     d.files.len() - 1

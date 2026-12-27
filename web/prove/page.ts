@@ -1,6 +1,6 @@
 // The page the proofs run in: the core and the drawing, with footage read by mediabunny. The editor reads footage with `web/media` instead.
 import { ALL_FORMATS, Input, UrlSource, VideoSampleSink } from "mediabunny"
-import { type Answer, Core, type Facts, step } from "../core/core"
+import { type Answer, Core, type Facts, step, sumOf } from "../core/core"
 import { coloursOf } from "../core/colour"
 import { Draw, type Picture } from "../draw/draw"
 
@@ -93,6 +93,7 @@ const page = {
   },
   png: () => canvas.toDataURL("image/png"),
   bring, step,
+  sum: async (path: string) => sumOf(new File([(await bytes(path))! as BlobPart], path)),
   get core() { return core },
   get draw() { return draw },
   get answer() { return answer },

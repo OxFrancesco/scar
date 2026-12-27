@@ -53,7 +53,7 @@ fn Core.new(scale: f64) -> Core {
     let f = scar.Frame.new(2, 2)
     f.plan = true
     f.telling = true
-    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }, frame: move f, names: [], past: Past { changes: [], base: .Null }, made: [], drawn: [], list: [], head: 0, reply: "" }
+    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }, frame: move f, names: [], past: Past { changes: [], base: .Null, log: [], next: 1 }, made: [], drawn: [], list: [], head: 0, reply: "" }
 }
 
 /// The answer to a page, with the words and the members that `scar check --json` has.
@@ -215,7 +215,7 @@ fn Core.more(mut c: Core, t: Vec<f64>, from: u64) {
 // ---- changes, the same ones the command makes
 
 /// Whether a step needs to know where things are in the video.
-fn looks_at_it(step: str) -> bool { !["set", "add", "rm"].to_vec().contains(step) }
+fn looks_at_it(step: str) -> bool { !["set", "add", "rm", "footage"].to_vec().contains(step) }
 /// Makes changes one after another, as one. When one of them can't be made, or something is wrong at the end, none is.
 fn Core.steps(mut c: Core, all: Vec<Vec<str>>, who: str, together: str, what: str) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
     let was = c.v.clone()
@@ -238,6 +238,7 @@ fn Core.steps(mut c: Core, all: Vec<Vec<str>>, who: str, together: str, what: st
 /// the same, or `move RECORDING CLIP FROM TO WORD before|after`. Words go by their numbers, the pause before word 13 is `13 12`, and CLIP is its place in the
 /// list or empty. With pieces, as the timeline shows them: `trim PIECE start|end SECOND`, `drop PIECE` and `carry FROM TO BEFORE`, TO being the one after the
 /// last. With seconds of a clip's file: `leave CLIP FROM TO` and `bring CLIP FROM TO`.
+/// `footage NAME JSON` says what the file behind a name is.
 fn Core.changed(mut c: Core, v: std.json.Value, a: Vec<str>) -> (std.json.Value, Vec<str>) needs { scar.Native, std.sys.Fs } fails { Stop } {
     let o = v.clone()
     if looks_at_it(a[0]) && c.stage.len() == 0 { fail stop("there's no timeline yet") }
@@ -276,6 +277,11 @@ fn Core.changed(mut c: Core, v: std.json.Value, a: Vec<str>) -> (std.json.Value,
         c.made.push(id)
     } else if a[0] == "rm" {
         for x in a.slice(1, a.len()) { o = put(o, x, .None)? }
+    } else if a[0] == "footage" && a.len() == 3 {
+        let x = std.json.Value.parse(a[2]) catch { _ => fail misuse("${a[2]} isn't JSON") }
+        let table = std.json.object().finish()
+        if o.get_view("files") is .Some(q) { table = own(q) }
+        o = with(o, "files", .Some(with(table, a[1], if x.is_null() { .None } else { .Some(x) })?))?
     } else if a[0] == "split" && a.len() == 2 {
         let (new, ids) = split_at(o, c.stage[0].t, second(a[1])?)?
         o = new
@@ -299,15 +305,15 @@ fn told_as(a: Vec<str>) -> str { if a.len() > 4 && (a[0] == "strike" || a[0] == 
 pub fn core_new(scale: f64) -> u64 { std.hot.box_new<Core>(Core.new(scale)) }
 
 /// Reads a timeline. Gives the length of the answer, which `core_reply` hands over. With `who`, it's a change that somebody made to the open one, and can
-/// be undone. Without, it's another timeline.
+/// be undone. Without, it's another timeline, and `past` can be what `core_log` gave for it earlier.
 @export("core_load")
-pub fn core_load(h: u64, doc: [u8], who: [u8]) -> u32 {
+pub fn core_load(h: u64, doc: [u8], who: [u8], past: [u8]) -> u32 {
     let c = std.hot.box_take<Core>(h)
     provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
         try {
             let v = parsed(std.text.from_utf8_lossy(doc))?
             let name = std.text.from_utf8_lossy(who)
-            if name == "" { if c.take(v, []) { c.past = Past { changes: [], base: .Null } } } else { let was = c.v.clone(); let _ = c.make(was, v, name, "changed the file", "", []) }
+            if name == "" { if c.take(v, []) { c.past = remembered(std.text.from_utf8_lossy(past)) } } else { let was = c.v.clone(); let _ = c.make(was, v, name, "changed the file", "", []) }
         } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
     }
     let n = c.reply.len().to_u32()

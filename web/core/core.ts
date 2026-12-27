@@ -1,6 +1,9 @@
 // Scar's timeline in the page: core.wasm with names and types. Nothing here waits for anything. When a timeline names a file that the core doesn't
 // have yet, `load` says so in `wants`: hand it over with `file`, `facts` or `levels` and load again.
 
+import type { Known } from "./sum"
+export { type Known, sumOf } from "./sum"
+
 interface Exports {
   readonly memory: WebAssembly.Memory
   readonly blood_alloc: (size: number, align: number) => number
@@ -12,7 +15,8 @@ interface Exports {
   readonly shelf_wants: (out: number, room: number) => number
   readonly shelf_near: (names: number, n: number) => void
   readonly core_new: (scale: number) => bigint
-  readonly core_load: (h: bigint, doc: number, n: number, who: number, wn: number) => number
+  readonly core_load: (h: bigint, doc: number, n: number, who: number, wn: number, past: number, pn: number) => number
+  readonly core_log: (h: bigint, from: number) => number
   readonly core_change: (h: bigint, steps: number, n: number, by: number, bn: number) => number
   readonly core_boxes: (h: bigint, n: number) => number
   readonly core_step: (h: bigint, who: number, n: number, redo: number) => number
@@ -116,12 +120,19 @@ export const step = {
   carry: (first: number, last: number, before: number): Step => ["carry", String(first), String(last + 1), String(before)],
   /** A stretch of a clip in seconds of its file goes or comes back, for footage without words. */
   leaveOut: (clip: number, from: number, to: number): Step => ["leave", String(clip), String(from), String(to)],
+  /** Says what the file behind a name in `src` is, from `sumOf` in sum.ts, or forgets it. */
+  footage: (src: string, known: Known | null): Step => ["footage", src, JSON.stringify(known)],
   bringBack: (clip: number, from: number, to: number): Step => ["bring", String(clip), String(from), String(to)],
 }
 
 /** Who makes a change. One person's can be undone without another's. Changes in a row with the same `together` count as one, as while dragging. */
 export interface By { readonly who?: string | undefined; readonly together?: string | undefined; /** What it's called in `past()`. */ readonly what?: string | undefined }
 export interface Done { readonly who: string; readonly what: string; readonly undone: boolean }
+/** Something that happened to the timeline. `n` only grows. A change says what it took out of which list and what it put in, and an undo or a redo names a change. */
+export type Happened =
+  | { readonly n: number; readonly who: string; readonly what: string; readonly hunks: ReadonlyArray<{ readonly key: string; readonly at: number; readonly left: string; readonly old: ReadonlyArray<unknown>; readonly new: ReadonlyArray<unknown> }> }
+  | { readonly n: number; readonly who: string; readonly undo: number }
+  | { readonly n: number; readonly who: string; readonly redo: number }
 
 /** A word where it stands in the text of the video. */
 export interface Word {
@@ -252,12 +263,13 @@ export class Core {
   }
   /**
    * Takes in a timeline, with the checks and the words of `scar check`. With a mistake in it, the one before stays. With `who`, it's the open timeline as
-   * somebody else changed it, such as an agent that wrote the file, and their change can be undone by itself.
+   * somebody else changed it, such as an agent that wrote the file, and their change can be undone by itself. Without it, it's a timeline that's opened, and
+   * `past` can be what `log` gave for it earlier, so undo goes on where it was.
    */
-  load(doc: string, by: By = {}): Answer {
-    const b = encoder.encode(doc), who = encoder.encode(by.who ?? "")
-    const [at, w] = this.put(b, who)
-    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length, w!, who.length)))
+  load(doc: string, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}): Answer {
+    const b = encoder.encode(doc), who = encoder.encode(by.who ?? ""), past = encoder.encode(JSON.stringify(by.past ?? []))
+    const [at, w, p] = this.put(b, who, past)
+    return this.answered(this.run(() => this.wasm.core_load(this.h, at!, b.length, w!, who.length, p!, past.length)))
   }
   /** Makes a change of one or more steps. With a mistake in it, everything stays as it was and the answer says why. */
   do(steps: ReadonlyArray<Step>, by: By = {}): Answer {
@@ -272,6 +284,9 @@ export class Core {
   /** Takes back the last change of one person. When somebody else has changed the same setting since, the answer says so and nothing changes. */
   undo(who = "me") { return this.back(who, false) }
   redo(who = "me") { return this.back(who, true) }
+  /** What happened since number `from`, that one included. Keep it next to the timeline, and give it to `load`. An `n` that came before replaces that one, as
+   * while something is dragged. */
+  log(from = 0) { return JSON.parse(this.reply(this.wasm.core_log(this.h, from))) as ReadonlyArray<Happened> }
   /** Everybody's changes, the oldest first. */
   past() { return JSON.parse(this.reply(this.wasm.core_past(this.h))) as ReadonlyArray<Done> }
   /** The timeline as the command would write it. */

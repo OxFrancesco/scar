@@ -77,6 +77,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
+- `files` says what footage is by its content: `scar files edit.json --note` writes it. A video, sound or picture that was moved within the timeline's folder, or renamed, is found again by it. Without it only the path counts.
 - `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.
