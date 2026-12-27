@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { basename, blotion, browse, run, serve } from "./serve"
 
+/** Compared as video stores it. A PNG of a frame has its colour planes stretched in one of several ways, and that would count as a difference. */
+const STORED = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+area,format=yuv420p"
 const args = process.argv.slice(2), planes = args.includes("--planes"), i = args.indexOf("--at"), asked = i >= 0 ? args.splice(i, 2)[1]!.split(",").map(Number) : undefined
 const [out, ...files] = args.filter((a) => a !== "--planes") as [string, ...Array<string>]
 mkdirSync(out, { recursive: true })
@@ -19,7 +21,7 @@ for (const file of files) {
     writeFileSync(`${id}-page.png`, Buffer.from(seen.png.split(",")[1]!, "base64"))
     const still = run([blotion, "still", file, String(n / a.fps + 0.0001), `${id}-native.png`])
     if (still.code) throw new Error(still.err)
-    const m = run(["ffmpeg", "-nostdin", "-hide_banner", "-i", `${id}-page.png`, "-i", `${id}-native.png`, "-lavfi", "[0]format=gbrp,split[a][c];[1]format=gbrp,split[b][d];[a][b]ssim;[c][d]psnr", "-f", "null", "-"]).err
+    const m = run(["ffmpeg", "-nostdin", "-hide_banner", "-i", `${id}-page.png`, "-i", `${id}-native.png`, "-lavfi", `[0]${STORED},split[a][c];[1]${STORED},split[b][d];[a][b]ssim;[c][d]psnr`, "-f", "null", "-"]).err
     const ssim = +/All:([\d.]+) \(/.exec(m)![1]!, psnr = /average:(\S+)/.exec(m)![1]
     run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", `${id}-native.png`, "-i", `${id}-page.png`, "-filter_complex", "[0]format=gbrp,split[a][b];[1]format=gbrp,split[c][d];[b][d]blend=all_mode=difference,lutrgb=r=val*8:g=val*8:b=val*8[e];[a][c][e]hstack=3,scale=-2:640", `${id}-both.png`])
     all.push(ssim)

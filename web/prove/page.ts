@@ -1,9 +1,18 @@
 // The page the proofs run in: the core and the drawing, with footage read by mediabunny. The editor reads footage with `web/media` instead.
 import { ALL_FORMATS, Input, UrlSource, VideoSampleSink } from "mediabunny"
 import { type Answer, Core, type Facts } from "../core/core"
+import { coloursOf } from "../core/colour"
 import { Draw, type Picture } from "../draw/draw"
 
 interface Footage { readonly sink: VideoSampleSink; readonly turn: number; readonly width: number; readonly height: number; readonly start: number }
+/** The first pictures' track, with a decoder that's told what the video says about its colours. */
+const trackOf = async (name: string) => {
+  const track = (await new Input({ source: new UrlSource(`/file?${encodeURIComponent(name)}`), formats: ALL_FORMATS }).getPrimaryVideoTrack())!
+  const config = await track.getDecoderConfig()
+  const d = config?.description, avcc = d ? ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer) : undefined
+  if (config && track.codec === "avc") track.getDecoderConfig = async () => ({ ...config, colorSpace: coloursOf(avcc, track.codedHeight) })
+  return track
+}
 const canvas = document.querySelector("canvas")!
 const bytes = async (path: string) => { const r = await fetch(`/file?${encodeURIComponent(path)}`); return r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined }
 
@@ -21,7 +30,7 @@ const bring = async (want: string) => {
     if (typeof f === "string") return
     if (f.kind === "picture") photos.set(want, await createImageBitmap(new Blob([(await bytes(want))! as BlobPart]), { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" }))
     if (f.kind !== "video") return
-    const track = (await new Input({ source: new UrlSource(`/file?${encodeURIComponent(want)}`), formats: ALL_FORMATS }).getPrimaryVideoTrack())!
+    const track = await trackOf(want)
     footage.set(want, { sink: new VideoSampleSink(track), turn: track.rotation, width: track.displayWidth, height: track.displayHeight, start: await track.getFirstTimestamp() })
   } else {
     const b = await bytes(want)
@@ -67,6 +76,14 @@ const page = {
     const e = draw.gl.getError()
     if (e) throw new Error(`WebGL error ${e}`)
     return { missing: draw.missing.length, entries: list.length }
+  },
+  /** What the browser thinks of a file's colours: what the file says, and what a decoded picture says. */
+  async space(name: string) {
+    const track = await trackOf(name)
+    const s = (await new VideoSampleSink(track).getSample(await track.getFirstTimestamp()))!, v = s.toVideoFrame()
+    const r = { file: await track.getColorSpace(), picture: v.colorSpace.toJSON(), format: v.format, turn: track.rotation }
+    v.close(); s.close()
+    return r
   },
   png: () => canvas.toDataURL("image/png"),
   get core() { return core },
