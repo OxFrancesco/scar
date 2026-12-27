@@ -198,7 +198,7 @@ uint64_t edit_mark(const uint8_t *path, size_t n) {
 
 // ---------------------------------------------------------------- other programs
 
-typedef struct { pid_t pid; int out, err, state, part, code, whole; char *said; size_t n; char tail[4096]; size_t tn; } Job;  // state: 0 none, 1 running, 2 over, 3 stopped
+typedef struct { pid_t pid; int out, err, state, part, code, whole, stopped; char *said; size_t n; char tail[4096]; size_t tn; } Job;  // state: 0 none, 1 running, 2 over, 3 over because it was stopped
 static Job jobs[JOBS];
 
 static void hear(Job *j, const char *b, size_t n) {
@@ -223,7 +223,7 @@ static void *follow(void *x) {
     }
   }
   while (waitpid(j->pid, &code, 0) < 0 && errno == EINTR) {}
-  pthread_mutex_lock(&lock); j->code = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code); if (j->state == 1) j->state = 2; j->pid = 0; pthread_mutex_unlock(&lock);
+  pthread_mutex_lock(&lock); j->code = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code); j->state = j->stopped ? 3 : 2; j->pid = 0; pthread_mutex_unlock(&lock);
   return NULL;
 }
 // Starts a program with these words, a line each. Gives its number, or -1. With `whole`, stopping it stops everything it started too. A render isn't stopped
@@ -253,7 +253,7 @@ int32_t edit_run(const uint8_t *words, size_t n, int32_t whole) {
 void edit_job(int32_t j, int64_t *out, size_t n) { if (j < 0 || j >= JOBS || n < 4) return; pthread_mutex_lock(&lock); out[0] = jobs[j].state; out[1] = jobs[j].part; out[2] = jobs[j].code; out[3] = jobs[j].n; pthread_mutex_unlock(&lock); }
 void edit_job_said(int32_t j, uint8_t *out, size_t n) { if (j < 0 || j >= JOBS) return; pthread_mutex_lock(&lock); memcpy(out, jobs[j].said, n < jobs[j].n ? n : jobs[j].n); pthread_mutex_unlock(&lock); }
 uint64_t edit_job_tail(int32_t j, uint8_t *out, size_t n) { if (j < 0 || j >= JOBS) return 0; pthread_mutex_lock(&lock); size_t k = jobs[j].tn < n ? jobs[j].tn : n; memcpy(out, jobs[j].tail + jobs[j].tn - k, k); pthread_mutex_unlock(&lock); return k; }
-void edit_job_stop(int32_t j) { if (j < 0 || j >= JOBS) return; pthread_mutex_lock(&lock); if (jobs[j].state == 1 && jobs[j].pid > 0) { jobs[j].state = 3; kill(jobs[j].whole ? -jobs[j].pid : jobs[j].pid, SIGTERM); } pthread_mutex_unlock(&lock); }
+void edit_job_stop(int32_t j) { if (j < 0 || j >= JOBS) return; pthread_mutex_lock(&lock); if (jobs[j].state == 1 && jobs[j].pid > 0) { jobs[j].stopped = 1; kill(jobs[j].whole ? -jobs[j].pid : jobs[j].pid, SIGTERM); } pthread_mutex_unlock(&lock); }
 void edit_job_free(int32_t j) { if (j < 0 || j >= JOBS) return; pthread_mutex_lock(&lock); if (!jobs[j].pid) { free(jobs[j].said); memset(&jobs[j], 0, sizeof jobs[j]); } pthread_mutex_unlock(&lock); }
 // Before this program ends: nothing it started goes on by itself.
 void edit_jobs_end(void) { for (int i = 0; i < JOBS; i++) edit_job_stop(i); double until = now() + 5; for (;;) { int any = 0; pthread_mutex_lock(&lock); for (int i = 0; i < JOBS; i++) any |= jobs[i].pid > 0; pthread_mutex_unlock(&lock); if (!any || now() > until) return; usleep(20000); } }

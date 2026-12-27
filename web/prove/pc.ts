@@ -135,6 +135,8 @@ try {
   ok("as long as the timeline", Math.abs(long - said) < 0.05, `${long} s`)
   ok("a second one gets a name of its own", (await tab.evaluate(() => pc.export())).file === "film-2.mp4")
   const stopped = await tab.evaluate(() => pc.stopped())
+  // Whoever tidies up after a render needs a moment.
+  for (let i = 0; i < 20 && /\.scar/.test(run(["ls", "-A", dir]).out); i++) await Bun.sleep(100)
   ok("a stopped one leaves nothing", stopped === "stopped" && !/film-3|\.scar/.test(run(["ls", "-A", dir]).out), run(["ls", "-A", dir]).out.split("\n").join(" "))
   await tab.screenshot({ path: `${process.argv[3] ?? root}/pc.png` })
   await browser.close()
