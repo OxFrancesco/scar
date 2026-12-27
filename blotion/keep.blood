@@ -178,10 +178,15 @@ fn Job.cut(mut j: Job, f: Frame, from: u64, to: u64) needs { Native } {
             if i - s >= near && j.is_cut(i) { end = i; break }
             if i - s >= still { if best == std.u64.MAX { end = i }; break }
             if j.keys[i] == j.keys[i - 1] { continue }
-            if i - s > most { if best == std.u64.MAX { end = i }; break }
+            if i - s > most + near { if best == std.u64.MAX { end = i }; break }
+            if i - s > most && best != std.u64.MAX { continue }
             if i - s < least { continue }
             // The last piece takes what would be too short alone.
             if to - s <= most { continue }
+            // A piece that starts just before a cut would run across it.
+            let soon = false
+            for k in i + 1..std.num.min(i + near, to) { if j.is_cut(k) { soon = true; break } }
+            if soon { continue }
             let v = j.anchor(f, i)
             if v < best { best = v; end = i }
         }
@@ -195,17 +200,25 @@ fn Job.cut(mut j: Job, f: Frame, from: u64, to: u64) needs { Native } {
 }
 fn Job.cost(j: Job, i: u64, from: u64) -> u64 { if i > from && j.keys[i] == j.keys[i - 1] { 1 } else { 6 + 3 * j.shown(i).len } }
 
-/// Whether other footage starts or ends at frame `i`.
+/// Whether footage starts, ends or jumps at frame `i`.
 fn Job.is_cut(j: Job, i: u64) -> bool requires i > 0 {
     let a = j.shown(i - 1)
     let b = j.shown(i)
     if a.len != b.len { return true }
     for q in b {
-        let before = false
-        for p in a { if p.feed == q.feed && q.at >= p.at && q.at - p.at < 1.0 { before = true } }
-        if !before { return true }
+        let goes_on = false
+        for p in a { if p.feed == q.feed && q.at >= p.at && q.at - p.at < 1.0 && j.keeps_step(i, p, q.at - p.at) { goes_on = true; break } }
+        if !goes_on { return true }
     }
     false
+}
+/// Whether the clip that shows `p` just before frame `i` moved on by about `step` there as well. One file can play at several moments at once, so
+/// one of them that did is enough.
+fn Job.keeps_step(j: Job, i: u64, p: Cue, step: f64) -> bool {
+    if i < 2 { return true }
+    let known = false
+    for r in j.shown(i - 2) { if r.feed == p.feed && p.at >= r.at && p.at - r.at < 1.0 { known = true; if std.f64.abs(p.at - r.at - step) <= 0.02 { return true } } }
+    !known
 }
 /// How well a piece can start at frame `i`: the lowest number wins. It only comes from what's shown there. Keyframes of the footage come first.
 fn Job.anchor(j: Job, f: Frame, i: u64) -> u64 needs { Native } {
