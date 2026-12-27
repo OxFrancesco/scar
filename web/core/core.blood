@@ -7,6 +7,7 @@ shareable extern service Shelf {
     fn size(path: [u8]) -> i64 = "shelf_size"
     fn has(path: [u8]) -> i32 = "shelf_has"
     fn take(path: [u8], mut out: [u8]) = "shelf_take"
+    fn names(mut out: [u8]) -> u32 = "shelf_names"
 }
 
 fn handed(path: str) -> Vec<u8> needs { Shelf } fails { std.sys.IoError } {
@@ -21,13 +22,20 @@ layer Handed: std.sys.Fs needs { std.sys.Fs, Shelf } {
     fn exists(path: str) -> bool fails { std.sys.IoError } { Shelf.has(path) != 0 }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { handed(path)? }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { let b = handed(path)?; std.text.from_utf8(b)? }
-    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { let _ = dir; [] }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let b: Vec<u8> = Vec.filled<u8>(65536, 0u8)
+        let n = Shelf.names(mut b.items.slice_mut(0, 65536)).to_u64()
+        let here = if dir == "." { "" } else { "$dir/" }
+        let o: Vec<std.sys.DirEntry> = []
+        for p in std.text.from_utf8_lossy(b.view_of()[0..n]).split("\n") { if p.len() > here.len() && p.starts_with(here) { let name = "${p[here.len()..p.len()]}"; if !name.contains("/") { o.push(std.sys.DirEntry { name, kind: .File }) } } }
+        o
+    }
     ..
 }
 /// Fonts by name: the page answers `fc-match` with a small file called like the question.
 layer Named: std.sys.Process needs { std.sys.Process, Shelf } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        let b = handed("fc-match ${std.text.join(cmd.args, " ")}") catch { _ => [] }
+        let b = handed("${cmd.program} ${if cmd.args.len() > 0 { cmd.args[cmd.args.len() - 1].clone() } else { "" }}") catch { _ => [] }
         std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: std.text.from_utf8_lossy(b.view_of()), stderr: "" }
     }
     ..
@@ -287,7 +295,7 @@ fn parsed(doc: str) -> std.json.Value fails { Stop } {
         let col: u64 = 1
         let b = std.bytes.of_str(doc)
         for i in 0..std.num.min(at, b.len()) { if b[i] == '\n' { row += 1; col = 1 } else { col += 1 } }
-        fail stop("this isn't JSON: at line $row, column $col it needs $expected")
+        fail stop("the timeline isn't JSON: at line $row, column $col it needs $expected")
     } }
 }
 

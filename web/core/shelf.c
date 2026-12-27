@@ -16,6 +16,11 @@
 
 #define PAGE(name) __attribute__((export_name(#name))) name
 
+// Blood's own `snprintf` knows only a few of its letters.
+#include <stdarg.h>
+static int print(char *out, size_t n, const char *f, ...) { va_list a; va_start(a, f); int k = vsnprintf(out, n, f, a); va_end(a); return k; }
+#define snprintf print
+
 static char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
 #define P(h) ((void *)(intptr_t)(h))
@@ -24,7 +29,7 @@ static char why[512];
 // ---------------------------------------------------------------- files
 
 // A file the page read, or only what it knows about it. `facts` are the numbers `edit_probe` gives, `names` its codecs.
-typedef struct { char *path; uint8_t *data; size_t n; int64_t facts[15]; char names[96], bad[256]; int known, asked; int64_t font; } Item;
+typedef struct { char *path; uint8_t *data; size_t n; int64_t facts[15]; char names[96], bad[256]; int known, asked, near; int64_t font; } Item;
 static Item *shelf;
 static size_t items, item_room;
 
@@ -54,6 +59,19 @@ void PAGE(shelf_facts)(const uint8_t *path, size_t n, const int64_t *facts, cons
 }
 // What was looked for and isn't here is written down once, so the page knows what to bring. It says no by leaving it.
 static int here(Item *x) { if (x->data || x->known) return 1; if (!x->asked) x->asked = 1; return 0; }
+// Files that lie there too, one a line, so a name that's nearly right can be put right.
+void PAGE(shelf_near)(const uint8_t *names, size_t n) {
+  for (size_t i = 0, j; i < n; i = j + 1) { for (j = i; j < n && names[j] != '\n'; j++) {} if (j > i) item(names + i, j - i, 1)->near = 1; }
+}
+size_t shelf_names(uint8_t *out, size_t room) {
+  size_t at = 0;
+  for (size_t i = 0; i < items; i++) {
+    size_t k = strlen(shelf[i].path);
+    if (!(shelf[i].data || shelf[i].known || shelf[i].near) || at + k + 1 > room) continue;
+    memcpy(out + at, shelf[i].path, k); out[at + k] = '\n'; at += k + 1;
+  }
+  return at;
+}
 int64_t shelf_size(const uint8_t *path, size_t n) { Item *x = item(path, n, 1); return here(x) && x->data ? (int64_t)x->n : -1; }
 int32_t shelf_has(const uint8_t *path, size_t n) { return here(item(path, n, 1)); }
 // The names that are wanted, one a line, each told once. Gives their length.

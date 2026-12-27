@@ -22,6 +22,8 @@ for (let i = 0; i < 40; i++) layers.push({ id: `t${i}`, type: "text", text: `Poi
 const doc = JSON.stringify({ size: [1080, 1920], fps: 30, clips, layers, audio: [{ src: "song.mp3", volume: "-17dB", loop: true, fadeOut: 2, duck: true }] })
 
 const { server, url } = await serve("/"), { browser, tab } = await browse(url)
+const cdp = process.env.PROFILE ? await tab.context().newCDPSession(tab) : undefined
+if (cdp) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 100 }); await cdp.send("Profiler.start") }
 const r = await tab.evaluate(async ([doc, said, talk]) => {
   const stats = (v: Array<number>) => { const s = [...v].sort((a, b) => a - b), at = (p: number) => +s[Math.min(Math.floor(p * s.length), s.length - 1)]!.toFixed(2); return { median: at(0.5), p95: at(0.95), most: at(1) } }
   const time = <A,>(f: () => A): [number, A] => { const a = performance.now(), x = f(); return [performance.now() - a, x] }
@@ -64,5 +66,10 @@ const r = await tab.evaluate(async ([doc, said, talk]) => {
   for (let i = 0; i < 300; i++) { const n = (i * 6151) % b.frames, x = Array.from(core.frame(n)), y = fresh.frame(n); if (x.length === y.length && x.every((v, k) => v === y[k])) same++ }
   return { sameAfterEdits: `${same} of 300`, module: wasm.byteLength, compile: +compile.toFixed(1), frames: a.frames, seconds: a.seconds, first: +first.toFixed(1), again, sounds: +sounds.toFixed(1), plays: plays.length, play: stats(play), jump: stats(jump), set: stats(parts), edit: stats(edit), memoryMB: +(core.memory / 1048576).toFixed(1) }
 }, [doc, JSON.stringify(said), talk] as const)
+if (cdp) {
+  const { profile } = await cdp.send("Profiler.stop"), self = new Map<string, number>(), by = new Map(profile.nodes.map((n) => [n.id, n.callFrame.functionName]))
+  profile.samples!.forEach((id, i) => { const k = by.get(id)!; self.set(k, (self.get(k) ?? 0) + profile.timeDeltas![i]!) })
+  for (const [k, v] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 25)) console.log((v / 1000).toFixed(1).padStart(8), k.slice(0, 110))
+}
 console.log(`${(doc.length / 1024).toFixed(0)} KB of timeline`, JSON.stringify(r, null, 1))
 await browser.close(); server.stop(true)

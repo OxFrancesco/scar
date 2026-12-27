@@ -10,6 +10,7 @@ interface Exports {
   readonly shelf_file: (path: number, n: number, data: number, size: number) => void
   readonly shelf_facts: (path: number, n: number, facts: number, names: number, nn: number, bad: number, bn: number) => void
   readonly shelf_wants: (out: number, room: number) => number
+  readonly shelf_near: (names: number, n: number) => void
   readonly core_new: (scale: number) => bigint
   readonly core_load: (h: bigint, doc: number, n: number) => number
   readonly core_change: (h: bigint, words: number, n: number) => number
@@ -147,6 +148,8 @@ export class Core {
     const [p, q, r, s] = this.put(name, new Uint8Array(n.buffer), names, bad)
     this.wasm.shelf_facts(p!, name.length, q!, r!, names.length, s!, bad.length)
   }
+  /** The names of files that are there too, so that a slip in the timeline gets "Did you mean a.mp4?". */
+  nearby(names: ReadonlyArray<string>) { const b = encoder.encode(names.join("\n")); const [at] = this.put(b); this.wasm.shelf_near(at!, b.length) }
   /** How loud a file is: the mean square of both sides for every 10 ms. Only needed when music makes room for speech. */
   levels(path: string, power: Float32Array) { this.file(`${path} levels`, new Uint8Array(power.buffer, power.byteOffset, power.byteLength)) }
   /** Answers for a font asked for by name: `wants` has it as `fc-match …`. `family` is the name it was found under. */
