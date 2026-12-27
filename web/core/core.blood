@@ -1,0 +1,444 @@
+namespace edit
+
+// The editor's timeline for a page: it reads and checks like `scar check`, and says for every frame what to draw instead of drawing it.
+// The page hands over files by the names the timeline uses, and what it found out about footage. Nothing here opens anything.
+
+shareable extern service Shelf {
+    fn size(path: [u8]) -> i64 = "shelf_size"
+    fn has(path: [u8]) -> i32 = "shelf_has"
+    fn take(path: [u8], mut out: [u8]) = "shelf_take"
+    fn names(mut out: [u8]) -> u32 = "shelf_names"
+}
+
+fn handed(path: str) -> Vec<u8> needs { Shelf } fails { std.sys.IoError } {
+    let n = Shelf.size(path)
+    if n < 0 { fail std.sys.io(std.sys.IoKind.NotFound, path) }
+    let b: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
+    Shelf.take(path, mut b.items.slice_mut(0, n.to_u64()))
+    b
+}
+/// The files the page handed over, as a disk that can only be read.
+layer Handed: std.sys.Fs needs { std.sys.Fs, Shelf } {
+    fn exists(path: str) -> bool fails { std.sys.IoError } { Shelf.has(path) != 0 }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { handed(path)? }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { let b = handed(path)?; std.text.from_utf8(b)? }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let b: Vec<u8> = Vec.filled<u8>(65536, 0u8)
+        let n = Shelf.names(mut b.items.slice_mut(0, 65536)).to_u64()
+        let here = if dir == "." { "" } else { "$dir/" }
+        let o: Vec<std.sys.DirEntry> = []
+        for p in std.text.from_utf8_lossy(b.view_of()[0..n]).split("\n") { if p.len() > here.len() && p.starts_with(here) { let name = "${p[here.len()..p.len()]}"; if !name.contains("/") { o.push(std.sys.DirEntry { name, kind: .File }) } } }
+        o
+    }
+    ..
+}
+/// Fonts by name: the page answers `fc-match` with a small file called like the question.
+layer Named: std.sys.Process needs { std.sys.Process, Shelf } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let b = handed("${cmd.program} ${if cmd.args.len() > 0 { cmd.args[cmd.args.len() - 1].clone() } else { "" }}") catch { _ => [] }
+        std.sys.Output { status: std.sys.Exit.Code { code: 0 }, stdout: std.text.from_utf8_lossy(b.view_of()), stderr: "" }
+    }
+    ..
+}
+
+/// Letters that are drawn: line `line` of layer `layer`. Only the latest stay, because a mask of every word doesn't fit in a phone.
+@derive(Copy)
+struct Drawn { layer: u64, line: u64 }
+const DRAWN: u64 = 24
+
+/// A timeline and everything made from it. `stage` is empty until a timeline without mistakes came in.
+struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
+
+fn Core.new(scale: f64) -> Core {
+    let f = scar.Frame.new(2, 2)
+    f.plan = true
+    f.telling = true
+    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [] }, frame: move f, names: [], drawn: [], list: [], head: 0, reply: "" }
+}
+
+/// The answer to a page, with the words and the members that `scar check --json` has.
+fn Core.say(mut c: Core, problems: Vec<Problem>, warnings: Vec<Problem>, more: str) { c.reply = "{\"ok\":${problems.len() == 0}$more,\"errors\":[${listed(problems)}],\"warnings\":[${listed(warnings)}]}" }
+
+/// Takes in a timeline. With a mistake in it, the one before stays.
+fn Core.take(mut c: Core, v: std.json.Value) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } {
+    let d = Desk.new("")
+    d.walk(v, c.schema, c.schema, "")
+    let t = d.timeline(v)
+    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
+    let made: Option<Stage> = try { .Some(c.staged(mut d, move t, v)?) } catch { scar.Refused { why } => { d.bad("", why); .None } }
+    let .Some(s) = made else { c.say(d.problems, d.warnings, ""); return }
+    if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return }
+    c.names = [std.hash.wyhash(f.path, 6).to_f64() for f in s.files]
+    c.drawn.clear()
+    let files = std.text.join([quote(f.name) for f in s.files], ",")
+    c.say([], d.warnings, ",${facts(s.t)},\"files\":[$files]")
+    c.stage.clear()
+    c.stage.push(move s)
+    c.v = v.clone()
+}
+
+/// What `Stage.new` does, but letters wait until they're on screen, and drawings, colour tables and fonts come from the stage before.
+fn Core.staged(mut c: Core, mut d: Desk, move t: Timeline, v: std.json.Value) -> Stage needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { scar.Refused } {
+    // Photographs go to the graphics card as the browser read them, so they're laid like footage with one picture.
+    for f in mut d.files { if f.codec != "svg" { f.picture = false } }
+    let s = Stage.bare(d, move t, c.scale, true)
+    s.late = true
+    if c.stage.len() > 0 { std.mem.swap(mut s.pics, mut c.stage[0].pics); std.mem.swap(mut s.luts, mut c.stage[0].luts) }
+    s.fill(mut d, mut c.type, v)?
+    s
+}
+
+/// Draws the letters that show on frame `n`, and forgets those that were on screen longest ago.
+fn Core.letter(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    for i in 0..c.stage[0].t.layers.len() {
+        if n < c.stage[0].t.layers[i].first || n >= c.stage[0].t.layers[i].last { continue }
+        if c.stage[0].t.layers[i].kind == "text" {
+            if c.stage[0].arts[i].lines.len() == 0 {
+                let l = c.stage[0].t.layers[i].clone()
+                if l.type.font == "" { continue }
+                let slot = c.type.slot(l.type.font)?
+                let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: .None }
+                let d = Desk.new("")
+                c.stage[0].late = false
+                defer c.stage[0].late = true
+                c.stage[0].set_text(mut d, c.type.type, l, slot, "", mut a)?
+                std.mem.swap(mut c.stage[0].arts[i].lines, mut a.lines)
+            }
+            c.seen(Drawn { layer: i, line: 0 })
+        }
+        if c.stage[0].t.layers[i].kind == "captions" {
+            for j in 0..c.stage[0].arts[i].said.len() {
+                if n < c.stage[0].arts[i].said[j].first || n >= c.stage[0].arts[i].said[j].last { continue }
+                c.stage[0].arts[i].said[j].art.draw(c.type.type)?
+                c.seen(Drawn { layer: i, line: j })
+            }
+        }
+    }
+}
+fn Core.seen(mut c: Core, x: Drawn) {
+    for i in 0..c.drawn.len() { if c.drawn[i].layer == x.layer && c.drawn[i].line == x.line { let _ = c.drawn.remove(i) catch { _ => x }; break } }
+    c.drawn.push(x)
+    if c.drawn.len() <= DRAWN { return }
+    let o = c.drawn.remove(0) catch { _ => return }
+    if c.stage[0].t.layers[o.layer].kind == "text" { c.stage[0].arts[o.layer].lines.clear() } else { c.stage[0].arts[o.layer].said[o.line].art.pages.clear() }
+}
+
+// ---- the list for the page. Every entry is its kind, how many numbers it has, and those. A look is 20 numbers, as in `look_notes`.
+
+const CLEAR: f64 = 1.0        // y u v
+const RECT: f64 = 2.0         // x y w h, y u v, look
+const STAMP: f64 = 3.0        // key, x y w h, y u v, look
+const SOURCE: f64 = 4.0       // file, second, x y w h, look
+const DRAWING: f64 = 5.0      // key, width and height, x y w h, look
+const OPEN: f64 = 6.0         // whether it starts see-through
+const CLOSE: f64 = 7.0        // look: lays the group on what's below
+const BLUR: f64 = 8.0         // sigma
+const TONE: f64 = 9.0         // 12 numbers of the filter, x y w h
+const LOOK: f64 = 10.0        // key, side, amount
+const JOIN: f64 = 11.0        // progress, which transition as `Transition.tag` counts them, which way things move: the group is the scene that comes in
+const HTML: f64 = 12.0        // key, layer, second, x y w h
+
+/// Turns the tape into the list.
+fn Core.tell(mut c: Core, n: u64) {
+    c.list.clear()
+    let t = std.mem.take(mut c.frame.tape)
+    // Pages come in the order of their layers.
+    let pages = [i for i in 0..c.stage[0].t.layers.len() if c.stage[0].t.layers[i].kind == "html" && n >= c.stage[0].t.layers[i].first && n < c.stage[0].t.layers[i].last]
+    let page: u64 = 0
+    let fps = c.stage[0].t.fps.to_f64()
+    // A transition is told first, then the scene that comes in, then where that goes. Groups inside of the scene have places of their own.
+    let join: Option<(f64, f64, u64)> = .None
+    let deep: u64 = 0
+    let i: u64 = 0
+    while i + 3 <= t.len() {
+        let (hi, lo, many) = (t[i], t[i + 1], t[i + 2].to_u64())
+        let a = i + 3
+        let next = a + many
+        i = next
+        // Things laid somewhere are followed by their look.
+        let look = next + 3
+        let looks = look + 20 <= t.len() && t[next] == 0.0 && t[next + 2] == 20.0
+        if hi == 0.0 && lo == scar.TOLD_OPEN { c.add(OPEN, [t[a]], t, 0, 0); deep += 1 }
+        else if hi == 0.0 && lo == scar.TOLD_CLOSE { deep -= 1 }
+        else if hi == 0.0 && lo == 2.0 && many == 3 { c.add(CLEAR, [], t, a, 3) }
+        else if hi == 0.0 && lo == 3.0 && many == 7 { c.add(RECT, [], t, a, 7); if looks { c.more(t, look); i = look + 20 } }
+        else if hi == 0.0 && lo == 6.0 && many == 6 {
+            let file: f64 = -1.0
+            for k in 0..c.names.len() { if c.names[k] == t[a] { file = k.to_f64() } }
+            c.add(SOURCE, [file, std.num.max(t[a + 1] / 1.0e6 + c.frame.lean, 0.0)], t, a + 2, 4)
+            if looks { c.more(t, look); i = look + 20 }
+        }
+        else if hi == 0.0 && lo == 7.0 && many == 1 {
+            i = look + 20
+            if join is .Some(j) { if j.2 == deep { let (x, y) = scar.step_of(scar.from_name(c.coming(n))); c.add(JOIN, [j.0, j.1, x, y], t, 0, 0); join = .None; continue } }
+            c.add(CLOSE, [], t, 0, 0)
+            c.more(t, look)
+        }
+        else if hi == 0.0 && lo == 10.0 && many == 1 { c.add(BLUR, [], t, a, 1) }
+        else if hi == 0.0 && lo == 12.0 && many == 16 { c.add(TONE, [], t, a, 16) }
+        else if hi == 0.0 && lo == 14.0 && many == 3 { join = .Some((t[a], t[a + 1], deep)) }
+        else if hi == 0.0 && lo == 17.0 && many == 6 {
+            if page < pages.len() { let l = pages[page]; c.add(HTML, [t[a], t[a + 1], l.to_f64(), (n - c.stage[0].t.layers[l].first).to_f64() / fps], t, a + 2, 4); page += 1 }
+        }
+        else if many == 2 && t[a] == 30.0 {
+            for q in c.stage[0].luts { if (q.1.key >> 32).to_f64() == hi && (q.1.key & 0xFFFF_FFFF).to_f64() == lo { c.add(LOOK, [hi, lo, side_of(q.1).to_f64(), t[a + 1]], t, 0, 0); break } }
+        }
+        else if many == 7 && looks { c.add(STAMP, [hi, lo], t, a, 7); c.more(t, look); i = look + 20 }
+        else if many == 4 && looks {
+            for q in c.stage[0].pics { if (q.1.key >> 32).to_f64() == hi && (q.1.key & 0xFFFF_FFFF).to_f64() == lo { c.add(DRAWING, [hi, lo, q.1.w.to_f64(), q.1.h.to_f64()], t, a, 4); c.more(t, look); break } }
+            i = look + 20
+        }
+    }
+    c.frame.tape = move t
+}
+/// Where the clip that's coming in on frame `n` comes from.
+fn Core.coming(c: Core, n: u64) -> str {
+    let o = ""
+    for x in c.stage[0].t.clips { if x.lap > 0.0 && n >= x.first && n < x.first + x.frames { o = x.side.clone() } }
+    o
+}
+fn Core.add(mut c: Core, kind: f64, first: [f64], t: Vec<f64>, from: u64, many: u64) {
+    c.list.push(kind)
+    c.head = c.list.len()
+    c.list.push((first.len + many).to_f64())
+    for x in first { c.list.push(x) }
+    for k in from..from + many { c.list.push(t[k]) }
+}
+/// Adds a look to the entry before it.
+fn Core.more(mut c: Core, t: Vec<f64>, from: u64) {
+    for k in from..from + 20 { c.list.push(t[k]) }
+    c.list[c.head] += 20.0
+}
+
+// ---- changes, the same ones the command makes
+
+/// A change as words: `set ADDRESS JSON …`, `add LIST JSON BEFORE AFTER`, `rm ADDRESS …` or `split SECONDS`.
+fn Core.changed(c: Core, a: Vec<str>) -> std.json.Value fails { Stop } {
+    let o = c.v.clone()
+    if a[0] == "set" {
+        let i: u64 = 1
+        while i + 1 < a.len() {
+            let x = std.json.Value.parse(a[i + 1]) catch { _ => fail misuse("${a[i + 1]} isn't JSON") }
+            o = put(o, a[i], if x.is_null() { .None } else { .Some(x) })?
+            i += 2
+        }
+    } else if a[0] == "add" && a.len() == 5 {
+        o = insert(o, a[1], std.json.Value.parse(a[2]) catch { _ => fail misuse("${a[2]} isn't JSON") }, a[3], a[4])?.0
+    } else if a[0] == "rm" {
+        for x in a.slice(1, a.len()) { o = put(o, x, .None)? }
+    } else if a[0] == "split" && a.len() == 2 && c.stage.len() > 0 {
+        o = split_at(o, c.stage[0].t, std.num.parse_f64(a[1]) catch { _ => fail misuse("split takes seconds") })?.0
+    } else { fail misuse("there's no change called ${a[0]}") }
+    o
+}
+
+// ---- what the page calls. `h` is the core that `core_new` made.
+
+/// A core that draws at `scale` times the timeline's size.
+@export("core_new")
+pub fn core_new(scale: f64) -> u64 { std.hot.box_new<Core>(Core.new(scale)) }
+
+/// Reads a timeline. Gives the length of the answer, which `core_reply` hands over.
+@export("core_load")
+pub fn core_load(h: u64, doc: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
+        try { let v = parsed(std.text.from_utf8_lossy(doc))?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
+    }
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+fn parsed(doc: str) -> std.json.Value fails { Stop } {
+    std.json.Value.parse(doc) catch { std.json.Bad { at, expected, .. } => {
+        let row: u64 = 1
+        let col: u64 = 1
+        let b = std.bytes.of_str(doc)
+        for i in 0..std.num.min(at, b.len()) { if b[i] == '\n' { row += 1; col = 1 } else { col += 1 } }
+        fail stop("the timeline isn't JSON: at line $row, column $col it needs $expected")
+    } }
+}
+
+/// Changes the timeline that's loaded. `words` is a JSON list, as `Core.changed` says.
+@export("core_change")
+pub fn core_change(h: u64, words: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let a = std.json.decode<Vec<str>>(std.text.from_utf8_lossy(words)) catch { _ => [] }
+    if a.len() == 0 { a.push("") }
+    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
+        try { let v = c.changed(a)?; c.take(v) } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
+    }
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+
+/// The timeline as text, laid out as the command writes it.
+@export("core_text")
+pub fn core_text(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.reply = "${laid_out(c.v, 0)}\n"
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+
+/// What the answer to the last question was.
+@export("core_reply")
+pub fn core_reply(h: u64, mut out: [u8]) {
+    let c = std.hot.box_take<Core>(h)
+    let b = std.bytes.of_str(c.reply)
+    let _ = std.slice.copy_bytes(mut out, b.view_of())
+    std.hot.box_put<Core>(h, move c)
+}
+
+/// How long that is. After a list without entries it's the reason, or 0 when there was nothing to list.
+@export("core_said")
+pub fn core_said(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+
+/// Where every clip and then every layer is: start and end in seconds, first frame and the one after the last. Gives how many numbers there are.
+@export("core_places")
+pub fn core_places(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    if c.stage.len() > 0 {
+        for x in c.stage[0].t.clips { c.list.push(x.at); c.list.push(x.at + x.len); c.list.push(x.first.to_f64()); c.list.push((x.first + x.frames).to_f64()) }
+        for x in c.stage[0].t.layers { c.list.push(x.start); c.list.push(x.end); c.list.push(x.first.to_f64()); c.list.push(x.last.to_f64()) }
+    }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+
+/// Works out frame `n`. Gives how many numbers its list has, and `core_list` hands them over.
+@export("core_frame")
+pub fn core_frame(h: u64, n: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 {
+        provide { std.sys.Fs.Empty, Handed, Shelf, scar.Native } { try { c.draw(n.to_u64())? } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
+    }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+fn Core.draw(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    if n >= c.stage[0].t.frames { return }
+    c.letter(n)?
+    c.frame.w = c.stage[0].w
+    c.frame.h = c.stage[0].h
+    c.frame.lean = 0.5 / c.stage[0].t.fps.to_f64() - 0.0002
+    c.frame.tape.clear()
+    c.frame.cues.clear()
+    c.stage[0].draw(mut c.frame, n)?
+    c.tell(n)
+}
+@export("core_list")
+pub fn core_list(h: u64, mut out: [f64]) {
+    let c = std.hot.box_take<Core>(h)
+    for i in 0..std.num.min(out.len, c.list.len()) { out[i] = c.list[i] }
+    std.hot.box_put<Core>(h, move c)
+}
+
+fn is_key(k: u64, hi: u32, lo: u32) -> bool { k == hi.to_u64() << 32 | lo.to_u64() }
+
+/// A word, its outline or its shadow, one byte a pixel, as large as the list says. False when it isn't on screen any more.
+@export("core_stamp")
+pub fn core_stamp(h: u64, hi: u32, lo: u32, mut out: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let found: u32 = 0
+    if c.stage.len() > 0 {
+        for a in c.stage[0].arts {
+            for q in a.lines {
+                if is_key(q.ink.key, hi, lo) { found = give(q.ink, mut out) }
+                if q.edge is .Some(e) { if is_key(e.key, hi, lo) { found = give(e, mut out) } }
+                if q.shade is .Some(e) { if is_key(e.key, hi, lo) { found = give(e, mut out) } }
+            }
+            for s in a.said { for p in s.art.pages { for q in p.words {
+                if is_key(q.ink.key, hi, lo) { found = give(q.ink, mut out) }
+                if q.edge is .Some(e) { if is_key(e.key, hi, lo) { found = give(e, mut out) } }
+                if q.shade is .Some(e) { if is_key(e.key, hi, lo) { found = give(e, mut out) } }
+            } } }
+            if found > 0 { break }
+        }
+    }
+    std.hot.box_put<Core>(h, move c)
+    found
+}
+fn give(s: scar.Stamp, mut out: [u8]) -> u32 { if out.len != s.mask.len() { return 0 }; let _ = std.slice.copy_bytes(mut out, s.mask.view_of()); 1 }
+
+/// A drawing or a page as video stores it: light, both colours at half size, then how solid it is. Colours are multiplied by that.
+fn planes(px: [u8], al: [u8], mut out: [u8]) -> u32 {
+    let (all, n) = (px.len, px.len / 3 * 2)
+    if out.len != all + n { return 0 }
+    let _ = std.slice.copy_bytes(mut out[0..all], px)
+    for i in 0..n { out[all + i] = if al.len == n { al[i] } else { 255 } }
+    1
+}
+@export("core_drawing")
+pub fn core_drawing(h: u64, hi: u32, lo: u32, mut out: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let found: u32 = 0
+    if c.stage.len() > 0 { for q in c.stage[0].pics { if is_key(q.1.key, hi, lo) { found = planes(q.1.px.view_of(), q.1.al.view_of(), mut out) } } }
+    std.hot.box_put<Core>(h, move c)
+    found
+}
+/// Draws the page of layer `i` as it looks `t` seconds after it came on, `w` by `hh` pixels large.
+@export("core_html")
+pub fn core_html(h: u64, i: u32, t: f64, w: u32, hh: u32, mut out: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let found: u32 = 0
+    if c.stage.len() > 0 {
+        provide { std.sys.Fs.Empty, Handed, Shelf, scar.Native } { try { found = c.html(i.to_u64(), t, w.to_u64(), hh.to_u64(), mut out)? } catch { scar.Refused { why } => { c.reply = why.clone() } } }
+    }
+    std.hot.box_put<Core>(h, move c)
+    found
+}
+/// The table as a cube of `n` colours a side, red first, whatever shape it was written in.
+fn cube(l: scar.Lut, n: u64) -> Vec<f32> {
+    let o: Vec<f32> = Vec.with_capacity<f32>(n * n * n * 3)
+    let k = (n - 1).to_f32()
+    for b in 0..n { for g in 0..n { for r in 0..n { let c = l.at(scar.Rgb { r: r.to_f32() / k, g: g.to_f32() / k, b: b.to_f32() / k }); o.push(c.r); o.push(c.g); o.push(c.b) } } }
+    o
+}
+/// How many colours a side show the table as it is.
+fn side_of(l: scar.Lut) -> u64 { if l.line.len() > 0 { 64 } else { l.size } }
+/// A colour table as `side` by `side` by `side` colours, red first.
+@export("core_look")
+pub fn core_look(h: u64, hi: u32, lo: u32, side: u32, mut out: [f32]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let found: u32 = 0
+    if c.stage.len() > 0 { for q in c.stage[0].luts { if is_key(q.1.key, hi, lo) { let t = cube(q.1, side.to_u64()); if t.len() == out.len { for i in 0..out.len { out[i] = t[i] }; found = 1 } } } }
+    std.hot.box_put<Core>(h, move c)
+    found
+}
+
+/// Every sound of the video. For each: which file, its first frame, how many frames, the second of the file it starts at, how fast it plays, whether it
+/// fades in, when it fades out, how many loudness values there are, and those, one a frame. Fades take `SEAM` seconds.
+@export("core_sounds")
+pub fn core_sounds(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 {
+        provide { Shelf, scar.Native } { try {
+            let t = c.stage[0].t
+            for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames })? {
+                let file: f64 = -1.0
+                for k in 0..c.stage[0].files.len() { if c.stage[0].files[k].path == p.path { file = k.to_f64() } }
+                let long = p.frames.to_f64() / t.fps.to_f64()
+                for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, if p.gains.len() > p.frames { long } else { std.num.max(long - SEAM, 0.0) }, p.gains.len().to_f64()] { c.list.push(x) }
+                for g in p.gains { c.list.push(g) }
+            }
+        } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
+    }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}

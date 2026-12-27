@@ -86,6 +86,9 @@ pub struct Frame {
     sounds: Vec<Heard>
     feeds: Vec<Feed>
     spare: Vec<Frame>
+    /// With `telling`, the dry run also writes down what it notes, in order. See telling.blood.
+    telling: bool = false
+    tape: Vec<f64> = []
 }
 
 pub fn bytes_of(w: u64, h: u64) -> u64 { w * h * 3 / 2 }
@@ -110,6 +113,7 @@ fn Frame.at_v(f: Frame) -> u64 { f.w * f.h * 5 / 4 }
 /// On the dry run, notes what would be drawn and answers true, so the caller stops there. Frames with the same notes look the same.
 fn Frame.noted(mut f: Frame, what: u64, n: [f64]) -> bool {
     if !f.plan { return false }
+    if f.telling { f.tell(what, n) }
     let m = std.hash.wymix(f.mark ^ 0x9E37_79B9_7F4A_7C15, what ^ 0xD6E8_FEB8_6659_FD93)
     for x in n { m = std.hash.wymix(m ^ 0xA076_1D64_78BD_642F, x.to_bits() ^ 0xE703_7ED1_A0B4_28DB) }
     f.mark = m

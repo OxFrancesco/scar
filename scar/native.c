@@ -1,4 +1,4 @@
-// The part of Scar that talks to other people's libraries: ffmpeg's for files, FreeType and HarfBuzz for type,
+// The part of Scar that talks to other people's libraries: ffmpeg's for files, and type.c has FreeType and HarfBuzz for type,
 // and the kernel for worker processes. Every picture and every decision is made in Blood.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -35,13 +35,6 @@
 
 #include <dlfcn.h>
 #include <libswresample/swresample.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
-#include FT_OUTLINE_H
-#include FT_TRUETYPE_TABLES_H
-#include FT_MULTIPLE_MASTERS_H
-#include <hb-ft.h>
-#include <hb.h>
 
 #include "keep.h"
 
@@ -72,6 +65,7 @@ static char *checked(const char *p, int font) {
 char *scar_checked(const char *p) { return checked(p, 0); }
 void scar_look(const char *p) { char was[sizeof why]; memcpy(was, why, sizeof why); free(checked(p, 0)); memcpy(why, was, sizeof why); }
 static char *checked_text(const uint8_t *path, size_t n, int font) { char *p = text_of(path, n), *r = checked(p, font); free(p); return r; }
+char *scar_checked_font(const uint8_t *path, size_t n) { return checked_text(path, n, 1); }
 // The same for Blood: how long the path is, or -1.
 int64_t scar_may_open(const uint8_t *path, size_t n, uint8_t *out, size_t room) {
   char *r = checked_text(path, n, 0); if (!r) return -1;
@@ -1111,207 +1105,6 @@ void scar_audio_take(int64_t h, float *out, size_t n) {
   Sound *s = P(h);
   memcpy(out, s->s, (n < s->n ? n : s->n) * sizeof(float));
   free(s->s); free(s);
-}
-
-// ---------------------------------------------------------------- type
-
-static FT_Library ft;
-typedef struct { FT_Face face; hb_font_t *hb; double size, weight, optical, slant, bold; double set; char tune[256], had[128]; hb_feature_t tags[24]; unsigned count; int back; } Face;
-
-int64_t scar_font_open(const uint8_t *path, size_t n) {
-  if (!ft && FT_Init_FreeType(&ft)) FAIL("FreeType would not start");
-  char *p = checked_text(path, n, 1); if (!p) return -1;
-  Face *f = calloc(1, sizeof *f);
-  if (FT_New_Face(ft, p, 0, &f->face)) FAIL("cannot open font %.300s", p);
-  free(p);
-  f->hb = hb_ft_font_create_referenced(f->face);
-  hb_ft_font_set_load_flags(f->hb, FT_IS_SCALABLE(f->face) ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP : FT_LOAD_COLOR);
-  return H(f);
-}
-
-// Size in pixels, and a weight for fonts that hold a range of them.
-static void face_set(Face *f, double size, double weight) {
-  double optical = f->optical > 0 ? f->optical : size;
-  const char *axes = strchr(f->tune, '|');
-  axes = axes ? axes + 1 : "";
-  if (f->size == size && f->weight == weight && f->set == optical && !strcmp(f->had, axes)) return;
-  if (!FT_IS_SCALABLE(f->face) && FT_HAS_FIXED_SIZES(f->face)) FT_Select_Size(f->face, f->face->num_fixed_sizes - 1);
-  if (FT_IS_SCALABLE(f->face)) FT_Set_Char_Size(f->face, 0, (FT_F26Dot6)lround(size * 64), 72, 72);
-  FT_MM_Var *mm = NULL;
-  if ((weight > 0 || *axes || *f->had) && FT_HAS_MULTIPLE_MASTERS(f->face) && !FT_Get_MM_Var(f->face, &mm)) {
-    FT_Fixed at[16];
-    for (FT_UInt i = 0; i < mm->num_axis && i < 16; i++) {
-      FT_Var_Axis *x = &mm->axis[i];
-      at[i] = x->def;
-      double v = x->tag == FT_MAKE_TAG('w', 'g', 'h', 't') && weight > 0 ? weight : x->tag == FT_MAKE_TAG('o', 'p', 's', 'z') ? optical : x->def / 65536.0;
-      // An axis asked for by name, as in `wdth=80,`.
-      char tag[6] = {(char)(x->tag >> 24), (char)(x->tag >> 16), (char)(x->tag >> 8), (char)x->tag, '=', 0};
-      const char *own = strstr(axes, tag);
-      if (own) v = strtod(own + 5, NULL);
-      FT_Fixed w = (FT_Fixed)(v * 65536);
-      at[i] = w < x->minimum ? x->minimum : w > x->maximum ? x->maximum : w;
-    }
-    FT_Set_Var_Design_Coordinates(f->face, mm->num_axis, at);
-    FT_Done_MM_Var(ft, mm);
-  }
-  hb_ft_font_changed(f->hb);
-  f->size = size; f->weight = weight; f->set = optical;
-  snprintf(f->had, sizeof f->had, "%s", axes);
-}
-
-// Font features in HarfBuzz's words, then a bar and axes: `tnum=1,ss01=1,|wdth=80,`. `back` shapes from right to left.
-int32_t scar_tune(int64_t h, const uint8_t *s, size_t n, int32_t back) {
-  Face *f = P(h);
-  f->back = back;
-  if (n >= sizeof f->tune) n = sizeof f->tune - 1;
-  if (strlen(f->tune) == n && !memcmp(f->tune, s, n)) return 0;
-  memcpy(f->tune, s, n); f->tune[n] = 0; f->count = 0;
-  for (char *p = f->tune; *p && *p != '|' && f->count < 24;) {
-    size_t k = strcspn(p, ",|");
-    if (k && hb_feature_from_string(p, (int)k, &f->tags[f->count])) f->count++;
-    p += k; if (*p == ',') p++;
-  }
-  return 0;
-}
-
-// How much a font that only holds pictures at one size has to grow. 1 for the others.
-static double face_scale(Face *f, double size) { return FT_IS_SCALABLE(f->face) || !f->face->size->metrics.y_ppem ? 1 : size / f->face->size->metrics.y_ppem; }
-
-// What the next calls draw with: the optical size (0 for the real one), a lean for fonts without an italic, and extra weight for fonts without a bold.
-int32_t scar_dress(int64_t h, double optical, double slant, double bold) {
-  Face *f = P(h);
-  f->optical = optical; f->slant = slant; f->bold = bold;
-  return 0;
-}
-static void face_dress(Face *f, double size) {
-  FT_Outline *o = &f->face->glyph->outline;
-  // As thick as browsers make it: a 24th of a small size, a 32nd of a large one.
-  if (f->bold > 0) { double k = size <= 9 ? 1.0 / 24 : size >= 36 ? 1.0 / 32 : 1.0 / 24 + (size - 9) / 27 * (1.0 / 32 - 1.0 / 24), g = size * k * 64; FT_Outline_Embolden(o, lround(g)); FT_Outline_Translate(o, -lround(g / 2), -lround(g / 2)); }
-  if (f->slant > 0) { FT_Matrix m = {65536, (FT_Fixed)(f->slant * 65536), 0, 65536}; FT_Outline_Transform(o, &m); }
-}
-
-// Ascent and descent in pixels.
-int32_t scar_font_box(int64_t h, double size, double weight, double *out, size_t n) {
-  Face *f = P(h);
-  if (n < 3) return -1;
-  face_set(f, size, weight);
-  if (n >= 5) { double u = f->face->units_per_EM ? size / f->face->units_per_EM : 0; out[3] = -f->face->underline_position * u; out[4] = f->face->underline_thickness * u; }
-  double k = f->face->units_per_EM ? size / f->face->units_per_EM : 0;
-  out[0] = f->face->ascender * k; out[1] = -f->face->descender * k; out[2] = f->face->height * k;
-  if (n >= 6) { TT_OS2 *t = FT_Get_Sfnt_Table(f->face, FT_SFNT_OS2); out[5] = t && t->version >= 2 && t->sxHeight > 0 ? t->sxHeight * k : size / 2; }
-  return 0;
-}
-
-// Whether a font holds coloured pictures rather than outlines.
-int32_t scar_in_color(int64_t h) { FT_Face f = ((Face *)P(h))->face; return FT_HAS_COLOR(f) && !FT_IS_SCALABLE(f); }
-
-// Whether a font can draw a character.
-int32_t scar_covers(int64_t h, uint32_t c) { return FT_Get_Char_Index(((Face *)P(h))->face, c) != 0; }
-
-// Shapes a line. For every glyph: its number, x, y and the byte of the text it came from. Returns how many, and the line's width in the last slot.
-int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
-  Face *f = P(h);
-  face_set(f, size, weight);
-  hb_buffer_t *b = hb_buffer_create();
-  hb_buffer_add_utf8(b, (const char *)s, (int)n, 0, (int)n);
-  hb_buffer_guess_segment_properties(b);
-  hb_buffer_set_direction(b, f->back ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
-  // CSS turns ligatures off when letters are spaced.
-  hb_feature_t off[26] = {{HB_TAG('l', 'i', 'g', 'a'), 0, 0, (unsigned)-1}, {HB_TAG('c', 'l', 'i', 'g'), 0, 0, (unsigned)-1}};
-  unsigned m = tracking != 0 ? 2 : 0;
-  for (unsigned i = 0; i < f->count; i++) off[m++] = f->tags[i];
-  hb_shape(f->hb, b, off, m);
-  unsigned k = 0;
-  hb_glyph_info_t *g = hb_buffer_get_glyph_infos(b, &k);
-  hb_glyph_position_t *p = hb_buffer_get_glyph_positions(b, &k);
-  if (cap < (size_t)k * 4 + 1) { hb_buffer_destroy(b); FAIL("the line is too long"); }
-  double x = 0, z = face_scale(f, size) / 64;
-  for (unsigned i = 0; i < k; i++) {
-    out[i * 4] = g[i].codepoint;
-    out[i * 4 + 1] = x + p[i].x_offset * z;
-    out[i * 4 + 2] = -p[i].y_offset * z;
-    out[i * 4 + 3] = g[i].cluster;
-    x += p[i].x_advance * z;
-    if (i + 1 == k || g[i + 1].cluster != g[i].cluster) x += tracking;
-  }
-  out[cap - 1] = x;
-  hb_buffer_destroy(b);
-  return k;
-}
-
-// Adds one glyph's coverage to a mask, its origin at (x, y).
-int32_t scar_glyph(int64_t h, double size, double weight, uint32_t glyph, double x, double y, uint8_t *mask, size_t n, uint32_t w, uint32_t hh) {
-  Face *f = P(h);
-  face_set(f, size, weight);
-  if ((size_t)w * hh > n || FT_Load_Glyph(f->face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return -1;
-  if (f->face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) return -1;
-  FT_Outline *o = &f->face->glyph->outline;
-  face_dress(f, size);
-  double fx = floor(x), fy = floor(y);
-  FT_Outline_Translate(o, lround((x - fx) * 64), -lround((y - fy) * 64));
-  if (FT_Render_Glyph(f->face->glyph, FT_RENDER_MODE_NORMAL)) return -1;
-  FT_Bitmap *b = &f->face->glyph->bitmap;
-  int left = (int)fx + f->face->glyph->bitmap_left, top = (int)fy - f->face->glyph->bitmap_top;
-  for (int j = 0; j < (int)b->rows; j++) {
-    int r = top + j;
-    if (r < 0 || r >= (int)hh) continue;
-    for (int i = 0; i < (int)b->width; i++) {
-      int c = left + i;
-      if (c < 0 || c >= (int)w) continue;
-      unsigned v = mask[(size_t)r * w + c] + b->buffer[j * b->pitch + i];
-      mask[(size_t)r * w + c] = v > 255 ? 255 : v;
-    }
-  }
-  return 0;
-}
-
-typedef struct { double *d; size_t n, cap; double x, y; int over; } Pen;
-static void pen(Pen *p, int k, const FT_Vector *a, const FT_Vector *b, const FT_Vector *c) {
-  if (p->n + 7 > p->cap) { p->over = 1; return; }
-  double *d = p->d + p->n;
-  const FT_Vector *v[3] = {a, b, c};
-  d[0] = k;
-  for (int i = 0; i < 3; i++) { d[1 + i * 2] = v[i] ? p->x + v[i]->x / 64.0 : 0; d[2 + i * 2] = v[i] ? p->y - v[i]->y / 64.0 : 0; }
-  p->n += 7;
-}
-static int pen_m(const FT_Vector *a, void *u) { pen(u, 0, a, 0, 0); return 0; }
-static int pen_l(const FT_Vector *a, void *u) { pen(u, 1, a, 0, 0); return 0; }
-static int pen_q(const FT_Vector *a, const FT_Vector *b, void *u) { pen(u, 2, a, b, 0); return 0; }
-static int pen_c(const FT_Vector *a, const FT_Vector *b, const FT_Vector *c, void *u) { pen(u, 3, a, b, c); return 0; }
-
-// A glyph's outline as steps of seven numbers: move 0, line 1, quad 2 or cubic 3, then up to three points.
-int64_t scar_outline(int64_t h, double size, double weight, uint32_t glyph, double x, double y, double *out, size_t cap) {
-  Face *f = P(h);
-  face_set(f, size, weight);
-  if (FT_Load_Glyph(f->face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) || f->face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) return 0;
-  face_dress(f, size);
-  FT_Outline_Funcs fn = {pen_m, pen_l, pen_q, pen_c, 0, 0};
-  Pen p = {out, 0, cap, x, y, 0};
-  FT_Outline_Decompose(&f->face->glyph->outline, &fn, &p);
-  if (p.over) FAIL("the outline is too long");
-  return p.n / 7;
-}
-
-// A colour glyph, such as an emoji, as straight RGBA at the size the font holds. Writes width, height, left and top into `dim`.
-int64_t scar_emoji(int64_t h, uint32_t glyph, uint8_t *out, size_t cap, int32_t *dim, size_t dn) {
-  Face *f = P(h);
-  if (dn < 5) return -1;
-  if (FT_HAS_FIXED_SIZES(f->face)) FT_Select_Size(f->face, f->face->num_fixed_sizes - 1); else FT_Set_Pixel_Sizes(f->face, 0, 128);
-  f->size = -1;
-  if (FT_Load_Glyph(f->face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER)) FAIL("the font can't draw this emoji");
-  FT_GlyphSlot g = f->face->glyph;
-  if (g->bitmap.pixel_mode != FT_PIXEL_MODE_BGRA) FAIL("this font has no colour");
-  size_t w = g->bitmap.width, r = g->bitmap.rows;
-  if (w * r * 4 > cap) FAIL("the emoji is too large");
-  for (size_t j = 0; j < r; j++) for (size_t i = 0; i < w; i++) {
-    const uint8_t *s = g->bitmap.buffer + j * g->bitmap.pitch + i * 4;
-    uint8_t *d = out + (j * w + i) * 4;
-    unsigned a = s[3];
-    for (int c = 0; c < 3; c++) d[c] = a ? (s[2 - c] * 255 + a / 2) / a : 0;
-    d[3] = a;
-  }
-  dim[0] = w; dim[1] = r; dim[2] = g->bitmap_left; dim[3] = g->bitmap_top; dim[4] = f->face->size->metrics.y_ppem;
-  return w * r * 4;
 }
 
 // ---------------------------------------------------------------- workers

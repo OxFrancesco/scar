@@ -136,8 +136,12 @@ pub struct CaptionStyle {
 struct SetWord { ink: Stamp, edge: Option<Stamp>, shade: Option<Stamp>, x: f64, y: f64, w: f64, from: f64, to: f64 }
 struct SetPage { from: f64, to: f64, words: Vec<SetWord>, h: f64 }
 
-/// Captions with every word already drawn.
-pub struct Captions { pages: Vec<SetPage>, style: CaptionStyle }
+/// Captions with every word already drawn, or, from `captions_later`, with what's still to be drawn in `asked`.
+pub struct Captions { pages: Vec<SetPage>, style: CaptionStyle, asked: Vec<Page> = [] }
+
+/// The same captions without their letters, until `Captions.draw`. An hour of words as pictures takes hundreds of megabytes, and few are on screen.
+fn captions_later(all: Vec<Page>, s: CaptionStyle) -> Captions { Captions { pages: [], style: s, asked: all.clone() } }
+fn Captions.draw(mut c: Captions, t: Setter) needs { Native } fails { Refused } { if c.pages.len() == 0 { let made = t.captions(c.asked, c.style)?; std.mem.swap(mut c.pages, mut made.pages) } }
 
 /// Sets every page once. Words wrap to the width and lines are centred.
 pub fn Setter.captions(t: Setter, all: Vec<Page>, s: CaptionStyle) -> Captions needs { Native } fails { Refused } {

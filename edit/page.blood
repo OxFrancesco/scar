@@ -1,0 +1,17 @@
+namespace edit
+
+// Layers of HTML. In a file of its own, because the web editor also comes without them: they're more than half of the program.
+
+/// Draws the page of layer `i` as it is `t` seconds after it came on, and `whole` says it's neither moving nor faint.
+/// `look` is how it's laid when it isn't drawn straight onto the frame.
+fn Stage.page(mut s: Stage, mut f: scar.Frame, i: u64, t: f64, whole: bool, look: scar.Look) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let o = s.t.layers[i].shot.box
+    s.web.time = .Some(t)
+    // Taken out and put back, so no copy of the page is made for every frame.
+    let words = std.mem.take(mut s.t.layers[i].words)
+    defer s.t.layers[i].words = words
+    if whole && s.kx == 1.0 && s.ky == 1.0 { f.html_in(mut s.web, words, o)?; return }
+    let g = f.open()
+    g.html_in(mut s.web, if s.kx == 1.0 { words } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale(${s.kx},${s.ky})\">$words</div>" }, times(o, s.kx, s.ky))?
+    f.close(move g, look)
+}

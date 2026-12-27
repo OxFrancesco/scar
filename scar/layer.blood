@@ -16,6 +16,8 @@ fn Frame.open_sized(mut f: Frame, w: u64, h: u64, glass: bool) -> Frame {
     for i in 0..f.spare.len() { if !found && f.spare[i].w == w && f.spare[i].h == h && (f.spare[i].alpha.len() > 0) == glass { std.mem.swap(mut g, mut f.spare[i]); found = true } }
     if !found { if f.plan { g.w = w; g.h = h; if glass { g.alpha = [0u8] } } else { g = if glass { Frame.glass(w, h) } else { Frame.new(w, h) } } }
     g.plan = f.plan
+    g.telling = f.telling
+    g.tape.clear()
     g.lean = f.lean
     g.now = f.now
     g.turn = f.turn
@@ -41,6 +43,7 @@ pub fn Frame.close(mut f: Frame, move g: Frame, look: Look) {
 
 /// What a group borrowed or noted goes back to its parent.
 fn Frame.take_back(mut f: Frame, mut g: Frame) {
+    f.tell_group(g)
     std.mem.swap(mut g.feeds, mut f.feeds)
     std.mem.swap(mut g.spare, mut f.spare)
     for c in g.cues { f.cues.push(c) }

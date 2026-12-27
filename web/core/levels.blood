@@ -1,0 +1,14 @@
+namespace edit
+
+// Takes the place of `edit/levels.blood`: a browser listens to the files itself.
+
+/// How loud a file is in steps of 10 ms. The page listens to it once and hands that over beside the file, as if it were sound with 100 samples a second.
+fn levels(path: str, from: f64, seconds: f64) -> Vec<f64> needs { scar.Native } fails { scar.Refused } {
+    let p = std.bytes.of_str(path)
+    let h = scar.Native.audio_open(p.view_of(), p.view_of()[0..0], from, seconds, 100)
+    if h < 0 { fail scar.Refused { why: "the page hasn't listened to $path" } }
+    let n = (seconds * 100.0 + 0.5).to_u64()
+    let b: Vec<f32> = Vec.filled<f32>(n, 0.0f32)
+    scar.Native.audio_take(h, mut b.items.slice_mut(0, n))
+    [x.to_f64() for x in b]
+}

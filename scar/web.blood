@@ -110,7 +110,8 @@ pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Nati
         // laid out all the same, which loads its fonts and pictures once for every worker.
         let (mark, new) = w.glance(f, src)
         let was = f.mark
-        if new { f.html_full(mut w, src, to)?; f.mark = was }
+        let told = f.tape.len()
+        if new { f.html_full(mut w, src, to)?; f.mark = was; f.tape.truncate(told) }
         let _ = f.noted(17, [(mark >> 32).to_f64(), (mark & 0xFFFF_FFFF).to_f64(), to.x, to.y, to.w, to.h])
         return
     }

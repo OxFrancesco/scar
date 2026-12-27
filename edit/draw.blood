@@ -10,8 +10,9 @@ struct Line { first: u64, last: u64, base: u64, art: scar.Captions }
 /// What a layer needs besides its numbers.
 struct Art { lines: Vec<LineArt>, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
-/// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str> }
+/// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. With `late`, letters are
+/// measured and placed but not drawn yet.
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, late: bool = false }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -20,8 +21,18 @@ fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.nu
 
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
 fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
+    let s = Stage.bare(d, move t, k, art)
+    let type = Letters { type: scar.Setter.new(), slots: [] }
+    s.fill(mut d, mut type, v)?
+    s
+}
+/// A stage with nothing on it yet.
+fn Stage.bare(d: Desk, move t: Timeline, k: f64, art: bool) -> Stage {
     let (w, h) = (even(t.w * k), even(t.h * k))
-    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: scar.Web.new(), art, named: d.named.clone(), t: move t }
+    Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: scar.Web.new(), art, named: d.named.clone(), t: move t }
+}
+/// Makes what the clips and layers need. Pictures and colour tables that the stage has already are used again.
+fn Stage.fill(mut s: Stage, mut d: Desk, mut type: Letters, v: std.json.Value) needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
     for i in 0..s.t.clips.len() {
         let pic = s.picture_of(s.t.clips[i].file, s.t.clips[i].shot.clone())?
         s.clip_pics.push(pic)
@@ -29,8 +40,6 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
         s.clip_luts.push(lut)
         s.sides.push(scar.Options.parse(if s.t.clips[i].side == "" { "{}" } else { "{\"direction\":\"${s.t.clips[i].side}\"}" })?)
     }
-    let type = scar.Setter.new()
-    let slots: Vec<str> = []
     let pages = false
     for i in 0..s.t.layers.len() {
         let l = s.t.layers[i].clone()
@@ -38,16 +47,21 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
         if l.kind == "image" { a.pic = s.picture_of(l.file, l.shot.clone())? }
         if l.kind == "html" { pages = true }
         if (l.kind == "text" || l.kind == "captions") && l.type.font != "" {
-            let slot = slots.len()
-            for q in 0..slots.len() { if slots[q] == l.type.font { slot = q } }
-            if slot == slots.len() { slot = type.font(l.type.font)?; slots.push(l.type.font.clone()) }
+            let slot = type.slot(l.type.font)?
             let path = "layers[$i]"
-            if l.kind == "text" { s.set_text(mut d, type, l, slot, path, mut a)? } else { s.set_captions(mut d, type, l, slot, path, mut a)? }
+            if l.kind == "text" { s.set_text(mut d, type.type, l, slot, path, mut a)? } else { s.set_captions(mut d, type.type, l, slot, path, mut a)? }
         }
         s.arts.push(move a)
     }
     if pages { s.dress(d.dir, v)? }
-    s
+}
+/// The fonts opened so far.
+struct Letters { type: scar.Setter, slots: Vec<str> }
+fn Letters.slot(mut l: Letters, font: str) -> u64 needs { scar.Native } fails { scar.Refused } {
+    for q in 0..l.slots.len() { if l.slots[q] == font { return q } }
+    let slot = l.type.font(font)?
+    l.slots.push(font.clone())
+    slot
 }
 /// Fonts for HTML: the timeline's own by name, then the usual one for text that names none.
 fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
@@ -98,7 +112,7 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64,
     let k = s.ky
     let f = l.type.font_at(slot, k)
     for i in 0..rows.len() {
-        if rows[i].trim() == "" || !s.art { continue }
+        if rows[i].trim() == "" || !s.art || s.late { continue }
         let ink = type.set(rows[i], f, step * k, 0.0)?
         let edge: Option<scar.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(rows[i], f, step * k)?.stroke(scar.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
         let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
@@ -357,7 +371,8 @@ fn Stage.set_captions(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: 
         // The frames whose middle it covers, and one more at each end that may.
         let first = std.f64.floor(p.start / tick).to_u64()
         let last = std.f64.ceil((p.start + p.len) / tick).to_u64() + 1
-        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: type.captions([move p], scar.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style })? })
+        let look = scar.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style }
+        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: if s.late { scar.captions_later([move p], look) } else { type.captions([move p], look)? } })
     }
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
@@ -512,14 +527,7 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
     let whole = opacity >= 1.0 && k == 1.0 && dx == 0.0 && dy == 0.0
     if s.t.layers[i].kind == "html" {
         let o = s.t.layers[i].shot.box
-        s.web.time = .Some(t)
-        // Taken out and put back, so no copy of the page is made for every frame.
-        let words = std.mem.take(mut s.t.layers[i].words)
-        defer s.t.layers[i].words = words
-        if whole && s.kx == 1.0 && s.ky == 1.0 { f.html_in(mut s.web, words, o)?; return }
-        let g = f.open()
-        g.html_in(mut s.web, if s.kx == 1.0 { words } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale(${s.kx},${s.ky})\">$words</div>" }, times(o, s.kx, s.ky))?
-        f.close(move g, scar.Look { opacity, matrix: if whole { .None } else { .Some(scar.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })
+        s.page(mut f, i, t, whole, scar.Look { opacity, matrix: if whole { .None } else { .Some(scar.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })?
         return
     }
     if whole { s.words(mut f, i); return }
