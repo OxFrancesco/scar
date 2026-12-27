@@ -50,6 +50,7 @@ export class Draw {
   private readonly looks = new Map<string, { readonly texture: WebGLTexture; used: number }>()
   private readonly corners: WebGLVertexArrayObject
   private turn = 0
+  private readonly unfinished: Array<WebGLSync> = []
   /** Files that had no picture on the last frame. */
   missing: Array<number> = []
 
@@ -382,6 +383,15 @@ export class Draw {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     for (const t of stack) this.give(t)
     this.forget()
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    if (sync) this.unfinished.push(sync)
+  }
+  /** Whether the graphics chip is still at the frame before the last. Leave out a frame then: more of them would only pile up, 3 GB in one test. */
+  get behind() {
+    const { gl } = this
+    while (this.unfinished.length && gl.getSyncParameter(this.unfinished[0]!, gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(this.unfinished.shift()!)
+    return this.unfinished.length >= 2
   }
   /** Bytes in textures that are kept, without the frames drawn into. */
   get kept() { let n = 0; for (const p of this.paints.values()) n += p.bytes; return n }

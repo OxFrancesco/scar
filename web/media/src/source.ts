@@ -1,9 +1,10 @@
 // A file on the device, opened without reading it whole.
 
 import { Effect, type Scope } from "effect"
-import { ALL_FORMATS, AudioSampleSink, BlobSource, type EncodedPacket, EncodedPacketSink, Input, type InputAudioTrack, type InputVideoTrack } from "mediabunny"
+import { ALL_FORMATS, BlobSource, type EncodedPacket, EncodedPacketSink, Input, type InputVideoTrack } from "mediabunny"
 import { colours } from "./colour.ts"
 import { attempt, fail, MediaError } from "./errors.ts"
+import { type SoundInfo, type Heard, soundOf } from "./heard.ts"
 import { drop, Reader } from "./reader.ts"
 
 export interface Facts {
@@ -27,17 +28,17 @@ export interface Facts {
   /** Whether decoding can start at those keyframes. Chrome can't start at H.264 keyframes that others lean over ("open GOP"). Such a file still
    *  gives the right pictures, but a jump decodes everything from the last full keyframe, which can be far back. */
   readonly startable: boolean
-  readonly sound: { readonly codec: string; readonly rate: number; readonly channels: number; readonly playable: boolean } | null
+  readonly sound: SoundInfo | null
 }
 
 export interface Source {
   readonly facts: Facts
   /** The picture on screen at `t` seconds after the first one, as in the native engine. Frames carry the same times. Close it with `drop`. A newer request can stop an older one through interruption. */
   readonly picture: (t: number) => Effect.Effect<VideoFrame, MediaError>
-  /** Pictures in order from `from`. */
+  /** Pictures in order from `from`, by a decoder of its own. */
   readonly play: (from: number, ahead?: number) => Playing
-  /** Stereo samples for [from, from + count / rate), silent where the file has none. Rests don't show at the joints between calls. */
-  readonly sound: (from: number, count: number, rate: number) => Promise<[Float32Array, Float32Array]>
+  /** Stereo samples from second `from` on, silent where the file has none. The joints between calls can't be heard. See `Heard.sound`. */
+  readonly sound: (from: number, count: number, rate: number, speed?: number) => Promise<[Float32Array, Float32Array]>
   /** A decoder of its own on the same file. */
   readonly reader: (ahead: number) => Reader
   /** The last keyframe at or before `t`, with its time counted like all others. "marked" is what the file calls one, "time" the same without
@@ -64,7 +65,7 @@ export interface Playing {
 /** How many decoded 4K pictures to keep ready while playing. Phones have fewer buffers and less memory. */
 export const AHEAD = typeof navigator !== "undefined" && /Android|iPhone|iPad/.test(navigator.userAgent) ? 4 : 8
 
-const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, a: InputAudioTrack | null): Promise<{ facts: Facts; config: VideoDecoderConfig; origin: number }> => {
+const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, h: Heard | undefined): Promise<{ facts: Facts; config: VideoDecoderConfig; origin: number }> => {
   const said = await v.getDecoderConfig()
   if (!said) throw fail("codec", "This browser doesn't know how the pictures are compressed")
   const colorSpace = colours(await v.getCodec(), said, await v.getCodedHeight()), config = colorSpace ? { ...said, colorSpace } : said
@@ -89,7 +90,7 @@ const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, a: Inp
       fps: stats.averagePacketRate, codec: config.codec, startable, hdr: await v.hasHighDynamicRange(),
       playable: await v.canDecode(),
       keyframes: first && second ? second.timestamp - first.timestamp : Infinity,
-      sound: a && { codec: await a.getCodecParameterString() ?? "unknown", rate: await a.getSampleRate(), channels: await a.getNumberOfChannels(), playable: await a.canDecode() }
+      sound: h?.info ?? null
     }
   }
 }
@@ -106,54 +107,25 @@ export const open = (file: File | Blob): Effect.Effect<Source, MediaError, Scope
   const v = yield* attempt("unreadable", () => input.getPrimaryVideoTrack())
   if (!v) return yield* fail("no picture track", "There's no video in this file")
   const a = yield* attempt("unreadable", () => input.getPrimaryAudioTrack())
-  const known = yield* attempt("unreadable", () => facts(file, input, v, a))
+  const h = a ? yield* attempt("unreadable", async () => soundOf(a, await v.getFirstTimestamp())) : undefined
+  const known = yield* attempt("unreadable", () => facts(file, input, v, h))
   const codec = yield* attempt("unreadable", () => v.getCodec())
   const { origin } = known, reader = (ahead: number) => new Reader(v, codec, known.config, origin, ahead)
   const packets = new EncodedPacketSink(v)
   const still = yield* Effect.acquireRelease(Effect.sync(() => reader(1)), (r) => Effect.sync(() => r.close()))
-  const pcm = a && known.facts.sound?.playable ? new AudioSampleSink(a) : undefined
   return {
     read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
     key: async (t, which) => {
       const p = await packets.getKeyPacket(t + origin + 1e-4, which === "time" ? { metadataOnly: true } : { verifyKeyPackets: which === "real" })
       return p && p.clone({ timestamp: p.timestamp - origin })
     },
-    picture: (t) => attempt("decoder", (signal) => still.at(t, signal)),
     play: (from, ahead = AHEAD) => {
       const r = reader(ahead)
       return { first: () => r.at(from), take: (hurry) => r.take(hurry), next: (signal) => r.next(signal), ended: () => r.ended, close: () => r.close() }
     },
-    sound: (from, count, rate) => pcm ? samples(pcm, from + origin, count, rate, known.facts.sound!.rate) : Promise.resolve([new Float32Array(count), new Float32Array(count)])
+    picture: (t) => attempt("decoder", (signal) => still.at(t, signal)),
+    sound: (from, count, rate, speed) => h ? h.sound(from, count, rate, speed) : Promise.resolve([new Float32Array(count), new Float32Array(count)])
   }
 })
-
-/** Every output sample comes from its own moment in the file, so blocks asked for one by one fit together to the sample. */
-const samples = async (sink: AudioSampleSink, from: number, count: number, rate: number, own: number): Promise<[Float32Array, Float32Array]> => {
-  const start = Math.round(from * rate) * (own / rate), first = Math.floor(start) - 1, size = Math.ceil(count * own / rate) + 4
-  const raw = [new Float32Array(size), new Float32Array(size)] as const
-  for await (const s of sink.samples(Math.max(0, first / own), Math.max(0, (first + size) / own))) {
-    const at = Math.round(s.timestamp * own) - first
-    const block = new Float32Array(s.numberOfFrames)
-    for (const c of [0, 1] as const) {
-      s.copyTo(block, { planeIndex: Math.min(c, s.numberOfChannels - 1), format: "f32-planar" })
-      const skip = Math.max(0, -at)
-      if (at + skip < size && skip < block.length) raw[c].set(block.subarray(skip, Math.min(block.length, size - at)), at + skip)
-    }
-    s.close()
-  }
-  if (own === rate) return [raw[0].slice(1, 1 + count), raw[1].slice(1, 1 + count)]
-  return [curve(raw[0], start - first, own / rate, count), curve(raw[1], start - first, own / rate, count)]
-}
-
-/** Another sample rate, through four points at a time. */
-const curve = (x: Float32Array, start: number, step: number, count: number) => {
-  const out = new Float32Array(count)
-  for (let n = 0; n < count; n++) {
-    const p = start + n * step, i = Math.floor(p), f = p - i
-    const a = x[i - 1] ?? 0, b = x[i] ?? 0, c = x[i + 1] ?? 0, d = x[i + 2] ?? 0
-    out[n] = b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)))
-  }
-  return out
-}
 
 export { drop }

@@ -23,6 +23,8 @@ export interface Film {
 export interface Options {
   readonly codec?: "avc" | "hevc" | "av1"
   readonly bitrate?: number
+  /** Take over whole groups of untouched H.264 pictures as they were filmed. */
+  readonly copy?: boolean
   readonly onProgress?: (p: Progress) => void
 }
 
@@ -34,7 +36,7 @@ export interface Progress {
   readonly encoder: number
 }
 
-export interface Written extends Progress { readonly resumedAt: number; readonly hardware: string }
+export interface Written extends Progress { readonly resumedAt: number; readonly copied: number; readonly hardware: string }
 
 const RATE = 48000
 /** Seconds between keyframes, which is what a stop can lose. */
@@ -191,7 +193,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     await feed(Infinity); await sound?.flush(); guard()
     if (mp4.pictures !== film.frames) throw fail("encoder", `The encoder gave back ${mp4.pictures} of ${film.frames} pictures`)
     mp4.finish()
-    return { ...told(film.frames), resumedAt: from, hardware: config.hardwareAcceleration ?? "" }
+    return { ...told(film.frames), resumedAt: from, copied: 0, hardware: config.hardwareAcceleration ?? "" }
   } catch (e) {
     // What's complete stays on disk for the next time.
     try { mp4.save() } catch { /* the disk is full; the last save still counts */ }
