@@ -3,7 +3,7 @@ namespace blotion
 /// The live preview: a page on this computer that asks for frames as you scrub or play. Remotion's Studio, without the editing.
 struct Desk { asked: Option<u64>, sound: Vec<u8>, ready: bool }
 
-const PAGE: str = r#"<!doctype html><meta charset=utf-8><title>Blotion</title><style>
+const PAGE: str = r#"<!doctype html><meta charset=utf-8><title>Blotion</title><link rel=icon href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cGF0aCBmaWxsPSIjRDkyMDNDIiBkPSJNMCAxNjhDMCAzMiAzMiAwIDE2OCAwSDM0NEM0ODAgMCA1MTIgMzIgNTEyIDE2OFYzNDRDNTEyIDQ4MCA0ODAgNTEyIDM0NCA1MTJIMTY4QzMyIDUxMiAwIDQ4MCAwIDM0NFoiLz48cGF0aCBmaWxsPSIjRkZGM0VDIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xMjggMzIwVjkwQzEyOCA1OCAxNjggNTIgMTgyIDg0QzIwOCAxNDMgMjkwIDE3MyAzNDYuNSAyMjkuNUExMjggMTI4IDAgMSAxIDEyOCAzMjBaTTE5MiAyNjRWMzc2UTE5MiA0MDAgMjEzIDM4OEwzMjQgMzMyUTM0NCAzMjAgMzI0IDMwOEwyMTMgMjUyUTE5MiAyNDAgMTkyIDI2NFoiLz48L3N2Zz4="><style>
 *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;background:#111214;color:#eeeff1;font:14px system-ui,sans-serif}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:16px}canvas{max-width:100%;max-height:100%;background:repeating-conic-gradient(#222 0 25%,#2c2c2e 0 50%) 0 0/20px 20px}
 footer{display:flex;gap:14px;align-items:center;padding:12px 16px;background:#1a1b1e}button{background:#eeeff1;color:#111214;border:0;border-radius:6px;padding:7px 0;width:70px;font:inherit}input{flex:1;accent-color:#eeeff1}output{font-variant-numeric:tabular-nums;min-width:150px;text-align:right}</style>
