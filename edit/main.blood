@@ -85,6 +85,12 @@ fn name_of(id: str, list: str, i: u64) -> str { if id != "" { id.clone() } else 
 
 fn no(r: blotion.Refused) -> Stop { stop(r.why) }
 
+/// Lets Blotion read the words first, so a wrong option is told before any work is done. Gives what `--scale` says.
+fn understood(words: Vec<str>) -> f64 needs { std.sys.Host } fails { Stop } {
+    let (scale, why) = provide { Told(words.clone()) } { try { (blotion.cli()?.scale, "") } catch { blotion.Refused { why } => (1.0f64, why) } }
+    if why != "" { fail misuse(why) }
+    scale
+}
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let done = provide { Told(words.clone()), Hushed } { try { draw_all(mut s, plays, at, progress)?; "" } catch { blotion.Refused { why } => why } }
@@ -128,11 +134,12 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     if lower(out).ends_with(".gif") { fail misuse("$verb makes no GIFs. Render an mp4, then turn it into one: ffmpeg -i VIDEO.mp4 -filter_complex \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" $out") }
     let begun = blotion.Native.clock()
-    let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 }, true)?
     let words: Vec<str> = ["render", out.clone()]
     for x in usual_options(dir) { words.push(x.clone()) }
     if draft { for x in draft_options() { words.push(x.clone()) } }
     for x in options { words.push(x.clone()) }
+    let scale = understood(words)?
+    let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 }, true)?
     let r = range_of(options, s.t.frames)
     let quiet = options.contains("--muted")
     let plays: Vec<Play> = if quiet { [] } else { s.t.plays(s.files, r) catch { e => fail no(e) } }
@@ -142,7 +149,8 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let took_s = blotion.Native.clock() - begun
     let frames = if r.to > r.from { r.to - r.from } else { 0 }
     let long = frames.to_f64() / s.t.fps.to_f64()
-    Reply { say: "$out: ${s.w}x${s.h}, ${shown(long)} s at ${s.t.fps} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s", json: "\"out\":${quote(out)},\"width\":${s.w},\"height\":${s.h},\"fps\":${s.t.fps},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)}", warnings }
+    let (w, h) = if scale == 1.0 { (s.w, s.h) } else { (even(s.w.to_f64() * scale), even(s.h.to_f64() * scale)) }
+    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${s.t.fps} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${s.t.fps},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)}", warnings }
 }
 
 fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
