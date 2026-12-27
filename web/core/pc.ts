@@ -19,7 +19,7 @@ export type Job =
   | { readonly state: "running"; /** From 0 to 1, or nothing while it isn't known. */ readonly part: number | null }
   | { readonly state: "stopped" }
   | { readonly state: "failed"; readonly errors: ReadonlyArray<Problem> }
-  | { readonly state: "done"; /** What `scar render --json` said. */ readonly file: string; readonly folder: string; readonly result: { readonly seconds: number; readonly size?: number } }
+  | { readonly state: "done"; /** What `scar render --json` said. */ readonly file: string; readonly folder: string; readonly result: { readonly seconds: number; readonly bytes?: number; readonly size?: number } }
 /** The same for a transcript: `of` is the recording's `src`. */
 export type WordsJob = Exclude<Job, { state: "done" }> | { readonly state: "done"; readonly of: string; readonly words: number; readonly file: PcFile }
 

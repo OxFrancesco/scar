@@ -236,7 +236,7 @@ export const PcLayers = (pc: Pc) => {
             }
             if (s.state === "stopped") { resume(Effect.fail(problem("Export stopped", "Nothing half-written was left behind.", "export"))); return }
             if (s.state === "failed") { resume(Effect.fail(problem("The export failed", s.errors.map((e) => e.message).join(" ") || "Scar couldn't render this timeline.", "export"))); return }
-            resume(Effect.succeed({ name: s.file, bytes: s.result.size ?? 0, folder: s.folder }))
+            resume(Effect.succeed({ name: s.file, bytes: s.result.bytes ?? s.result.size ?? 0, folder: s.folder }))
             return
           }
         } catch (e) {
