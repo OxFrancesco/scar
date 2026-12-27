@@ -110,7 +110,10 @@ fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str
     for i in 0..t.clips.len() { let c = t.clips[i]; if at > c.at && at < c.at + c.len { k = i } }
     if k == t.clips.len() { fail stop("no clip is on at ${shown(at)} s, or one starts right there. The video is ${shown(t.seconds)} s long") }
     let c = t.clips[k]
-    let d = at - c.at
+    // On a whole frame of the clip, so its halves join without a trace.
+    let fps = t.fps.to_f64()
+    let d = std.f64.floor((at - c.at) * fps + 0.5) / fps
+    if d <= 0.0 || d >= c.len { fail stop("${shown(at)} s is less than a frame from the clip's edge") }
     if d < c.lap || k + 1 < t.clips.len() && c.len - d < t.clips[k + 1].lap { fail stop("${shown(at)} s is inside a transition. Split before or after it") }
     let taken = all_ids(v)
     let base = if c.id == "" { "c${k + 1}" } else { c.id.clone() }

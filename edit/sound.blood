@@ -29,12 +29,10 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
         let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true }
         // Sound leaves on the frame where the next clip's transition is over.
         for n in 0..c.frames + 1 {
-            let s = (c.first + n).to_f64() / fps - c.at
+            let s = n.to_f64() / fps
             let over = (if c.lap > 0.0 { std.f64.sin(unit(s / c.lap) * blotion.PI / 2.0) } else { 1.0 }) * (if next > 0.0 { std.f64.sin(unit((c.len - s) / next) * blotion.PI / 2.0) } else { 1.0 })
             p.gains.push(c.gain * over * fades(s, c.len, c.fade_in, c.fade_out))
         }
-        // The first frame rarely falls on the clip's exact start.
-        p.at += (c.first.to_f64() / fps - c.at) * c.speed
         if o.len() > 0 && c.lap == 0.0 { if o[o.len() - 1].goes_on(p, fps) {
             let last = o.len() - 1
             o[last].gains.truncate(o[last].frames)
@@ -47,7 +45,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
     for l in t.layers {
         let .Some(k) = l.file else { continue }
         if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first { continue }
-        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset + (l.first.to_f64() / fps - l.start) * l.speed, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false }
+        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false }
         for n in 0..p.frames + 1 { p.gains.push(l.gain * fades(n.to_f64() / fps, l.end - l.start, l.enter.seconds, l.exit.seconds)) }
         o.push(move p)
     }
@@ -60,7 +58,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
         let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) * fps).to_u64(), 1) } else { t.frames + 1 }
         let n = first
         while n < last {
-            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from + (if q.loops { 0.0 } else { first.to_f64() / fps - q.start }), rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false }
+            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false }
             for i in 0..p.frames + 1 {
                 let s = (n + i).to_f64() / fps
                 let g = q.gain * fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out)

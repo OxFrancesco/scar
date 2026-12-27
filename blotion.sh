@@ -38,7 +38,7 @@ if [ "$verb" = react ]; then
   [ -s "$root/react/quickjs/quickjs-amalgam.c" ] && [ -d "$root/react/tools/node_modules" ] || die "React projects need a few more things: run ./setup.sh react"
   src=$(realpath -e "$entry" 2>/dev/null) || die "there is no $entry"; [ $# -ge 1 ] || die "render, still, sequence, studio or info?"
   what=$1; shift; dir=$root/out/react/$(basename "$(dirname "$(dirname "$src")")")-$(printf %s "$src" | cksum | cut -d' ' -f1); bin=$root/out/bin/react.main; mkdir -p "$dir"
-  mark=$(cd "$root" && cat blotion/*.blood blotion/*.c blotion/*.h react/*.blood react/*.c react/quickjs/.version workspace.blood | cksum)
+  mark=$(cd "$root" && cat blotion/*.blood blotion/*.[ch] react/*.blood react/*.c react/quickjs/.version workspace.blood | cksum)
   if [ "$(cat "$bin.mark" 2>/dev/null)" != "$mark" ] || ! [ -x "$bin" ]; then
     echo "blotion: building the player, once" >&2; (cd "$root" && blood build react.main -o "$bin.new" >&2) || die "the player doesn't build"; mv -f "$bin.new" "$bin"; printf %s "$mark" > "$bin.mark"
   fi
