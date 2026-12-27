@@ -31,7 +31,7 @@ if stale 2>/dev/null; then
     [ -d "$root/pkg/svg" ] || refuse 1 "run setup.sh in the Scar folder first"
     [ ! -x "$HOME/.blood/toolchains/v$BLOOD/blood" ] || PATH=$HOME/.blood/toolchains/v$BLOOD:$PATH
     command -v blood >/dev/null || refuse 1 "Blood $BLOOD is missing. Run setup.sh in the Scar folder"
-    echo "scar: its sources changed, so it's being built first. This takes a few seconds" >&2
+    echo "scar: its sources changed, so it's being built first. This can take up to a minute" >&2
     # As old as the moment the build began, so a change made meanwhile counts.
     : > "$bin.begun"
     (cd "$root" && blood build edit.main ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} -o "$bin.new" >&2) || refuse 1 "the edit program doesn't build. What the compiler says is on stderr"
