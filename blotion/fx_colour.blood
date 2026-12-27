@@ -370,14 +370,29 @@ pub fn Sheet.vignette(mut s: Sheet, o: Vignette) {
     let w = s.w.to_f32()
     let h = s.h.to_f32()
     let fades = o.mode == "alpha"
-    s.shade { _, x, y, p => {
-        let dx = std.f32.abs(x / w - cx) * 2.0
-        let dy = std.f32.abs(y / h - cy) * 2.0
-        let box = std.f32.max(dx, dy)
-        let d = box + (std.f32.hypot(dx, dy) - box) * round
-        let t = smoothstep(from, to, d) * k
-        if fades { p.scale(1.0 - t) } else { p.under(c.scale(t)) }
-    } }
+    // How strong it is for every number of a row, and the colour it adds.
+    let row = s.w * 4
+    let far: Vec<f32> = Vec.filled<f32>(row, 0.0f32)
+    let ink: Vec<f32> = Vec.with_capacity<f32>(row)
+    for _ in 0..s.w { for v in [c.r, c.g, c.b, c.a] { ink.push(v) } }
+    for y in 0..s.h {
+        let dy = std.f32.abs((y.to_f32() + 0.5) / h - cy) * 2.0
+        for x in 0..s.w {
+            let dx = std.f32.abs((x.to_u32().to_f32() + 0.5) / w - cx) * 2.0
+            let box = most(dx, dy)
+            let (ex, ey) = (dx.to_f64(), dy.to_f64())
+            let d = box + (std.f64.sqrt(ex * ex + ey * ey).to_f32() - box) * round
+            let t = smoothstep(from, to, d) * k
+            for q in x * 4..x * 4 + 4 { far[q] = t }
+        }
+        let o = s.px.items.slice_mut(y * row, y * row + row)
+        if fades { fade_bytes(mut o, far.view_of()) } else { shroud_bytes(mut o, far.view_of(), ink.view_of(), c.a) }
+    }
+}
+fn fade_bytes(mut d: [u8], t: [f32]) requires t.len == d.len { for i in 0..d.len { d[i] = floor32(sat(d[i].to_f32() / 255.0 * (1.0 - t[i])) * 255.0 + 0.5).0.to_u8() } }
+/// Lays a colour of transparency `a` over a row, as strongly as `t` says.
+fn shroud_bytes(mut d: [u8], t: [f32], ink: [f32], a: f32) requires t.len == d.len && ink.len == d.len {
+    for i in 0..d.len { d[i] = floor32(sat(d[i].to_f32() / 255.0 * (1.0 - a * t[i]) + ink[i] * t[i]) * 255.0 + 0.5).0.to_u8() }
 }
 
 /// `whiteNoise`: grey static in place of the picture.

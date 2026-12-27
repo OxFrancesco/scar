@@ -55,7 +55,35 @@ pub fn Sheet.chromatic_aberration(mut s: Sheet, o: ChromaticAberration) {
     let dy = 0.0 - sn * o.amount.to_f32()
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { from, x, y, p => Px { r: from.part_at((x - dx) / w, (y - dy) / h, 0), g: p.g, b: from.part_at((x + dx) / w, (y + dy) / h, 2), a: p.a } }
+    let from = s.px.clone()
+    let n = s.w
+    let z: Vec<f32> = Vec.filled<f32>(n, 0.0f32)
+    let k: Vec<u32> = Vec.filled<u32>(n, 0u32)
+    let (px, py, fx, fy) = (z.clone(), z.clone(), z.clone(), move z)
+    let (at, right, down) = (k.clone(), k.clone(), move k)
+    for y in 0..s.h {
+        // Red from one side and blue from the other. Green and transparency stay.
+        for c in [0u64, 2u64] {
+            let (ox, oy) = if c == 0 { (0.0 - dx, 0.0 - dy) } else { (dx, dy) }
+            pulled_row(ox, w, mut px.items.slice_mut(0, n))
+            fill_floats(mut py.items.slice_mut(0, n), (y.to_f32() + 0.5 + oy) / h * h - 0.5)
+            sample_row(px.view_of(), py.view_of(), n, s.h, mut at.items.slice_mut(0, n), mut right.items.slice_mut(0, n), mut down.items.slice_mut(0, n), mut fx.items.slice_mut(0, n), mut fy.items.slice_mut(0, n))
+            channel_row(from.view_of(), c, at.view_of(), right.view_of(), down.view_of(), fx.view_of(), fy.view_of(), mut s.px.items.slice_mut(y * n * 4, y * n * 4 + n * 4))
+        }
+    }
+}
+fn pulled_row(by: f32, w: f32, mut o: [f32]) { for i in 0..o.len { o[i] = (i.to_u32().to_f32() + 0.5 + by) / w * w - 0.5 } }
+/// Channel `c` of a row of pixels, read from other places of a sheet.
+@overflow(wrap)
+fn channel_row(p: [u8], c: u64, at: [u32], r: [u32], d: [u32], fx: [f32], fy: [f32], mut o: [u8]) requires at.len * 4 == o.len && r.len == at.len && d.len == at.len && fx.len == at.len && fy.len == at.len && c < 4 {
+    for i in 0..at.len {
+        let a = at[i].to_u64() * 4 + c
+        let (e, b) = (r[i].to_u64() * 4, a + d[i].to_u64() * 4)
+        let (p0, p1) = (p[a].to_f32() / 255.0, p[a + e].to_f32() / 255.0)
+        let (q0, q1) = (p[b].to_f32() / 255.0, p[b + e].to_f32() / 255.0)
+        let (t, k) = (p0 + (p1 - p0) * fx[i], q0 + (q1 - q0) * fx[i])
+        o[i * 4 + c] = floor32(sat(t + (k - t) * fy[i]) * 255.0 + 0.5).0.to_u8()
+    }
 }
 
 /// `cornerPin`: puts the picture's four corners somewhere else, from 0 to 1 across and down.
