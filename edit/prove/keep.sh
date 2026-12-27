@@ -10,7 +10,7 @@ ln a.mp4 hard.mp4; ln -s b.mp4 soft.mp4; ln -s "$PWD" here; was=$(sum)
 no() { local n=$1; shift; "$b" "$@" >/dev/null 2>&1; is "$n is refused" $? 1; }
 no "cut over its own footage" cut a.mp4 a.mp4@1-2; no "cut over a hard link to it" cut hard.mp4 a.mp4@1-2; no "render over a soft link to it" render t.json soft.mp4 --draft
 no "render over it through a linked folder" render t.json here/a.mp4 --draft; no "render over the timeline" render t.json t.json; no "sound apart over the music" render t.json o.mp4 --separate-audio-to music.mp3
-no "both results in one file" render t.json o.mp4 --separate-audio-to o.mp4; no "still over the captions" still t.json 1 words.json; no "sheet over footage" sheet t.json a.mp4
+no "both results in one file" render t.json o.mp4 --separate-audio-to o.mp4; no "still over the captions" still t.json 1 words.json --image-format png; no "sheet over footage" sheet t.json a.mp4
 no "saving a cut over footage" cut o.mp4 a.mp4@0-1 --save a.mp4; no "saving a cut over a timeline" cut o.mp4 a.mp4@0-1 --save t.json; no "new over the captions" new words.json a.mp4 --captions words.json --force; no "new over a timeline" new t.json a.mp4
 # Files that a drawing, a page or an animation names, not the timeline.
 ffmpeg -nostdin -v error -i a.mp4 -frames:v 1 in.png; cp in.png set.png; cp in.png deep.png; cp in.png lot.png; mkdir art; cp in.png art/own.png
@@ -19,7 +19,7 @@ echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image href="dee
 echo '{"v": "5.5.0", "fr": 30, "ip": 0, "op": 30, "w": 90, "h": 90, "layers": [], "assets": [{"id": "p", "u": "", "w": 90, "h": 90, "p": "lot.png"}]}' > move.json
 echo '{"clips": [{"src": "a.mp4", "out": 1}], "layers": [{"type": "image", "src": "art/logo.svg"}, {"type": "html", "html": "<img src=in.png srcset=\"in.png 1x, set.png 2x\"><blot-lottie src=move.json></blot-lottie>"}]}' > in.json
 "$b" still in.json 0 fine.png >/dev/null 2>&1; is "a still beside them works" "$? $(rm fine.png && echo made)" "0 made"
-for f in art/own.png deep.png set.png in.png lot.png art/logo.svg; do no "still over $f, which is named inside another file" still in.json 0 $f; done
+for f in art/own.png deep.png set.png in.png lot.png art/logo.svg; do no "still over $f, which is named inside another file" still in.json 0 $f --image-format png; done
 mv set.png gone.png; no "a missing file in srcset" check in.json; mv gone.png set.png; mv deep.png gone.png; no "a missing file two drawings down" check in.json; mv gone.png deep.png; "$b" check in.json >/dev/null; is "with all of them there it's fine" $? 0
 # Write-protected results, and names that can't be files.
 echo old > safe.mp4; cp t.json safe.json; cp in.png safe.png; chmod 444 safe.*; safe=$(cat safe.* | cksum); ln -s safe.mp4 link.mp4; mkdir dd.mp4
