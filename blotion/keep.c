@@ -31,6 +31,12 @@ static uint64_t fold(uint64_t a, uint64_t b) { __uint128_t p = (__uint128_t)(a ^
 static uint64_t sum_of(const void *at, size_t n, uint64_t k) {
   const uint8_t *s = at; uint64_t v;
   k = fold(k, n);
+  if (n >= 64) {
+    // Four at a time, because one after the other waits for each.
+    uint64_t q[4] = {k, ~k, k ^ 0xA0761D6478BD642Fu, k ^ 0xE7037ED1A0B428DBu}, w[4];
+    for (; n >= 32; s += 32, n -= 32) { memcpy(w, s, 32); for (int i = 0; i < 4; i++) q[i] = fold(q[i], w[i]); }
+    k = fold(fold(q[0], q[1]), fold(q[2], q[3]));
+  }
   for (; n >= 8; s += 8, n -= 8) { memcpy(&v, s, 8); k = fold(k, v); }
   if (n) { v = 0; memcpy(&v, s, n); k = fold(k, v); }
   return k;

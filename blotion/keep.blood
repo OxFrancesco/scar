@@ -146,7 +146,6 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
 fn Job.cut(mut j: Job, f: Frame, from: u64, to: u64) needs { Native } {
     let fps = j.video.fps.to_f64() / j.cli.every.to_f64()
     let (short, long) = if j.cli.keep == "" { (2.0f64, 6.0f64) } else { (0.8f64, 2.5f64) }
-    if j.cli.piece != "" { let p = j.cli.piece.split("-"); short = std.num.parse_f64(p[0]) catch { _ => 1.0 }; long = std.num.parse_f64(p[1]) catch { _ => 2.0 } }
     let least = std.num.max(1, (short * fps + 0.5).to_u64())
     let most = std.num.max(least + 1, (long * fps + 0.5).to_u64())
     let near = std.num.max(1, (0.4 * fps + 0.5).to_u64())

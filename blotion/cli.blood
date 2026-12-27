@@ -43,7 +43,6 @@ pub struct Cli {
     keep: str
     keep_most: u64
     copying: bool
-    piece: str
 }
 
 const HELP: str = "render OUT | still FRAME OUT | sequence FOLDER | studio | info   [--frames A-B] [--props JSON|FILE] [--comp NAME] [--codec h264|h265|vp8|vp9|av1|prores] [--crf N] [--preset NAME] [--pixel-format NAME] [--encoder-options k=v:k=v] [--jobs N] [--threads N] [--encoders N] [--every-nth-frame N] [--scale N] [--quality N] [--image-format png|jpeg|webp] [--transparent] [--width N] [--height N] [--fps N] [--duration FRAMES] [--video-bitrate N] [--max-rate N] [--buffer-size N] [--gop N] [--prores-profile NAME] [--color-space bt709|bt601|bt2020-ncl] [--hardware-acceleration disable|if-possible|required] [--image-sequence-pattern element-[frame].[ext]] [--metadata key=value] [--separate-audio-to FILE] [--sample-rate N] [--enforce-audio-track] [--muted] [--audio FILE] [--audio-codec NAME] [--audio-bitrate N] [--port N] [--cache FOLDER] [--cache-size 2G] [--copy-footage] [-- PROGRAM'S OWN ARGUMENTS]"
@@ -54,7 +53,7 @@ fn number(s: str, what: str) -> u64 fails { Refused } { std.num.parse_u64(s) cat
 pub fn Cli.named(c: Cli) -> Vec<str> { if c.audio == "" { [] } else { [c.audio.clone()] } }
 
 /// A command with nothing else said.
-fn Cli.plain(verb: str) -> Cli { Cli { verb: verb.clone(), out: "", args: [], props: "{}", comp: "", at: 0, jobs: 0, threads: 0, encoders: 0, codec: "", crf: "", preset: "", pixels: "", extra: "", audio: "", audio_codec: "", audio_bits: 320000, first: 0, last: .None, every: 1, scale: 1.0, quality: 90, clear: false, muted: false, port: 3000, kind: "", key: "", w: 0, h: 0, fps: 0, frames: 0, pattern: "", silence: false, apart: "", notes: "", space: "", hardware: "", bitrate: "", keep: "", keep_most: 2000000000, copying: false, piece: "" } }
+fn Cli.plain(verb: str) -> Cli { Cli { verb: verb.clone(), out: "", args: [], props: "{}", comp: "", at: 0, jobs: 0, threads: 0, encoders: 0, codec: "", crf: "", preset: "", pixels: "", extra: "", audio: "", audio_codec: "", audio_bits: 320000, first: 0, last: .None, every: 1, scale: 1.0, quality: 90, clear: false, muted: false, port: 3000, kind: "", key: "", w: 0, h: 0, fps: 0, frames: 0, pattern: "", silence: false, apart: "", notes: "", space: "", hardware: "", bitrate: "", keep: "", keep_most: 2000000000, copying: false } }
 
 /// Reads the command line. Call it first.
 pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
@@ -112,7 +111,6 @@ pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
         else if k == "--duration" { c.frames = number(v, k)? }
         else if k == "--cache" { if v == "" { fail Refused { why: "--cache needs a folder" } }; c.keep = v.clone() }
         else if k == "--cache-size" { c.keep_most = bytes_in(v)? }
-        else if k == "--piece" { c.piece = v.clone() }
         else if k == "--video-bitrate" { c.bitrate = v.clone() }
         else if k == "--max-rate" { c.more("maxrate=$v") }
         else if k == "--buffer-size" { c.more("bufsize=$v") }
