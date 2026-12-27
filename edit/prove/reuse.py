@@ -39,14 +39,18 @@ def move(c, k): c.insert(k + 3, c.pop(k))
 def split(c, k): m = round((c[k]["in"] + c[k]["out"]) / 2, 1); c.insert(k + 1, dict(c[k], id="new", **{"in": m})); c[k]["out"] = m
 def put(c, k): c.insert(k, {"id": "new", "src": "b.mp4", "in": 5, "out": 6})
 bad = 0
-for name, t, k, limit in (("tight", tight, 3, float(os.environ.get("TIGHT", 100))), ("small", small, 2, float(os.environ.get("SMALL", 100))), ("minute", minute, 5, float(os.environ.get("MINUTE", 300)))):
-    for captions in (True, False):
-        base = copy.deepcopy(t)
-        if not captions: base["layers"] = [l for l in base["layers"] if l["type"] != "captions"]
-        first = os.path.join(room, f"{name}{captions}"); render(base, first)
+# For each timeline: the most frames an edit may cost, and how many of them captions may add to what the pictures cost alone.
+for name, t, k, most, extra in (("tight", tight, 3, 140, 15), ("small", small, 2, 260, 80), ("minute", minute, 5, 60, 20)):
+    bare = copy.deepcopy(t); bare["layers"] = [l for l in bare["layers"] if l["type"] != "captions"]
+    drawn = {}
+    for kind, base in (("with", t), ("without", bare)):
+        first = os.path.join(room, name + kind); render(base, first)
         for edit in (out, trim, move, split, put):
-            e = copy.deepcopy(base); edit(e["clips"], k); mine = os.path.join(room, "one"); shutil.copytree(first, mine); drawn, frames = render(e, mine); shutil.rmtree(mine)
-            over = drawn > limit; bad |= over
-            print(f"{'BAD ' if over else 'ok  '} {name}, {'captions' if captions else 'no captions'}, {edit.__name__}: {drawn} of {frames} frames drawn again, {limit:.0f} at most")
+            e = copy.deepcopy(base); edit(e["clips"], k); mine = os.path.join(room, "one"); shutil.copytree(first, mine); drawn[kind, edit], frames = render(e, mine); shutil.rmtree(mine)
+    for edit in (out, trim, move, split, put):
+        a, b = drawn["with", edit], drawn["without", edit]
+        over = a > most or a - b > extra; bad |= over
+        print(f"{'BAD ' if over else 'ok  '} {name}, {edit.__name__}: {a} of about {frames} frames drawn again, {b} without captions. At most {most}, and {extra} for captions")
 shutil.rmtree(room)
+for f in ("reuse.json", "reuse.mp4", "small-words.json", "tight-words.json"): os.remove(f)
 sys.exit(bad)

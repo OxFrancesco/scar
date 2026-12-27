@@ -17,13 +17,13 @@ w, h, fps, _, _ = probe(video)
 raw = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout, np.uint8).reshape(-1, h, w)
 sound = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], capture_output=True, check=True).stdout, np.float32)
 
-clips, at = [], 0.0
+clips, at = [], 0
 for c in t["clips"]:
     p = os.path.join(base, c["src"]); _, _, rate, has, lag = probe(p); speed = c.get("speed", 1)
     long = (c["out"] - c["in"]) / speed
-    first = int(np.floor(at * fps + .5))  # a clip begins on the nearest frame, picture and sound together
-    clips.append(dict(c, at=first / fps, long=long, rate=rate, speed=speed, first=first, has=has, lag=lag)); at += long
-end = int(np.floor(at * fps + .5))
+    n = int(np.floor(long * fps + .5))  # every clip is a whole number of frames
+    clips.append(dict(c, at=at / fps, long=long, rate=rate, speed=speed, first=at, has=has, lag=lag)); at += n
+end = at
 print(f"{len(raw)} frames, {end} expected")
 
 s = w // 24  # one square
