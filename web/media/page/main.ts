@@ -46,7 +46,9 @@ let context: AudioContext | undefined
 const play = async (clips: number, seconds: number, job: (id: number) => void): Promise<Answer> => {
   context ??= new AudioContext({ latencyHint: "playback" })
   const ctx = context
-  await ctx.resume()
+  // Without a way to play sound, such as no speaker, the pictures follow the page's own clock.
+  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))])
+  const silent = ctx.state !== "running"
   const { length } = await ask<{ length: number }>("prepare", { clips, seconds, blind: new URLSearchParams(location.search).has("blind") })
   await hear("prepareSound", { clips, seconds })
   const rate = ctx.sampleRate, total = Math.ceil(length * rate)
@@ -66,20 +68,22 @@ const play = async (clips: number, seconds: number, job: (id: number) => void): 
   }
   const ready = [await lay(), await lay()]
   start = Math.ceil((ctx.currentTime + 0.1) * rate) / rate
-  ready.forEach(put)
+  const began = performance.now() + 100
+  if (!silent) ready.forEach(put)
   // What's heard now is behind what's been handed over, by the time the sound takes to the speaker.
   const tick = () => {
+    if (silent) return worker.postMessage({ id: 0, do: "clock", args: { audible: 0, now: performance.timeOrigin + began } })
     const o = ctx.getOutputTimestamp?.()
     const [heard, now] = o?.performanceTime && o.contextTime ? [o.contextTime, o.performanceTime] : [ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0), performance.now()]
     worker.postMessage({ id: 0, do: "clock", args: { audible: heard - start, now: performance.timeOrigin + now } })
   }
   tick()
   const beat = setInterval(tick, 100)
-  void (async () => { while (!over && next < total) { if (next / rate - (ctx.currentTime - start) < 3) put(await lay()); else await new Promise((r) => setTimeout(r, 100)) } })()
+  void (async () => { while (!silent && !over && next < total) { if (next / rate - (ctx.currentTime - start) < 3) put(await lay()); else await new Promise((r) => setTimeout(r, 100)) } })()
   try {
     const t = tell("run"); job(t.id)
     const a = await t.answer as Answer
-    return { ok: a.ok && !late, numbers: { ...a.numbers, lateSound: late, latency: ctx.outputLatency }, words: `${a.words} ${late ? `${late} blocks of sound came late.` : "Sound had no gap."}` }
+    return { ok: a.ok && !late, numbers: { ...a.numbers, lateSound: late, latency: ctx.outputLatency }, words: `${a.words} ${silent ? "This browser played no sound." : late ? `${late} blocks of sound came late.` : "Sound had no gap."}` }
   } finally { over = true; clearInterval(beat); for (const n of nodes) n.stop() }
 }
 
@@ -174,7 +178,7 @@ const tests: (Test & { extra?: Node[] })[] = [
   { key: "check", name: "The exported file", button: "Check", all: true, needsVideo: true, go: async (say, job) => { const t = tell("check", null, say); job(t.id); return t.answer } },
   { key: "save", name: "The exported file, out of the browser", button: "Save", needsVideo: true, go: async () => {
     const f = await ask<File | undefined>("exported"); if (!f) throw new Error("Export something first.")
-    const film = new File([f], "blotion-test.mp4", { type: "video/mp4" })
+    const film = new File([f], "scar-test.mp4", { type: "video/mp4" })
     if (/Android|iPhone|iPad/.test(navigator.userAgent) && navigator.canShare?.({ files: [film] })) { await navigator.share({ files: [film] }); return { ok: true, numbers: { by: "share" }, words: "Handed to the share sheet." } }
     const url = URL.createObjectURL(film); el("a", { href: url, download: film.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000)
     return { ok: true, numbers: { by: "download" }, words: "Downloaded." }

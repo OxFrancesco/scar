@@ -10,7 +10,7 @@ const name = flag("browser") ?? "chromium", query = flag("query") ?? "", shots =
 const [what, ...wanted] = args, [file, repeat] = (what ?? "").split(",")
 const options = { headless: !headed, viewport: phone ? { width: 390, height: 844 } : { width: 900, height: 1000 }, deviceScaleFactor: phone ? 2 : 1 }
 const browser = name === "chromium" ? await chromium.launchPersistentContext(profile, { ...options, executablePath: "/usr/bin/chromium", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] })
-  : await (name === "firefox" ? firefox : webkit).launchPersistentContext(profile, options)
+  : await (name === "firefox" ? firefox : webkit).launchPersistentContext(profile, { ...options, ...(name === "firefox" ? { firefoxUserPrefs: { "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } } : {}) })
 const page = browser.pages()[0] ?? await browser.newPage()
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`  [${m.type()}] ${m.text().slice(0, 300)}`) })
 page.on("pageerror", (e) => console.log("  [page]", e.message))

@@ -1,7 +1,7 @@
 // Every test runs in this worker, so the page stays free for the finger. Each answers with one sentence and its numbers.
 
 import { Effect, Exit, Scope } from "effect"
-import { adopt, AHEAD, type Clip, clipAt, type Cuts, cuts, type Disk, drop, type Film, makeRoom, mix, open, openFrames, Playback, Previews, type Progress, type Reader, type Source, write, pictureSettings } from "../src/index.ts"
+import { adopt, AHEAD, type Clip, clipAt, type Cuts, cuts, type Disk, drop, type Film, makeRoom, mix, open, openFrames, Playback, Previews, type Progress, type Reader, share, type Source, write, pictureSettings } from "../src/index.ts"
 import { long } from "./make.ts"
 import { read } from "./pattern.ts"
 
@@ -81,7 +81,7 @@ export const openFile = async (f: File | string, repeat: number): Promise<Answer
   const base = { opened, index, length: facts.length, fps: facts.fps, codec: facts.codec, width: facts.width, height: facts.height, container: facts.container, startable: facts.startable, bytes: facts.bytes, keyframes: facts.keyframes }
   const about = `${clock(facts.length)} of ${facts.width} by ${facts.height} at ${facts.fps.toFixed(2).replace(/\.00$/, "")} pictures a second, ${mb(facts.bytes)}, ${facts.container}, ${facts.codec}, keyframes ${Number.isFinite(facts.keyframes) ? `every ${facts.keyframes.toFixed(1)} s` : "only at the start"}${facts.startable ? "" : ", which this browser can't start at"}${facts.rotation ? `, turned ${facts.rotation} degrees` : ""}${facts.sound ? "" : ", no sound"}`
   if (!facts.playable) return { ok: false, numbers: base, words: `Read the index in ${ms(opened)}, but this browser can't decode the pictures. ${about}.` }
-  const p = await picture(s, 0); if (screen) show(p); again = read(p) === undefined ? 0 : repeat * Math.round(facts.fps); drop(p)
+  const p = await picture(s, 0); if (screen) show(p); again = await read(p) === undefined ? 0 : repeat * Math.round(facts.fps); drop(p)
   const first = performance.now() - began
   return { ok: true, numbers: { ...base, first, read: s.read() }, words: `First picture after ${ms(first)}. Reading the index took ${ms(opened)} and ${mb(index)} of the file. ${about}.` }
 }
@@ -110,7 +110,7 @@ export const exact = async (args: { places: number }, signal: AbortSignal, say: 
     signal.throwIfAborted()
     const began = performance.now(), f = await picture(s, t, signal), took = performance.now() - began
     into.push(took); wait.push(took)
-    const stamp = f.timestamp / 1e6, n = again ? read(f) : undefined
+    const stamp = f.timestamp / 1e6, n = again ? await read(f) : undefined
     const off = stamp > t + 2e-4 && t >= 0.1 || t - stamp > 1.01 / s.facts.fps + 2e-4 && t < s.facts.length
     const near = s.facts.container === "Matroska" && n === expected(s, t - 6e-4)
     if (off || again && n !== expected(s, t) && !near) wrong.push(`${t.toFixed(4)} s showed ${n} from ${stamp.toFixed(4)} s instead of ${again ? expected(s, t) : "the one there"}`)
@@ -246,7 +246,9 @@ export const prepare = async (args: { clips: number; seconds: number; blind?: bo
     show(f)
     const c = sheet!.clips[i]!
     // The picture drawn has to be the one of this moment, give or take the one before when it's late.
-    if (again) { const n = read(f), at = expected(s, c.in + t - c.start); if (n !== at) wrongs++ }
+    if (!again) return
+    const at = expected(s, c.in + t - c.start), own = share(f)
+    void read(own).then((n) => { if (n !== at) wrongs++; drop(own) })
   })
   await player.ready()
   return { length: sheet.length }
@@ -358,7 +360,7 @@ export const checkExport = async (_: unknown, signal: AbortSignal, say: Say): Pr
       for (let n = 0; n < frames; n += step) {
         signal.throwIfAborted()
         const p = await r.at((n + 0.5) / fps), t = (n + 0.5) / fps, x = c.clips[clipAt(c, t)]!
-        if (again && read(p) !== expected(own, x.in + t - x.start)) wrong++
+        if (again && await read(p) !== expected(own, x.in + t - x.start)) wrong++
         if (seen++ % 30 === 0) { show(p); say(`Checked ${seen} pictures`) }
         drop(p)
       }
@@ -387,7 +389,7 @@ export const loseDecoder = async (): Promise<Answer> => {
     drop(await r.at(t)); drop(await r.next())
     r.letGo()
     const began = performance.now(), f = await r.next(), took = performance.now() - began
-    const n = f && again ? read(f) : undefined, ok = !!f && (!again || n === (expected(s, t) + 2) % again)
+    const n = f && again ? await read(f) : undefined, ok = !!f && (!again || n === (expected(s, t) + 2) % again)
     drop(f)
     return { ok, numbers: { took, lost: r.lost }, words: ok ? `The decoder was closed in the middle of playing. The next picture came after ${ms(took)}, and it was the right one.` : "After the decoder was closed, the next picture was missing or wrong." }
   } finally { r.close() }

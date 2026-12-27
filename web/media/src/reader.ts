@@ -58,6 +58,11 @@ export class Reader {
   #before = Infinity
   #start = -Infinity
   #tries = 0
+  /** Whether a picture came out since the last jump, and how many keyframes in a row gave none. */
+  #began = false
+  #given = 0
+  /** Keyframes this decoder didn't start at. */
+  readonly #bad = new Set<number>()
   #hurry = -Infinity
   #dead: unknown
   /** The first picture thrown away to save memory. From there on it has to jump. */
@@ -117,12 +122,18 @@ export class Reader {
         if (this.#broken !== undefined) {
           if (!this.#refused() && ++this.#tries > 2) { this.#dead = this.#broken; break }
           await this.#jump(this.#wanted / 1e6)
-        } else if (this.#out.length + this.#decoder.decodeQueueSize < this.#ahead) await this.#feed(this.#hurry)
+        } else if (this.#roomy(this.#decoder)) await this.#feed(this.#hurry)
         else break
       }
     }).catch((e) => { this.#dead = e })
     this.#filling = false
     if (this.#dead !== undefined) this.#stir()
+  }
+
+  /** Whether it may decode one more ahead. Some decoders need a dozen pictures before the first comes out, others hand out all they get. */
+  #roomy(d: VideoDecoder) {
+    if (!this.#out.length) return d.decodeQueueSize < Math.min(QUEUE, this.#ahead) && this.#due.length < PATIENCE
+    return this.#out.length + d.decodeQueueSize < this.#ahead && this.#out.length + this.#due.length < this.#ahead * 2
   }
 
   close() {
@@ -206,14 +217,15 @@ export class Reader {
     return !key || key.sequenceNumber <= this.#last.sequenceNumber || key.timestamp - this.#last.timestamp < 0.5
   }
 
-  /** Whether the decoder wouldn't start at the last keyframe, because it isn't a real one. Then the one before has to do. */
+  /** Whether the decoder broke before anything came out since the last keyframe. Not every decoder can start at every keyframe, so the one
+   *  before has to do. A file that can't be decoded at all ends this after 40 tries. */
   #refused() {
-    return this.#broken instanceof DOMException && this.#broken.name === "DataError" && this.#last === this.#key && !!this.#key && this.#when(this.#key) / 1e6 > this.#start
+    return this.#broken instanceof DOMException && this.#broken.name !== "QuotaExceededError" && !this.#began && !!this.#key && this.#when(this.#key) / 1e6 > this.#start && this.#given < 40
   }
 
   async #jump(t: number) {
     this.jumps++
-    if (this.#refused()) { this.refused++; this.#before = this.#when(this.#key!) / 1e6 }
+    if (this.#refused()) { this.refused++; this.#given++; this.#bad.add(this.#when(this.#key!)); this.#before = this.#when(this.#key!) / 1e6 }
     this.#clear()
     if (this.#broken !== undefined) { this.lost++; this.#broken = undefined }
     if (this.#decoder && this.#decoder.state !== "closed") this.#decoder.reset()
@@ -227,11 +239,13 @@ export class Reader {
     this.#decoder.configure(this.#config)
     const real = { verifyKeyPackets: true }
     let key = await this.#sink.getKeyPacket(Math.min(t + SLACK, this.#before - 1e-3) + this.origin, real)
+    while (key && this.#bad.has(this.#when(key))) key = await this.#sink.getKeyPacket(key.timestamp - 1e-3, real)
     // Pictures shown before the first keyframe exist too, in files cut without care. Then it starts at the beginning.
     if (!key) { key = await this.#sink.getFirstKeyPacket(real); if (key) this.#start = this.#when(key) / 1e6 }
     if (!key) throw fail("unreadable", "The file has no keyframe")
     this.#key = key
     this.#floor = this.#when(key)
+    this.#began = false
     this.#hand(key)
   }
 
@@ -250,7 +264,7 @@ export class Reader {
     if (ANDROID) f = copied(f)
     const i = this.#due.indexOf(f.timestamp)
     if (i >= 0) this.#due.splice(i, 1)
-    this.#before = Infinity; this.#tries = 0
+    this.#before = Infinity; this.#tries = 0; this.#began = true; this.#given = 0
     if (f.timestamp < this.#floor || f.timestamp < this.#wanted) drop(f)
     else if (this.#ahead <= 1 && f.timestamp > this.#wanted && this.#out.length >= SPARE) { this.#hole = Math.min(this.#hole, f.timestamp); drop(f) }
     else {

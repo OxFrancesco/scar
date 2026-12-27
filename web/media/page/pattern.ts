@@ -19,15 +19,32 @@ export const paint = (g: OffscreenCanvasRenderingContext2D, n: number, fps: numb
 
 let eye: OffscreenCanvasRenderingContext2D | undefined
 /** The number in a picture, or undefined when it has none. */
-export const read = (f: VideoFrame): number | undefined => {
+export const read = async (f: VideoFrame): Promise<number | undefined> => seen(f) ?? await copied(f)
+
+const number = (at: (x: number) => number, contrast: number) => {
+  const white = at(250), black = at(370)
+  if (white - black < contrast) return undefined
+  let n = 0
+  for (let i = 0; i < 14; i++) if (at(498 + i * 116) > (white + black) / 2) n |= 1 << i
+  return n
+}
+
+/** Straight from the decoder's memory, for browsers that can't draw a frame, such as WebKit on Linux. */
+const copied = async (f: VideoFrame) => {
+  if (!f.format) return undefined
+  const s = f.visibleRect!.width / 3840, rect = { x: X * s, y: (Y + H / 2) * s, width: W * s, height: 2 }, deep = /P1[02]/.test(f.format), rgb = /^(RGB|BGR)/.test(f.format)
+  try {
+    const raw = new Uint8Array(f.allocationSize({ rect })), [first] = await f.copyTo(raw, { rect })
+    const each = rgb ? 4 : deep ? 2 : 1, v = new DataView(raw.buffer)
+    return number((x) => { const i = first!.offset + Math.round((x - X) * s) * each; return deep ? v.getUint16(i, true) : raw[rgb ? i + 1 : i]! }, 100)
+  } catch { return undefined }
+}
+
+const seen = (f: VideoFrame): number | undefined => {
   eye ??= new OffscreenCanvas(W / 8, H / 8).getContext("2d", { willReadFrequently: true })!
   const r = f.visibleRect!, sx = r.width / 3840, sy = r.height / 2160
   eye.drawImage(f, X * sx, Y * sy, W * sx, H * sy, 0, 0, W / 8, H / 8)
   const px = eye.getImageData(0, 10, W / 8, 1).data
   const at = (x: number) => px[Math.round((x - X) / 8) * 4 + 1]!
-  const white = at(250), black = at(370)
-  if (white - black < 100) return undefined
-  let n = 0
-  for (let i = 0; i < 14; i++) if (at(498 + i * 116) > (white + black) / 2) n |= 1 << i
-  return n
+  return number(at, 100)
 }

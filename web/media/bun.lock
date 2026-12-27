@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "blotion-web-media",
+      "name": "scar-web-media",
       "dependencies": {
         "@mediabunny/aac-encoder": "1.66.8",
         "effect": "4.2.2",

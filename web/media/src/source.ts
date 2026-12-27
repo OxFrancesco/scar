@@ -2,6 +2,7 @@
 
 import { Effect, type Scope } from "effect"
 import { ALL_FORMATS, AudioSampleSink, BlobSource, type EncodedPacket, EncodedPacketSink, Input, type InputAudioTrack, type InputVideoTrack } from "mediabunny"
+import { colours } from "./colour.ts"
 import { attempt, fail, MediaError } from "./errors.ts"
 import { drop, Reader } from "./reader.ts"
 
@@ -64,8 +65,9 @@ export interface Playing {
 export const AHEAD = typeof navigator !== "undefined" && /Android|iPhone|iPad/.test(navigator.userAgent) ? 4 : 8
 
 const facts = async (file: File | Blob, input: Input, v: InputVideoTrack, a: InputAudioTrack | null): Promise<{ facts: Facts; config: VideoDecoderConfig; origin: number }> => {
-  const config = await v.getDecoderConfig()
-  if (!config) throw fail("codec", "This browser doesn't know how the pictures are compressed")
+  const said = await v.getDecoderConfig()
+  if (!said) throw fail("codec", "This browser doesn't know how the pictures are compressed")
+  const colorSpace = colours(await v.getCodec(), said, await v.getCodedHeight()), config = colorSpace ? { ...said, colorSpace } : said
   const sink = new EncodedPacketSink(v)
   const stats = await v.computePacketStats(120)
   const first = await sink.getFirstPacket({ metadataOnly: true })
