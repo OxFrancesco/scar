@@ -1,0 +1,21 @@
+{
+  "name": "blotion-web-media",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build": "bun tools/build.ts",
+    "serve": "bun tools/serve.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mediabunny/aac-encoder": "1.66.8",
+    "effect": "4.2.2",
+    "mediabunny": "1.66.8"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "playwright": "1.66.1",
+    "typescript": "^7.1.2"
+  }
+}

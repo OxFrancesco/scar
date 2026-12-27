@@ -1,0 +1,30 @@
+@import "./ttheme.tokens.css";
+* { box-sizing: border-box; scrollbar-width: none }
+*::-webkit-scrollbar { display: none }
+html { background: var(--background); color: var(--foreground); font: 15px/1.5 var(--font-sans); -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100% }
+body { margin: 0 auto; max-width: 760px; padding: 0 max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)) }
+header { display: flex; align-items: center; justify-content: space-between; padding: calc(12px + env(safe-area-inset-top)) 0 12px }
+h1 { font-size: 15px; font-weight: 600; margin: 0 }
+canvas { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--muted); border-radius: var(--radius); corner-shape: squircle }
+input[type=range] { width: 100%; height: 44px; margin: 4px 0 0; accent-color: var(--foreground); touch-action: none }
+.mono { font: 13px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted-foreground); min-height: 20px; margin: 0 }
+ol { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--border) }
+li { border-bottom: 1px solid var(--border); padding: 14px 0; display: grid; gap: 8px }
+li .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap }
+li .row > span { font-weight: 500 }
+li .do { display: flex; gap: 8px; flex-wrap: wrap }
+li p { margin: 0; color: var(--muted-foreground); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+li p.good::before { content: "Passed. "; color: var(--success); font-weight: 500 }
+li p.bad::before { content: "Problem. "; color: var(--destructive); font-weight: 500 }
+button, select, .file { font: 500 14px/1 var(--font-sans); min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--radius); corner-shape: squircle; background: var(--secondary); color: var(--secondary-foreground); touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1) }
+select { font-size: 16px }
+.file { display: inline-flex; align-items: center }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0 }
+button:active, .file:active { scale: 0.97 }
+button:disabled { opacity: 0.45 }
+button.main { background: var(--primary); color: var(--primary-foreground) }
+button.main:disabled { background: var(--secondary); color: var(--muted-foreground) }
+button.ghost { background: none; color: var(--muted-foreground) }
+button:focus-visible, select:focus-visible, .file:focus-within, input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+@media (hover: hover) and (pointer: fine) { button:not(.main):hover, .file:hover { background: var(--accent); color: var(--foreground) } }
+@media (prefers-reduced-motion: reduce) { button, .file { transition: none } }
