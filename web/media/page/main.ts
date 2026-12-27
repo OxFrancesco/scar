@@ -3,22 +3,25 @@
 import type { Answer } from "./tests.ts"
 
 const worker = new Worker("worker.js", { type: "module" })
+/** Sound has a worker of its own. */
+const ears = new Worker("worker.js", { type: "module" })
 const waiting = new Map<number, { done: (v: never) => void; failed: (e: Error) => void; say?: ((w: string) => void) | undefined }>()
 let ids = 0
-const tell = (what: string, args?: unknown, say?: (w: string) => void, move: Transferable[] = []) => {
+const tell = (what: string, args?: unknown, say?: (w: string) => void, move: Transferable[] = [], to = worker) => {
   const id = ++ids
-  const answer = new Promise<never>((done, failed) => { waiting.set(id, { done, failed, say }); worker.postMessage({ id, do: what, args }, move) })
+  const answer = new Promise<never>((done, failed) => { waiting.set(id, { done, failed, say }); to.postMessage({ id, do: what, args }, move) })
   return { id, answer }
 }
 const ask = <A>(what: string, args?: unknown, say?: (w: string) => void, move?: Transferable[]): Promise<A> => tell(what, args, say, move).answer
-worker.onmessage = ({ data }) => {
+const hear = <A>(what: string, args?: unknown): Promise<A> => tell(what, args, undefined, [], ears).answer
+worker.onmessage = ears.onmessage = ({ data }: MessageEvent) => {
   const w = waiting.get(data.id)
   if (!w) return
   if ("say" in data) return w.say?.(data.say)
   waiting.delete(data.id)
   "error" in data ? w.failed(new Error(data.error)) : w.done(data.done as never)
 }
-worker.onerror = (e) => { for (const w of waiting.values()) w.failed(new Error(`The worker broke: ${e.message}`)); waiting.clear() }
+worker.onerror = ears.onerror = (e) => { for (const w of waiting.values()) w.failed(new Error(`The worker broke: ${e.message}`)); waiting.clear() }
 
 const el = <K extends keyof HTMLElementTagNameMap>(name: K, props: Record<string, unknown> = {}, ...inside: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(name)
@@ -44,13 +47,14 @@ const play = async (clips: number, seconds: number, job: (id: number) => void): 
   context ??= new AudioContext({ latencyHint: "playback" })
   const ctx = context
   await ctx.resume()
-  const { length } = await ask<{ length: number }>("prepare", { clips, seconds })
+  const { length } = await ask<{ length: number }>("prepare", { clips, seconds, blind: new URLSearchParams(location.search).has("blind") })
+  await hear("prepareSound", { clips, seconds })
   const rate = ctx.sampleRate, total = Math.ceil(length * rate)
   let next = 0, start = 0, late = 0, over = false
   const nodes = new Set<AudioBufferSourceNode>()
   const lay = async () => {
     const first = next, count = Math.min(rate, total - first); next += count
-    const [l, r] = await ask<[Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>]>("block", { first, count, rate })
+    const [l, r] = await hear<[Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>]>("block", { first, count, rate })
     const b = ctx.createBuffer(2, count, rate); b.copyToChannel(l, 0); b.copyToChannel(r, 1)
     return { b, first }
   }
@@ -136,7 +140,7 @@ const away = async (say: (w: string) => void, job: (id: number) => void): Promis
 
 const video = async (file: File | string, repeat: number, say?: (w: string) => void) => {
   say?.("Reading the index")
-  const a = await ask<Answer>("open", { file, repeat })
+  const a = await ask<Answer>("open", { file, repeat }); await hear("open", { file, repeat })
   length = a.numbers["length"] as number; $<HTMLInputElement>("finger").disabled = false
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-video]")) b.disabled = false
   return a
@@ -160,10 +164,11 @@ const tests: (Test & { extra?: Node[] })[] = [
   } },
   { key: "open", name: "Your own video", button: "Open", extra: [], go: async (say) => { const f = picker.files?.[0]; if (!f) throw new Error("Choose a video first."); return video(f, Number(new URLSearchParams(location.search).get("repeat") ?? 8), say) } },
   { key: "exact", name: "The exact picture for any moment", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("exact", { places: 12 }, say); job(t.id); return t.answer } },
+  { key: "decoding", name: "Decoding speed", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("decoding", null, say); job(t.id); return t.answer } },
   { key: "previews", name: "Small pictures for scrubbing", button: "Make for 30 s", all: true, needsVideo: true, go: async (say, job) => { const t = tell("previews", { seconds: Number(new URLSearchParams(location.search).get("previews") ?? 30) }, say); job(t.id); return t.answer } },
   { key: "sweep", name: "Scrubbing", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("sweep", null, say); job(t.id); return t.answer } },
   { key: "play", name: "Playing across cuts, with sound", button: "Play", all: true, needsVideo: true, go: (say, job) => { say("Getting ready"); return play(12, 2.5, job) } },
-  { key: "sound", name: "Sound across cuts", button: "Test", all: true, needsVideo: true, go: (say) => { say("Listening"); return ask<Answer>("sound") } },
+  { key: "sound", name: "Sound across cuts", button: "Test", all: true, needsVideo: true, go: (say) => { say("Listening"); return hear<Answer>("sound") } },
   { key: "export", name: "Export", button: "Start", all: true, needsVideo: true, extra: [span, codec], go: async (say, job) => { const t = tell("export", { seconds: +span.value, codec: codec.value, fresh: true }, say); job(t.id); return t.answer } },
   { key: "resume", name: "Export after a stop", button: "Carry on", needsVideo: true, go: async (say, job) => { const t = tell("export", { seconds: +span.value, codec: codec.value, fresh: false }, say); job(t.id); return t.answer } },
   { key: "check", name: "The exported file", button: "Check", all: true, needsVideo: true, go: async (say, job) => { const t = tell("check", null, say); job(t.id); return t.answer } },
@@ -177,6 +182,7 @@ const tests: (Test & { extra?: Node[] })[] = [
   { key: "lose", name: "When the decoder is taken away", button: "Test", all: true, needsVideo: true, go: () => ask<Answer>("lose") },
   { key: "away", name: "While you're in another app", button: "Start", needsVideo: true, go: away },
   { key: "use", name: "Ten minutes of use", button: "Start", needsVideo: true, go: (say, job) => use(Number(new URLSearchParams(location.search).get("use") ?? 10), say, job) },
+  { key: "dropPreviews", name: "Small pictures on this device", button: "Delete", go: () => ask<Answer>("dropPreviews") },
   { key: "clean", name: "Files this page made", button: "Delete", go: async () => { const a = await ask<Answer>("clean"); $<HTMLInputElement>("finger").disabled = true; for (const b of document.querySelectorAll<HTMLButtonElement>("[data-video]")) b.disabled = true; return a } }
 ]
 

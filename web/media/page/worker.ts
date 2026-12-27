@@ -6,10 +6,10 @@ const running = new Map<number, AbortController>()
 
 const work: Record<string, (args: never, signal: AbortSignal, say: tests.Say) => Promise<unknown>> = {
   screen: async (c: OffscreenCanvas) => tests.setScreen(c),
-  support: () => tests.support(), make: tests.make, exact: tests.exact, sweep: tests.sweep, previews: tests.makePreviews, dropPreviews: () => tests.dropPreviews(),
+  support: () => tests.support(), make: tests.make, exact: tests.exact, decoding: tests.decoding, sweep: tests.sweep, previews: tests.makePreviews, dropPreviews: () => tests.dropPreviews(),
   open: (a: { file: File | string; repeat: number }) => tests.openFile(a.file, a.repeat),
   scrub: (a: { t: number; at: number }) => tests.scrub(a.t, a.at),
-  prepare: tests.prepare, run: tests.run, sound: () => tests.checkSound(),
+  prepare: tests.prepare, prepareSound: tests.prepareSound, run: tests.run, sound: () => tests.checkSound(),
   block: (a: { first: number; count: number; rate: number }) => tests.soundBlock(a.first, a.count, a.rate),
   clock: async (a: { audible: number; now: number }) => tests.setClock(a.audible, a.now),
   export: tests.exportFilm, check: tests.checkExport, exported: () => tests.exported(),

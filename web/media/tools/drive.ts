@@ -48,6 +48,7 @@ for (const t of wanted) {
     const [, key, seconds] = t.split(":")
     await answer(key!, async () => { await page.locator(`#do-${key}`).click(); await page.waitForTimeout(Number(seconds) * 1000); await page.locator(`#stop-${key}`).click() })
   } else if (t.startsWith("set:")) { const [, select, value] = t.split(":"); await page.getByLabel(select!, { exact: true }).selectOption(value!) }
+  else if (t.startsWith("quota:")) await (await browser.newCDPSession(page)).send("Storage.overrideQuotaForOrigin", { origin: new URL(page.url()).origin, quotaSize: Number(t.slice(6)) })
   else if (t === "reload") { await page.reload(); await answer("open", () => page.locator("input[type=file]").setInputFiles(file!)) }
   else await answer(t, () => page.locator(`#do-${t}`).click())
 }

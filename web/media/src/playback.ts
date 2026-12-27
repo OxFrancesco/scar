@@ -71,7 +71,7 @@ export class Playback {
     if (i + 1 < this.cuts.clips.length && c.end - t < READY && !this.#lanes.some((l) => l.clip === i + 1)) this.#lane(i + 1, this.cuts.clips[i + 1]!.in)
     const want = (c.in + t - c.start) * 1e6 + 100
     let fresh = false
-    while (lane.shown && (lane.next ??= lane.playing.take()) && lane.next.timestamp <= want) { drop(lane.shown); lane.shown = lane.next; lane.next = undefined; fresh = true }
+    while (lane.shown && (lane.next ??= lane.playing.take(want / 1e6)) && lane.next.timestamp <= want) { drop(lane.shown); lane.shown = lane.next; lane.next = undefined; fresh = true }
     if (!lane.shown) { this.tally.late++; return true }
     const first = this.#seen !== i
     if (first && this.#seen >= 0) this.tally.cuts.push((t - c.start) * 1000)

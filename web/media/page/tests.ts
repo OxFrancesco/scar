@@ -10,7 +10,7 @@ export type Say = (words: string) => void
 
 const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`
 const mb = (n: number) => n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`
-const clock = (s: number) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s.toFixed(1)} s`
+const clock = (s: number) => s >= 59.5 ? `${Math.floor(Math.round(s) / 60)} min ${Math.round(s) % 60} s` : `${s.toFixed(1)} s`
 const spread = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b), at = (p: number) => s[Math.min(s.length - 1, Math.floor(s.length * p))] ?? 0
   return { middle: at(0.5), most: at(0.95), worst: at(1) }
@@ -24,11 +24,12 @@ let previews: Previews | undefined
 let making: Promise<void> | undefined
 /** Pictures after which the numbers in the test video start again. */
 let again = 0
-let screen: OffscreenCanvasRenderingContext2D
+let screen: OffscreenCanvasRenderingContext2D | undefined
 
 export const setScreen = (c: OffscreenCanvas) => { screen = c.getContext("2d", { alpha: false, desynchronized: true })! }
 
 const show = (f: VideoFrame | ImageBitmap) => {
+  if (!screen) return
   const turn = f instanceof VideoFrame ? source?.facts.rotation ?? 0 : 0
   const [fw, fh] = f instanceof VideoFrame ? [f.displayWidth, f.displayHeight] : [f.width, f.height]
   const { width, height } = screen.canvas, [w, h] = turn % 180 ? [fh, fw] : [fw, fh], k = Math.min(width / w, height / h)
@@ -77,21 +78,22 @@ export const openFile = async (f: File | string, repeat: number): Promise<Answer
   scope = Effect.runSync(Scope.make())
   const s = source = await Effect.runPromise(Effect.provideService(open(file), Scope.Scope, scope))
   const opened = performance.now() - began, index = s.read(), { facts } = s
-  const base = { opened, index, length: facts.length, fps: facts.fps, codec: facts.codec, width: facts.width, height: facts.height, container: facts.container, bytes: facts.bytes, keyframes: facts.keyframes }
-  const about = `${clock(facts.length)} of ${facts.width} by ${facts.height} at ${facts.fps.toFixed(2).replace(/\.00$/, "")} pictures a second, ${mb(facts.bytes)}, ${facts.container}, ${facts.codec}, keyframes ${Number.isFinite(facts.keyframes) ? `every ${facts.keyframes.toFixed(1)} s` : "only at the start"}${facts.rotation ? `, turned ${facts.rotation} degrees` : ""}${facts.sound ? "" : ", no sound"}`
+  const base = { opened, index, length: facts.length, fps: facts.fps, codec: facts.codec, width: facts.width, height: facts.height, container: facts.container, startable: facts.startable, bytes: facts.bytes, keyframes: facts.keyframes }
+  const about = `${clock(facts.length)} of ${facts.width} by ${facts.height} at ${facts.fps.toFixed(2).replace(/\.00$/, "")} pictures a second, ${mb(facts.bytes)}, ${facts.container}, ${facts.codec}, keyframes ${Number.isFinite(facts.keyframes) ? `every ${facts.keyframes.toFixed(1)} s` : "only at the start"}${facts.startable ? "" : ", which this browser can't start at"}${facts.rotation ? `, turned ${facts.rotation} degrees` : ""}${facts.sound ? "" : ", no sound"}`
   if (!facts.playable) return { ok: false, numbers: base, words: `Read the index in ${ms(opened)}, but this browser can't decode the pictures. ${about}.` }
-  const p = await picture(s, 0); show(p); again = read(p) === undefined ? 0 : repeat * Math.round(facts.fps); drop(p)
+  const p = await picture(s, 0); if (screen) show(p); again = read(p) === undefined ? 0 : repeat * Math.round(facts.fps); drop(p)
   const first = performance.now() - began
   return { ok: true, numbers: { ...base, first, read: s.read() }, words: `First picture after ${ms(first)}. Reading the index took ${ms(opened)} and ${mb(index)} of the file. ${about}.` }
 }
 
-const expected = (s: Source, t: number) => Math.floor(Math.min(t, s.facts.length - 0.5 / s.facts.fps) * s.facts.fps + 0.01) % again
+/** The number that belongs to a moment. Matroska keeps times in whole milliseconds, so there a picture can start half a millisecond late. */
+const expected = (s: Source, t: number) => Math.floor((Math.min(t, s.facts.length - 0.5 / s.facts.fps) + 1e-4) * s.facts.fps + 1e-6) % again
 
 /** Moments that go wrong most easily: on both sides of keyframes, at both ends, and anywhere. */
 const moments = async (s: Source, places: number) => {
   const { length, fps } = s.facts, one = 1 / fps, ts = [0, one / 2, one, length - one / 2, length + 1]
   for (let i = 0; i < places; i++) {
-    const key = await s.packets.getKeyPacket(length * (i + Math.random()) / places, { metadataOnly: true })
+    const key = await s.key(length * (i + Math.random()) / places, "time")
     if (!key) continue
     for (const n of [-2, -1, -0.5, 0, 0.5, 1, 2]) ts.push(key.timestamp + n * one)
     ts.push(Math.random() * length)
@@ -110,7 +112,8 @@ export const exact = async (args: { places: number }, signal: AbortSignal, say: 
     into.push(took); wait.push(took)
     const stamp = f.timestamp / 1e6, n = again ? read(f) : undefined
     const off = stamp > t + 2e-4 && t >= 0.1 || t - stamp > 1.01 / s.facts.fps + 2e-4 && t < s.facts.length
-    if (off || again && n !== expected(s, t)) wrong.push(`${t.toFixed(4)} s showed ${n} from ${stamp.toFixed(4)} s instead of ${again ? expected(s, t) : "the one there"}`)
+    const near = s.facts.container === "Matroska" && n === expected(s, t - 6e-4)
+    if (off || again && n !== expected(s, t) && !near) wrong.push(`${t.toFixed(4)} s showed ${n} from ${stamp.toFixed(4)} s instead of ${again ? expected(s, t) : "the one there"}`)
     if (into.length % 10 === 0) { show(f); say(`Checked ${wait.length} moments`) }
     drop(f)
   }
@@ -121,8 +124,22 @@ export const exact = async (args: { places: number }, signal: AbortSignal, say: 
   const back: number[] = []
   for (let i = 90; i > 60; i--) await check(from + (i + 0.5) / s.facts.fps, back)
   const j = spread(jumps), st = spread(steps), b = spread(back)
-  return { ok: !wrong.length, numbers: { checked: wait.length, wrong: wrong.slice(0, 20), wrongCount: wrong.length, jumps: j, steps: st, back: b },
+  return { ok: !wrong.length, numbers: { trouble: s.trouble(), checked: wait.length, wrong: wrong.slice(0, 20), wrongCount: wrong.length, jumps: j, steps: st, back: b },
     words: `${wrong.length ? `${wrong.length} of ${wait.length} pictures were wrong, for example ${wrong[0]}` : `All ${wait.length} pictures were the right one${again ? "" : " by their time (this video has no numbers to read)"}`}. A jump takes ${ms(j.middle)}, up to ${ms(j.worst)}. One picture forwards takes ${ms(st.middle)}, one backwards ${ms(b.middle)}.` }
+}
+
+/** Decoding by itself, without drawing: ten seconds one after the other, then the same only as far as a decoder has to. */
+export const decoding = async (_: unknown, signal: AbortSignal, say: Say): Promise<Answer> => {
+  const { source: s } = need(), r = s.reader(AHEAD), from = s.facts.length / 2, count = Math.round(s.facts.fps * 10)
+  previews?.pause(); say("Decoding ten seconds")
+  try {
+    drop(await r.at(from))
+    const began = performance.now()
+    let n = 0
+    for (; n < count; n++) { signal.throwIfAborted(); const f = await r.next(signal); if (!f) break; drop(f) }
+    const took = (performance.now() - began) / 1000, speed = n / s.facts.fps / took
+    return { ok: speed > 1.5, numbers: { pictures: n, took, speed }, words: `Decodes ${Math.round(n / took)} pictures a second, ${speed.toFixed(1)} times real time. Playing across cuts needs more than 1.5, because the next clip is decoded meanwhile.` }
+  } finally { r.close(); previews?.go() }
 }
 
 // ---------------------------------------------------------------- scrubbing
@@ -140,6 +157,11 @@ export const scrub = async (t: number, moved: number): Promise<void> => {
   if (near) {
     if (mine === newest) { show(near.picture); scrubbed.small.push(performance.timeOrigin + performance.now() - moved); scrubbed.far.push(Math.abs(t - near.time)) }
     near.picture.close()
+  }
+  if (previews && (!near || t - near.time > Math.max(2.5, Math.min(s.facts.keyframes, 1e9) * 1.1) || near.time > t + 1) && await previews.grab(t) && mine === newest) {
+    const made = await previews.near(t)
+    if (made && mine === newest) { show(made.picture); scrubbed.small.push(performance.timeOrigin + performance.now() - moved); scrubbed.far.push(Math.abs(t - made.time)) }
+    made?.picture.close()
   }
   try {
     const f = await picture(s, t, stop.signal)
@@ -203,7 +225,7 @@ const edit = async (s: Source, count: number, length: number): Promise<Clip[]> =
   const out: Clip[] = [], one = 1 / s.facts.fps
   for (let i = 0; i < count; i++) {
     const at = (s.facts.length - length - 2) * ((i * 0.381966 + 0.07) % 1)
-    const key = await s.packets.getKeyPacket(at, { metadataOnly: true })
+    const key = await s.key(at, "time")
     const off = [-one, 0, one, Math.min(1, s.facts.keyframes) / 2][i % 4]!
     const from = Math.max(0, Math.round(((key?.timestamp ?? at) + off) * s.facts.fps) * one)
     out.push({ source: s, in: from, out: from + Math.min(s.facts.length - from, Math.round(length * s.facts.fps) * one) })
@@ -215,20 +237,24 @@ let player: Playback | undefined
 let sheet: Cuts | undefined
 
 /** Gets the first pictures ready. The page then asks for sound, starts its clock and tells it to `setClock`. */
-export const prepare = async (args: { clips: number; seconds: number }): Promise<{ length: number }> => {
+export const prepare = async (args: { clips: number; seconds: number; blind?: boolean }): Promise<{ length: number }> => {
   const { source: s } = need(); previews?.pause()
   sheet = cuts(await edit(s, args.clips, args.seconds))
   wrongs = 0
   player = new Playback(sheet, 0, (f, i, t) => {
+    if (args.blind) return
     show(f)
     const c = sheet!.clips[i]!
     // The picture drawn has to be the one of this moment, give or take the one before when it's late.
-    if (again) { const n = read(f), want = expected(s, c.in + t - c.start); if (n !== want) wrongs++ }
+    if (again) { const n = read(f), at = expected(s, c.in + t - c.start); if (n !== at) wrongs++ }
   })
   await player.ready()
   return { length: sheet.length }
 }
 let wrongs = 0
+
+/** The same cuts in the worker that only does sound, so drawing can never hold it up. */
+export const prepareSound = async (args: { clips: number; seconds: number }) => { sheet = cuts(await edit(need().source, args.clips, args.seconds)) }
 
 export const soundBlock = (first: number, count: number, rate: number) => mix(sheet!, first, count, rate)
 export const setClock = (audible: number, now: number) => { if (player) player.clock = { audible, now } }
@@ -245,9 +271,9 @@ export const run = async (_: unknown, signal: AbortSignal): Promise<Answer> => {
   }
   player = undefined; previews?.go()
   const { shown, late, cuts: gaps, drift } = p.tally, g = spread(gaps), wanted = Math.round(p.cuts.length * need().source.facts.fps)
-  const ok = late <= wanted * 0.01 && g.worst < 34
-  return { ok, numbers: { shown, wanted, late, wrongs, cuts: gaps.map((x) => +x.toFixed(1)), drift, screen: spread(frames), mostFrames: openFrames.most - before, ahead: AHEAD },
-    words: `Drew ${shown} of ${wanted} pictures over ${gaps.length} cuts. ${late ? `${late} times the next picture wasn't ready, at worst ${ms(drift)} behind the sound` : "None came late"}. The first picture after a cut came ${ms(g.middle)} after its moment, at worst ${ms(g.worst)}. ${wrongs ? `${wrongs} pictures were off by one or more` : "Each was the picture of its moment"}. At most ${openFrames.most} decoded pictures were in memory.` }
+  const beats = spread(frames), ok = late <= wanted * 0.01 && g.worst < Math.max(34, beats.most * 1.2)
+  return { ok, numbers: { shown, wanted, late, wrongs, cuts: gaps.map((x) => +x.toFixed(1)), drift, screen: beats, mostFrames: openFrames.most - before, ahead: AHEAD },
+    words: `Drew ${shown} of ${wanted} pictures over ${gaps.length} cuts. ${late ? `${late} times the next picture wasn't ready, at worst ${ms(drift)} behind the sound` : "None came late"}. The first picture after a cut came ${ms(g.middle)} after its moment, at worst ${ms(g.worst)}, with the screen redrawn every ${ms(beats.middle)}. ${wrongs ? `${wrongs} pictures were off by one or more` : "Each was the picture of its moment"}. At most ${openFrames.most} decoded pictures were in memory.` }
 }
 
 // ---------------------------------------------------------------- sound
@@ -265,7 +291,8 @@ const listen = async (c: Cuts, block: (first: number, count: number, rate: numbe
   const heard: number[] = [], state = { quiet: 1e9 }, rate = 48000
   for (let n = 0; n < c.length * rate; n += rate) beeps((await block(n, Math.min(rate, Math.ceil(c.length * rate) - n), rate))[0], rate, heard, n, state)
   const want = due(c), off = want.map((w) => heard.reduce((b, h) => Math.abs(h - w) < Math.abs(b) ? h - w : b, 9) * 1000)
-  return { heard: heard.length, want: want.length, missed: off.filter((o) => Math.abs(o) > 200).length, worst: Math.max(0, ...off.filter((o) => Math.abs(o) <= 200).map(Math.abs)) }
+  const near = off.filter((o) => Math.abs(o) <= 200).map(Math.abs)
+  return { heard: heard.length, want: want.length, middle: spread(near).middle, missed: off.filter((o) => Math.abs(o) > 200).length, worst: spread(near).worst }
 }
 
 // ---------------------------------------------------------------- export
@@ -338,7 +365,7 @@ export const checkExport = async (_: unknown, signal: AbortSignal, say: Say): Pr
       r.close()
       const heard = again ? await listen(c, (a, b, rate) => s.sound(a / rate, b, rate)) : undefined
       return { ok: !wrong && !heard?.missed && Math.abs(s.facts.length - c.length) < 0.05, numbers: { seen, wrong, heard, length: s.facts.length, meant: c.length },
-        words: `${wrong ? `${wrong} of ${seen} pictures are wrong` : `All ${seen} pictures checked are ${again ? "the right ones" : "there"}`}. ${heard ? `${heard.want - heard.missed} of ${heard.want} beeps are where they belong, at most ${ms(heard.worst)} off. ` : ""}The file is ${clock(s.facts.length)} long.` }
+        words: `${wrong ? `${wrong} of ${seen} pictures are wrong` : `All ${seen} pictures checked are ${again ? "the right ones" : "there"}`}. ${heard ? `${heard.want - heard.missed} of ${heard.want} beeps are where they belong, usually ${ms(heard.middle)} off and at most ${ms(heard.worst)}. ` : ""}The file is ${clock(s.facts.length)} long.` }
     })
   })))
 }

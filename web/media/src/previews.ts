@@ -1,6 +1,7 @@
 // Small pictures for scrubbing, one for each keyframe and at least one a second, made in the background and kept in the page's own storage.
 // Only for workers: that's where files can be read and written at once, without waiting.
 
+import type { EncodedPacket } from "mediabunny"
 import type { Source } from "./source.ts"
 import { drop } from "./reader.ts"
 
@@ -53,6 +54,8 @@ export class Previews {
   #canvas: OffscreenCanvas
   #decoder: VideoDecoder | undefined
   #got: VideoFrame[] = []
+  #turn: Promise<unknown> = Promise.resolve()
+  #grabbing = false
 
   private constructor(readonly source: Source, readonly name: string, private readonly pictures: FileSystemSyncAccessHandle, private readonly index: FileSystemSyncAccessHandle) {
     const { width, height } = source.facts
@@ -123,7 +126,27 @@ export class Previews {
 
   /** One keyframe by itself, which takes a single decoded picture however long the gaps are. */
   async #keyframe(t: number): Promise<VideoFrame | undefined> {
-    const key = await this.source.packets.getKeyPacket(t, { verifyKeyPackets: true })
+    const mine = this.#turn.then(async () => {
+      // A keyframe decodes by itself even where decoding can't go on from it.
+      return await this.#one(await this.source.key(t, "marked")).catch(() => undefined) ?? await this.#one(await this.source.key(t, "real"))
+    })
+    this.#turn = mine.catch(() => {})
+    return mine
+  }
+
+  /** For a finger where there's no preview yet: makes the one it's at, before all others. Undefined when it's still busy with the last place. */
+  async grab(t: number): Promise<boolean | undefined> {
+    if (this.#grabbing) return undefined
+    this.#grabbing = true
+    try {
+      const f = await this.#keyframe(t)
+      if (!f) return false
+      try { if (!this.#rows.some((r) => Math.abs(r.time - f.timestamp / 1e6) < 1e-3)) await this.#save(f.timestamp / 1e6, f) } finally { f.close() }
+      return true
+    } finally { this.#grabbing = false }
+  }
+
+  async #one(key: EncodedPacket | null): Promise<VideoFrame | undefined> {
     if (!key || this.#closed) return undefined
     if (!this.#decoder || this.#decoder.state === "closed") {
       this.#decoder = new VideoDecoder({ output: (f) => this.#got.push(f), error: () => {} })
@@ -154,10 +177,10 @@ export class Previews {
         const t = Math.min(length, (i + 1) * step - 1e-3)
         const began = performance.now()
         try {
-          const key = await this.source.packets.getKeyPacket(t, { metadataOnly: true })
+          const key = await this.source.key(t, "time")
           if (key && !has(key.timestamp, 1e-3)) {
             const f = await this.#keyframe(t)
-            if (f) { try { await this.#save(key.timestamp, f) } finally { f.close() } }
+            if (f) { try { await this.#save(f.timestamp / 1e6, f) } finally { f.close() } }
           }
         } catch (e) { if (++lost > 5) throw e }
         this.spent += performance.now() - began
@@ -165,13 +188,13 @@ export class Previews {
       }
     }
     // Keyframes far apart leave holes. Filling them means decoding everything the pictures in between are built on.
-    if (step <= 2) return
+    if (!this.#rows.some((r, i) => (this.#rows[i + 1]?.time ?? length) - r.time > 2.5)) return
     const reader = this.source.reader(1)
     try {
       for (let t = 1; t < length; t++) {
         await wait()
         if (this.#closed) return
-        if (has(t, 1)) continue
+        if (has(t, step <= 2.5 ? 2.5 : 1)) continue
         const began = performance.now()
         const f = await reader.at(t)
         try { await this.#save(f.timestamp / 1e6, f) } finally { drop(f) }

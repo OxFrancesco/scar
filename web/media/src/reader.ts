@@ -10,6 +10,10 @@ import { bits, type Bits } from "./nal.ts"
 const SLACK = 1e-4
 /** How many later pictures may come out before one that's missing counts as lost. */
 const PATIENCE = 24
+/** Compressed pictures waiting in the decoder. They are small, and a decoder that runs dry falls behind. */
+const QUEUE = 8
+/** Pictures a reader for single moments keeps from beyond the last one. */
+const SPARE = 4
 const us = (seconds: number) => Math.round(seconds * 1e6)
 
 /** Every VideoFrame this module made and nobody closed yet. A frame left open can stop a decoder for good. */
@@ -38,6 +42,8 @@ export class Reader {
   /** How often the decoder was taken away or broke, and how often it started at another keyframe. */
   lost = 0
   jumps = 0
+  /** How often the decoder wouldn't start at a keyframe the file marks. */
+  refused = 0
   readonly #sink: EncodedPacketSink
   readonly #config: VideoDecoderConfig
   readonly #bits: Bits
@@ -52,7 +58,10 @@ export class Reader {
   #before = Infinity
   #start = -Infinity
   #tries = 0
+  #hurry = -Infinity
   #dead: unknown
+  /** The first picture thrown away to save memory. From there on it has to jump. */
+  #hole = Infinity
   #filling = false
   #wanted = -Infinity
   #ended = false
@@ -62,8 +71,8 @@ export class Reader {
   #wake = Promise.withResolvers<void>()
   #turn: Promise<unknown> = Promise.resolve()
 
-  /** `ahead` is how many decoded pictures it may keep ready. A 4K picture takes 12 MB, or 24 MB with 10 bits. */
-  constructor(track: InputVideoTrack, codec: string | null, config: VideoDecoderConfig, ahead: number) {
+  /** `origin` is when the file's first picture starts, which not every file has at 0. Moments count from there. `ahead` is how many decoded pictures it may keep ready. A 4K picture takes 12 MB, or 24 MB with 10 bits. */
+  constructor(track: InputVideoTrack, codec: string | null, config: VideoDecoderConfig, private readonly origin: number, ahead: number) {
     this.#sink = new EncodedPacketSink(track)
     this.#config = config
     this.#bits = bits(codec, config.description)
@@ -75,8 +84,10 @@ export class Reader {
     return this.#queued(() => this.#at(t, signal))
   }
 
-  /** The picture after the last one handed out if it's decoded already. Only for a reader that works ahead, after `at`. */
-  take(): VideoFrame | undefined {
+  /** The picture after the last one handed out if it's decoded already. Only for a reader that works ahead, after `at`. `hurry` is the moment
+   *  it should have reached by now: until there it leaves out what the decoder can do without. */
+  take(hurry = -Infinity): VideoFrame | undefined {
+    this.#hurry = us(hurry)
     const f = this.#ready()
     if (f) { this.#out.shift(); this.#wanted = f.timestamp + 1 }
     void this.#fill()
@@ -106,7 +117,7 @@ export class Reader {
         if (this.#broken !== undefined) {
           if (!this.#refused() && ++this.#tries > 2) { this.#dead = this.#broken; break }
           await this.#jump(this.#wanted / 1e6)
-        } else if (this.#out.length + this.#decoder.decodeQueueSize < this.#ahead && this.#decoder.decodeQueueSize < 3) await this.#feed(-Infinity)
+        } else if (this.#out.length + this.#decoder.decodeQueueSize < this.#ahead) await this.#feed(this.#hurry)
         else break
       }
     }).catch((e) => { this.#dead = e })
@@ -145,17 +156,17 @@ export class Reader {
 
   #clear() {
     for (const f of this.#out) drop(f)
-    this.#out = []; this.#due = []; this.#last = undefined; this.#ended = false; this.#settled = false
+    this.#out = []; this.#due = []; this.#last = undefined; this.#ended = false; this.#settled = false; this.#hole = Infinity
   }
 
   async #at(t: number, signal?: AbortSignal): Promise<VideoFrame> {
     this.#dead = undefined
-    const target = await this.#sink.getPacket(t + SLACK, { metadataOnly: true }) ?? await this.#first()
-    const ts = us(target.timestamp)
+    const target = await this.#sink.getPacket(t + this.origin + SLACK, { metadataOnly: true }) ?? await this.#first()
+    const ts = this.#when(target)
     if (this.#held?.timestamp === ts) return share(this.#held)
     this.#wanted = ts
     while (this.#out.length && this.#out[0]!.timestamp < ts) drop(this.#out.shift())
-    if (this.#broken !== undefined || !await this.#reaches(target, ts)) await this.#jump(target.timestamp)
+    if (this.#broken !== undefined || !await this.#reaches(target, ts)) await this.#jump(ts / 1e6)
     for (let tries = 0;;) {
       signal?.throwIfAborted()
       if (this.#closed) throw new DOMException("Closed", "AbortError")
@@ -170,13 +181,15 @@ export class Reader {
       const missed = !this.#due.includes(ts) && ((this.#last && this.#last.sequenceNumber >= target.sequenceNumber) || this.#settled)
       if (this.#broken !== undefined || missed) {
         if (!this.#refused() && ++tries > 2) throw fail("decoder", `The picture at ${t.toFixed(3)} s can't be decoded: ${this.#broken instanceof Error ? this.#broken.message : "it never came out"}`)
-        if (missed && this.#key) this.#before = this.#key.timestamp
-        await this.#jump(target.timestamp)
+        if (missed && this.#key) this.#before = this.#when(this.#key) / 1e6
+        await this.#jump(ts / 1e6)
         continue
       }
       await this.#step(ts)
     }
   }
+
+  #when(p: EncodedPacket) { return us(p.timestamp - this.origin) }
 
   async #first() {
     const p = await this.#sink.getFirstPacket({ metadataOnly: true })
@@ -188,19 +201,19 @@ export class Reader {
   async #reaches(target: EncodedPacket, ts: number) {
     if (!this.#decoder || !this.#last) return false
     if (this.#due.includes(ts) || this.#out.some((f) => f.timestamp === ts)) return true
-    if (this.#ended || target.sequenceNumber <= this.#last.sequenceNumber) return false
+    if (this.#ended || ts >= this.#hole || target.sequenceNumber <= this.#last.sequenceNumber) return false
     const key = await this.#sink.getKeyPacket(target.timestamp, { metadataOnly: true })
     return !key || key.sequenceNumber <= this.#last.sequenceNumber || key.timestamp - this.#last.timestamp < 0.5
   }
 
   /** Whether the decoder wouldn't start at the last keyframe, because it isn't a real one. Then the one before has to do. */
   #refused() {
-    return this.#broken instanceof DOMException && this.#broken.name === "DataError" && this.#last === this.#key && !!this.#key && this.#key.timestamp > this.#start
+    return this.#broken instanceof DOMException && this.#broken.name === "DataError" && this.#last === this.#key && !!this.#key && this.#when(this.#key) / 1e6 > this.#start
   }
 
   async #jump(t: number) {
     this.jumps++
-    if (this.#refused()) this.#before = this.#key!.timestamp
+    if (this.#refused()) { this.refused++; this.#before = this.#when(this.#key!) / 1e6 }
     this.#clear()
     if (this.#broken !== undefined) { this.lost++; this.#broken = undefined }
     if (this.#decoder && this.#decoder.state !== "closed") this.#decoder.reset()
@@ -213,18 +226,18 @@ export class Reader {
     }
     this.#decoder.configure(this.#config)
     const real = { verifyKeyPackets: true }
-    let key = await this.#sink.getKeyPacket(Math.min(t + SLACK, this.#before - 1e-3), real)
+    let key = await this.#sink.getKeyPacket(Math.min(t + SLACK, this.#before - 1e-3) + this.origin, real)
     // Pictures shown before the first keyframe exist too, in files cut without care. Then it starts at the beginning.
-    if (!key) { key = await this.#sink.getFirstKeyPacket(real); if (key) this.#start = key.timestamp }
+    if (!key) { key = await this.#sink.getFirstKeyPacket(real); if (key) this.#start = this.#when(key) / 1e6 }
     if (!key) throw fail("unreadable", "The file has no keyframe")
     this.#key = key
-    this.#floor = us(key.timestamp)
+    this.#floor = this.#when(key)
     this.#hand(key)
   }
 
   #hand(p: EncodedPacket) {
     this.#last = p
-    const ts = us(p.timestamp)
+    const ts = this.#when(p)
     let i = this.#due.length
     while (i > 0 && this.#due[i - 1]! > ts) i--
     this.#due.splice(i, 0, ts)
@@ -239,6 +252,7 @@ export class Reader {
     if (i >= 0) this.#due.splice(i, 1)
     this.#before = Infinity; this.#tries = 0
     if (f.timestamp < this.#floor || f.timestamp < this.#wanted) drop(f)
+    else if (this.#ahead <= 1 && f.timestamp > this.#wanted && this.#out.length >= SPARE) { this.#hole = Math.min(this.#hole, f.timestamp); drop(f) }
     else {
       let k = this.#out.length
       while (k > 0 && this.#out[k - 1]!.timestamp > f.timestamp) k--
@@ -262,7 +276,7 @@ export class Reader {
   async #step(target: number) {
     const d = this.#decoder
     if (this.#broken !== undefined || !d) return
-    if (this.#ended || d.decodeQueueSize >= 4) return void await this.#wake.promise
+    if (this.#ended || d.decodeQueueSize >= QUEUE) return void await this.#wake.promise
     await this.#feed(target)
   }
 
@@ -275,10 +289,10 @@ export class Reader {
       this.#decoder.flush().then(() => { this.#settled = true; this.#due = []; this.#stir() }, () => {})
       return
     }
-    const ts = us(p.timestamp)
+    const ts = this.#when(p)
     if (ts < this.#floor && this.#bits.leaning(p.data) || ts < target && this.#bits.unneeded(p.data)) { this.#last = p; return }
     this.#hand(p)
     // Lets the decoder's answers in between two pictures, which matters when everything is in memory already.
-    if (this.#decoder.decodeQueueSize >= 4) await woke
+    if (this.#decoder.decodeQueueSize >= QUEUE) await woke
   }
 }

@@ -28,7 +28,7 @@ export interface Heads {
   readonly sound?: { readonly rate: number; readonly each: number; readonly skip: number; readonly description: number[] }
 }
 
-const HEAD = 65536, RECORD = 16, START = 48
+const HEAD = 65536, RECORD = 16, START = 52
 const PICTURE = 0, SOUND = 1
 
 export class Mp4 {
