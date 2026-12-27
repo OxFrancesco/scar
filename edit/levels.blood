@@ -1,0 +1,17 @@
+namespace edit
+
+// Listening to a file. In a file of its own, because a browser reads sound itself and tells the web editor how loud it is.
+
+/// Loudness in steps of 10 ms, as the mean square of both sides. Read a minute at a time, so an hour of sound doesn't have to fit in memory.
+fn levels(path: str, from: f64, seconds: f64) -> Vec<f64> needs { scar.Native } fails { scar.Refused } {
+    let o: Vec<f64> = []
+    let done: f64 = 0.0
+    while done < seconds - 0.001 {
+        let part = std.num.min(60.0, seconds - done)
+        let s = scar.load_sound(path, "", from + done, part)?
+        let steps = (part * 100.0 + 0.5).to_u64()
+        for i in 0..steps { o.push(power(s.view_of()[std.num.min(i * 960, s.len())..std.num.min((i + 1) * 960, s.len())])) }
+        done += part
+    }
+    o
+}

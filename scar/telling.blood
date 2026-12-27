@@ -1,0 +1,23 @@
+namespace scar
+
+// The dry run as a list. It gives everything that's drawn a number and goes on. With `Frame.telling` it also keeps what it was told on a tape, so
+// something else can draw the frame: the web editor hands that list to the graphics card. Renders leave it off.
+
+/// The start and the end of a group on the tape. The note that says where the group goes comes right after.
+const TOLD_OPEN: f64 = 40.0
+const TOLD_CLOSE: f64 = 41.0
+
+/// A note as numbers: what was drawn, in two halves because it can be a 64-bit key, how many numbers follow, and those.
+fn Frame.tell(mut f: Frame, what: u64, n: [f64]) {
+    f.tape.push((what >> 32).to_f64())
+    f.tape.push((what & 0xFFFF_FFFF).to_f64())
+    f.tape.push(n.len.to_f64())
+    for x in n { f.tape.push(x) }
+}
+/// Everything drawn on a group. The first of its numbers is 1 when the group starts out see-through.
+fn Frame.tell_group(mut f: Frame, g: Frame) {
+    if !f.telling { return }
+    f.tell(TOLD_OPEN.to_u64(), [if g.alpha.len() > 0 { 1.0 } else { 0.0 }])
+    for x in g.tape { f.tape.push(x) }
+    f.tell(TOLD_CLOSE.to_u64(), [])
+}

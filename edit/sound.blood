@@ -108,19 +108,6 @@ fn play_all(mut f: scar.Frame, all: Vec<Play>, n: u64, fps: f64) {
 
 // ---- listening
 
-/// Loudness in steps of 10 ms, as the mean square of both sides. Read a minute at a time, so an hour of sound doesn't have to fit in memory.
-fn levels(path: str, from: f64, seconds: f64) -> Vec<f64> needs { scar.Native } fails { scar.Refused } {
-    let o: Vec<f64> = []
-    let done: f64 = 0.0
-    while done < seconds - 0.001 {
-        let part = std.num.min(60.0, seconds - done)
-        let s = scar.load_sound(path, "", from + done, part)?
-        let steps = (part * 100.0 + 0.5).to_u64()
-        for i in 0..steps { o.push(power(s.view_of()[std.num.min(i * 960, s.len())..std.num.min((i + 1) * 960, s.len())])) }
-        done += part
-    }
-    o
-}
 fn power(s: [f32]) -> f64 { let a: f32 = 0.0; for x in s { a += x * x }; if s.len == 0 { 0.0 } else { a.to_f64() / s.len.to_f64() } }
 fn db(p: f64) -> f64 { if p <= 1.0e-12 { -120.0 } else { 10.0 * std.f64.log10(p) } }
 /// What counts as quiet in a recording: 28 dB under its loud parts, which leaves room noise out and soft word ends in.

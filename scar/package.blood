@@ -1,5 +1,5 @@
 /// `scar`: video from code, drawn in the video's own colour format. A frame is a pure function of its number.
-/// `native.c` reads and writes files with ffmpeg's libraries and shapes text with FreeType and HarfBuzz.
+/// `native.c` reads and writes files with ffmpeg's libraries, and `type.c` shapes text with FreeType and HarfBuzz.
 Package {
     name: "scar"
     deps: [
@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: ["scar_*"]
         linux: Link {
-            c_sources: ["native.c", "keep.c", "copy.c", "load.c"]
+            c_sources: ["native.c", "type.c", "keep.c", "copy.c", "load.c"]
             c_flags: ["-std=gnu2x", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
             libs: ["avformat", "avfilter", "avcodec", "swscale", "swresample", "avutil", "harfbuzz", "freetype", "m"]
         }
