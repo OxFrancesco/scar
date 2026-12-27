@@ -99,7 +99,7 @@ fn understood(words: Vec<str>) -> f64 needs { std.sys.Host } fails { Stop } {
 }
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Option<blotion.Reuse> needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
-    let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (.None, why) } }
+    let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (Option<blotion.Reuse>.None, why) } }
     if why != "" { fail stop(why) }
     r
 }
