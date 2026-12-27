@@ -7,12 +7,13 @@ const runs = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as 
 const middle = (v: number[]) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 const of = (scene: string, side: string) => runs.filter((r) => r.scene === scene && r.side === side).map((r) => r.seconds);
 
-export const rows = Object.entries(NAMES).flatMap(([scene, name]) => {
-  const sides = [...new Set(runs.filter((r) => r.scene === scene).map((r) => r.side))].filter((s) => s !== "scar");
-  if (!sides.length || !of(scene, "scar").length) return [];
+const all = Object.entries(NAMES).flatMap(([scene, name]) => {
   // Against whichever way of running Remotion was fastest for this video.
-  const scar = middle(of(scene, "scar")), remotion = Math.min(...sides.map((s) => middle(of(scene, s))));
-  return [{ name, scar, remotion, times: remotion / scar }];
+  const sides = [...new Set(runs.filter((r) => r.scene === scene && r.side !== "scar").map((r) => r.side))].map((s) => of(scene, s)).sort((a, b) => middle(a) - middle(b));
+  const mine = of(scene, "scar"), theirs = sides[0];
+  return theirs && mine.length ? [{ name, scar: middle(mine), remotion: middle(theirs), times: middle(theirs) / middle(mine), runs: Math.min(mine.length, theirs.length) }] : [];
 }).sort((a, b) => b.times - a.times);
-export const rounds = Math.min(...Object.keys(NAMES).map((s) => of(s, "scar").length));
+/** Empty until all eight videos have been measured, so the page never shows a selection. */
+export const rows = all.length === Object.keys(NAMES).length ? all : [];
+export const rounds = Math.min(...rows.map((r) => r.runs));
 export const least = Math.min(...rows.map((r) => r.times)), most = Math.max(...rows.map((r) => r.times));

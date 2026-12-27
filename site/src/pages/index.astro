@@ -37,7 +37,6 @@ const lens = ([x0, y0]: number[], [x1, y1]: number[]) => [1, -1].flatMap((side) 
 const three = [lens([78.5, 7], [68.5, 93]), lens([90, 12], [82, 95]), lens([98.5, 10], [93, 83])];
 const open = `polygon(${[...three.flatMap((l) => [...l, l[0]!]), three[1]![0]!, three[0]![0]!].map(([x, y]) => `${x!.toFixed(2)}% ${y!.toFixed(2)}%`).join(",")})`;
 
-const longest = Math.max(...rows.map((r) => r.remotion));
 const short = (s: number) => s < 10 ? s.toFixed(1) : String(Math.round(s));
 const title = "Scar: make videos with code, without a browser";
 const about = "Scar renders videos from code or from one JSON file, without a browser or a graphics card. An unofficial port of Remotion, written in Blood.";
@@ -127,17 +126,17 @@ const about = "Scar renders videos from code or from one JSON file, without a br
 
       {rows.length > 0 && <section class="part">
         <h2>{least.toFixed(1)} to {most.toFixed(1)} times faster than Remotion</h2>
-        <p class="lead">Seconds to render the same eight videos. The coral piece is Scar, the whole bar is Remotion.</p>
+        <p class="lead">Both rendered the same eight videos. A whole bar is the time Remotion took, and Scar was done at the cut.</p>
         <table>
           <thead><tr><th scope="col">Video</th><th scope="col">Scar</th><th scope="col">Remotion</th></tr></thead>
           <tbody>
             {rows.map((r) => <tr>
               <th scope="row">{r.name}</th><td class="n">{short(r.scar)} s</td><td class="n">{short(r.remotion)} s</td>
-              <td class="bars" aria-hidden="true"><span class="whole" style={`width: ${(r.remotion / longest) * 100}%`}><i style={`width: ${(r.scar / r.remotion) * 100}%`}></i><svg viewBox="0 0 8 32" style={`left: ${(r.scar / r.remotion) * 100}%`}><path d="M4 0C8 10 8 22 4 32C0 22 0 10 4 0Z" /></svg></span></td>
+              <td class="bars" aria-hidden="true"><span class="whole"><i style={`width: ${(r.scar / r.remotion) * 100}%`}></i><svg viewBox="0 0 8 32" style={`left: ${(r.scar / r.remotion) * 100}%`}><path d="M4 0C8 10 8 22 4 32C0 22 0 10 4 0Z" /></svg></span></td>
             </tr>)}
           </tbody>
         </table>
-        <p class="lead">Middle of {rounds} runs each on a free Google Colab machine with two processors and no graphics card, 27 December 2026. Remotion 4.0.550 ran in up to four setups, and the fastest one counts. <a href={`${FILE}/bench/duel/README.md`}>How it's measured</a> and <a href={`${FILE}/site/measured/colab.jsonl`}>every run</a>.</p>
+        <p class="lead">The middle of at least {rounds} runs each, on free Google Colab machines with two processors and no graphics card, 27 December 2026. Remotion 4.0.550 was tried in three or four setups for each video, and the fastest one counts. More processors change the lead. <a href={`${FILE}/bench/duel/README.md`}>How it's measured</a> and <a href={`${FILE}/site/measured/colab.jsonl`}>every run</a>.</p>
       </section>}
 
       <section class="part">
@@ -228,16 +227,16 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   tbody th { text-align: left; font-weight: 500 }
   tbody tr { border-top: 1px solid var(--border) }
   tbody th, tbody td { padding: 12px 0 }
-  .n { text-align: right; white-space: nowrap; padding-left: 24px; font: 400 14px/1.5 var(--font-mono); font-variant-numeric: tabular-nums }
+  tbody .n { text-align: right; white-space: nowrap; padding-left: 24px; font: 400 14px/1.5 var(--font-mono); font-variant-numeric: tabular-nums }
   .whole { position: relative; display: block; height: 12px; background: var(--input) }
   .whole i { display: block; height: 100%; background: var(--chart-2) }
   /* The cut between the two. */
   .whole svg { position: absolute; top: -8px; width: 7px; height: 28px; margin-left: -3.5px; fill: var(--background) }
-  .bars { width: 56%; padding-left: 32px }
+  tbody .bars { width: 56%; padding-left: 40px }
   @media (max-width: 719px) {
     thead tr, tbody tr { display: grid; grid-template-columns: 1fr 72px 88px }
     tbody th, .n { padding: 12px 0 6px }
-    .bars { grid-column: 1 / -1; width: auto; padding: 0 0 18px }
+    tbody .bars { grid-column: 1 / -1; width: auto; padding: 0 0 18px }
   }
 
   .copy .button { position: absolute; right: 12px; bottom: 12px; z-index: 1; width: 76px; background: var(--background) }
