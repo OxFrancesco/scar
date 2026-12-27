@@ -11,46 +11,59 @@ fn Blend.tag(b: Blend) -> f64 {
 @derive(Copy)
 struct Rgb { r: f32, g: f32, b: f32 }
 
+@inline(always)
 fn clip1(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
 
 /// From video's Y, U and V.
+@inline(always)
 fn rgb_of(y: f32, u: f32, v: f32) -> Rgb {
     let l = (y - 16.0) / 219.0
     let cb = (u - 128.0) / 224.0
     let cr = (v - 128.0) / 224.0
     Rgb { r: clip1(l + 1.5748 * cr), g: clip1(l - 0.187324 * cb - 0.468124 * cr), b: clip1(l + 1.8556 * cb) }
 }
+@inline(always)
 fn Rgb.y(c: Rgb) -> f32 { 16.0 + 219.0 * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) }
+@inline(always)
 fn Rgb.u(c: Rgb) -> f32 { 128.0 + 224.0 * (c.b - (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)) / 1.8556 }
+@inline(always)
 fn Rgb.v(c: Rgb) -> f32 { 128.0 + 224.0 * (c.r - (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)) / 1.5748 }
+@inline(always)
 fn Rgb.lum(c: Rgb) -> f32 { 0.3 * c.r + 0.59 * c.g + 0.11 * c.b }
-fn Rgb.sat(c: Rgb) -> f32 { std.num.max(c.r, std.num.max(c.g, c.b)) - std.num.min(c.r, std.num.min(c.g, c.b)) }
+// Of two numbers, for every pixel: `std.num.min` asks both whether they are numbers at all.
+@inline(always)
+fn least(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+@inline(always)
+fn most(a: f32, b: f32) -> f32 { if b > a { b } else { a } }
+@inline(always)
+fn Rgb.sat(c: Rgb) -> f32 { most(c.r, most(c.g, c.b)) - least(c.r, least(c.g, c.b)) }
 
 fn Rgb.with_lum(c: Rgb, l: f32) -> Rgb {
     let d = l - c.lum()
     let o = Rgb { r: c.r + d, g: c.g + d, b: c.b + d }
-    let n = std.num.min(o.r, std.num.min(o.g, o.b))
-    let x = std.num.max(o.r, std.num.max(o.g, o.b))
+    let n = least(o.r, least(o.g, o.b))
+    let x = most(o.r, most(o.g, o.b))
     if n < 0.0 { let k = l / (l - n); o = Rgb { r: l + (o.r - l) * k, g: l + (o.g - l) * k, b: l + (o.b - l) * k } }
     if x > 1.0 { let k = (1.0 - l) / (x - l); o = Rgb { r: l + (o.r - l) * k, g: l + (o.g - l) * k, b: l + (o.b - l) * k } }
     o
 }
 fn Rgb.with_sat(c: Rgb, s: f32) -> Rgb {
-    let n = std.num.min(c.r, std.num.min(c.g, c.b))
+    let n = least(c.r, least(c.g, c.b))
     let d = c.sat()
     if d <= 0.0 { return Rgb { r: 0.0, g: 0.0, b: 0.0 } }
     Rgb { r: (c.r - n) * s / d, g: (c.g - n) * s / d, b: (c.b - n) * s / d }
 }
 
+@inline(always)
 fn one(m: Blend, b: f32, s: f32) -> f32 {
     match m {
         .Multiply => b * s,
         .Screen => b + s - b * s,
         .Overlay => if b <= 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) },
-        .Darken => std.num.min(b, s),
-        .Lighten => std.num.max(b, s),
-        .ColorDodge => if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { std.num.min(1.0, b / (1.0 - s)) },
-        .ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - std.num.min(1.0, (1.0 - b) / s) },
+        .Darken => least(b, s),
+        .Lighten => most(b, s),
+        .ColorDodge => if b <= 0.0 { 0.0 } else if s >= 1.0 { 1.0 } else { least(1.0, b / (1.0 - s)) },
+        .ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - least(1.0, (1.0 - b) / s) },
         .HardLight => if s <= 0.5 { 2.0 * b * s } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - s) },
         .SoftLight => {
             if s <= 0.5 { b - (1.0 - 2.0 * s) * b * (1.0 - b) } else {
@@ -78,6 +91,7 @@ fn blend(m: Blend, b: Rgb, s: Rgb) -> Rgb {
 struct Tex { w: u64, h: u64, px: [u8], al: [u8], ah: [u8], c: Ink, flat: bool, part: Option<Place> }
 
 /// Bilinear, in samples counted from the middle of the first.
+@inline(always)
 @overflow(wrap)
 fn peek(p: [u8], w: u64, h: u64, x: f32, y: f32) -> f32 {
     let mx = (w - 1).to_f32()
@@ -99,6 +113,7 @@ fn peek(p: [u8], w: u64, h: u64, x: f32, y: f32) -> f32 {
 fn Frame.warp_flat(mut f: Frame, at: Place, c: Ink, look: Look) { let e = f.px.view_of()[0..0].to_vec(); f.warp(Tex { w: 4, h: 4, px: e.view_of(), al: e.view_of(), ah: e.view_of(), c, flat: true, part: .None }, at, look) }
 fn Frame.warp_stamp(mut f: Frame, s: Stamp, at: Place, c: Ink, look: Look) { f.warp(Tex { w: s.w, h: s.h, px: s.mask.view_of()[0..0], al: s.mask.view_of(), ah: s.half.view_of(), c, flat: true, part: .None }, at, look) }
 
+@inline(always)
 fn byte(x: f32) -> u8 { (x + 0.5).to_u8() }
 
 /// Any transform and any blend, two by two pixels at a time.

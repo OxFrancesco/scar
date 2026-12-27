@@ -11,25 +11,36 @@ pub struct Sheet { pub w: u64, pub h: u64, pub px: Vec<u8>, plan: bool, mark: u6
 @derive(Copy)
 pub struct Px { pub r: f32 = 0.0, pub g: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 0.0 }
 
+@inline(always)
 pub fn Px.scale(p: Px, k: f32) -> Px { Px { r: p.r * k, g: p.g * k, b: p.b * k, a: p.a * k } }
+@inline(always)
 pub fn Px.add(p: Px, q: Px) -> Px { Px { r: p.r + q.r, g: p.g + q.g, b: p.b + q.b, a: p.a + q.a } }
 /// Part of the way to `q`. GLSL's `mix`.
+@inline(always)
 pub fn Px.mix(p: Px, q: Px, k: f32) -> Px { Px { r: p.r + (q.r - p.r) * k, g: p.g + (q.g - p.g) * k, b: p.b + (q.b - p.b) * k, a: p.a + (q.a - p.a) * k } }
 /// `q` laid over this.
+@inline(always)
 pub fn Px.under(p: Px, q: Px) -> Px { p.scale(1.0 - q.a).add(q) }
 /// The colour without the transparency in it.
+@inline(always)
 pub fn Px.whole(p: Px) -> Px { if p.a > 0.0 { Px { r: p.r / p.a, g: p.g / p.a, b: p.b / p.a, a: p.a } } else { Px {} } }
 /// Back again, for a colour that was `whole`.
+@inline(always)
 pub fn Px.times_alpha(p: Px) -> Px { Px { r: p.r * p.a, g: p.g * p.a, b: p.b * p.a, a: p.a } }
 /// BT.709 lightness.
+@inline(always)
 pub fn Px.light(p: Px) -> f32 { 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b }
 
 /// The older BT.601 lightness, which some of Remotion's effects use.
+@inline(always)
 pub fn Px.luma(p: Px) -> f32 { 0.299 * p.r + 0.587 * p.g + 0.114 * p.b }
 
 /// GLSL's `clamp(x, 0, 1)`, `smoothstep` and `fract`.
+@inline(always)
 pub fn sat(x: f32) -> f32 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x } }
+@inline(always)
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 { let t = sat((x - a) / (b - a)); t * t * (3.0 - 2.0 * t) }
+@inline(always)
 pub fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
 
 /// A CSS colour: a name, `#rgb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `transparent`.
@@ -167,14 +178,22 @@ pub fn Sheet.noted(mut s: Sheet, name: str, o: str) -> bool {
 }
 
 /// The pixel at whole coordinates. Outside the sheet there's nothing.
-@inline
+@inline(always)
+@overflow(wrap)
 pub fn Sheet.get(s: Sheet, x: i64, y: i64) -> Px {
     if x < 0 || y < 0 || x >= s.w.to_i64() || y >= s.h.to_i64() { return Px {} }
-    let i = (y.to_u64() * s.w + x.to_u64()) * 4
-    Px { r: s.px[i].to_f32() / 255.0, g: s.px[i + 1].to_f32() / 255.0, b: s.px[i + 2].to_f32() / 255.0, a: s.px[i + 3].to_f32() / 255.0 }
+    px_at(s.px.view_of(), (y.to_u64() * s.w + x.to_u64()) * 4)
+}
+/// The pixel whose four bytes start at `i`.
+@inline(always)
+@overflow(wrap)
+fn px_at(p: [u8], i: u64) -> Px {
+    let q = p[i..i + 4]
+    Px { r: q[0].to_f32() / 255.0, g: q[1].to_f32() / 255.0, b: q[2].to_f32() / 255.0, a: q[3].to_f32() / 255.0 }
 }
 
 /// GLSL's `texture(source, uv)` with edges that go on for ever: `u` and `v` run from 0 to 1.
+@overflow(wrap)
 pub fn Sheet.at(s: Sheet, u: f32, v: f32) -> Px {
     let x = u * s.w.to_f32() - 0.5
     let y = v * s.h.to_f32() - 0.5
@@ -184,21 +203,27 @@ pub fn Sheet.at(s: Sheet, u: f32, v: f32) -> Px {
     let cy = if y < 0.0 { 0.0 } else if y > my { my } else { y }
     let ix = std.f32.floor(cx)
     let iy = std.f32.floor(cy)
-    let x0 = ix.to_i64()
-    let y0 = iy.to_i64()
-    let x1 = if x0 + 1 < s.w.to_i64() { x0 + 1 } else { x0 }
-    let y1 = if y0 + 1 < s.h.to_i64() { y0 + 1 } else { y0 }
-    s.get(x0, y0).mix(s.get(x1, y0), cx - ix).mix(s.get(x0, y1).mix(s.get(x1, y1), cx - ix), cy - iy)
+    // Neither is below zero or past the last pixel any more.
+    let x0 = ix.to_u32().to_u64()
+    let y0 = iy.to_u32().to_u64()
+    let r: u64 = if x0 + 1 < s.w { 4 } else { 0 }
+    let d = if y0 + 1 < s.h { s.w * 4 } else { 0 }
+    let i = (y0 * s.w + x0) * 4
+    let p = s.px.view_of()
+    px_at(p, i).mix(px_at(p, i + r), cx - ix).mix(px_at(p, i + d).mix(px_at(p, i + d + r), cx - ix), cy - iy)
 }
 
 /// The same, with nothing outside.
 pub fn Sheet.inside(s: Sheet, u: f32, v: f32) -> Px { if u < 0.0 || v < 0.0 || u > 1.0 || v > 1.0 { Px {} } else { s.at(u, v) } }
 
-fn Sheet.put(mut s: Sheet, i: u64, p: Px) {
-    s.px[i] = (sat(p.r) * 255.0 + 0.5).to_u8()
-    s.px[i + 1] = (sat(p.g) * 255.0 + 0.5).to_u8()
-    s.px[i + 2] = (sat(p.b) * 255.0 + 0.5).to_u8()
-    s.px[i + 3] = (sat(p.a) * 255.0 + 0.5).to_u8()
+@inline
+fn Sheet.put(mut s: Sheet, i: u64, p: Px) { px_put(mut s.px.items.slice_mut(i, i + 4), p) }
+@inline(always)
+fn px_put(mut q: [u8], p: Px) requires q.len == 4 {
+    q[0] = (sat(p.r) * 255.0 + 0.5).to_u8()
+    q[1] = (sat(p.g) * 255.0 + 0.5).to_u8()
+    q[2] = (sat(p.b) * 255.0 + 0.5).to_u8()
+    q[3] = (sat(p.a) * 255.0 + 0.5).to_u8()
 }
 
 /// Runs a fragment shader over the sheet: `how` gets the sheet as it was, the middle of the pixel in pixels from the top left,
@@ -208,7 +233,8 @@ pub fn Sheet.shade(mut s: Sheet, how: (Sheet, f32, f32, Px) -> Px) {
     let h = s.h
     let from = Sheet { w, h, px: s.px.clone(), plan: false, mark: 0 }
     for y in 0..h {
-        for x in 0..w { let i = (y * w + x) * 4; s.put(i, how(from, x.to_f32() + 0.5, y.to_f32() + 0.5, from.get(x.to_i64(), y.to_i64()))) }
+        let at = y * w * 4
+        for x in 0..w { let i = at + x * 4; px_put(mut s.px.items.slice_mut(i, i + 4), how(from, x.to_f32() + 0.5, y.to_f32() + 0.5, px_at(from.px.view_of(), i))) }
     }
 }
 
