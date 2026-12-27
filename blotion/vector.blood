@@ -290,7 +290,8 @@ fn Web.lay_mark(mut w: Web, mut f: Frame, d: Tree, i: u64, over: Coat, turn: Mat
 fn Web.lay_inside(mut w: Web, mut f: Frame, d: Tree, i: u64, tag: str, path: Option<Path>, c: Coat, m: Matrix, b: Brush, k: Units, shape: bool) needs { Native, std.sys.Fs } fails { Refused } {
     if path is .Some(p) {
         if !c.seen { return }
-        let r = p.bounds()
+        // Only gradients and patterns ask for the box.
+        let r = if c.fill.starts_with("url") || c.stroke.starts_with("url") { p.bounds() } else { Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
         if shape { w.lay_paint(mut f, d, p, c.clip_odd, "white", 1.0, c.color, r, m, b)?; return }
         let long = d.num(i, "pathLength", 1.0, 0.0)
         if c.first { w.lay_line(mut f, d, p, long, c, r, m, b)? }
@@ -474,7 +475,7 @@ fn Web.lay_line(mut w: Web, mut f: Frame, d: Tree, p: Path, length: f64, c: Coat
 /// Fills a path with a colour or a gradient. `r` is the box gradients count from.
 fn Web.lay_paint(mut w: Web, mut f: Frame, d: Tree, p: Path, even_odd: bool, paint: str, opacity: f64, current: Px, r: Place, m: Matrix, b: Brush) needs { Native, std.sys.Fs } fails { Refused } {
     if paint == "none" || paint == "" || paint == "transparent" { return }
-    let key = std.hash.wymix(std.hash.wyhash(std.bytes.of_str(p.to_d()).view_of(), if even_odd { 11 } else { 12 }), key_of(7, [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i]))
+    let key = std.hash.wymix(p.key(if even_odd { 11 } else { 12 }), key_of(7, [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i]))
     let look = Look { opacity: b.opacity * opacity, inside: b.clip, radius: b.round }
     let from: Option<u64> = if paint.starts_with("url") { d.dom.find(paint) } else { .None }
     let color = if paint.starts_with("url") { let p = css_split(paint, ' '); if p.len() > 1 { paint_of(p[1], current) } else { Px {} } } else { paint_of(paint, current) }

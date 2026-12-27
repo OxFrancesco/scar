@@ -702,7 +702,7 @@ pub fn Frame.drop_shadow(mut g: Frame, x: f64, y: f64, sigma: f64, c: Ink, opaci
 fn Web.lay_path(mut w: Web, mut f: Frame, p: Path, x: f64, y: f64, even_odd: bool, sigma: f64, c: Px, b: Brush) needs { Native } {
     if c.a <= 0.0 { return }
     let z = b.zoom()
-    let k = std.hash.wymix(std.hash.wyhash(std.bytes.of_str(p.to_d()).view_of(), if even_odd { 3 } else { 5 }) ^ z.to_bits(), sigma.to_bits() ^ 0x1D64_78BD_642F_A076)
+    let k = std.hash.wymix(p.key(if even_odd { 3 } else { 5 }) ^ z.to_bits(), sigma.to_bits() ^ 0x1D64_78BD_642F_A076)
     if w.stamps.get_view(k) is .None {
         let q = if z == 1.0 { Path { d: svg.PathBuf { cmds: p.d.cmds.clone() } } } else { p.each { a, d => (a * z, d * z) } }
         let s = if even_odd { q.fill_even_odd() } else { q.fill() }
