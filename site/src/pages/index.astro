@@ -34,10 +34,11 @@ scar render edit.json out.mp4`;
 const react = `./setup.sh react
 ./scar.sh react src/index.tsx render out.mp4 --comp Main`;
 
-// Without scripts or WebGL the canvas has three cuts that are open already. They join up along lines without a width.
-const lens = ([x0, y0]: number[], [x1, y1]: number[]) => [1, -1].flatMap((side) => Array.from({ length: 17 }, (_, i) => { const p = side > 0 ? i / 16 : 1 - i / 16, u = 2 * p - 1; return [x0! + (x1! - x0!) * p + side * 3.1 * (1 - u * u) ** 1.35, y0! + (y1! - y0!) * p]; }));
-const three = [lens([78.5, 7], [68.5, 93]), lens([90, 12], [82, 95]), lens([98.5, 10], [93, 83])];
-const open = `polygon(${[...three.flatMap((l) => [...l, l[0]!]), three[1]![0]!, three[0]![0]!].map(([x, y]) => `${x!.toFixed(2)}% ${y!.toFixed(2)}%`).join(",")})`;
+// Without scripts or WebGL the canvas has cuts that are open already, clear of the headline. They join up along lines without a width.
+const lens = ([x0, y0]: number[], [x1, y1]: number[], half: number) => [1, -1].flatMap((side) => Array.from({ length: 17 }, (_, i) => { const p = side > 0 ? i / 16 : 1 - i / 16, u = 2 * p - 1; return [x0! + (x1! - x0!) * p + side * half * (1 - u * u) ** 1.35, y0! + (y1! - y0!) * p]; }));
+const opened = (cuts: number[][][]) => `polygon(${[...cuts.flatMap((l) => [...l, l[0]!]), ...cuts.slice(0, -1).reverse().map((l) => l[0]!)].map(([x, y]) => `${x!.toFixed(2)}% ${y!.toFixed(2)}%`).join(",")})`;
+const open = opened([lens([84.5, 9], [76.5, 91], 2.9), lens([91.8, 9], [83.8, 91], 2.9), lens([99, 9], [91, 91], 2.9)]);
+const openSmall = opened([lens([97, 13], [87, 46], 3.4), lens([97, 51], [86, 86], 3.4)]);
 
 const short = (s: number) => s < 10 ? s.toFixed(1) : String(Math.round(s));
 const title = "Scar: make videos with code, without a browser";
@@ -72,7 +73,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   </head>
   <body>
     <header class="hero">
-      <div class="under"><video class="behind" style={`--open: ${open}`} muted loop playsinline preload="none" poster="/videos/reel.webp" data-src="/videos/reel.mp4" aria-hidden="true" tabindex="-1"></video></div>
+      <div class="under"><video class="behind" style={`--open: ${open}; --open-small: ${openSmall}`} muted loop playsinline preload="none" poster="/videos/reel.webp" data-src="/videos/reel.mp4" aria-hidden="true" tabindex="-1"></video></div>
       <canvas aria-hidden="true"></canvas>
       <div class="top">
         <span class="name"><img src="/icon.svg" width="28" height="28" alt="" />Scar</span>
@@ -196,6 +197,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   /* Without scripts or WebGL, the cuts are open already and nothing moves. */
   html:not(.cloth) .under { z-index: 0; filter: drop-shadow(0 0 1px var(--foreground)) }
   html:not(.cloth) .behind { clip-path: var(--open) }
+  @media (max-width: 699px) { html:not(.cloth) .behind { clip-path: var(--open-small) } }
   .js:not(.cloth):not(.flat) .behind { visibility: hidden }
   .cloth .hero { background: none }
   .cloth .hero canvas { opacity: 1 }
@@ -204,7 +206,7 @@ const about = "Scar renders videos from code or from one JSON file, without a br
   .top a { pointer-events: auto; background: var(--background); color: var(--foreground) }
   .name { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em }
   .name img { display: block }
-  h1 { position: relative; margin: auto 0; padding: 0 var(--edge); font-family: "Inter Variable", "Inter Large Fallback", sans-serif; font-weight: 600; font-size: min(15.8vw, 27svh, 270px); line-height: 0.98; letter-spacing: -0.055em; pointer-events: none }
+  h1 { position: relative; margin: auto 0; padding: 0 var(--edge); font-family: "Inter Variable", "Inter Large Fallback", sans-serif; font-weight: 600; font-size: min(13.9vw, 27svh, 270px); line-height: 0.98; letter-spacing: -0.055em; pointer-events: none }
   h1 span { display: inline-block }
   /* The first word of each line has a set width, so the second one doesn't move when Inter arrives. */
   @media (min-width: 700px) { h1 span:first-child { width: 2.421em } h1 br + span { width: 1.89em } }

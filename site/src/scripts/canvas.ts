@@ -73,6 +73,30 @@ function film(hero: HTMLElement) {
   if (document.readyState === "complete") first(); else addEventListener("load", first, { once: true });
 }
 
+type Line = [[number, number], [number, number]];
+/** The cuts that are there at the start. They keep clear of the headline, so it can be read on every picture of the video. */
+export function opening(title: HTMLElement, canvas: HTMLElement): Line[] {
+  const box = canvas.getBoundingClientRect(), w = box.width, h = box.height;
+  const words = [...title.querySelectorAll("span")].map((s) => { const r = document.createRange(); r.selectNodeContents(s); const b = r.getBoundingClientRect(); return { right: b.right - box.left, top: b.top - box.top, bottom: b.bottom - box.top }; });
+  const wide = ([a, b]: Line) => Math.min(Math.hypot((a[0] - b[0]) * w, (a[1] - b[1]) * h) * 0.085, 74);
+  // The cloth beside a cut moves too, so a little more than the opening stays free.
+  const clear = (l: Line) => Array.from({ length: 33 }, (_, i) => i / 32).every((p) => {
+    const y = (l[0][1] + (l[1][1] - l[0][1]) * p) * h, x = (l[0][0] + (l[1][0] - l[0][0]) * p) * w - wide(l) * (1 - (2 * p - 1) ** 2) ** 1.35 - 16;
+    return words.every((t) => y < t.top || y > t.bottom || x > t.right);
+  });
+  const row = (from: number, to: number, lean: number, most: number) => {
+    const lines: Line[] = [];
+    for (let right = 0.985; lines.length < most;) {
+      const l: Line = [[right, from], [right - lean, to]];
+      if (!clear(l)) break;
+      lines.unshift(l); right -= (wide(l) * 2 + 22) / w;
+    }
+    return lines;
+  };
+  if (w < 700) return [[0.12, 0.46], [0.5, 0.86]].flatMap(([from, to]) => [0.16, 0.11, 0.06, 0.02].map((lean) => row(from!, to!, lean, 1)).find((l) => l.length) ?? []);
+  return [[0.08, 0.92], [0.13, 0.85], [0.19, 0.77]].map(([from, to]) => row(from!, to!, 0.08, 3)).reduce((best, l) => l.length > best.length ? l : best);
+}
+
 export function start(hero: HTMLElement) {
   const page = document.documentElement.classList;
   film(hero);
@@ -197,10 +221,7 @@ function cloth(hero: HTMLElement): boolean {
   void document.fonts.load('600 100px "Inter Variable"', "Make videos").finally(() => {
     fit(); if (!gl.isContextLost()) page.add("cloth");
     new ResizeObserver(fit).observe(canvas);
-    const first: [[number, number], [number, number]][] = w < 700
-      ? [[[0.94, 0.12], [0.76, 0.5]], [[0.93, 0.5], [0.72, 0.87]]]
-      : [[[0.785, 0.07], [0.685, 0.93]], [[0.9, 0.12], [0.82, 0.95]], [[0.985, 0.1], [0.93, 0.83]]];
-    first.forEach(([a, b], i) => setTimeout(() => slice(a, b), still.matches ? 0 : 450 + [0, 210, 370][i]!));
+    opening(title, canvas).forEach(([a, b], i) => setTimeout(() => slice(a, b), still.matches ? 0 : 450 + [0, 210, 370][i]!));
   });
   return true;
 }
