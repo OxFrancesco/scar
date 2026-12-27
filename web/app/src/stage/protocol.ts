@@ -1,5 +1,6 @@
 // What the page and its two workers say to each other. Every question has a number and gets one answer, or an error in words.
 import type { Facts, Play } from "../../../core/core.ts"
+import type { Footage } from "../../../media/src/bytes.ts"
 import type { Part } from "../../../words/src/make.ts"
 import type { ModelId } from "../../../words/src/models.ts"
 
@@ -16,7 +17,7 @@ export interface Exported { readonly name: string; readonly bytes: number; reado
 export interface StageCalls {
   screen: { args: { canvas: OffscreenCanvas; height: number }; done: void }
   size: { args: { height: number }; done: void }
-  add: { args: { name: string; file: Blob }; done: Known }
+  add: { args: { name: string; file: Footage }; done: Known }
   drop: { args: { name: string }; done: void }
   /** A whole small file for the core: a transcript, a font. */
   give: { args: { name: string; bytes: Uint8Array }; done: void }
@@ -37,7 +38,7 @@ export interface StageCalls {
 }
 /** The worker for sound. */
 export interface EarsCalls {
-  add: { args: { name: string; file: Blob }; done: Known }
+  add: { args: { name: string; file: Footage }; done: Known }
   drop: { args: { name: string }; done: void }
   levels: { args: { name: string }; done: Float32Array; say: number }
   plays: { args: { plays: ReadonlyArray<Play>; files: ReadonlyArray<string>; fps: number }; done: void }

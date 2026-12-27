@@ -2,7 +2,8 @@
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { Drawer, Popover } from "effect/ui/kit"
+import { Button as KitButton, Drawer, Popover } from "effect/ui/kit"
+import { Pc } from "../../../core/pc.ts"
 import { Act, act } from "../page/acts.ts"
 import { Bench, type Part, type Size, isOpen } from "../page/lanes.ts"
 import { clock, picture, ticking } from "../page/picture.ts"
@@ -10,13 +11,17 @@ import { TextPage } from "../page/text.ts"
 import { Export, ExportHere, type Ready } from "../services/Export.ts"
 import { type Chosen, Footage, FootageHere, type Kind } from "../services/Footage.ts"
 import { Nobody } from "../services/Later.ts"
+import { PcLayers } from "../services/Pc.ts"
 import { Fix, Problem, size as bytesOf } from "../services/Problem.ts"
 import { type Project, Projects, ProjectsHere } from "../services/Projects.ts"
 import { Stage } from "../services/Stage.ts"
 import { type Facts, Studio } from "../services/Studio.ts"
 import { Words, WordsHere } from "../services/Words.ts"
 import { type Icon, IconOf, iconText } from "./icons.ts"
-import { Button, Field, Pick, Place, Slider, Switch } from "./kit.ts"
+import { Action, Button, Field, Pick, Place, RadioCards, Slider, Switch } from "./kit.ts"
+
+/** Present when `scar edit` serves this page from the user's computer. Consumes `#key=` before `init` reads the hash. */
+const pc = Pc.connect()
 
 // ---- what the page knows
 
@@ -31,12 +36,12 @@ const Video = Schema.Struct({ id: Schema.String, name: Schema.String, when: Sche
 const Notice = Schema.Struct({ title: Schema.String, words: Schema.String, fix: Fix, undo: Schema.Boolean })
 const Panel = Schema.Literals(["add", "sound", "captions", "words", "layer", "export"])
 type Panel = typeof Panel.Type
-const Making = UiSchema.TaggedEnum({ Choosing: {}, Running: { part: Schema.Number, speed: Schema.Number }, Finished: { bytes: Schema.Number, name: Schema.String } })
+const Making = UiSchema.TaggedEnum({ Choosing: {}, Running: { part: Schema.Number, speed: Schema.Number }, Finished: { bytes: Schema.Number, name: Schema.String, folder: Schema.String } })
 const Model = Schema.Struct({
   screen: Schema.Literals(["videos", "opening", "gathering", "editor"]), videos: Schema.NullOr(Schema.Array(Video)), facts: Schema.NullOr(FactsModel), size: Schema.Literals(["phone", "fold", "wide"]),
   panel: Schema.NullOr(Panel), /** The panel that was open last. It keeps its contents while it goes. */ last: Panel, all: Schema.Boolean, lanes: Schema.Boolean, float: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })), notice: Schema.NullOr(Notice), gathering: Schema.NullOr(Schema.Struct({ name: Schema.String, missing: Schema.Array(Schema.String) })),
   /** A title was just made: its panel opens as soon as it's chosen. */
-  naming: Schema.Boolean, height: Schema.Number, making: Making, models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean })), voice: Voice, /** What's said is being written down. */ writing: Schema.NullOr(Schema.Struct({ loading: Fetching, part: Schema.Number })), sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
+  naming: Schema.Boolean, height: Schema.Number, draft: Schema.Boolean, making: Making, models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean, note: Schema.String })), voice: Voice, /** What's said is being written down. */ writing: Schema.NullOr(Schema.Struct({ loading: Fetching, part: Schema.Number })), sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
 })
 type Model = typeof Model.Type
 
@@ -45,8 +50,8 @@ const Message = UiSchema.TaggedEnum({
   LoadedVideos: { videos: Schema.Array(Video) }, ChangedFacts: { facts: FactsModel }, ChangedSize: { size: Model.fields.size }, PressedOpen: {}, PressedVideo: { id: Schema.String }, PressedRemove: { id: Schema.String, name: Schema.String }, PressedBack: {}, DroppedFiles: { files: Files }, DraggedOver: { over: Schema.Boolean },
   Opened: { id: Schema.String }, NeedsFiles: { name: Schema.String, missing: Schema.Array(Schema.String) }, ChoseNothing: {}, Failed: { title: Schema.String, words: Schema.String, fix: Fix }, FailedOpen: { title: Schema.String, words: Schema.String, fix: Fix }, Removed: { name: Schema.String },
   Acted: { act: Act }, OpenedPanel: { panel: Panel }, ClosedPanel: {}, PressedAdd: { kind: Schema.Literals(["video", "music", "picture", "transcript"]) }, ToggledCuts: {}, ToggledLanes: { open: Schema.Boolean }, Floated: { at: Model.fields.float },
-  Slid: { of: Schema.Literals(["voice", "music"]), at: Schema.Number, done: Schema.Boolean }, PickedHeight: { height: Schema.Number }, PressedExport: {}, Progressed: { part: Schema.Number, speed: Schema.Number }, Exported: { bytes: Schema.Number, name: Schema.String }, PressedStop: {}, PressedSave: {}, PressedShare: {},
-  LoadedModels: { models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean })) }, PickedVoice: { voice: Voice }, PressedWrite: { voice: Voice }, HeardMore: { loading: Fetching, part: Schema.Number }, HeardAll: {}, PressedQuiet: {},
+  Slid: { of: Schema.Literals(["voice", "music"]), at: Schema.Number, done: Schema.Boolean }, PickedHeight: { height: Schema.Number }, PickedDraft: { draft: Schema.Boolean }, PressedExport: {}, Progressed: { part: Schema.Number, speed: Schema.Number }, Exported: { bytes: Schema.Number, name: Schema.String, folder: Schema.String }, PressedStop: {}, PressedSave: {}, PressedShare: {},
+  LoadedModels: { models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean, note: Schema.String })) }, PickedVoice: { voice: Voice }, PressedWrite: { voice: Voice }, HeardMore: { loading: Fetching, part: Schema.Number }, HeardAll: {}, PressedQuiet: {},
   PressedFix: {}, ClosedNotice: {}, ClosedVideo: {}, Did: {},
 })
 type Message = typeof Message.Type
@@ -105,17 +110,17 @@ class DoAct extends Command.Service<DoAct>()("scar/DoAct", { args: { act: Act },
   }) }))
 }
 let ready: Ready | undefined
-class RunExport extends Command.Service<RunExport>()("scar/RunExport", { args: { height: Schema.Number }, success: Message, mode: "switch", stream: true }) {
+class RunExport extends Command.Service<RunExport>()("scar/RunExport", { args: { height: Schema.Number, draft: Schema.Boolean }, success: Message, mode: "switch", stream: true }) {
   static readonly layer = this.toLayer(Effect.gen(function* () {
     const studio = yield* Studio
-    return ({ height }) => Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
+    return ({ height, draft }) => Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
       let told = 0
-      yield* studio.export(height, (p) => { if (performance.now() - told > 200) { told = performance.now(); Queue.offerUnsafe(queue, Message.Progressed({ part: p.part, speed: p.speed })) } }).pipe(Effect.match({ onSuccess: (r) => { ready = r; return Message.Exported({ bytes: r.file.size, name: r.name }) }, onFailure: failed }), Effect.flatMap((m) => Queue.offer(queue, m)), Effect.andThen(Queue.end(queue)))
+      yield* studio.export(height, (p) => { if (performance.now() - told > 200) { told = performance.now(); Queue.offerUnsafe(queue, Message.Progressed({ part: p.part, speed: p.speed })) } }, draft).pipe(Effect.match({ onSuccess: (r) => { ready = r; return Message.Exported({ bytes: r.bytes, name: r.name, folder: r.folder ?? "" }) }, onFailure: failed }), Effect.flatMap((m) => Queue.offer(queue, m)), Effect.andThen(Queue.end(queue)))
     }))
   }))
 }
 class LoadModels extends Command.Service<LoadModels>()("scar/LoadModels", { success: Message }) {
-  static readonly layer = this.toLayer(Effect.gen(function* () { const words = yield* Words; return () => words.models.pipe(Effect.map((models) => Message.LoadedModels({ models }))) }))
+  static readonly layer = this.toLayer(Effect.gen(function* () { const words = yield* Words; return () => words.models.pipe(Effect.map((models) => Message.LoadedModels({ models: models.map((m) => ({ id: m.id, bytes: m.bytes, here: m.here, note: m.note ?? "" })) }))) }))
 }
 class RunWrite extends Command.Service<RunWrite>()("scar/RunWrite", { args: { voice: Voice }, success: Message, mode: "switch", stream: true }) {
   static readonly layer = this.toLayer(Effect.gen(function* () {
@@ -202,16 +207,20 @@ const panelOf = (h: H, f: Facts, m: Model, out: { readonly bytes: number; readon
     case "add": return [h.div.class("grid").children(...([["title", "Title", says(Act.Title())], ["music", "Music", Message.PressedAdd({ kind: "music" })], ["picture", "Picture", Message.PressedAdd({ kind: "picture" })], ["video", "Video", Message.PressedAdd({ kind: "video" })], ["words", "Transcript", Message.PressedAdd({ kind: "transcript" })]] as const).map(([icon, label, press]) => h.div.key(icon).children(Place(h, { icon, label, press, tint: true }))))]
     case "sound": { const at = (of: "voice" | "music", v: number) => m.sliding?.of === of ? m.sliding.at : Math.round(Math.min(1, v) * 100), slide = (of: "voice" | "music", label: string, v: number) => Slider(h, { key: of, label, value: at(of, v), says: at(of, v) ? String(at(of, v)) : "Off", move: (at) => Message.Slid({ of, at, done: false }), done: (at) => Message.Slid({ of, at, done: true }) })
       return [slide("voice", f.speech ? "Voice" : "Video", f.voice), f.song ? slide("music", "Music", f.music) : Button(h, { label: "Add music", icon: "music", kind: "secondary", press: Message.PressedAdd({ kind: "music" }) }), f.song ? Switch(h, { label: "Quieter while someone speaks", on: f.duck, toggle: (on) => says(Act.Duck({ on })) }) : null] }
-    case "captions": return [Switch(h, { label: "Captions", on: f.captions, toggle: (on) => says(Act.Captions({ on })) }), ...(f.captions ? [h.div.class("looks").attrs({ role: "radiogroup", "aria-label": "Look" }).children(...LOOKS.map((n, i) => h.button.key(n).attrs({ type: "button", role: "radio", "aria-checked": f.look === i ? "true" : "false" }).on("click", says(Act.Look({ look: i }))).children(h.span.class(`sample look-${i}`).children(h.span("Fold"), h.b("it")), h.span(n)))), Pick(h, { key: "place", label: "Place", value: f.place, items: SPOTS, pick: (v) => says(Act.CaptionsAt({ at: spotOf(v) })) })] : [])]
+    case "captions": return [Switch(h, { label: "Captions", on: f.captions, toggle: (on) => says(Act.Captions({ on })) }), ...(f.captions ? [RadioCards(h, { key: "looks", className: "looks", label: "Look", value: String(f.look), items: LOOKS.map((n, i) => ({ value: String(i), label: n, content: [h.span.class(`sample look-${i}`).children(h.span("Fold"), h.b("it")), h.span(n)] })), pick: (v) => says(Act.Look({ look: Number(v) })) }), Pick(h, { key: "place", label: "Place", value: f.place, items: SPOTS, pick: (v) => says(Act.CaptionsAt({ at: spotOf(v) })) })] : [])]
     case "words": return m.writing ? [progress(h, m.writing), Button(h, { label: "Stop", kind: "secondary", press: Message.PressedQuiet() })] : [
       h.p.class("quiet").children("Scar can write down what's said, so you cut the video by its words. The sound stays on this device."),
-      h.div.class("choices").attrs({ role: "radiogroup", "aria-label": "How" }).children(...m.models.map((x) => h.button.key(x.id).attrs({ type: "button", role: "radio", "aria-checked": m.voice === x.id ? "true" : "false" }).on("click", Message.PickedVoice({ voice: x.id })).children(h.b(x.id === "fast" ? "Quick" : "More exact"), h.span(x.id === "fast" ? "A minute of talk takes 8 to 20 seconds." : "A minute of talk takes about 30 seconds. Gets more names and filler words right, and needs a newer device."), h.small(x.here ? "Already on this device" : `Fetches ${bytesOf(x.bytes)} once, from huggingface.co`)))),
+      RadioCards(h, { key: "voices", className: "choices", label: "How", value: m.voice, items: m.models.map((x) => ({ value: x.id, label: x.id === "fast" ? "Quick" : "More exact", content: [h.b(x.id === "fast" ? "Quick" : "More exact"), h.span(x.id === "fast" ? "A minute of talk takes 8 to 20 seconds." : "A minute of talk takes about 30 seconds. Gets more names and filler words right, and needs a newer device."), h.small(x.note || (x.here ? "Already on this device" : `Fetches ${bytesOf(x.bytes)} once, from huggingface.co`))] })), pick: (v) => Message.PickedVoice({ voice: v === "better" ? "better" : "fast" }) }),
       Button(h, { label: "Write down the words", kind: "default", press: Message.PressedWrite({ voice: m.voice }) }), Button(h, { label: "Open a transcript", kind: "secondary", press: Message.PressedAdd({ kind: "transcript" }) })]
     case "layer": { const l = f.layer; if (!l) return []; return l.kind === "title" ? [Field(h, { mount: Whole({}), label: "Title", value: l.text === " " ? "" : l.text, update: (text) => says(Act.Text({ text })), enter: Message.ClosedPanel() }), Pick(h, { key: "place", label: "Place", value: l.at, items: SPOTS, pick: (v) => says(Act.Place({ at: spotOf(v) })) })] : [h.div.class("row").children(h.span(l.text), h.span.class("num").children(`${l.seconds.toFixed(1)} s`)), Button(h, { label: "Delete", icon: "bin", kind: "secondary", remove: true, press: says(Act.Erase()) })] }
     case "export": return Making.match(m.making, {
-      Choosing: () => [h.div.class("row").children(h.span(out.name), h.span.class("num").children(`about ${bytesOf(out.bytes)}`)), Pick(h, { key: "height", label: "Size", value: String(heightFor(m, f)), items: heights(f), pick: (v) => Message.PickedHeight({ height: Number(v) }) }), Button(h, { label: "Export", kind: "default", press: Message.PressedExport() })],
+      Choosing: () => pc
+        ? [h.div.class("row").children(h.span(out.name), h.span.class("num").children(`${f.width}x${f.height}`)), Pick(h, { key: "quality", label: "Quality", value: m.draft ? "draft" : "full", items: [["full", "Full"], ["draft", "Draft"]], pick: (v) => Message.PickedDraft({ draft: v === "draft" }) }), Button(h, { label: "Export", kind: "default", press: Message.PressedExport() })]
+        : [h.div.class("row").children(h.span(out.name), h.span.class("num").children(`about ${bytesOf(out.bytes)}`)), Pick(h, { key: "height", label: "Size", value: String(heightFor(m, f)), items: heights(f), pick: (v) => Message.PickedHeight({ height: Number(v) }) }), Button(h, { label: "Export", kind: "default", press: Message.PressedExport() })],
       Running: ({ part, speed }) => [h.div.class("row").children(h.span("Exporting"), h.span.class("num").children(`${Math.floor(part * 100)}%`)), h.div.class("meter").attrs({ role: "progressbar", "aria-label": "Export", "aria-valuenow": String(Math.floor(part * 100)) }).children(h.i.style({ transform: `scaleX(${part.toFixed(4)})` })), h.p.class("quiet").children(speed > 0.02 && part > 0.01 ? left(f.seconds * (1 - part) / speed) : "Keep this page open until it's done."), Button(h, { label: "Stop", kind: "secondary", press: Message.PressedStop() })],
-      Finished: ({ bytes, name }) => [h.div.class("row").children(h.span(name), h.span.class("num").children(bytesOf(bytes))), h.div.class("beside").children(Button(h, { label: "Save", kind: "default", press: Message.PressedSave() }), out.shares && Button(h, { label: "Share", icon: "share", kind: "secondary", press: Message.PressedShare() }))],
+      Finished: ({ bytes, name, folder }) => folder
+        ? [h.div.class("row").children(h.span(name), bytes > 0 ? h.span.class("num").children(bytesOf(bytes)) : null), h.p.class("quiet").children(`Saved in ${folder}`)]
+        : [h.div.class("row").children(h.span(name), h.span.class("num").children(bytesOf(bytes))), h.div.class("beside").children(Button(h, { label: "Save", kind: "default", press: Message.PressedSave() }), out.shares && Button(h, { label: "Share", icon: "share", kind: "secondary", press: Message.PressedShare() }))],
     })
     default: return []
   }
@@ -238,13 +247,13 @@ const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
     f.speech && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`The words end at ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Go on", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f).map((t) => h.span.key(t.id).children(Button(h, t))))),
     h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.missing.length > 0 && h.div.class("lost").children(h.b(f.asks ? `Your browser asks before it opens ${some} again` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Open it" : "Choose the file", kind: "secondary", press: Message.PressedFix() })))),
     wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),
-    m.size === "phone" && f.speech && h.button.class("handle").key("handle").attrs({ type: "button", "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
+    m.size === "phone" && f.speech && KitButton(h, { props: { disabled: false }, onPress: Message.Did() }).class("handle").key("handle").attrs({ "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
     part("track"), (wide || !f.speech || m.size === "fold") && part("all"), !wide && part("roller"), !wide && thumb(h, f, m), panels(h, f, m, out))
 }
 const videos = (h: H, m: Model) => h.main.key("videos").class("videos").children(
   h.header.class("top").children(h.div.class("mark").children(h.img.attrs({ src: "icon.svg", alt: "", width: "28", height: "28" }), h.span.class("name").children("Scar"))),
   h.div.class("begin").children(Button(h, { label: "Open a video", kind: "default", press: Message.PressedOpen() })),
-  h.ul(...(m.videos ?? []).map((v) => h.li.key(v.id).children(h.button.class("video").attr("type", "button").on("click", Message.PressedVideo({ id: v.id })).children(h.span.class("poster").children(v.poster ? h.img.attrs({ src: v.poster, alt: "" }) : null), h.b(v.name), h.small(`${v.when}, `, h.span.class("num").children(clock(v.seconds, false)))), Button(h, { label: `Delete ${v.name}`, icon: "bin", only: true, press: Message.PressedRemove({ id: v.id, name: v.name }) })))))
+  h.ul(...(m.videos ?? []).map((v) => h.li.key(v.id).children(Action(h, { className: "video", press: Message.PressedVideo({ id: v.id }), children: [h.span.class("poster").children(v.poster ? h.img.attrs({ src: v.poster, alt: "" }) : null), h.b(v.name), h.small(v.seconds > 0 ? `${v.when}, ` : v.when, v.seconds > 0 ? h.span.class("num").children(clock(v.seconds, false)) : null)] }), !pc && Button(h, { label: `Delete ${v.name}`, icon: "bin", only: true, press: Message.PressedRemove({ id: v.id, name: v.name }) })))))
 const gathering = (h: H, m: Model) => h.main.key("gathering").class("gather").children(
   h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(m.gathering!.name))),
   h.div.class("begin").children(h.p("This video also needs these files:"), h.ul(...m.gathering!.missing.map((n) => h.li.key(n).children(n))), Button(h, { label: "Choose the files", kind: "default", press: Message.PressedOpen() })))
@@ -255,7 +264,7 @@ const outOf = (f: Facts, m: Model) => { const height = heightFor(m, f), width = 
 
 const AppParts = Html.component({ name: "App", model: Model, message: Message }).make({
   init: ($) => {
-    const id = decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, last: "add", all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, making: Making.Choosing(), models: [], voice: "fast", writing: null, sliding: null, over: false }
+    const id = (pc ? Pc.asked() : undefined) ?? decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, last: "add", all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, draft: false, making: Making.Choosing(), models: [], voice: "fast", writing: null, sliding: null, over: false }
     return $.set(m).run(LoadVideos.make()).run(...(id ? [OpenVideo.make({ id })] : []))
   },
   update: {
@@ -277,7 +286,7 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     PressedAdd: ($, { kind }) => $.evolve({ panel: null, notice: null }).run(AddFiles.make({ kind, files: null, found: false })),
     ToggledCuts: ($) => $.evolve({ all: (a) => !a }), ToggledLanes: ($, { open }) => $.evolve({ lanes: open }), Floated: ($, { at }) => $.evolve({ float: at }),
     Slid: ($, { of, at, done }) => $.evolve({ sliding: done ? null : { of, at } }).run(DoAct.make({ act: of === "voice" ? Act.Voice({ to: at, done }) : Act.Music({ to: at, done }) })),
-    PickedHeight: ($, { height }) => $.evolve({ height }), PressedExport: ($) => $.model.facts ? $.evolve({ making: Making.Running({ part: 0, speed: 0 }), notice: null }).run(RunExport.make({ height: heightFor($.model, $.model.facts) })) : $.model,
+    PickedHeight: ($, { height }) => $.evolve({ height }), PickedDraft: ($, { draft }) => $.evolve({ draft }), PressedExport: ($) => $.model.facts ? $.evolve({ making: Making.Running({ part: 0, speed: 0 }), notice: null }).run(RunExport.make({ height: heightFor($.model, $.model.facts), draft: $.model.draft })) : $.model,
     Progressed: ($, p) => $.model.making._tag === "Running" ? $.evolve({ making: Making.Running(p) }) : $.model, Exported: ($, r) => $.evolve({ making: Making.Finished(r), panel: "export", last: "export" }), PressedStop: ($) => $.evolve({ making: Making.Choosing() }).run(Command.interrupt(RunExport)),
     PressedSave: ($) => $.run(HandOver.make({ share: false })), PressedShare: ($) => $.run(HandOver.make({ share: true })), ClosedNotice: ($) => $.evolve({ notice: null }),
     PressedFix: ($) => { const n = $.model.notice, f = $.model.facts; if (n?.undo) return $.evolve({ notice: null }).run(RemoveVideo.make({ id: "", name: "", back: true })); if (n?.fix === "export") return $.evolve({ notice: null, panel: "export", last: "export" }); if (f?.asks && !n) return $.run(AllowFiles.make()); return $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files: null, found: true })) },
@@ -296,7 +305,9 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
 })
 void IconOf
 
-/** Everything answers from this device. A cloud answer to one of these takes its place here, and nowhere else. */
+/** Everything answers from this device, or from `scar edit` on this computer. A cloud answer takes its place here, and nowhere else. */
 const Here = Layer.mergeAll(ProjectsHere, FootageHere, WordsHere, Nobody)
-const Machine = Studio.layer.pipe(Layer.provideMerge(ExportHere), Layer.provideMerge(Stage.layer), Layer.provideMerge(Here))
+const Machine = pc
+  ? Studio.layer.pipe(Layer.provideMerge(PcLayers(pc)), Layer.provideMerge(Stage.layer))
+  : Studio.layer.pipe(Layer.provideMerge(ExportHere), Layer.provideMerge(Stage.layer), Layer.provideMerge(Here))
 export const App = AppParts.pipe(Component.provide(Layer.mergeAll(LoadVideos.layer, OpenFiles.layer, OpenVideo.layer, CloseVideo.layer, RemoveVideo.layer, AddFiles.layer, AllowFiles.layer, DoAct.layer, RunExport.layer, HandOver.layer, LoadModels.layer, RunWrite.layer).pipe(Layer.provideMerge(Machine))))

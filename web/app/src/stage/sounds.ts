@@ -1,11 +1,12 @@
 // The finished mix of a timeline. web/media reads the sound of each file.
 import { Effect, Exit, Scope } from "effect"
 import type { Facts, Play } from "../../../core/core.ts"
+import type { Footage } from "../../../media/src/bytes.ts"
 import { type Heard, listen } from "../../../media/src/heard.ts"
 
 export interface Sound extends Pick<Heard, "sound" | "levels"> { readonly facts: Facts; readonly playable: boolean; readonly codec: string; readonly close: () => void }
 
-export const openSound = async (file: Blob): Promise<Sound> => {
+export const openSound = async (file: Footage): Promise<Sound> => {
   const scope = Effect.runSync(Scope.make()), close = () => void Effect.runPromise(Scope.close(scope, Exit.void))
   const h = await Effect.runPromise(Effect.provideService(listen(file), Scope.Scope, scope)).catch((e: unknown) => { close(); throw e })
   const { codec, channels, rate, length, playable } = h.info

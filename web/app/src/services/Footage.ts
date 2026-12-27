@@ -1,16 +1,26 @@
 // Files of a video, named by what's in them. Where the bytes are is this service's business alone: here, on the person's own device.
 import { Context, Effect, Layer } from "effect"
 import { type Known, sumOf } from "../../../core/core.ts"
+import type { PcFile } from "../../../core/pc.ts"
+import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import { type Problem, problem } from "./Problem.ts"
 import * as Store from "./Store.ts"
 
+export type { MediaFile }
 /** Footage by its content: the same on every device, and in the `files` of the timeline. */
 export type Ref = Known
-/** A file somebody chose, with the handle that finds it again where the browser gives one. */
-export interface Chosen { readonly file: File; readonly handle?: FileSystemFileHandle | undefined }
+/** A file somebody chose: from the browser, or straight from the computer when served by `scar edit`. */
+export type Chosen =
+  | { readonly file: File; readonly handle?: FileSystemFileHandle | undefined }
+  | { readonly pc: PcFile; readonly media: MediaFile }
+export const chosenName = (c: Chosen) => "pc" in c ? c.pc.name : c.file.name
+export const chosenMedia = (c: Chosen): MediaFile => "pc" in c ? c.media : c.file
 /** Where it stands: ready, waiting for the person's yes, or nowhere to be found. */
-export type Found = { readonly at: "here"; readonly file: File } | { readonly at: "asks" } | { readonly at: "gone" }
+export type Found = { readonly at: "here"; readonly file: MediaFile } | { readonly at: "asks" } | { readonly at: "gone" }
 export type Kind = "video" | "music" | "picture" | "transcript" | "any"
+export type Wanted =
+  | { readonly kind: "font"; readonly family: string; readonly src: string; readonly bytes: Uint8Array }
+  | { readonly kind: "file"; readonly bytes: Uint8Array }
 
 interface Shape {
   readonly choose: (kind: Kind, several: boolean) => Effect.Effect<ReadonlyArray<Chosen>, Problem>
@@ -19,6 +29,12 @@ interface Shape {
   /** Asks the browser for files it wants a yes for. Has to come from a press. */
   readonly allow: (refs: ReadonlyArray<Ref>) => Effect.Effect<void, Problem>
   readonly remove: (ref: Ref) => Effect.Effect<void, Problem>
+  /** How the computer names this file in a timeline, when served by `scar edit`. */
+  readonly srcOf?: (ref: Ref) => string | undefined
+  /** Fetches a small file or font the core asked for, when served by `scar edit`. */
+  readonly want?: (project: string, name: string) => Effect.Effect<Wanted | undefined, Problem>
+  /** Reads a chosen text file's bytes, whether from the browser or from the computer. */
+  readonly readBytes?: (c: Chosen) => Effect.Effect<Uint8Array, Problem>
 }
 export class Footage extends Context.Service<Footage, Shape>()("scar/Footage") {}
 
@@ -30,7 +46,7 @@ type Picker = (o: object) => Promise<FileSystemFileHandle[]>
 interface Permitted { queryPermission?: (o: object) => Promise<PermissionState>; requestPermission?: (o: object) => Promise<PermissionState> }
 interface Row extends Ref { readonly handle?: FileSystemFileHandle | undefined; readonly blob?: Blob; readonly copied?: boolean }
 
-const picked = async (kind: Kind, several: boolean): Promise<ReadonlyArray<Chosen>> => {
+export const picked = async (kind: Kind, several: boolean): Promise<ReadonlyArray<Chosen>> => {
   const types = TYPES[kind], open = (window as { showOpenFilePicker?: Picker }).showOpenFilePicker
   if (open) {
     const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", any: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
@@ -54,7 +70,9 @@ const local = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: bro
 
 export const FootageHere = Layer.succeed(Footage, Footage.of({
   choose: (kind, several) => local(() => picked(kind, several)),
-  add: Effect.fn("Footage.add")(function* ({ file, handle }: Chosen) {
+  add: Effect.fn("Footage.add")(function* (c: Chosen) {
+    if ("pc" in c) return { sum: c.pc.sum, size: c.pc.size, name: c.pc.name }
+    const { file, handle } = c
     const ref = yield* local(() => sumOf(file, file.name)), row: Row = handle ? { ...ref, handle } : file.size <= SMALL ? { ...ref, blob: file } : ref
     yield* Store.put("footage", row)
     if (!handle && file.size > SMALL) yield* Effect.forkDetach(local(() => copy(file, ref.sum)).pipe(Effect.flatMap((copied) => copied ? Store.put("footage", { ...row, copied }) : Effect.void), Effect.ignore))

@@ -29,6 +29,14 @@ export const Slider = <M>(h: H<M>, o: { readonly key: string; readonly label: st
 export const Pick = <M>(h: H<M>, o: { readonly key: string; readonly label: string; readonly value: string; readonly items: ReadonlyArray<readonly [value: string, label: string]>; readonly pick: (v: string) => M }) =>
   RadioGroup(h, { key: o.key, props: { value: o.value, items: o.items.map(([value, label]) => ({ value, label })) }, onEmit: { Picked: ({ value }) => o.pick(value) }, view: (g) => g.root(h.div.class("pick").attr("aria-label", o.label)).children(...o.items.map(([value, label]) => g.radio({ element: h.button.key(value), value }).children(label))) })
 
+/** A radio group whose options draw their own content (such as caption looks or speech models). */
+export const RadioCards = <M>(h: H<M>, o: { readonly key: string; readonly className: string; readonly label: string; readonly value: string; readonly items: ReadonlyArray<{ readonly value: string; readonly label: string; readonly content: ReadonlyArray<unknown> }>; readonly pick: (v: string) => M }) =>
+  RadioGroup(h, { key: o.key, props: { value: o.value, items: o.items.map(({ value, label }) => ({ value, label })) }, onEmit: { Picked: ({ value }) => o.pick(value) }, view: (g) => g.root(h.div.class(o.className).attr("aria-label", o.label)).children(...o.items.map((item) => g.radio({ element: h.button.key(item.value), value: item.value }).children(...item.content as never[]))) })
+
+/** A clickable surface (such as a video row) using the kit's button primitive. */
+export const Action = <M>(h: H<M>, o: { readonly className: string; readonly press: M; readonly children: ReadonlyArray<unknown> }) =>
+  Press(h, { props: { disabled: false }, onPress: o.press }).class(o.className).children(...o.children as never[])
+
 export const Field = <M>(h: H<M>, o: { readonly label: string; readonly value: string; readonly update: (v: string) => M; readonly enter?: M; readonly mount?: Mount.Issued<M, never, HTMLInputElement> }) => {
   const field = o.mount ? h.input.onMount(o.mount) : h.input, f = Input(h, { element: field.class("field").attrs({ "aria-label": o.label, autocomplete: "off", enterkeyhint: "done" }), props: { value: o.value }, onUpdate: ({ value }) => o.update(value) })
   return o.enter === undefined ? f : h.form.class("contents").on("submit", o.enter).children(f)

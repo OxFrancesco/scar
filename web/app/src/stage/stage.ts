@@ -2,6 +2,7 @@
 import { Effect, Exit, Scope } from "effect"
 import { CLEAR, Core, type Facts, type Place, SOURCE } from "../../../core/core.ts"
 import { Draw, type Picture } from "../../../draw/draw.ts"
+import type { Footage } from "../../../media/src/bytes.ts"
 import { fail } from "../../../media/src/errors.ts"
 import type { Disk } from "../../../media/src/mp4.ts"
 import { Previews } from "../../../media/src/previews.ts"
@@ -10,9 +11,9 @@ import { open, type Playing, type Source } from "../../../media/src/source.ts"
 import { answer, type Known, type StageCalls } from "./protocol.ts"
 import { mix, openSound, type Sound } from "./sounds.ts"
 
-interface Video { readonly kind: "video"; readonly file: Blob; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", Reader>> }
-interface Photo { readonly kind: "picture"; readonly file: Blob; readonly image: ImageBitmap }
-type Held = Video | Photo | { readonly kind: "sound"; readonly file: Blob }
+interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", Reader>> }
+interface Photo { readonly kind: "picture"; readonly file: Footage; readonly image: ImageBitmap }
+type Held = Video | Photo | { readonly kind: "sound"; readonly file: Footage }
 
 const files = new Map<string, Held>(), facts = new Map<string, Facts | string>(), whole = new Map<string, Uint8Array>()
 let module: Promise<WebAssembly.Module> | undefined, full = false, canvas: OffscreenCanvas | undefined, core: Core | undefined, draw: Draw | undefined, scale = 0, height = 720, text = ""
@@ -226,9 +227,12 @@ const { tell } = answer<StageCalls>({
   size: (a) => inTurn(async () => { height = a.height; await fit(); again() }),
   add: async ({ name, file }): Promise<Known> => {
     await letGo(name)
-    if (file.type.startsWith("image/")) {
-      const image = await createImageBitmap(file, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" }).catch(() => { throw fail("unreadable", "This picture can't be read") })
-      const f: Facts = { kind: "picture", width: image.width, height: image.height, codec: file.type.slice(6), alpha: /png|webp|avif|gif/.test(file.type) }
+    const isImage = file instanceof Blob ? file.type.startsWith("image/") : /\.(png|jpe?g|webp|avif|gif)$/i.test(file.name ?? "")
+    if (isImage) {
+      const blob = file instanceof Blob ? file : await fetch(file.url, file.headers ? { headers: { ...file.headers } } : undefined).then((r) => { if (!r.ok) throw fail("unreadable", "This picture can't be read"); return r.blob() })
+      const image = await createImageBitmap(blob, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" }).catch(() => { throw fail("unreadable", "This picture can't be read") })
+      const mime = blob.type || `image/${(file instanceof Blob ? "" : file.name ?? "").split(".").pop()?.toLowerCase() ?? "png"}`
+      const f: Facts = { kind: "picture", width: image.width, height: image.height, codec: mime.slice(6), alpha: /png|webp|avif|gif/.test(mime) }
       files.set(name, { kind: "picture", file, image }); facts.set(name, f); core?.facts(name, f)
       return { facts: f, playable: true, codec: f.codec! }
     }

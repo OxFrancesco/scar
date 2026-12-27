@@ -4,8 +4,8 @@ import type { ExportProgress } from "../stage/protocol.ts"
 import { type Problem, explain, noRoom, problem } from "./Problem.ts"
 import { Stage } from "./Stage.ts"
 
-export interface Order { readonly name: string; readonly height: number; readonly width: number; readonly fps: number; readonly seconds: number; /** Names the edit: a stopped export goes on only when it's still the same. */ readonly print: string }
-export interface Ready { readonly file: File; readonly name: string }
+export interface Order { readonly projectId: string; readonly name: string; readonly height: number; readonly width: number; readonly fps: number; readonly seconds: number; /** Names the edit: a stopped export goes on only when it's still the same. */ readonly print: string; readonly draft?: boolean | undefined }
+export interface Ready { readonly file?: File | undefined; readonly name: string; readonly bytes: number; readonly folder?: string | undefined }
 interface Shape {
   /** About how large it will be. */
   readonly bytes: (o: Order) => number
@@ -27,9 +27,9 @@ export const ExportHere = Layer.effect(Export, Effect.gen(function* () {
       const lock = yield* Effect.promise(async () => navigator.wakeLock?.request("screen").catch(() => undefined))
       yield* pictures.ask("export", { name: o.name, height: o.height, print: o.print }, { say: on }).pipe(Effect.mapError((x) => explain(x, "export")), Effect.ensuring(Effect.promise(async () => { await lock?.release().catch(() => {}) })))
       const file = yield* Effect.tryPromise({ try: async () => (await (await (await navigator.storage.getDirectory()).getDirectoryHandle("exports")).getFileHandle(o.name)).getFile(), catch: (x) => explain(x, "export") })
-      return { file: new File([file], o.name, { type: "video/mp4" }), name: o.name }
+      return { file: new File([file], o.name, { type: "video/mp4" }), name: o.name, bytes: file.size }
     }),
-    save: (r) => Effect.sync(() => { const a = document.createElement("a"), url = URL.createObjectURL(r.file); a.href = url; a.download = r.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60e3) }),
-    share: (r) => Effect.promise(() => navigator.share({ files: [r.file] }).then(() => true, () => false)),
+    save: (r) => Effect.sync(() => { if (!r.file) return; const a = document.createElement("a"), url = URL.createObjectURL(r.file); a.href = url; a.download = r.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60e3) }),
+    share: (r) => r.file ? Effect.promise(() => navigator.share({ files: [r.file!] }).then(() => true, () => false)) : Effect.succeed(false),
   })
 }))
