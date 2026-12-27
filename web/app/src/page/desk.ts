@@ -31,6 +31,10 @@ export class Desk {
   readonly missing = new Set<string>()
   /** What went wrong with the last change, in the core's words. */
   refused = ""
+  /** Files the core asked for with the last change. */
+  wants: ReadonlyArray<string> = []
+  /** Brings the font that titles and captions are written in. False when it can't be had. */
+  letters: () => Promise<boolean> = async () => true
   private vel = 0; private spring: Mover | null = null; private hold = ""; private holds = 0; private changes = 0; private mine = { undo: false, redo: false }
   private readonly ears = new Set<(k: News) => void>(); private readonly off: () => void; private said: Map<string, ReturnType<typeof spoken> extends Map<string, infer A> ? A : never> | undefined
   private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
@@ -120,7 +124,7 @@ export class Desk {
   /** What can be taken back is the core's to say. Changes of others are theirs to undo. */
   count() { const all = this.core.past().filter((p) => p.who === "me"); this.mine = { undo: all.some((p) => !p.undone), redo: all.some((p) => p.undone) } }
   private taken(a: Answer): boolean {
-    if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
+    this.wants = a.wants; if (!a.ok) { this.refused = a.errors[0]?.message ?? ""; return false }
     this.refused = ""; const before = this.view; this.view = viewOf(this.core, (src) => this.facts.get(src)?.seconds ?? 0); this.dirty = true
     if (before.words.length !== this.view.words.length || before.recordings !== this.view.recordings) this.said = undefined
     return true

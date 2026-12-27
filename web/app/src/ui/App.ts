@@ -34,7 +34,8 @@ const Making = UiSchema.TaggedEnum({ Choosing: {}, Running: { part: Schema.Numbe
 const Model = Schema.Struct({
   screen: Schema.Literals(["videos", "opening", "gathering", "editor"]), videos: Schema.NullOr(Schema.Array(Video)), facts: Schema.NullOr(FactsModel), size: Schema.Literals(["phone", "fold", "wide"]),
   panel: Schema.NullOr(Panel), all: Schema.Boolean, lanes: Schema.Boolean, float: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })), notice: Schema.NullOr(Notice), gathering: Schema.NullOr(Schema.Struct({ name: Schema.String, missing: Schema.Array(Schema.String) })),
-  height: Schema.Number, making: Making, sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
+  /** A title was just made: its panel opens as soon as it's chosen. */
+  naming: Schema.Boolean, height: Schema.Number, making: Making, sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
 })
 type Model = typeof Model.Type
 
@@ -94,7 +95,12 @@ class AllowFiles extends Command.Service<AllowFiles>()("scar/AllowFiles", { succ
   static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return () => studio.allow.pipe(Effect.match({ onSuccess: () => Message.Did(), onFailure: failed })) }))
 }
 class DoAct extends Command.Service<DoAct>()("scar/DoAct", { args: { act: Act }, success: Message }) {
-  static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return ({ act: a }) => Effect.sync(() => { const d = studio.now()?.desk; if (d) act(d, a); return Message.Did() }) }))
+  static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return ({ act: a }) => Effect.gen(function* () {
+    const d = studio.now()?.desk; if (!d) return Message.Did()
+    // Written things need their font first. It comes by itself after a video opens, so this rarely waits.
+    if ((a._tag === "Title" || a._tag === "Captions") && !(yield* Effect.promise(d.letters))) return Message.Failed({ title: "The font didn't load", words: "Check your connection, then try again. Your cuts are saved.", fix: "none" })
+    act(d, a); return Message.Did()
+  }) }))
 }
 let ready: Ready | undefined
 class RunExport extends Command.Service<RunExport>()("scar/RunExport", { args: { height: Schema.Number }, success: Message, mode: "switch", stream: true }) {
@@ -127,6 +133,8 @@ const MountText = Mount.makeStream("scar/Text", { args: { all: Schema.Boolean } 
     const page = yield* Effect.acquireRelease(Effect.sync(() => new TextPage(now.desk, node, { grip: iconText("grip"), onLayer: () => Queue.offerUnsafe(queue, Message.OpenedPanel({ panel: "layer" })), onWord: () => {}, onFloat: (at) => { const f = at && { x: Math.round(at.x), y: Math.round(at.y) }, k = JSON.stringify(f); if (k !== told) { told = k; Queue.offerUnsafe(queue, Message.Floated({ at: f })) } } })), (p) => Effect.sync(() => p.close()))
     page.showAll(all); yield* Stream.runForEach(changes, ({ all }) => Effect.sync(() => page.showAll(all)))
   })))
+/** A new title's words are all chosen, so typing replaces them. */
+const Whole = Mount.make("scar/Whole", { args: {} }, (node: HTMLInputElement) => Effect.sync((): Message => { node.select(); return Message.Did() }))
 /** Files dropped anywhere on the page, with the handles that find them again. */
 const WatchDrops = Mount.makeStream("scar/Drops", { args: {} }, (_node: HTMLElement) =>
   Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
@@ -184,7 +192,7 @@ const panelOf = (h: H, f: Facts, m: Model, out: { readonly bytes: number; readon
     case "sound": { const at = (of: "voice" | "music", v: number) => m.sliding?.of === of ? m.sliding.at : Math.round(Math.min(1, v) * 100), slide = (of: "voice" | "music", label: string, v: number) => Slider(h, { key: of, label, value: at(of, v), says: at(of, v) ? String(at(of, v)) : "Off", move: (at) => Message.Slid({ of, at, done: false }), done: (at) => Message.Slid({ of, at, done: true }) })
       return [slide("voice", f.speech ? "Voice" : "Video", f.voice), f.song ? slide("music", "Music", f.music) : Button(h, { label: "Add music", icon: "music", kind: "secondary", press: Message.PressedAdd({ kind: "music" }) }), f.song ? Switch(h, { label: "Quieter while someone speaks", on: f.duck, toggle: (on) => says(Act.Duck({ on })) }) : null] }
     case "captions": return [Switch(h, { label: "Captions", on: f.captions, toggle: (on) => says(Act.Captions({ on })) }), ...(f.captions ? [h.div.class("looks").attrs({ role: "radiogroup", "aria-label": "Look" }).children(...LOOKS.map((n, i) => h.button.key(n).attrs({ type: "button", role: "radio", "aria-checked": f.look === i ? "true" : "false" }).on("click", says(Act.Look({ look: i }))).children(h.span.class(`sample look-${i}`).children(h.span("Fold"), h.b("it")), h.span(n)))), Pick(h, { key: "place", label: "Place", value: f.place, items: SPOTS, pick: (v) => says(Act.CaptionsAt({ at: spotOf(v) })) })] : [])]
-    case "layer": { const l = f.layer; if (!l) return []; return l.kind === "title" ? [Field(h, { label: "Title", value: l.text === " " ? "" : l.text, update: (text) => says(Act.Text({ text })), enter: Message.ClosedPanel() }), Pick(h, { key: "place", label: "Place", value: l.at, items: SPOTS, pick: (v) => says(Act.Place({ at: spotOf(v) })) })] : [h.div.class("row").children(h.span(l.text), h.span.class("num").children(`${l.seconds.toFixed(1)} s`)), Button(h, { label: "Delete", icon: "bin", kind: "secondary", remove: true, press: says(Act.Erase()) })] }
+    case "layer": { const l = f.layer; if (!l) return []; return l.kind === "title" ? [Field(h, { mount: Whole({}), label: "Title", value: l.text === " " ? "" : l.text, update: (text) => says(Act.Text({ text })), enter: Message.ClosedPanel() }), Pick(h, { key: "place", label: "Place", value: l.at, items: SPOTS, pick: (v) => says(Act.Place({ at: spotOf(v) })) })] : [h.div.class("row").children(h.span(l.text), h.span.class("num").children(`${l.seconds.toFixed(1)} s`)), Button(h, { label: "Delete", icon: "bin", kind: "secondary", remove: true, press: says(Act.Erase()) })] }
     case "export": return Making.match(m.making, {
       Choosing: () => [h.div.class("row").children(h.span(out.name), h.span.class("num").children(`about ${bytesOf(out.bytes)}`)), Pick(h, { key: "height", label: "Size", value: String(heightFor(m, f)), items: heights(f), pick: (v) => Message.PickedHeight({ height: Number(v) }) }), Button(h, { label: "Export", kind: "default", press: Message.PressedExport() })],
       Running: ({ part, speed }) => [h.div.class("row").children(h.span("Exporting"), h.span.class("num").children(`${Math.floor(part * 100)}%`)), h.div.class("meter").attrs({ role: "progressbar", "aria-label": "Export", "aria-valuenow": String(Math.floor(part * 100)) }).children(h.i.style({ transform: `scaleX(${part.toFixed(4)})` })), h.p.class("quiet").children(speed > 0.02 && part > 0.01 ? left(f.seconds * (1 - part) / speed) : "Keep this page open until it's done."), Button(h, { label: "Stop", kind: "secondary", press: Message.PressedStop() })],
@@ -231,12 +239,12 @@ const outOf = (f: Facts, m: Model) => { const height = heightFor(m, f), width = 
 
 const AppParts = Html.component({ name: "App", model: Model, message: Message }).make({
   init: ($) => {
-    const id = decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, all: false, lanes: isOpen(), float: null, notice: null, gathering: null, height: 0, making: Making.Choosing(), sliding: null, over: false }
+    const id = decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), panel: null, all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, making: Making.Choosing(), sliding: null, over: false }
     return $.set(m).run(LoadVideos.make()).run(...(id ? [OpenVideo.make({ id })] : []))
   },
   update: {
     LoadedVideos: ($, { videos }) => $.evolve({ videos }), ChangedSize: ($, { size }) => $.model.size === size ? $.model : $.evolve({ size, panel: null }), Did: ($) => $.model, DraggedOver: ($, { over }) => $.evolve({ over }),
-    ChangedFacts: ($, { facts }) => $.evolve({ facts, ...(facts.sel !== "layer" && $.model.panel === "layer" ? { panel: null } : {}) }),
+    ChangedFacts: ($, { facts }) => { const named = $.model.naming && facts.sel === "layer"; return $.evolve({ facts, ...(named ? { naming: false, panel: "layer" as const } : facts.sel !== "layer" && $.model.panel === "layer" ? { panel: null } : {}) }) },
     PressedOpen: ($) => $.evolve({ notice: null }).run(OpenFiles.make({ files: null, more: $.model.screen === "gathering" })),
     DroppedFiles: ($, { files }) => $.model.screen === "editor" ? $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files, found: ($.model.facts?.missing.length ?? 0) > 0 })) : $.evolve({ notice: null, ...($.model.screen === "videos" ? { screen: "opening" as const } : {}) }).run(OpenFiles.make({ files, more: $.model.screen === "gathering" })),
     PressedVideo: ($, { id }) => $.evolve({ screen: "opening", notice: null }).run(OpenVideo.make({ id })),
@@ -246,7 +254,7 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     FailedOpen: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, screen: $.model.screen === "gathering" ? "gathering" : "videos" }).run(Address.make({ id: null }), LoadVideos.make()),
     PressedBack: ($) => $.evolve({ screen: "videos", gathering: null, panel: null, notice: null }).run(CloseVideo.make(), Address.make({ id: null })),
     PressedRemove: ($, { id, name }) => $.run(RemoveVideo.make({ id, name, back: false })), Removed: ($, { name }) => $.evolve({ notice: { title: `${name} is deleted`, words: "The file itself stays where it is.", fix: "none", undo: true } }).run(LoadVideos.make()),
-    Acted: ($, { act }) => $.evolve({ panel: act._tag === "Title" ? "layer" : act._tag === "Erase" || act._tag === "Done" ? null : $.model.panel }).run(DoAct.make({ act })),
+    Acted: ($, { act }) => $.evolve({ naming: act._tag === "Title", panel: act._tag === "Title" || act._tag === "Erase" || act._tag === "Done" ? null : $.model.panel }).run(DoAct.make({ act })),
     OpenedPanel: ($, { panel }) => $.evolve({ panel: $.model.panel === panel ? null : panel }), ClosedPanel: ($) => $.evolve({ panel: null, ...($.model.making._tag === "Finished" ? { making: Making.Choosing() } : {}) }),
     PressedAdd: ($, { kind }) => $.evolve({ panel: null, notice: null }).run(AddFiles.make({ kind, files: null, found: false })),
     ToggledCuts: ($) => $.evolve({ all: (a) => !a }), ToggledLanes: ($, { open }) => $.evolve({ lanes: open }), Floated: ($, { at }) => $.evolve({ float: at }),

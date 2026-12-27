@@ -40,7 +40,7 @@ export class TextPage {
   private follow() {
     const v = this.d.view, t = this.d.time + 0.04; let best = -1; for (let i = 0; i < v.words.length; i++) { const w = v.words[i]!; if (!w.at) continue; if (w.at.start > t) break; best = i }
     const e = best < 0 ? null : this.spans.get(v.keys[best]!) ?? null; if (e === this.cur) return
-    this.cur?.classList.remove("now"); e?.classList.add("now"); this.cur = e; if (e && !this.dragging && !this.handling) this.show(e)
+    for (const x of this.doc.querySelectorAll(".now")) if (x !== e) x.classList.remove("now"); e?.classList.add("now"); this.cur = e; if (e && !this.dragging && !this.handling) this.show(e)
   }
   /** Rolls to the spoken word when it's leaving, whoever moved the playhead. */
   private show(e: HTMLElement) {

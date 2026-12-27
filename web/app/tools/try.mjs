@@ -25,7 +25,7 @@ for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide
     ok("as long as the file", near(await total(), 48, 1), await p.locator(".clock").innerText().then((t) => t.replace(/\s+/g, " ")))
     ok("the picture is drawn", await until(async () => (await state()).drawn > 0)); await wait(800); await s.shot(`${size}-open`)
     // ---- scrub
-    const [px, py] = await mid(p.locator(".picture")), one = await picture(); await drag([[px + 60, py], [px - 60, py]], { still: 60 }); await wait(700); const t1 = await now(), two = await picture(); ok("a drag over the picture goes through the video", t1 > 1, `${t1} s`); ok("and shows another picture", one !== two)
+    const [px, py] = await mid(p.locator(".picture")), one = await picture(); await drag([[px - 60, py], [px + 60, py]], { still: 60 }); await wait(700); const t1 = await now(), two = await picture(); ok("a drag over the picture goes through the video", t1 > 1, `${t1} s`); ok("and shows another picture", one !== two)
     await press("Play"); const heard = await until(async () => { const a = await state(); return a.playing && a.sound > 0.001 && a }); ok("it plays, with sound", heard, heard && `loudness ${heard.sound.toFixed(4)}`); await wait(1500); await press("Pause"); const t2 = await now(); ok("the clock went on", t2 > t1 + 1, `${t2} s`); const played = (await state()).played; ok("pictures came while playing", played.shown > 15, JSON.stringify(played))
     // ---- words
     const word = (t, i = 0) => p.locator(".doc .w", { hasText: new RegExp(`^${t}$`) }).nth(i), before = await state()

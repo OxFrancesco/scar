@@ -24,6 +24,6 @@ export const explain = (e: unknown, doing: string, name = "the file"): Problem =
     case "disk full": return problem("There's no room on this device", "Delete something, then export again. What's finished is kept and goes on from there.", "export")
     case "disk": return problem("This browser can't save here", "It doesn't let pages keep files, as in a private window. Open Scar in a normal window.")
     case "stopped": return problem("Stopped", "What's finished is kept. Export again to go on from there.", "export")
-    case "broken": return problem(`Scar couldn't ${doing}`, `Load the page again. Your video is saved. (${said})`)
+    case "broken": console.error(`${doing}: ${said}`); return problem(`Scar couldn't ${doing}`, "Load the page again and try once more. Your cuts are saved.")
   }
 }

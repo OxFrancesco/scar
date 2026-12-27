@@ -60,6 +60,9 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const wasm = new Map<boolean, Promise<WebAssembly.Module>>()
     const coreFor = (text: string) => Effect.tryPromise({ try: async () => { const full = /"type"\s*:\s*"html"/.test(text); let m = wasm.get(full); if (!m) wasm.set(full, m = WebAssembly.compileStreaming(fetch(full ? "core.wasm" : "core-small.wasm"))); return new Core(await WebAssembly.instantiate(await m, {})) }, catch: (e) => explain(e, "start") })
     let inter: Promise<Uint8Array> | undefined
+    /** Text that names no font gets Inter, under the name the core looks for it. */
+    const INTER = "/usr/share/fonts/inter/InterVariable.ttf"
+    const letters = async (core: Core) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(INTER, b); stage.pictures.tell("give", { name: INTER, bytes: b }) }
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
     const load = (core: Core, text: string, give: (name: string) => boolean, past: ReadonlyArray<Happened> = []) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, { past }); const done = new Set<string>()
@@ -67,7 +70,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          if (/InterVariable\.ttf$/.test(w)) { const b = await (inter ??= fetch("inter.ttf").then(async (r) => new Uint8Array(await r.arrayBuffer()))); core.file(w, b); stage.pictures.tell("give", { name: w, bytes: b }); any = true } else if (give(w)) any = true
+          if (w === INTER) { await letters(core).then(() => { any = true }, () => { inter = undefined }) } else if (give(w)) any = true
         }
         if (!any) break; a = core.load(text, { past })
       }
@@ -88,7 +91,9 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const kept = yield* Store.get<{ sum: string; levels: Float32Array }>("levels", ref.sum).pipe(Effect.orElseSucceed(() => undefined)), levels = kept?.levels ?? (yield* stage.ears.ask("levels", { name }))
       if (!kept) yield* Store.put("levels", { sum: ref.sum, levels }).pipe(Effect.ignore)
       if (open !== o) return
-      o.desk.levels.set(name, levels); o.desk.core.levels(name, levels); o.desk.reload(); o.desk.tell("files")
+      o.desk.levels.set(name, levels); o.desk.core.levels(name, levels)
+      // Cuts go into the quiet beside a word, so the worker has to know where that is too.
+      stage.pictures.tell("give", { name: `${name} levels`, bytes: new Uint8Array(levels.buffer.slice(0), levels.byteOffset, levels.byteLength) }); o.desk.reload(); o.desk.again(); o.desk.tell("files")
     }).pipe(Effect.ignore)
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>) {
       yield* closeNow
@@ -98,7 +103,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const off = desk.on((k) => { if (k === "edit" || k === "time") later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden") void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       seen.desk = desk; open = { ...o, release: () => { off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
-      told = ""; kept = 0; tell(); later(true); return { open: project.id } as Opened
+      desk.letters = () => letters(core).then(() => true, () => { inter = undefined; return false }); void desk.letters(); told = ""; kept = 0; tell(); later(true); return { open: project.id } as Opened
     })
 
     // ---- saving, by itself

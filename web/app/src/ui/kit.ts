@@ -1,4 +1,5 @@
 // The design system's controls on Effect UI's headless ones: four buttons in three sizes, and what the panels need.
+import type { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button as Press, Input, RadioGroup, Slider as Slide, Switch as Flip } from "effect/ui/kit"
 import { type Icon, IconOf } from "./icons.ts"
@@ -28,7 +29,7 @@ export const Slider = <M>(h: H<M>, o: { readonly key: string; readonly label: st
 export const Pick = <M>(h: H<M>, o: { readonly key: string; readonly label: string; readonly value: string; readonly items: ReadonlyArray<readonly [value: string, label: string]>; readonly pick: (v: string) => M }) =>
   RadioGroup(h, { key: o.key, props: { value: o.value, items: o.items.map(([value, label]) => ({ value, label })) }, onEmit: { Picked: ({ value }) => o.pick(value) }, view: (g) => g.root(h.div.class("pick").attr("aria-label", o.label)).children(...o.items.map(([value, label]) => g.radio({ element: h.button.key(value), value }).children(label))) })
 
-export const Field = <M>(h: H<M>, o: { readonly label: string; readonly value: string; readonly update: (v: string) => M; readonly enter?: M }) => {
-  const f = Input(h, { element: h.input.class("field").attrs({ "aria-label": o.label, autocomplete: "off", enterkeyhint: "done" }), props: { value: o.value }, onUpdate: ({ value }) => o.update(value) })
+export const Field = <M>(h: H<M>, o: { readonly label: string; readonly value: string; readonly update: (v: string) => M; readonly enter?: M; readonly mount?: Mount.Issued<M, never, HTMLInputElement> }) => {
+  const field = o.mount ? h.input.onMount(o.mount) : h.input, f = Input(h, { element: field.class("field").attrs({ "aria-label": o.label, autocomplete: "off", enterkeyhint: "done" }), props: { value: o.value }, onUpdate: ({ value }) => o.update(value) })
   return o.enter === undefined ? f : h.form.class("contents").on("submit", o.enter).children(f)
 }
