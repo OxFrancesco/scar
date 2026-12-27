@@ -14,7 +14,7 @@ struct Grade { name: str, amount: f64, tone: Option<blotion.Tone> }
 @derive(Copy)
 struct Move { kind: u64, seconds: f64 }
 
-/// `at` is where it starts to the hair, and `first` the frame that comes nearest. `from` and `to` are seconds of the file. `join` is the
+/// `at` is where it starts to the hair, and `first` the frame that comes nearest: there its picture and its sound begin with `from`. `from` and `to` are seconds of the file. `join` is the
 /// transition it comes in with, and `lap` how long that takes.
 struct Clip { id: str, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
 

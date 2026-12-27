@@ -21,7 +21,8 @@ clips, at = [], 0.0
 for c in t["clips"]:
     p = os.path.join(base, c["src"]); _, _, rate, has, lag = probe(p); speed = c.get("speed", 1)
     long = (c["out"] - c["in"]) / speed
-    clips.append(dict(c, at=at, long=long, rate=rate, speed=speed, first=int(np.floor(at * fps + .5)), has=has, lag=lag)); at += long
+    first = int(np.floor(at * fps + .5))  # a clip begins on the nearest frame, picture and sound together
+    clips.append(dict(c, at=first / fps, long=long, rate=rate, speed=speed, first=first, has=has, lag=lag)); at += long
 end = int(np.floor(at * fps + .5))
 print(f"{len(raw)} frames, {end} expected")
 

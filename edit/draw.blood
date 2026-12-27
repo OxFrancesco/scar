@@ -135,13 +135,14 @@ fn Stage.words_of(s: Stage, l: Layer) -> Vec<blotion.Caption> needs { std.sys.Fs
     let o: Vec<blotion.Caption> = []
     for c in s.t.clips {
         if c.src != l.of { continue }
+        let begin = c.first.to_f64() / s.t.fps.to_f64()
         for w in words {
             // A word belongs to the clip its middle is in.
             let mid = (w.startMs + w.endMs) / 2000.0
             if mid < c.from || mid >= c.to { continue }
             let a = std.num.max(w.startMs / 1000.0, c.from)
             let b = std.num.min(w.endMs / 1000.0, c.to)
-            o.push(blotion.Caption { text: w.text.clone(), startMs: (c.at + (a - c.from) / c.speed) * 1000.0, endMs: (c.at + (b - c.from) / c.speed) * 1000.0, timestampMs: .None, confidence: .None })
+            o.push(blotion.Caption { text: w.text.clone(), startMs: (begin + (a - c.from) / c.speed) * 1000.0, endMs: (begin + (b - c.from) / c.speed) * 1000.0, timestampMs: .None, confidence: .None })
         }
     }
     o
@@ -268,12 +269,12 @@ fn Stage.graded(s: Stage, mut f: blotion.Frame, g: Option<Grade>, lut: Option<u6
     if g is .Some(q) { if q.tone is .Some(t) { f.tone(t, .None) }; if lut is .Some(i) { f.lut(s.luts[i].1, q.amount) } }
 }
 
-/// The file's second for frame `n`, kept inside of what the clip uses, so no picture from beyond a cut slips in.
-fn Stage.moment(s: Stage, n: u64, start: f64, from: f64, to: f64, speed: f64) -> f64 {
+/// The file's second for the `k`th frame of a clip or layer, kept inside of what the clip uses, so no picture from beyond a cut slips in.
+fn Stage.moment(s: Stage, k: u64, from: f64, to: f64, speed: f64) -> f64 {
     let fps = s.t.fps.to_f64()
     // Blotion looks this far ahead, so rounding never shows the picture before.
     let ahead = 0.5 / fps - 0.0002
-    let at = from + (n.to_f64() / fps - start) * speed + ahead
+    let at = from + k.to_f64() / fps * speed + ahead
     std.num.max(std.num.min(at, to - 0.001), from + 0.0005) - ahead
 }
 
@@ -281,10 +282,11 @@ fn Stage.moment(s: Stage, n: u64, start: f64, from: f64, to: f64, speed: f64) ->
 fn Stage.clip(s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { blotion.Native } fails { blotion.Refused } {
     let c = s.t.clips[i]
     let fps = s.t.fps.to_f64()
-    let t = n.to_f64() / fps - c.at
+    // Counted in whole frames from the clip's first one, so moving a clip changes none of its numbers and a cache knows its pictures again.
+    let t = (n - c.first).to_f64() / fps
     f.clear(blotion.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
     if c.file is .Some(k) {
-        let at = s.moment(n, c.at, c.from, c.to, c.speed)
+        let at = s.moment(n - c.first, c.from, c.to, c.speed)
         s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
     }
     s.graded(mut f, c.grade, s.clip_luts[i])
@@ -300,7 +302,7 @@ fn Stage.draw(mut s: Stage, mut f: blotion.Frame, n: u64) needs { blotion.Native
         let c = s.t.clips[i]
         if n < c.first || n >= c.first + c.frames { continue }
         if any && c.lap > 0.0 {
-            let p = unit((n.to_f64() / fps - c.at + 0.5 / fps) / c.lap)
+            let p = unit(((n - c.first).to_f64() + 0.5) / fps / c.lap)
             let g = f.open_solid()
             s.clip(mut g, i, n)?
             let smooth = if c.join == "fade" || c.join == "dissolve" { p } else { blotion.ease(.Cubic).in_out().at(p) }
@@ -314,8 +316,8 @@ fn Stage.draw(mut s: Stage, mut f: blotion.Frame, n: u64) needs { blotion.Native
 
 fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
     let fps = s.t.fps.to_f64()
-    let t = n.to_f64() / fps - s.t.layers[i].start
-    let left = s.t.layers[i].end - s.t.layers[i].start - t
+    let t = (n - s.t.layers[i].first).to_f64() / fps
+    let left = (s.t.layers[i].last - n).to_f64() / fps
     // How far it has come in, or gone out: fast first, then settling.
     let out = blotion.ease(.Cubic).out()
     let (e, x) = (s.t.layers[i].enter, s.t.layers[i].exit)
@@ -332,7 +334,7 @@ fn Stage.layer(mut s: Stage, mut f: blotion.Frame, i: u64, n: u64) needs { bloti
         let .Some(q) = l.file else { return }
         let o = l.shot.box
         let box = blotion.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
-        let at = if l.kind == "video" { s.moment(n, l.start, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
+        let at = if l.kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
         if l.grade is .Some(_) {
             let g = f.open()
             s.lay(mut g, q, s.arts[i].pic, l.shot, at, t, box, 1.0)?
