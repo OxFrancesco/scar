@@ -149,14 +149,14 @@ def begin(*more, name="o.mp4"): return subprocess.Popen([prog, "render", f"{stop
 t = time.time(); begin().wait(); whole = time.time() - t; render(a, base, "--cache", d + "/stopkeep")
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL):
     worst_wait, wrong = 0, []
-    for i in range(24):
+    for i in range(60):
         for x in os.listdir(stop): os.unlink(stop + "/" + x)
         # Every other one takes its pictures from a cache, so that writing the video is most of the work.
         q = begin(*(["--cache", d + "/stopkeep"] if i % 2 else [])); time.sleep(random.random() * (0.12 if i % 2 else whole)); q.send_signal(sig); q.communicate(); t = time.time()
         while (left() or running()) and time.time() - t < 5: time.sleep(0.005)
         worst_wait = max(worst_wait, time.time() - t)
         if left() or running() or (os.path.exists(stop + "/o.mp4") and len(pictures(stop + "/o.mp4")) != 360) or [x for x in os.listdir(d + "/stopkeep") if x.startswith(".")]: wrong.append((i, left(), running(), os.listdir(stop)))
-    note(f"24 renders stopped with {sig.name}", not wrong, f"all gone {worst_wait * 1000:.0f} ms later at most" if not wrong else wrong[:2])
+    note(f"60 renders stopped with {sig.name}", not wrong, f"all gone {worst_wait * 1000:.0f} ms later at most" if not wrong else wrong[:2])
 for x in os.listdir(stop): os.unlink(stop + "/" + x)
 # Everything killed at once, the process that tidies up as well. The next render in the folder finds what's left, and only that.
 def kill_all(sig, more=lambda p: True):

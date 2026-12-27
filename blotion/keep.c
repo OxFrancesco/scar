@@ -322,6 +322,10 @@ static int is_piece(const char *s) { return strlen(s) == 69 && all_of(s, 64, isx
 static const char *const ROOMS[2] = {".blotion.", ".blotion-cache."};
 typedef struct { int in, lock; char name[32]; } Room;
 static Room rooms[2] = {{-1, -1, ""}, {-1, -1, ""}};
+// What the process that tidies up has to know: the names of those folders, said before they're made, and the files a render writes at the end.
+// Until all of those are done, none of them is worth keeping.
+typedef struct { struct { char in[PATH_MAX], name[32]; } room[2]; int32_t count; struct { uint64_t dev, ino; char path[PATH_MAX]; } out[4]; } Unfinished;
+static Unfinished *unfinished;
 static int is_room(const char *s, int kind) { size_t n = strlen(ROOMS[kind]); return !strncmp(s, ROOMS[kind], n) && strlen(s) == n + 6 && all_of(s + n, 6, isalnum); }
 // The files a render makes in its folder: the lock, pieces under the number of their first frame, the sound, and pieces on their way in.
 static int is_ours(const char *s) {
@@ -330,8 +334,9 @@ static int is_ours(const char *s) {
 }
 // Removes the folder `name` inside `in` when it's really one of ours, holds nothing else, and nobody is there any more, however long that takes to
 // find out. Without a lock there's no telling, so it stays. Links are never followed: everything goes through the folder that was looked at, and
-// never through a path. `patience` is how many hundredths of a second to wait for the lock.
-static void clear_room(int in, const char *name, int kind, int patience) {
+// never through a path. `patience` is how many hundredths of a second to wait for the lock. `own` is for a folder that's known to be this render's,
+// which may have been stopped before there was a lock.
+static void clear_room(int in, const char *name, int kind, int patience, int own) {
   struct stat top, was, s;
   if (!is_room(name, kind) || fstat(in, &top) || fstatat(in, name, &was, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(was.st_mode) || was.st_uid != geteuid() || was.st_dev != top.st_dev) return;
   int at = openat(in, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -339,16 +344,17 @@ static void clear_room(int in, const char *name, int kind, int patience) {
   int lock = -1, fine = !fstat(at, &s) && s.st_ino == was.st_ino && s.st_dev == was.st_dev;
   if (fine) {
     lock = openat(at, "lock", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    fine = lock >= 0 && !fstat(lock, &s) && S_ISREG(s.st_mode) && s.st_uid == geteuid();
-    while (fine && flock(lock, LOCK_EX | LOCK_NB)) if (patience-- > 0) usleep(10000); else fine = 0;
+    fine = lock >= 0 ? !fstat(lock, &s) && S_ISREG(s.st_mode) && s.st_uid == geteuid() : own && errno == ENOENT;
+    while (fine && lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) if (patience-- > 0) usleep(10000); else fine = 0;
   }
   int again = fine ? dup(at) : -1; DIR *w = again < 0 ? NULL : fdopendir(again); struct dirent *x;
   if (again >= 0 && !w) close(again);
   if (!w) fine = 0;
-  while (fine && (x = readdir(w))) if (strcmp(x->d_name, ".") && strcmp(x->d_name, "..") && (!is_ours(x->d_name) || fstatat(at, x->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid())) fine = 0;
+  while (fine && (x = readdir(w))) if (strcmp(x->d_name, ".") && strcmp(x->d_name, "..") && !(own && !strcmp(x->d_name, "new")) && (!is_ours(x->d_name) || fstatat(at, x->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid())) fine = 0;
   if (fine) {
     rewinddir(w);
     while ((x = readdir(w))) if (is_ours(x->d_name) && strcmp(x->d_name, "lock")) unlinkat(at, x->d_name, 0);
+    if (own) unlinkat(at, "new", 0);
     unlinkat(at, "lock", 0);
     unlinkat(in, name, AT_REMOVEDIR);
   }
@@ -359,15 +365,29 @@ static void clear_room(int in, const char *name, int kind, int patience) {
 static void clear_rooms(int in, int kind) {
   int again = dup(in); DIR *o = again < 0 ? NULL : fdopendir(again); struct dirent *e;
   if (!o) { if (again >= 0) close(again); return; }
-  while ((e = readdir(o))) if (is_room(e->d_name, kind)) clear_room(in, e->d_name, kind, 0);
+  while ((e = readdir(o))) if (is_room(e->d_name, kind)) clear_room(in, e->d_name, kind, 0, 0);
   closedir(o);
 }
 // A new folder inside `d`. Its lock gets its name when it's held already, so nobody ever finds one that's free by chance.
 static int64_t make_room(const char *d, int kind, uint8_t *out, size_t cap) {
   char t[PATH_MAX]; Room *r = &rooms[kind];
-  int k = snprintf(t, sizeof t, "%s%s%sXXXXXX", d, *d && d[strlen(d) - 1] == '/' ? "" : "/", ROOMS[kind]);
-  if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
-  if (!mkdtemp(t)) FAIL("cannot write in %.300s: %s", d, strerror(errno));
+  char name[32]; int k, made = 0;
+  for (int i = 0; i < 100 && !made; i++) {
+    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"; uint8_t dice[6];
+    if (getentropy(dice, sizeof dice)) FAIL("no random numbers: %s", strerror(errno));
+    size_t n = snprintf(name, sizeof name, "%s", ROOMS[kind]);
+    for (int q = 0; q < 6; q++) name[n + q] = letters[dice[q] % 62];
+    name[n + 6] = 0;
+    k = snprintf(t, sizeof t, "%s%s%s", d, *d && d[strlen(d) - 1] == '/' ? "" : "/", name);
+    if (k < 0 || (size_t)k >= sizeof t || (size_t)k > cap) FAIL("the path is too long");
+    // Nobody else has this name, so it may be said before the folder is there. Then a render can be stopped at any moment.
+    struct stat s;
+    if (!lstat(t, &s)) continue;
+    if (unfinished && realpath(d, unfinished->room[kind].in)) memcpy(unfinished->room[kind].name, name, sizeof name);
+    made = !mkdir(t, 0700);
+    if (!made && errno != EEXIST) FAIL("cannot write in %.300s: %s", d, strerror(errno));
+  }
+  if (!made) FAIL("cannot write in %.300s", d);
   r->in = open(d, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   int at = open(t, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
   r->lock = at < 0 ? -1 : openat(at, "new", O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -405,9 +425,6 @@ int64_t blot_keep_room(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
 
 // ---- when a render is stopped
 
-// The files a render writes at the end. Until all of them are done, none of them is worth keeping.
-typedef struct { int32_t count; struct { uint64_t dev, ino; char path[PATH_MAX]; } out[4]; } Unfinished;
-static Unfinished *unfinished;
 static int alive = -1;  // open in every process of this render
 void blot_begun(const char *path) {
   struct stat s;
@@ -418,18 +435,18 @@ void blot_begun(const char *path) {
 // Everything is written.
 void blot_done(void) { if (unfinished) __atomic_store_n(&unfinished->count, 0, __ATOMIC_SEQ_CST); }
 
-static void leave_rooms(int patience) {
+static void leave_rooms(void) {
   for (int i = 0; i < 2; i++) {
     if (rooms[i].in < 0) continue;
     if (rooms[i].lock >= 0) close(rooms[i].lock);
-    clear_room(rooms[i].in, rooms[i].name, i, patience);
+    clear_room(rooms[i].in, rooms[i].name, i, 0, 1);
     close(rooms[i].in);
     rooms[i] = (Room){-1, -1, ""};
   }
 }
 // This render is over, one way or the other.
 void blot_leave_rooms(void) {
-  leave_rooms(0);
+  leave_rooms();
   if (alive >= 0) close(alive);
   alive = -1;
   if (unfinished) munmap(unfinished, sizeof *unfinished);
@@ -451,17 +468,18 @@ void blot_tidy_after(void) {
   for (int s = 1; s < 32; s++) if (s != SIGKILL && s != SIGSTOP && s != SIGSEGV && s != SIGBUS && s != SIGFPE && s != SIGILL && s != SIGABRT) signal(s, SIG_IGN);
   prctl(PR_SET_NAME, "blotion-tidy");
   // It keeps nothing open that belongs to others: no pipe somebody reads until its end, no lock.
-  int keep[3] = {p[0], rooms[0].in, rooms[1].in};
   int nul = open("/dev/null", O_RDWR);
   for (int i = 0; i < 3 && nul >= 0; i++) dup2(nul, i);
   long most = sysconf(_SC_OPEN_MAX);
   DIR *fds = opendir("/proc/self/fd"); struct dirent *e; int open_now[4096], many = 0;
   while (fds && (e = readdir(fds)) && many < 4096) if (isdigit((unsigned char)*e->d_name)) open_now[many++] = atoi(e->d_name);
   if (fds) closedir(fds); else for (int i = 0; i < most && many < 4096; i++) open_now[many++] = i;
-  for (int i = 0; i < many; i++) if (open_now[i] > 2 && open_now[i] != keep[0] && open_now[i] != keep[1] && open_now[i] != keep[2]) close(open_now[i]);
-  rooms[0].lock = rooms[1].lock = -1;
+  for (int i = 0; i < many; i++) if (open_now[i] > 2 && open_now[i] != p[0]) close(open_now[i]);
   while ((n = read(p[0], &c, 1)) > 0 || (n < 0 && errno == EINTR)) {}
-  leave_rooms(500);
+  for (int i = 0; i < 2; i++) {
+    int in = *unfinished->room[i].name ? open(unfinished->room[i].in, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+    if (in >= 0) clear_room(in, unfinished->room[i].name, i, 500, 1);
+  }
   for (int i = 0; i < unfinished->count && i < 4; i++) {
     struct stat s;
     if (!lstat(unfinished->out[i].path, &s) && S_ISREG(s.st_mode) && s.st_dev == unfinished->out[i].dev && s.st_ino == unfinished->out[i].ino) unlink(unfinished->out[i].path);
@@ -553,7 +571,7 @@ int64_t blot_keep_trim(const uint8_t *dir, size_t n, int64_t most) {
   Piece *all = NULL; size_t count = 0, room = 0; int64_t sum = 0;
   if (!o) { if (again >= 0) close(again); if (in >= 0) close(in); return 0; }
   while ((e = readdir(o))) {
-    if (is_room(e->d_name, 1)) { clear_room(in, e->d_name, 1, 0); continue; }
+    if (is_room(e->d_name, 1)) { clear_room(in, e->d_name, 1, 0, 0); continue; }
     if (!is_piece(e->d_name) || fstatat(in, e->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode) || s.st_uid != geteuid()) continue;
     if (count == room) all = realloc(all, (room = room ? room * 2 : 256) * sizeof *all);
     snprintf(all[count].name, sizeof all->name, "%s", e->d_name);
