@@ -38,6 +38,9 @@ fn steps_to(v: std.json.Value, address: str) -> Vec<Step> fails { Stop } {
     o
 }
 
+/// Steps the way problems write them, such as `clips[2].out`.
+fn written(all: Vec<Step>) -> str { let o = ""; for s in all { match s { .Name(k) => { if o != "" { o.push(".") }; o.push(k) }, .At(i) => { o.push("[$i]") } } }; o }
+
 /// The same file with something else at the end of `path`, or without it.
 fn changed(v: std.json.Value, path: Vec<Step>, from: u64, new: Option<std.json.Value>) -> std.json.Value fails { Stop } {
     match path[from] {
@@ -144,7 +147,8 @@ fn split_at(v: std.json.Value, t: Timeline, at: f64) -> (std.json.Value, Vec<str
         if start >= d {
             o = put(put(o, "$l[$i].clip", .Some(.Str { value: second.clone() }))?, "$l[$i].start", .Some(number(start - d)))?
             if end is .Some(e) { o = put(o, "$l[$i].end", .Some(number(e - d)))? }
-        } else if end is .None { o = put(o, "$l[$i].end", .Some(number(c.len)))? }
+        // Without an end it goes on to the clip's, or to the end of its own file when that comes first. That moment stays.
+        } else if end is .None { o = put(o, "$l[$i].end", .Some(number((if l == "layers" { t.layers[i].end } else { t.tracks[i].end }) - c.at)))? }
     } } } }
     (o, [first, second])
 }

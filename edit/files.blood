@@ -6,6 +6,11 @@ pub extern service Probe {
     fn probe(path: [u8], all: i32, mut out: [i64], mut names: [u8]) -> i32 = "edit_probe"
     fn photo(path: [u8], w: i32, h: i32, mut size: [i32]) -> i64 = "edit_photo"
     fn photo_take(h: i64, mut out: [u8]) = "edit_photo_take"
+    fn same(a: [u8], b: [u8]) -> i32 = "edit_same"
+    fn odd(path: [u8]) -> i32 = "edit_odd"
+    fn writable(folder: [u8]) -> i32 = "edit_writable"
+    fn replace(from: [u8], to: [u8]) -> i32 = "edit_replace"
+    fn hold(folder: [u8]) -> i32 = "edit_hold"
 }
 
 /// What a file holds. `name` is how the timeline writes it. Sizes are upright. `offset` is how much later its pictures start than Blotion
@@ -53,10 +58,111 @@ fn File.length(f: File) -> f64 { if f.video && !f.picture { f.seconds } else { f
 
 fn full_path(dir: str, name: str) -> str { if name.starts_with("/") || dir == "" { name.clone() } else { std.path.normalize("$dir/$name") } }
 
+// ---- files that mustn't be lost
+
+fn same_file(a: str, b: str) -> bool needs { Probe } { let (p, q) = (std.bytes.of_str(a), std.bytes.of_str(b)); a == b || Probe.same(p.view_of(), q.view_of()) != 0 }
+/// Refuses to write over anything a video is made from. The first of `made_from` is the timeline, or empty.
+fn spare(outs: Vec<str>, made_from: Vec<str>) needs { Probe } fails { Stop } {
+    for i in 0..outs.len() {
+        if outs[i] == "" { continue }
+        for k in 0..made_from.len() { if made_from[k] != "" && same_file(outs[i], made_from[k]) { fail stop("${outs[i]} is ${if k == 0 { "the timeline itself" } else { "one of the files this is made from" }}, and would be lost. Write to another name") } }
+        for k in 0..i { if same_file(outs[i], outs[k]) { fail stop("${outs[i]} is asked for twice. Give each result a name of its own") } }
+    }
+}
+/// A name beside `out` to write to first, with the same ending. What's at `out` stays whole until `arrive` puts the finished file there.
+fn aside(out: str) -> str needs { Probe, std.sys.Fs, std.sys.Process } {
+    let b = std.bytes.of_str(out)
+    if Probe.odd(b.view_of()) != 0 { return out.clone() }
+    // Through a link, the file it leads to changes and the link stays.
+    let real = std.sys.Fs.resolve(out) catch { _ => return out.clone() }
+    let parts = real.split("/")
+    let leaf = parts[parts.len() - 1].clone()
+    let dots = leaf.split(".")
+    let end = if dots.len() > 1 { ".${dots[dots.len() - 1]}" } else { "" }
+    "${real[0..real.len() - leaf.len()]}.${leaf[0..leaf.len() - end.len()]}.${std.sys.Process.pid()}$end"
+}
+fn arrive(from: str, out: str) needs { Probe, std.sys.Fs } fails { Stop } {
+    if from == out || !(std.sys.Fs.exists(from) catch { _ => false }) { return }
+    let real = std.sys.Fs.resolve(out) catch { _ => out.clone() }
+    let (p, q) = (std.bytes.of_str(from), std.bytes.of_str(real))
+    if Probe.replace(p.view_of(), q.view_of()) != 0 { let why = wrong(); std.sys.Fs.remove(from) catch { _ => () }; fail stop("$out can't be written: $why") }
+}
+
+// ---- what a page names
+
+/// The files in markup: pictures, videos and everything in `url(...)`. Addresses, data and links to other pages don't count.
+fn files_in(page: str) -> Vec<str> {
+    let o: Vec<str> = []
+    let b = std.bytes.of_str(page)
+    let n = b.len()
+    let i: u64 = 0
+    while i + 1 < n {
+        if b[i] != '<' { i += 1; continue }
+        if page[i..page.floor_char_boundary(std.num.min(i + 4, n))] == "<!--" { i = page.find_from("-->", i) catch { _ => n }; continue }
+        let at = i + 1
+        while at < n && is_name(b[at]) { at += 1 }
+        let tag = lower("${page[i + 1..at]}")
+        if tag == "" { i += 1; continue }
+        // Its attributes, up to the bracket that ends it.
+        while at < n && b[at] != '>' {
+            if !is_name(b[at]) { at += 1; continue }
+            let from = at
+            while at < n && is_name(b[at]) { at += 1 }
+            let name = lower("${page[from..at]}")
+            while at < n && b[at] <= ' ' { at += 1 }
+            if at >= n || b[at] != '=' { continue }
+            at += 1
+            while at < n && b[at] <= ' ' { at += 1 }
+            if at >= n { break }
+            let mark = b[at]
+            let quoted = mark == '"' || mark == '\''
+            if quoted { at += 1 }
+            let begin = at
+            while at < n && (if quoted { b[at] != mark } else { b[at] > ' ' && b[at] != '>' }) { at += 1 }
+            let v = "${page[begin..at]}".replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+            if quoted { at += 1 }
+            if name == "src" || name == "poster" || (name == "href" || name == "xlink:href") && tag != "a" && tag != "link" && tag != "base" { keep_name(v, mut o) }
+            if name == "style" { urls_in(v, mut o) }
+        }
+        i = at
+        if tag == "style" { let end = page.find_from("</style", std.num.min(i, n)) catch { _ => n }; urls_in("${page[std.num.min(i, end)..end]}", mut o); i = end }
+    }
+    o
+}
+fn is_name(c: u8) -> bool { let l = low(c); l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == ':' || c >= 128 }
+fn urls_in(css: str, mut o: Vec<str>) {
+    let at: u64 = 0
+    while at < css.len() {
+        let i = (css.find_from("url(", at) catch { _ => return }) + 4
+        let end = css.find_from(")", i) catch { _ => return }
+        keep_name("${css[i..end]}".trim().replace("\"", "").replace("'", ""), mut o)
+        at = end
+    }
+}
+/// `a.svg#part` is a part of `a.svg`.
+fn keep_name(name: str, mut o: Vec<str>) { let n = name.trim().split("#")[0].clone(); if n != "" && !n.starts_with("data:") && !n.contains("://") && !n.starts_with("//") && !o.contains(n) { o.push(n) } }
+
+/// Looks at the files a page names. A font that's missing only gets a warning, because the next one in its list steps in.
+fn Desk.page(mut d: Desk, page: str, at: str) needs { Probe, std.sys.Fs } {
+    for name in files_in(page) {
+        let path = full_path(d.dir, name)
+        let l = lower(name)
+        let font = false
+        for e in [".ttf", ".otf", ".woff", ".woff2", ".eot"] { if l.ends_with(e) { font = true } }
+        if font || l.ends_with(".json") || l.ends_with(".css") {
+            if std.sys.Fs.exists(path) catch { _ => false } { d.named.push(path) }
+            else if font { d.warn(at, "$at names the font $name, and there's no file at $path${like_it(path)}") } else { d.bad(at, "$at names $name, and there's no file at $path${like_it(path)}") }
+            continue
+        }
+        let _ = d.file(name, at)
+    }
+}
+
 /// The file a timeline names at `at`, looked into once. `.None` when it can't be used, which is then a problem.
 fn Desk.file(mut d: Desk, name: str, at: str) -> Option<u64> needs { Probe, std.sys.Fs } {
     for i in 0..d.files.len() { if d.files[i].name == name { let why = d.files[i].why.clone(); if why != "" { d.bad(at, "$at: $why"); return .None }; return .Some(i) } }
     let f = File.open(name, full_path(d.dir, name), false)
+    d.named.push(f.path.clone())
     let why = f.why.clone()
     d.files.push(move f)
     if why != "" { d.bad(at, "$at: $why"); return .None }
@@ -67,7 +173,8 @@ fn Desk.file(mut d: Desk, name: str, at: str) -> Option<u64> needs { Probe, std.
 fn picture(f: File, w: f64, h: f64) -> blotion.Pic needs { Probe, std.sys.Fs } fails { blotion.Refused } {
     if f.codec == "svg" {
         let doc = std.sys.Fs.read_text(f.path) catch { _ => fail blotion.Refused { why: "cannot read ${f.path}" } }
-        let k = std.num.max(w / f.w.to_f64(), h / f.h.to_f64())
+        // No larger than a frame can be, however far it reaches or is zoomed.
+        let k = std.num.min(std.num.max(w / f.w.to_f64(), h / f.h.to_f64()), 8192.0 / std.num.max(f.w, f.h).to_f64())
         return blotion.Pic.svg(doc, (f.w.to_f64() * k + 0.5).to_u64(), (f.h.to_f64() * k + 0.5).to_u64())?
     }
     let b = std.bytes.of_str(f.path)
@@ -114,6 +221,7 @@ fn Desk.font(mut d: Desk, fonts: std.json.Value, name: str, weight: f64, at: str
     }
     if name.contains(".") || name.contains("/") {
         let p = full_path(d.dir, name)
+        d.named.push(p.clone())
         if !(std.sys.Fs.exists(p) catch { _ => false }) { d.bad(at, "$at: there's no font file at $p"); return "" }
         return p
     }

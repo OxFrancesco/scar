@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -199,3 +204,39 @@ int64_t edit_photo(const uint8_t *path, size_t pn, int32_t mw, int32_t mh, int32
   return x ? (int64_t)(intptr_t)x : -1;
 }
 void edit_photo_take(int64_t h, uint8_t *out, size_t n) { Photo *x = (Photo *)(intptr_t)h; size_t k = (size_t)x->w * x->h * 4; memcpy(out, x->px, n < k ? n : k); free(x->px); free(x); }
+
+// ---------------------------------------------------------------- files that mustn't be lost
+
+// Whether two names lead to one file, through links of either kind too.
+int32_t edit_same(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
+  char *p = text_of(a, an), *q = text_of(b, bn);
+  struct stat x, y;
+  int same = !stat(p, &x) && !stat(q, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+  free(p); free(q);
+  return same;
+}
+// Whether something stands there that isn't a plain file, such as /dev/null, and so has to be written to as it is.
+int32_t edit_odd(const uint8_t *path, size_t n) { char *p = text_of(path, n); struct stat x; int odd = !stat(p, &x) && !S_ISREG(x.st_mode); free(p); return odd; }
+// Whether files can be made in a folder.
+int32_t edit_writable(const uint8_t *path, size_t n) { char *p = text_of(path, n); int ok = !access(p, W_OK | X_OK); if (!ok) snprintf(why, sizeof why, "%s", strerror(errno)); free(p); return ok; }
+// Puts a finished file in another's place in one step. It gets the permissions and the group of the one it replaces.
+int32_t edit_replace(const uint8_t *from, size_t fn, const uint8_t *to, size_t tn) {
+  char *p = text_of(from, fn), *q = text_of(to, tn);
+  struct stat x;
+  // The group first, because changing it can take permissions away.
+  if (!stat(q, &x)) { if (chown(p, -1, x.st_gid)) { /* not a member of it */ } if (chmod(p, x.st_mode & 07777)) { /* a file system without permissions */ } }
+  int e = rename(p, q);
+  if (e) snprintf(why, sizeof why, "%s", strerror(errno));
+  free(p); free(q);
+  return e;
+}
+// Waits until nobody else changes timelines in this folder, and keeps others waiting until this program ends. The folder itself is locked, so
+// there's no lock file to leave behind.
+int32_t edit_hold(const uint8_t *folder, size_t n) {
+  char *p = text_of(folder, n);
+  int f = open(*p ? p : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC), e = f < 0;
+  free(p);
+  while (!e && flock(f, LOCK_EX)) if (errno != EINTR) e = 1;
+  if (e) { snprintf(why, sizeof why, "%s", strerror(errno)); if (f >= 0) close(f); return -1; }
+  return 0;
+}

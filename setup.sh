@@ -12,7 +12,7 @@ arch=; if ! command -v apt-get >/dev/null && command -v pacman >/dev/null; then
   for t in "${tools[@]}"; do command -v "${t%%:*}" >/dev/null || missing+="${t##*:} "; done
   [ -z "$missing" ] || { echo "Install these first, then run this again:  sudo pacman -S --needed $missing" >&2; exit 1; }
   [ -n "$(fc-list :lang=en file 2>/dev/null | head -1)" ] || echo "There are no fonts here. For titles and captions:  sudo pacman -S inter-font" >&2
-  command -v time >/dev/null || echo "blotion.sh benchmark also needs:  sudo pacman -S time" >&2
+  type -P time >/dev/null || echo "blotion.sh benchmark also needs:  sudo pacman -S time" >&2
 fi
 [ -n "$arch" ] || sudo apt-get update -qq
 [ -n "$arch" ] || sudo apt-get install -y -qq git curl ffmpeg time clang-19 lld-19 fontconfig fonts-dejavu-core fonts-lmodern fonts-inter fonts-jetbrains-mono libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libswresample-dev libfreetype-dev libharfbuzz-dev libwebpdemux2 >/dev/null
@@ -39,6 +39,6 @@ if [ "${1:-}" = react ]; then
 fi
 # The command goes where most systems look already. A file of somebody else's by that name stays.
 cmd=$HOME/.local/bin/blotion
-if [ -e "$cmd" ] && ! [ -L "$cmd" ]; then echo "$cmd is there already and isn't Blotion's, so it stays. Start $here/edit/blotion instead." >&2
+if [ -e "$cmd" ] || [ -L "$cmd" ] && { ! [ -L "$cmd" ] || [[ $(readlink "$cmd") != */edit/blotion ]] || { [ -e "$cmd" ] && ! grep -qs 'edits videos from one JSON timeline' "$cmd"; }; }; then echo "$cmd is there already and isn't Blotion's, so it stays. Start $here/edit/blotion instead." >&2
 else mkdir -p "$HOME/.local/bin"; ln -sfn "$here/edit/blotion" "$cmd"; case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Add the blotion command to your PATH:  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac; fi
 echo "Ready. Add Blood to your PATH:  export PATH=\"\$HOME/.blood/bin:\$PATH\""

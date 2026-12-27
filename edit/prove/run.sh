@@ -8,4 +8,5 @@ for t in ten hard tel; do echo "== $t"; "$b" render $t.json $t.mp4; python3 "$he
 echo "== mix"; "$b" sheet mix.json mix.png >/dev/null; "$b" render mix.json mix.mp4
 echo "== duck: the music has to be 20 dB lower while the voice is on, at 1 to 3 and 7 to 9 s"; "$b" render duck.json duck.mp4
 for t in 5 2 8; do ffmpeg -nostdin -v info -ss $t -t 0.5 -i duck.mp4 -af "bandpass=f=1500:width_type=h:w=100,bandpass=f=1500:width_type=h:w=100,volumedetect" -f null - 2>&1 | sed -n "s/.*mean_volume/  music at $t s/p"; done
+echo "== keep: nothing may be lost"; bash "$here/keep.sh" "$d"
 echo "== broken"; if "$b" check broken.json; then echo "that should have failed"; exit 1; fi

@@ -16,13 +16,17 @@ layer Hushed: std.sys.Stdio needs { std.sys.Stdio } {
 }
 
 /// Options that every render gets unless the command says otherwise: one cache for all timelines, so a change renders only what it touches.
-/// `BLOTION_CACHE` names another folder. Where none can be made, a render goes on without.
-fn usual_options() -> Vec<str> needs { std.sys.Host } {
+/// `BLOTION_CACHE` names another folder. Where it can't be used, a render goes on without, and `warnings` says why.
+fn usual_options(mut warnings: Vec<Problem>) -> Vec<str> needs { Probe, std.sys.Host } {
     let home = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
     if home == "" { home = std.sys.Env.var("HOME") ?? ""; if home != "" { home.push("/.cache") } }
     let at = std.sys.Env.var("BLOTION_CACHE") ?? (if home == "" { "" } else { "$home/blotion" })
     if at == "" { return [] }
-    try { std.sys.Fs.make_dir_all(at)?; ["--cache", at] } catch { _ => [] }
+    let b = std.bytes.of_str(at)
+    std.sys.Fs.make_dir_all(at) catch { _ => () }
+    if Probe.writable(b.view_of()) != 0 { return ["--cache", at] }
+    warnings.push(Problem { path: "", message: "nothing can be kept in the cache folder $at (${wrong()}), so every frame is rendered anew. BLOTION_CACHE names another folder" })
+    []
 }
 /// What `--draft` changes: half the size, the encoder's quickest way, and less sound. Small pictures leave the cores waiting for footage, so
 /// more stretches of it are read side by side. Measured on 16 cores with a minute of 1080p: 8.0 s without the last two, 3.1 s with them.
@@ -44,7 +48,13 @@ fn value(mut a: Vec<str>, name: str) -> Option<str> fails { Stop } {
     }
     .None
 }
-fn amount(mut a: Vec<str>, name: str, other: f64) -> f64 fails { Stop } { if value(mut a, name)? is .Some(s) { std.num.parse_f64(s) catch { _ => fail misuse("$name takes a number, not $s") } } else { other } }
+/// A number somebody typed. Words such as nan and inf aren't any.
+fn typed_number(s: str, what: str) -> f64 fails { Stop } {
+    let x = std.num.parse_f64(s) catch { _ => fail misuse("$what, not $s") }
+    if !(x > -1.0e9 && x < 1.0e9) { fail misuse("$what, not $s") }
+    x
+}
+fn amount(mut a: Vec<str>, name: str, other: f64) -> f64 fails { Stop } { if value(mut a, name)? is .Some(s) { typed_number(s, "$name takes a number")? } else { other } }
 /// What's left has to be `least` to `most` plain words.
 fn plain(a: Vec<str>, verb: str, least: u64, most: u64, known: [str]) fails { Stop } {
     for x in a { if x.starts_with("--") { fail misuse("$verb has no option $x${if known.len > 0 { instead(x, known.to_vec()) } else { "" }}") } }
@@ -91,11 +101,14 @@ fn name_of(id: str, list: str, i: u64) -> str { if id != "" { id.clone() } else 
 
 fn no(r: blotion.Refused) -> Stop { stop(r.why) }
 
-/// Lets Blotion read the words first, so a wrong option is told before any work is done. Gives what `--scale` says.
-fn understood(words: Vec<str>) -> f64 needs { std.sys.Host } fails { Stop } {
-    let (scale, why) = provide { Told(words.clone()) } { try { (blotion.cli()?.scale, "") } catch { blotion.Refused { why } => (1.0f64, why) } }
+/// What Blotion makes of the options: the size, the frames it takes and every how many, and the sound file that `--audio` names.
+struct Asked { scale: f64, from: u64, to: Option<u64>, every: u64, muted: bool, named: Vec<str> }
+/// Lets Blotion read the words first, so a wrong option is told before any work is done.
+fn understood(words: Vec<str>) -> Asked needs { std.sys.Host } fails { Stop } {
+    let (o, why) = provide { Told(words.clone()) } { try { let c = blotion.cli()?; (Asked { scale: c.scale, from: c.first, to: c.last, every: c.every, muted: c.muted, named: c.named() }, "") } catch { blotion.Refused { why } => (Asked { scale: 1.0, from: 0, to: .None, every: 1, muted: false, named: [] }, why) } }
     if why != "" { fail misuse(why) }
-    scale
+    if !(o.scale > 0.0 && o.scale <= 8.0) { fail misuse("--scale takes a number from 0 to 8") }
+    o
 }
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Option<blotion.Reuse> needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
@@ -124,64 +137,82 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Opt
     j.reuse()
 }
 
-/// The frames that `--frames A-B` leaves.
-fn range_of(options: Vec<str>, frames: u64) -> Range {
-    let r = Range { from: 0, to: frames }
-    for i in 0..options.len() {
-        let v = if options[i] == "--frames" && i + 1 < options.len() { options[i + 1].clone() } else if options[i].starts_with("--frames=") { options[i].replace("--frames=", "") } else { continue }
-        let p = v.split("-")
-        r.from = std.num.parse_u64(p[0]) catch { _ => 0 }
-        r.to = std.num.min((std.num.parse_u64(p[p.len() - 1]) catch { _ => frames }) + 1, frames)
-    }
-    r
-}
-
-fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
+/// `timeline` is the file it comes from, or empty.
+fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let draft = took(mut options, "--draft")
     let fresh = took(mut options, "--no-cache")
     let progress = took(mut options, "--progress")
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     if lower(out).ends_with(".gif") { fail misuse("$verb makes no GIFs. Render an mp4, then turn it into one: ffmpeg -i VIDEO.mp4 -filter_complex \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" $out") }
     let begun = blotion.Native.clock()
-    let words: Vec<str> = ["render", out.clone()]
-    if !fresh { for x in usual_options() { words.push(x.clone()) } }
+    // Both results are written beside where they go, and put there once they're whole.
+    let apart = value(mut options, "--separate-audio-to")? ?? ""
+    let (out_new, apart_new) = (aside(out), if apart == "" { "" } else { aside(apart) })
+    let words: Vec<str> = ["render", out_new.clone()]
+    if apart != "" { words.push("--separate-audio-to"); words.push(apart_new.clone()) }
+    let notes: Vec<Problem> = []
+    let own = false
+    for x in options { if x == "--cache" || x.starts_with("--cache=") { own = true } }
+    if !fresh && !own { for x in usual_options(mut notes) { words.push(x.clone()) } }
     if draft { for x in draft_options() { words.push(x.clone()) } }
     for x in options { words.push(x.clone()) }
-    let scale = understood(words)?
+    let asked = understood(words)?
     let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 }, true)?
-    let r = range_of(options, s.t.frames)
-    let quiet = options.contains("--muted")
-    let plays: Vec<Play> = if quiet { [] } else { s.t.plays(s.files, r) catch { e => fail no(e) } }
+    for w in notes { warnings.push(w.clone()) }
+    let made_from: Vec<str> = [timeline.clone()]
+    for x in s.named { made_from.push(x.clone()) }
+    for x in asked.named { made_from.push(x.clone()) }
+    spare([out.clone(), apart.clone()], made_from)?
+    let scale = asked.scale
+    let r = Range { from: asked.from, to: std.num.min(asked.to ?? s.t.frames, s.t.frames) }
+    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r) catch { e => fail no(e) } }
     let sound = plays.len() > 0
-    let from = run_job(words, mut s, plays, [], progress)? ?? blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }
+    let from = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])? ?? blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }
     let size = if (try std.sys.Fs.stat(out)) is .Ok(x) { x.len } else { 0 }
     let took_s = blotion.Native.clock() - begun
-    let frames = if r.to > r.from { r.to - r.from } else { 0 }
-    let long = frames.to_f64() / s.t.fps.to_f64()
+    // Of the frames asked for, `--every-nth-frame` keeps some and shows each for longer.
+    let frames = if r.to > r.from { (r.to - r.from + asked.every - 1) / asked.every } else { 0 }
+    let fps = s.t.fps.to_f64() / asked.every.to_f64()
+    let long = frames.to_f64() / fps
     let (w, h) = if scale == 1.0 { (s.w, s.h) } else { (even(s.w.to_f64() * scale), even(s.h.to_f64() * scale)) }
-    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${s.t.fps} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${s.t.fps},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied}", warnings }
+    Reply { say: "$out: ${w}x${h}, ${shown(long)} s at ${shown(fps)} fps, ${shown(size.to_f64() / 1.0e6)} MB, in ${shown(took_s)} s${if from.reused > 0 { ", ${from.reused} of $frames frames from the cache" } else { "" }}", json: "\"out\":${quote(out)},\"width\":$w,\"height\":$h,\"fps\":${shown(fps)},\"seconds\":${shown(long)},\"frames\":$frames,\"sound\":$sound,\"bytes\":$size,\"took\":${shown(took_s)},\"rendered\":${frames - std.num.min(from.reused + from.copied, frames)},\"reused\":${from.reused},\"copied\":${from.copied}", warnings }
 }
 
 fn do_render(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 2 || a[0].starts_with("--") || a[1].starts_with("--") { plain([], "render", 2, 2, [])? }
     let v = read_json(a[0])?
-    film(v, folder(a[0]), a[1], a.slice(2, a.len()), "render")?
+    film(v, folder(a[0]), a[1], a.slice(2, a.len()), "render", a[0])?
 }
 
 fn do_still(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     if a.len() < 3 || a[0].starts_with("--") || a[2].starts_with("--") { plain([], "still", 3, 3, [])? }
-    let at = std.num.parse_f64(a[1]) catch { _ => fail misuse("still takes seconds, not ${a[1]}") }
+    let at = typed_number(a[1], "still takes seconds")?
     let v = read_json(a[0])?
     let (s, warnings) = staged(v, folder(a[0]), 1.0, true)?
     let n = s.t.frame_at(at)?
-    let words: Vec<str> = ["still", "$n", a[2].clone()]
+    spare([a[2].clone()], made_of(a[0], s.named))?
+    let new = aside(a[2])
+    let words: Vec<str> = ["still", "$n", new.clone()]
     for x in a.slice(3, a.len()) { words.push(x.clone()) }
-    let _ = run_job(words, mut s, [], [], false)?
+    let _ = understood(words)?
+    let _ = finished(try run_job(words, mut s, [], [], false), [(new, a[2].clone())])?
     Reply { say: "${a[2]}: ${shown(n.to_f64() / s.t.fps.to_f64())} s, frame $n", json: "\"out\":${quote(a[2])},\"at\":${shown(n.to_f64() / s.t.fps.to_f64())},\"frame\":$n", warnings }
+}
+fn made_of(timeline: str, named: Vec<str>) -> Vec<str> { let o: Vec<str> = [timeline.clone()]; for x in named { o.push(x.clone()) }; o }
+/// Puts results in their places when all went well. Otherwise nothing is left of them, and what was there before stays.
+fn finished(move r: Result<Option<blotion.Reuse>, Stop>, results: Vec<(str, str)>) -> Option<blotion.Reuse> needs { Probe, std.sys.Fs } fails { Stop } {
+    match r {
+        .Ok(x) => { for q in results { if q.0 != "" { arrive(q.0, q.1)? } }; x }
+        .Err(e) => {
+            let s = e.clone()
+            for q in results { if q.0 != "" && q.0 != q.1 { std.sys.Fs.remove(q.0) catch { _ => () }; for p in mut s.problems { p.message = p.message.replace(q.0, q.1) } } }
+            fail s
+        }
+    }
 }
 fn Timeline.frame_at(t: Timeline, at: f64) -> u64 fails { Stop } {
     let n = std.f64.floor(at * t.fps.to_f64() + 0.001)
-    if n < 0.0 || n >= t.frames.to_f64() { fail stop("${shown(at)} s is outside of the video, which is ${shown(t.seconds)} s long") }
+    if !(n >= 0.0 && n < t.frames.to_f64()) { fail stop("${shown(at)} s is outside of the video, which is ${shown(t.seconds)} s long") }
     n.to_u64()
 }
 
@@ -233,11 +264,16 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     if d0.problems.len() > 0 { fail Stop { code: 1, problems: d0.problems, warnings: d0.warnings } }
     let (s, warnings) = staged(v, folder(a[0]), std.num.min(std.num.min(400.0 / t0.w, 480.0 / t0.h), 1.0), true)?
     let all: Vec<Pick> = []
-    if times is .Some(x) { for q in x.split(",") { all.push(Pick { n: s.t.frame_at(std.num.parse_f64(q) catch { _ => fail misuse("--at takes seconds such as 0,1.5,3, not $q") })?, why: "" }) } } else { all = picks(s.t, only) }
+    if times is .Some(x) { for q in x.split(",") { all.push(Pick { n: s.t.frame_at(typed_number(q, "--at takes seconds such as 0,1.5,3")?)?, why: "" }) } } else { all = picks(s.t, only) }
+    spare([a[1].clone()], made_of(a[0], s.named))?
     if all.len() == 0 { fail stop("nothing is called ${std.text.join(only, " or ")}${instead(only[0], all_ids(v))}") }
     // Every frame becomes a small picture, drawn side by side by Blotion's workers, and one frame takes them all.
     let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let dir = "$base/blotion-sheet-${std.sys.Process.pid()}"
+    // A folder that's new and nobody else's, because it's deleted afterwards.
+    let k: u64 = 0
+    while !(try { std.sys.Fs.create_dir_mode("$dir-$k", 448)?; true } catch { _ => false }) { k += 1; if k > 50 { fail stop("no folder can be made in $base for the pictures. TMPDIR names another place") } }
+    dir = "$dir-$k"
     let at: Vec<u64> = [p.n for p in all]
     let done: Option<Stop> = try { let _ = run_job(["sequence", dir.clone(), "--image-format", "png"], mut s, [], at, false)?; s.compose(all, dir, a[1], columns)?; .None } catch { e => .Some(e) }
     std.sys.Fs.remove_tree(dir) catch { _ => () }
@@ -252,7 +288,7 @@ fn do_sheet(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Hos
     }
     Reply { say, json: "\"out\":${quote(a[1])},\"shots\":[$list]", warnings }
 }
-fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs { blotion.Native, Probe, std.sys.Fs } fails { Stop } {
+fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs { blotion.Native, Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
     let gap: u64 = 12
     let label: u64 = 46
     let n = all.len()
@@ -290,7 +326,9 @@ fn Stage.compose(s: Stage, all: Vec<Pick>, dir: str, out: str, asked: f64) needs
     let end = lower(out).split(".")
     let kind = end[end.len() - 1].clone()
     if kind != "png" && kind != "jpg" && kind != "jpeg" && kind != "webp" { fail misuse("a sheet is a png, jpeg or webp, not $out") }
-    blotion.write_still(f, out, kind, 90) catch { e => fail no(e) }
+    let new = aside(out)
+    blotion.write_still(f, new, kind, 90) catch { blotion.Refused { why } => { if new != out { std.sys.Fs.remove(new) catch { _ => () } }; fail stop(why.replace(new, out)) } }
+    arrive(new, out)?
 }
 
 // ---- looking into things
@@ -358,7 +396,7 @@ fn kept(path: str, seconds: f64, asked: Option<f64>, least: f64, pad: f64) -> (V
 }
 fn do_silences(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let given = value(mut a, "--db")?
-    let limit: Option<f64> = if given is .Some(x) { .Some(std.num.parse_f64(x) catch { _ => fail misuse("--db takes a number such as -40, not $x") }) } else { .None }
+    let limit: Option<f64> = if given is .Some(x) { .Some(typed_number(x, "--db takes a number such as -40")?) } else { .None }
     let least = amount(mut a, "--least", 0.5)?
     let pad = amount(mut a, "--pad", 0.12)?
     plain(a, "silences", 1, 1, ["--db", "--least", "--pad", "--json"])?
@@ -386,6 +424,7 @@ fn part_of(s: str) -> (str, Option<(f64, f64)>) {
     if ends.len() != 2 { return (s.clone(), .None) }
     let a = std.num.parse_f64(ends[0]) catch { _ => return (s.clone(), .None) }
     let b = std.num.parse_f64(ends[1]) catch { _ => return (s.clone(), .None) }
+    if !(a >= 0.0 && a < 1.0e9 && b >= 0.0 && b < 1.0e9) { return (s.clone(), .None) }
     ("${s[0..s.len() - p[p.len() - 1].len() - 1]}", .Some((a, b)))
 }
 /// How a timeline in `dir` writes a path given from here.
@@ -451,12 +490,25 @@ fn begun(a: Vec<str>, dir: str, tight: bool, size: Option<str>, fps: Option<str>
     }
     o.finish()
 }
-fn save(path: str, v: std.json.Value) needs { std.sys.Fs } fails { Stop } {
-    // Through a link, the file it leads to changes and the link stays.
-    let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
+fn save(path: str, v: std.json.Value) needs { Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let new = aside(path)
     let doc = std.bytes.of_str("${laid_out(v, 0)}\n")
-    std.sys.Fs.write_atomic(real, doc.view_of()) catch { _ => fail stop("$path can't be written") }
+    std.sys.Fs.write_atomic(new, doc.view_of()) catch { _ => fail stop("$path can't be written") }
+    arrive(new, path)?
 }
+/// Keeps other changes to timelines in this folder waiting until this program is done, so none is lost between reading and writing.
+fn hold(path: str) needs { Probe, std.sys.Fs } fails { Stop } {
+    let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
+    let at = std.bytes.of_str(folder(real))
+    if Probe.hold(at.view_of()) != 0 { fail stop("$path can't be kept from being changed by others meanwhile: ${wrong()}") }
+}
+/// Writes a new timeline, not over one that's there unless `force` says so.
+fn save_new(path: str, v: std.json.Value, force: bool) needs { Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+    hold(path)?
+    not_there(path, force)?
+    save(path, v)?
+}
+fn not_there(path: str, force: bool) needs { std.sys.Fs } fails { Stop } { if !force && (std.sys.Fs.exists(path) catch { _ => false }) { fail stop("$path is there already. Add --force to replace it") } }
 fn do_new(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let tight = took(mut a, "--tight")
     let force = took(mut a, "--force")
@@ -466,37 +518,69 @@ fn do_new(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host 
     let music = value(mut a, "--music")?
     plain(a, "new", 2, 10000, ["--tight", "--force", "--size", "--fps", "--captions", "--music", "--json"])?
     if !a[0].ends_with(".json") { fail misuse("the timeline comes first and ends in .json, not ${a[0]}") }
-    if !force && (std.sys.Fs.exists(a[0]) catch { _ => false }) { fail stop("${a[0]} is there already. Add --force to replace it") }
+    not_there(a[0], force)?
+    let made_from: Vec<str> = [""]
+    for x in [captions.clone(), music.clone()] { if x is .Some(q) { made_from.push(q.clone()) } }
+    for x in a.slice(1, a.len()) { let q = part_of(x); made_from.push(q.0.clone()) }
+    spare([a[0].clone()], made_from)?
     let v = begun(a.slice(1, a.len()), folder(a[0]), tight, size, fps, captions, music)?
     let (d, t) = load(v, folder(a[0]))
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
-    save(a[0], v)?
+    save_new(a[0], v, force)?
     Reply { say: "${a[0]}: ${t.clips.len()} clips, ${told(t)}", json: "\"file\":${quote(a[0])},${facts(t)},\"clips\":${t.clips.len()}", warnings: d.warnings }
 }
 fn do_cut(mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let tight = took(mut a, "--tight")
+    let force = took(mut a, "--force")
     let keep = value(mut a, "--save")?
     let size = value(mut a, "--size")?
     let fps = value(mut a, "--fps")?
     let n: u64 = 0
     while n < a.len() && !a[n].starts_with("--") { n += 1 }
     if n < 2 { plain([], "cut", 2, 2, [])? }
-    let dir = if keep is .Some(p) { folder(p) } else { "" }
+    let line = keep ?? ""
+    let dir = folder(line)
+    let made_from: Vec<str> = [""]
+    for x in a.slice(1, n) { let q = part_of(x); made_from.push(q.0.clone()) }
+    spare([a[0].clone(), line.clone()], made_from)?
+    if line != "" { not_there(line, force)? }
     let v = begun(a.slice(1, n), dir, tight, size, fps, .None, .None)?
-    if keep is .Some(p) { save(p, v)? }
-    film(v, dir, a[0], a.slice(n, a.len()), "cut")?
+    if line != "" { save_new(line, v, force)? }
+    film(v, dir, a[0], a.slice(n, a.len()), "cut", line)?
 }
 
-/// Writes a changed timeline, unless it has more mistakes than before.
-fn settle(path: str, old: std.json.Value, new: std.json.Value, verb: str, ids: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
+/// What a problem is about, whatever its numbers are now: the clip, layer or sound it's in, and the words before any advice. With `moved`, places
+/// in lists have changed, so an item is known by its id or by all it holds.
+fn gist(v: std.json.Value, p: Problem, moved: bool) -> str {
+    let end = std.num.min(p.message.find(". Did you mean") catch { _ => p.message.len() }, p.message.find(". There are") catch { _ => p.message.len() })
+    let o = ""
+    let words = std.bytes.Bytes.new()
+    for c in std.bytes.of_str("${p.message[0..end]}") { if !(c >= '0' && c <= '9' || c == '.') { words.push_byte(c) } }
+    let cut = p.path.find("[") catch { _ => 0 }
+    if cut > 0 {
+        let list = "${p.path[0..cut]}"
+        let i = std.num.parse_u64("${p.path[cut + 1..p.path.find("]") catch { _ => cut + 1 }]}") catch { _ => 0 }
+        if moved { let x = item(v, list, i); let id = text(x, "id"); o = "$list ${if id != "" { id } else { x.encode() }} " } else { o = "$list $i " }
+    }
+    "$o${std.text.from_utf8_lossy(words.view_of())}"
+}
+/// Writes a changed timeline, unless that brings in a mistake it didn't have. `touched` are the settings that were asked for: a mistake that's
+/// still there counts as new.
+fn settle(path: str, old: std.json.Value, new: std.json.Value, verb: str, ids: Vec<str>, touched: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     let (d, t) = load(new, folder(path))
     if d.problems.len() > 0 {
         let (was, _) = load(old, folder(path))
-        if d.problems.len() > was.problems.len() {
-            let fresh: Vec<Problem> = []
-            for p in d.problems { let seen = false; for q in was.problems { if q.message == p.message { seen = true } }; if !seen { fresh.push(p.clone()) } }
-            fail Stop { code: 1, problems: fresh, warnings: [] }
+        let moved = touched.len() == 0
+        let known = [gist(old, p, moved) for p in was.problems]
+        let fresh: Vec<Problem> = []
+        for p in d.problems {
+            let g = gist(new, p, moved)
+            let seen = false
+            for i in 0..known.len() { if !seen && known[i] == g { known[i] = ""; seen = true } }
+            for x in touched { if p.path == x || p.path.starts_with("$x.") || p.path.starts_with("$x[") { seen = false } }
+            if !seen { fresh.push(p.clone()) }
         }
+        if fresh.len() > 0 { fail Stop { code: 1, problems: fresh, warnings: [] } }
         for p in d.problems { d.warnings.push(p.clone()) }
     }
     save(path, new)?
@@ -506,31 +590,36 @@ fn settle(path: str, old: std.json.Value, new: std.json.Value, verb: str, ids: V
 }
 fn do_set(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     if a.len() < 3 || a.len() % 2 == 0 { plain([], "set", 3, 3, [])? }
+    hold(a[0])?
     let v = read_json(a[0])?
     let o = v.clone()
     let ids: Vec<str> = []
+    let touched: Vec<str> = []
     let i: u64 = 1
     while i < a.len() {
         let x = typed(a[i + 1])
         // Words that JSON would take for something else stay words where the format wants words.
         if !x.is_null() { for k in [".text", ".html", ".id", ".src", ".font", ".color"] { if a[i].ends_with(k) && !(x is .Str { .. }) { x = .Str { value: a[i + 1].clone() } } } }
+        touched.push(written(steps_to(o, a[i])?))
         o = put(o, a[i], if x.is_null() { .None } else { .Some(x) })?
         ids.push(a[i].clone())
         i += 2
     }
-    settle(a[0], v, o, "set", ids)?
+    settle(a[0], v, o, "set", ids, touched)?
 }
 fn do_add(mut a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     let before = value(mut a, "--before")? ?? ""
     let after = value(mut a, "--after")? ?? ""
     plain(a, "add", 3, 3, ["--before", "--after", "--json"])?
+    hold(a[0])?
     let v = read_json(a[0])?
     let new = std.json.Value.parse(a[2]) catch { std.json.Bad { at, expected, .. } => fail misuse("what to add isn't JSON: at character ${at + 1} it needs $expected") }
     let (o, id) = insert(v, a[1], new, before, after)?
-    settle(a[0], v, o, "added", [id])?
+    settle(a[0], v, o, "added", [id], [])?
 }
 fn do_rm(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     plain(a, "rm", 2, 10000, ["--json"])?
+    hold(a[0])?
     let v = read_json(a[0])?
     // Places in lists shift as things go, so the last ones go first.
     let paths: Vec<(str, u64, str)> = []
@@ -542,16 +631,17 @@ fn do_rm(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     }
     paths.sort_by { p, q => q.1.cmp(p.1) }
     for p in paths { o = put(o, "${p.0}[${p.1}]", .None)? }
-    settle(a[0], v, o, "took out", a.slice(1, a.len()))?
+    settle(a[0], v, o, "took out", a.slice(1, a.len()), [])?
 }
 fn do_split(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
     plain(a, "split", 2, 2, ["--json"])?
+    hold(a[0])?
     let v = read_json(a[0])?
-    let at = std.num.parse_f64(a[1]) catch { _ => fail misuse("split takes seconds, not ${a[1]}") }
+    let at = typed_number(a[1], "split takes seconds")?
     let (d, t) = load(v, folder(a[0]))
     if d.problems.len() > 0 { fail Stop { code: 1, problems: d.problems, warnings: d.warnings } }
     let (o, ids) = split_at(v, t, at)?
-    settle(a[0], v, o, "split into", ids)?
+    settle(a[0], v, o, "split into", ids, [])?
 }
 
 // ---- the program
@@ -559,20 +649,22 @@ fn do_split(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
 fn run(verb: str, mut a: Vec<str>) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     if verb == "render" { do_render(mut a)? } else if verb == "still" { do_still(mut a)? } else if verb == "sheet" { do_sheet(mut a)? } else if verb == "check" { do_check(a)? }
     else if verb == "probe" { do_probe(a)? } else if verb == "silences" { do_silences(mut a)? } else if verb == "new" { do_new(mut a)? } else if verb == "cut" { do_cut(mut a)? }
-    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? }
+    else if verb == "set" { do_set(a)? } else if verb == "add" { do_add(mut a)? } else if verb == "rm" { do_rm(a)? } else if verb == "split" { do_split(a)? } else if verb == "schema" { fail misuse("schema takes nothing else") }
     else { fail misuse("there's no command $verb${instead(verb, VERBS.to_vec())}") }
 }
 fn listed(all: Vec<Problem>) -> str { let o = ""; for p in all { if o != "" { o.push(",") }; o.push("{\"path\":${quote(p.path)},\"message\":${quote(p.message)}}") }; o }
 fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$s\n") catch { _ => () } }
 
+fn helped(s: str, json: bool) needs { std.sys.Stdio } { say(if json { "{\"ok\":true,\"command\":\"help\",\"text\":${quote("${s.trim()}")},\"errors\":[],\"warnings\":[]}" } else { "${s.trim()}" }) }
+
 pub fn main() -> u8 needs { std.sys.Host } {
     let a = std.os.args()
     let json = took(mut a, "--json")
-    if a.len() == 0 { std.sys.Stdio.eprintln(HELP.trim()); return 2 }
-    if a[0] == "--help" || a[0] == "-h" || a[0] == "help" { say(if a.len() > 1 && help_for(a[1]) != "" { "${help_for(a[1]).trim()}" } else { "${HELP.trim()}" }); return 0 }
+    if a.len() == 0 { std.sys.Stdio.eprintln(HELP.trim()); if json { say("{\"ok\":false,\"command\":\"\",\"errors\":[{\"path\":\"\",\"message\":\"which command? There are ${std.text.join(VERBS.to_vec(), ", ")}\"}],\"warnings\":[]}") }; return 2 }
+    if a[0] == "--help" || a[0] == "-h" || a[0] == "help" { helped(if a.len() > 1 && help_for(a[1]) != "" { help_for(a[1]) } else { HELP.clone() }, json); return 0 }
     let verb = a.remove(0) catch { _ => "" }
-    if (took(mut a, "--help") || took(mut a, "-h")) && help_for(verb) != "" { say(help_for(verb).trim()); return 0 }
-    if verb == "schema" { say(SCHEMA); return 0 }
+    if (took(mut a, "--help") || took(mut a, "-h")) && help_for(verb) != "" { helped(help_for(verb), json); return 0 }
+    if verb == "schema" && a.len() == 0 { say(if json { "{\"ok\":true,\"command\":\"schema\",\"schema\":$SCHEMA,\"errors\":[],\"warnings\":[]}" } else { "$SCHEMA" }); return 0 }
     provide { blotion.Native, Probe } {
         try {
             let r = run(verb, mut a)?

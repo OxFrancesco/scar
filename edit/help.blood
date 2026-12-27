@@ -61,8 +61,9 @@ Options go on to Blotion: --crf N, --preset NAME, --codec h264|h265|vp9|av1|pror
   blotion render edit.json out.mp4 --crf 18
   blotion render edit.json draft.mp4 --draft --progress
 """ } else if verb == "cut" { """
-blotion cut OUT.mp4 FILE[@IN-OUT]... [--tight] [--save TIMELINE] [--size WxH] [--fps N] [--json] [OPTIONS]
-Trims and joins without a timeline. --tight leaves silences out, --save keeps the timeline. Options are those of render, after the files.
+blotion cut OUT.mp4 FILE[@IN-OUT]... [--tight] [--save TIMELINE] [--force] [--size WxH] [--fps N] [--json] [OPTIONS]
+Trims and joins without a timeline. --tight leaves silences out, --save keeps the timeline, and --force lets it replace
+one that's there. Options are those of render, after the files.
   blotion cut short.mp4 talk.mp4@1.2-5 talk.mp4@8-12.5 end.mp4
 """ } else if verb == "set" { """
 blotion set TIMELINE ADDRESS VALUE [ADDRESS VALUE ...] [--json]

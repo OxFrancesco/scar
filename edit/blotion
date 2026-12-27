@@ -6,6 +6,10 @@ set -euo pipefail
 BUILD_FLAGS=()
 BLOOD=0.0.19
 
+# With --json, stdout is one object whatever happens.
+json=; for a in "$@"; do [ "$a" != --json ] || json=1; done
+refuse() { echo "blotion: $2" >&2; [ -z "$json" ] || printf '{"ok":false,"command":"","errors":[{"path":"","message":"%s"}],"warnings":[]}\n' "$2"; exit "$1"; }
+
 here=$(readlink -f "${BASH_SOURCE[0]}"); root=${here%/*/*}; bin=$root/out/bin/edit.main
 case ${1:-} in react|font|emoji|whisper) exec "$root/blotion.sh" "$@" ;; esac
 
@@ -22,15 +26,21 @@ if stale 2>/dev/null; then
   # Two agents that start at once build it once.
   exec 9> "$root/out/bin/.edit.lock"; flock 9
   if stale 2>/dev/null; then
-    [ -d "$root/pkg/svg" ] || { echo "blotion: run $root/setup.sh first" >&2; exit 1; }
+    [ -d "$root/pkg/svg" ] || refuse 1 "run setup.sh in the Blotion folder first"
     [ ! -x "$HOME/.blood/toolchains/v$BLOOD/blood" ] || PATH=$HOME/.blood/toolchains/v$BLOOD:$PATH
-    command -v blood >/dev/null || { echo "blotion: Blood $BLOOD is missing. Run $root/setup.sh" >&2; exit 1; }
+    command -v blood >/dev/null || refuse 1 "Blood $BLOOD is missing. Run setup.sh in the Blotion folder"
     echo "blotion: its sources changed, so it's being built first. This takes a few seconds" >&2
     # As old as the moment the build began, so a change made meanwhile counts.
     : > "$bin.begun"
-    (cd "$root" && blood build edit.main ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} -o "$bin.new" >&2) || { echo "blotion: the edit program doesn't build" >&2; exit 1; }
+    (cd "$root" && blood build edit.main ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} -o "$bin.new" >&2) || refuse 1 "the edit program doesn't build. What the compiler says is on stderr"
     touch -r "$bin.begun" "$bin.new"; ldd "$bin.new" | sed -n 's/.* => \(\/[^ ]*\) .*/\1/p' > "$bin.libs"; mv -f "$bin.new" "$bin"; rm -f "$bin.begun"
   fi
   exec 9>&-
 fi
-exec "$bin" "$@"
+[ -n "$json" ] || exec "$bin" "$@"
+# A program that crashed or was killed can't say so itself. Somebody who stops this stops it too.
+"$bin" "$@" <&0 & p=$!; stop=; trap 'stop=1; kill -TERM "$p" 2>/dev/null' TERM INT HUP
+code=0; while :; do wait "$p" && code=0 || code=$?; kill -0 "$p" 2>/dev/null || break; done
+[ -z "$stop" ] || refuse 143 "it was stopped"
+[ "$code" -le 2 ] || refuse "$code" "it crashed with code $code. This is a mistake in Blotion, and what it said is on stderr"
+exit "$code"

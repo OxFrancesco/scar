@@ -8,7 +8,7 @@ struct LineArt { ink: blotion.Stamp, edge: Option<blotion.Stamp>, shade: Option<
 struct Art { lines: Vec<LineArt>, plate: Option<blotion.Place>, pic: Option<u64>, said: Option<blotion.Captions>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web, art: bool }
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<blotion.Options>, pics: Vec<(str, blotion.Pic)>, luts: Vec<(str, blotion.Lut)>, web: blotion.Web, art: bool, named: Vec<str> }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -18,7 +18,7 @@ fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.nu
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
 fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { blotion.Native, Probe, std.sys.Fs } fails { blotion.Refused } {
     let (w, h) = (even(t.w * k), even(t.h * k))
-    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), art, t: move t }
+    let s = Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: blotion.Web.new(), art, named: d.named.clone(), t: move t }
     for i in 0..s.t.clips.len() {
         let pic = s.picture_of(s.t.clips[i].file, s.t.clips[i].shot.clone())?
         s.clip_pics.push(pic)

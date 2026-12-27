@@ -61,7 +61,7 @@ fn Desk.gain(mut d: Desk, v: std.json.Value, k: str, path: str, other: f64) -> f
     let s = text(v, k)
     if s == "" { return num(v, k) ?? other }
     let t = lower(s).replace(" ", "")
-    if t.ends_with("db") { if (try std.num.parse_f64("${t[0..t.len() - 2]}")) is .Ok(x) { return std.f64.pow(10.0, x / 20.0) } }
+    if t.ends_with("db") { if (try std.num.parse_f64("${t[0..t.len() - 2]}")) is .Ok(x) { if std.f64.is_finite(x) && x <= 40.0 { return std.f64.pow(10.0, x / 20.0) } } }
     d.bad("$path.$k", "$path.$k is \"$s\" but takes a number such as 0.5, or decibels such as \"-17dB\"")
     other
 }
@@ -85,8 +85,8 @@ fn Desk.length(mut d: Desk, v: std.json.Value, path: str, whole: f64) -> f64 {
     if as_num(v) is .Some(x) { return x }
     if v is .Str { value } {
         let t = value.trim()
-        if t.ends_with("%") { if (try std.num.parse_f64("${t[0..t.len() - 1]}")) is .Ok(x) { return x / 100.0 * whole } }
-        d.bad(path, "$path is \"$value\" but takes pixels such as 540, or a part such as \"50%\"")
+        if t.ends_with("%") { if (try std.num.parse_f64("${t[0..t.len() - 1]}")) is .Ok(x) { if std.f64.abs(x) <= 1000.0 { return x / 100.0 * whole } } }
+        d.bad(path, "$path is \"$value\" but takes pixels such as 540, or a part such as \"50%\", up to 1000%")
     }
     0.0
 }
@@ -143,6 +143,7 @@ fn Desk.grade(mut d: Desk, v: std.json.Value, path: str) -> Option<Grade> needs 
     let o = Grade { name: name.clone(), amount: num(g, "amount") ?? 1.0, tone: .None }
     if lower(name).ends_with(".cube") {
         o.name = full_path(d.dir, name)
+        d.named.push(o.name.clone())
         if !(std.sys.Fs.exists(o.name) catch { _ => false }) { d.bad(at, "$at: there's no file at ${o.name}") }
     } else if name != "" && !blotion.LOOKS.to_vec().contains(name) { d.bad(at, "$at is \"$name\"${instead(name, blotion.LOOKS.to_vec())}") }
     if has(g, "brightness") || has(g, "contrast") || has(g, "saturation") { o.tone = .Some(blotion.Tone {}.brightness(num(g, "brightness") ?? 1.0).contrast(num(g, "contrast") ?? 1.0).saturate(num(g, "saturation") ?? 1.0)) }
@@ -201,6 +202,11 @@ fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.
     let ids: Vec<str> = []
     for i in 0..many(v, "clips") { d.read_clip(mut t, nth(v, "clips", i), "clips[$i]", i, grade, mut ids) }
     if t.clips.len() > 0 { let l = t.clips[t.clips.len() - 1]; t.seconds = l.at + l.len }
+    // A sum that no single clip gives away.
+    let one = false
+    for c in t.clips { if c.len > 86400.0 { one = true } }
+    if t.seconds > 86400.0 && !one { d.bad("clips", "clips are ${shown(t.seconds)} s long together. A video can last a day, which is 86400 s") }
+    t.seconds = std.num.min(t.seconds, 86400.0)
     let fps = t.fps.to_f64()
     t.frames = std.f64.floor(t.seconds * fps + 0.5).to_u64()
     for i in 0..t.clips.len() {
@@ -213,15 +219,15 @@ fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.
     let fonts: view std.json.Value = if v.get_view("fonts") is .Some(x) { x } else { none }
     if fonts is .Object { keys, values } { for i in 0..keys.len() {
         let k = keys.get(i)
-        if values.get(i) is .Str { value } { d.there(value, "fonts.$k") }
-        if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { d.there(value, "fonts.$k.${ws.get(j)}") } } }
+        if values.get(i) is .Str { value } { d.there(value.clone(), "fonts.$k") }
+        if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { d.there(value.clone(), "fonts.$k.${ws.get(j)}") } } }
     } }
     for i in 0..many(v, "layers") { d.read_layer(mut t, nth(v, "layers", i), "layers[$i]", i, fonts, mut ids) }
     for i in 0..t.layers.len() { for h in t.layers[i].hide { let known: Vec<str> = [l.id.clone() for l in t.layers if l.id != ""]; if !known.contains(h) { d.bad("layers[$i].hide", "layers[$i].hide names \"$h\", which is no layer's id${instead(h, known)}") } } }
     for i in 0..many(v, "audio") { d.read_track(mut t, nth(v, "audio", i), "audio[$i]", mut ids) }
     t
 }
-fn Desk.there(mut d: Desk, name: str, at: str) needs { std.sys.Fs } { let p = full_path(d.dir, name); if !(std.sys.Fs.exists(p) catch { _ => false }) { d.bad(at, "$at: there's no file at $p") } }
+fn Desk.there(mut d: Desk, name: str, at: str) needs { std.sys.Fs } { let p = full_path(d.dir, name); d.named.push(p.clone()); if !(std.sys.Fs.exists(p) catch { _ => false }) { d.bad(at, "$at: there's no file at $p") } }
 
 fn Desk.name(mut d: Desk, v: std.json.Value, path: str, mut ids: Vec<str>) -> str {
     let id = text(v, "id")
@@ -333,10 +339,12 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
     if kind == "html" {
         l.words = text(v, "html")
         if (l.words == "") == (src == "") { d.bad(path, "$path needs markup in html, or a file with it in src, and not both") }
-        else if src != "" { let p = full_path(d.dir, src); l.words = std.sys.Fs.read_text(p) catch { _ => { d.bad("$path.src", "$path.src: there's no file at $p that can be read"); "" } } }
+        else if src != "" { let p = full_path(d.dir, src); d.named.push(p.clone()); l.words = std.sys.Fs.read_text(p) catch { _ => { d.bad("$path.src", "$path.src: there's no file at $p that can be read"); "" } } }
+        d.page(l.words, if src == "" { "$path.html" } else { "$path.src" })
     }
     if kind == "captions" {
         l.src = full_path(d.dir, src)
+        d.named.push(l.src.clone())
         if src != "" && !(std.sys.Fs.exists(l.src) catch { _ => false }) { d.bad("$path.src", "$path.src: there's no file at ${l.src}") }
         if l.of != "" { let known: Vec<str> = []; for c in t.clips { if c.src != "" && !known.contains(c.src) { known.push(c.src.clone()) } }; if !known.contains(l.of) { d.bad("$path.of", "$path.of is \"${l.of}\", which no clip shows${instead(l.of, known)}") } }
     }

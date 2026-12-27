@@ -5,10 +5,11 @@ namespace edit
 /// Something wrong at `path`, such as `clips[2].out`.
 pub struct Problem { path: str, message: str }
 
-/// Everything found out about a timeline while reading it: its problems, and the files it names.
-struct Desk { dir: str, problems: Vec<Problem>, warnings: Vec<Problem>, files: Vec<File> }
+/// Everything found out about a timeline while reading it: its problems, and the files it names. `named` has the path of every one, also those
+/// that aren't looked into.
+struct Desk { dir: str, problems: Vec<Problem>, warnings: Vec<Problem>, files: Vec<File>, named: Vec<str> }
 
-fn Desk.new(dir: str) -> Desk { Desk { dir: dir.clone(), problems: [], warnings: [], files: [] } }
+fn Desk.new(dir: str) -> Desk { Desk { dir: dir.clone(), problems: [], warnings: [], files: [], named: [] } }
 fn Desk.bad(mut d: Desk, path: str, message: str) { d.problems.push(Problem { path: path.clone(), message: message.clone() }) }
 fn Desk.warn(mut d: Desk, path: str, message: str) { d.warnings.push(Problem { path: path.clone(), message: message.clone() }) }
 
