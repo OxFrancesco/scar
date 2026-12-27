@@ -15,6 +15,10 @@
 
 // Blotion's own way to open a file, with its rules about what may be opened.
 int blot_open_media(AVFormatContext **f, const char *p);
+// And its reader, which knows how long an animated WebP is when ffmpeg doesn't.
+int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads);
+int32_t blot_video_info(int64_t h, int64_t *out, size_t n);
+void blot_video_close(int64_t h);
 
 static _Thread_local char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
@@ -25,6 +29,32 @@ static char *text_of(const uint8_t *s, size_t n) { char *t = malloc(n + 1); if (
 static int is_picture(const AVFormatContext *f) { const char *n = f->iformat->name; size_t k = strlen(n); return !strcmp(n, "image2") || (k > 5 && !strcmp(n + k - 5, "_pipe")); }
 static int64_t micro(int64_t t, AVRational b) { return av_rescale_q(t, b, (AVRational){1, 1000000}); }
 static int quarter(const int32_t *m) { double d = av_display_rotation_get(m); return isnan(d) ? 0 : ((int)lround(-d / 90.0) % 4 + 4) % 4; }
+
+// The quarter turns a JPEG photograph asks for in its EXIF data, 0 to 3, and whether it's mirrored. ffmpeg's own answer changed between versions.
+static int photo_turn(const char *path, int *flip) {
+  static const int turns[9] = {0, 0, 0, 2, 2, 3, 1, 1, 3}, flips[9] = {0, 0, 1, 0, 1, 1, 0, 1, 0};
+  uint8_t *b = malloc(1 << 17); size_t n = 0; int k = 0;
+  FILE *f = fopen(path, "rb");
+  *flip = 0;
+  if (f) { n = b ? fread(b, 1, 1 << 17, f) : 0; fclose(f); }
+  for (size_t i = 2; n > 4 && b[0] == 0xff && b[1] == 0xd8 && i + 4 < n && b[i] == 0xff && b[i + 1] != 0xda;) {
+    size_t long_ = (size_t)b[i + 2] << 8 | b[i + 3], end = i + 2 + long_ < n ? i + 2 + long_ : n;
+    const uint8_t *t = b + i + 10;  // where the TIFF part begins
+    if (b[i + 1] == 0xe1 && i + 18 < end && !memcmp(b + i + 4, "Exif", 4)) {
+      size_t m = end - i - 10; int little = t[0] == 'I';
+#define TWO(p) (little ? t[(p) + 1] << 8 | t[p] : t[p] << 8 | t[(p) + 1])
+      size_t at = little ? (size_t)TWO(6) << 16 | TWO(4) : (size_t)TWO(4) << 16 | TWO(6);
+      if (at + 2 <= m) for (int q = 0, c = TWO(at); q < c && at + 2 + (size_t)q * 12 + 12 <= m; q++) if (TWO(at + 2 + q * 12) == 0x0112) k = TWO(at + 2 + q * 12 + 8);
+#undef TWO
+      break;
+    }
+    i += 2 + long_;
+  }
+  free(b);
+  if (k < 1 || k > 8) return 0;
+  *flip = flips[k];
+  return turns[k];
+}
 
 // Whether the head of the file says all that a timeline needs. Asking ffmpeg for the rest decodes a picture, which takes forty times as long.
 static int says_enough(AVFormatContext *f) {
@@ -52,10 +82,25 @@ int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, si
   if (n < 15) FAIL("no room for the answer");
   memset(out, 0, n * sizeof *out);
   char *p = text_of(path, pn);
+  uint8_t head[21] = {0};
+  FILE *h = fopen(p, "rb");
+  if (h) { if (fread(head, 1, 21, h) != 21) head[0] = 0; fclose(h); }
+  if (!memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBPVP8X", 8) && (head[20] & 2)) {
+    free(p);
+    int64_t o[6], v = blot_video_open(path, pn, 1);
+    if (v <= 0) FAIL("animated WebP needs libwebpdemux");
+    blot_video_info(v, o, 6); blot_video_close(v);
+    out[0] = o[0]; out[1] = o[1]; out[3] = 1; out[5] = 1; out[8] = o[4]; out[10] = out[11] = o[5];
+    return snprintf((char *)names, room, "webp\n");
+  }
   AVFormatContext *f = NULL;
   int e = blot_open_media(&f, p);
   if (e >= 0 && (all || !says_enough(f))) e = avformat_find_stream_info(f, NULL);
   if (e < 0) { snprintf(why, sizeof why, "%s", av_err2str(e)); avformat_close_input(&f); free(p); return -1; }
+#if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(61, 0, 100)
+  // A phone's HEIC photo is a mosaic of small pictures, and taking one of them for the photo would be worse than saying no.
+  for (unsigned i = 0; i < f->nb_stream_groups; i++) if (f->stream_groups[i]->type == AV_STREAM_GROUP_PARAMS_TILE_GRID && f->stream_groups[i]->nb_streams > 1) { avformat_close_input(&f); free(p); FAIL("it's a photo in tiles, as HEIC makes them. Turn it into a JPEG first"); }
+#endif
   int v = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0), a = av_find_best_stream(f, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
   // The cover of a song isn't footage.
   if (v >= 0 && a >= 0 && (f->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC)) v = -1;
@@ -70,12 +115,13 @@ int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, si
     const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(c->format);
     AVDictionaryEntry *t = av_dict_get(s->metadata, "alpha_mode", NULL, 0);
     AVRational r = av_guess_frame_rate(f, s, NULL), avg = s->avg_frame_rate;
+    int64_t long_v = s->duration != AV_NOPTS_VALUE ? micro(s->duration, s->time_base) : whole - (s->start_time == AV_NOPTS_VALUE || !whole ? 0 : micro(s->start_time, s->time_base) - begin);  // Matroska only says how long the whole file is.
     out[0] = turn & 1 ? h : w; out[1] = turn & 1 ? w : h; out[2] = turn; out[3] = 1;
     out[5] = (d && (d->flags & AV_PIX_FMT_FLAG_ALPHA)) || (t && t->value[0] == '1');
-    out[6] = is_picture(f);
+    out[6] = is_picture(f) || (long_v <= 0 && a < 0);  // AVIF looks like a video without a length
+    if (out[6]) { int flip; turn = photo_turn(p, &flip); out[0] = turn & 1 ? h : w; out[1] = turn & 1 ? w : h; out[2] = turn; }
     out[7] = c->color_trc == AVCOL_TRC_SMPTE2084 || c->color_trc == AVCOL_TRC_ARIB_STD_B67;
-    // Matroska only says how long the whole file is.
-    out[8] = s->duration != AV_NOPTS_VALUE ? micro(s->duration, s->time_base) : whole - (s->start_time == AV_NOPTS_VALUE || !whole ? 0 : micro(s->start_time, s->time_base) - begin);
+    out[8] = long_v;
     out[10] = avg.den && avg.num ? (int64_t)(av_q2d(avg) * 1000 + .5) : r.den ? (int64_t)(av_q2d(r) * 1000 + .5) : 0;
     out[11] = r.den ? (int64_t)(av_q2d(r) * 1000 + .5) : 0;
     snprintf(vn, sizeof vn, "%s", avcodec_get_name(c->codec_id));
@@ -97,32 +143,13 @@ int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, si
 
 typedef struct { int w, h; uint8_t *px; } Photo;
 
-// The quarter turns a photograph asks for, 0 to 3, and whether it's mirrored. Newer ffmpegs hand over a matrix, older ones the EXIF number.
-static int photo_turn(const AVFrame *o, const AVCodecParameters *c, int *flip) {
-  const AVFrameSideData *m = av_frame_get_side_data(o, AV_FRAME_DATA_DISPLAYMATRIX);
-  const AVPacketSideData *q = av_packet_side_data_get(c->coded_side_data, c->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
-  const int32_t *x = m ? (const int32_t *)m->data : q ? (const int32_t *)q->data : NULL;
-  *flip = 0;
-  if (x) {
-    int32_t y[9]; memcpy(y, x, sizeof y);
-    if ((double)y[0] * y[4] - (double)y[1] * y[3] < 0) { *flip = 1; y[0] = -y[0]; y[3] = -y[3]; }
-    return quarter(y);
-  }
-  AVDictionaryEntry *t = av_dict_get(o->metadata, "Orientation", NULL, 0);
-  static const int turns[9] = {0, 0, 0, 2, 2, 3, 1, 1, 3}, flips[9] = {0, 0, 1, 0, 1, 1, 0, 1, 0};
-  int k = t ? atoi(t->value) : 0;
-  if (k < 1 || k > 8) return 0;
-  *flip = flips[k];
-  return turns[k];
-}
-
 // Reads a still picture upright, as RGBA, no larger than it takes to cover `mw` by `mh`. `size` gets its width and height as kept, then as stored.
 int64_t edit_photo(const uint8_t *path, size_t pn, int32_t mw, int32_t mh, int32_t *size, size_t sn) {
   if (sn < 4) FAIL("no room for the answer");
   char *p = text_of(path, pn);
   AVFormatContext *f = NULL; AVCodecContext *c = NULL; const AVCodec *d = NULL;
   AVPacket *k = av_packet_alloc(); AVFrame *o = av_frame_alloc();
-  int e = blot_open_media(&f, p), st = -1, got = 0;
+  int e = blot_open_media(&f, p), st = -1, got = 0, flip, turn = photo_turn(p, &flip);
   free(p);
   if (e >= 0) e = avformat_find_stream_info(f, NULL);
   if (e >= 0) e = st = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, &d, 0);
@@ -136,7 +163,7 @@ int64_t edit_photo(const uint8_t *path, size_t pn, int32_t mw, int32_t mh, int32
   }
   Photo *x = NULL;
   if (got) {
-    int flip, turn = photo_turn(o, f->streams[st]->codecpar, &flip), side = turn & 1;
+    int side = turn & 1;
     double w = o->width, h = o->height, z = fmax((side ? mh : mw) / w, (side ? mw : mh) / h);
     int sw = z < 1 ? (int)lround(w * z) : o->width, sh = z < 1 ? (int)lround(h * z) : o->height;
     if (sw < 1) sw = 1;
