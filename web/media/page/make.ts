@@ -1,6 +1,8 @@
 // Makes a long test video on the device itself: eight seconds are encoded once and repeated in the file.
 
-import { type Disk, drop, adopt, type Film, Mp4, write } from "../src/index.ts"
+import { type Disk, Mp4 } from "../src/mp4.ts"
+import { adopt, drop } from "../src/reader.ts"
+import { type Film, write } from "../src/write.ts"
 import { Effect } from "effect"
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from "mediabunny"
 import { paint } from "./pattern.ts"

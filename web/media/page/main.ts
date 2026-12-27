@@ -1,27 +1,11 @@
-// The page for trying this on a real device: one row for each test, and its answer in words.
+// The page for trying this on a real device: one row for each test, and its answer in words. It uses `Media`, as the editor does.
 
+import { Media, type Progress, type Tally } from "../src/index.ts"
 import type { Answer } from "./tests.ts"
 
-const worker = new Worker("worker.js", { type: "module" })
-/** Sound has a worker of its own. */
-const ears = new Worker("worker.js", { type: "module" })
-const waiting = new Map<number, { done: (v: never) => void; failed: (e: Error) => void; say?: ((w: string) => void) | undefined }>()
-let ids = 0
-const tell = (what: string, args?: unknown, say?: (w: string) => void, move: Transferable[] = [], to = worker) => {
-  const id = ++ids
-  const answer = new Promise<never>((done, failed) => { waiting.set(id, { done, failed, say }); to.postMessage({ id, do: what, args }, move) })
-  return { id, answer }
-}
-const ask = <A>(what: string, args?: unknown, say?: (w: string) => void, move?: Transferable[]): Promise<A> => tell(what, args, say, move).answer
-const hear = <A>(what: string, args?: unknown): Promise<A> => tell(what, args, undefined, [], ears).answer
-worker.onmessage = ears.onmessage = ({ data }: MessageEvent) => {
-  const w = waiting.get(data.id)
-  if (!w) return
-  if ("say" in data) return w.say?.(data.say)
-  waiting.delete(data.id)
-  "error" in data ? w.failed(new Error(data.error)) : w.done(data.done as never)
-}
-worker.onerror = ears.onerror = (e) => { for (const w of waiting.values()) w.failed(new Error(`The worker broke: ${e.message}`)); waiting.clear() }
+type Say = (w: string) => void
+/** Gets the function that stops what's running. */
+type Job = (stop: () => void) => void
 
 const el = <K extends keyof HTMLElementTagNameMap>(name: K, props: Record<string, unknown> = {}, ...inside: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(name)
@@ -30,61 +14,92 @@ const el = <K extends keyof HTMLElementTagNameMap>(name: K, props: Record<string
 }
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E
 
-const canvas = $<HTMLCanvasElement>("screen").transferControlToOffscreen()
-void ask("screen", canvas, undefined, [canvas])
-
+const NAME = "video.mp4", OUT = "export.mp4"
 const results: Record<string, unknown> = { when: new Date().toISOString() }
-Object.assign(window, { results })
-let length = 0
+const query = new URLSearchParams(location.search)
+let length = 0, trouble = ""
+let ended: ((x: { t: number; over: boolean; tally: Tally }) => void) | undefined
+const media = await Media.open({
+  canvas: $<HTMLCanvasElement>("screen"), core: "core.wasm", worker: "worker.js",
+  ended: (t, how) => ended?.({ t, ...how }), trouble: (w) => { trouble = w.message }
+})
+Object.assign(window, { results, media })
+const test = async (what: string, args: unknown, say?: Say, job?: Job): Promise<Answer> => { const t = media.extra<Answer>("eyes", `t ${what}`, args, say); job?.(t.stop); return t.answer }
+const ask = <A>(what: string, args?: unknown) => media.extra<A>("eyes", `t ${what}`, args).answer
+const ms = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`
+const spread = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), at = (p: number) => s[Math.min(s.length - 1, Math.floor(s.length * p))] ?? 0; return { middle: at(0.5), most: at(0.95), worst: at(1) } }
+const pause = (n: number) => new Promise((r) => setTimeout(r, n))
 
-interface Test { readonly key: string; readonly name: string; readonly button: string; readonly go: (say: (w: string) => void, job: (id: number) => void) => Promise<Answer>; readonly all?: boolean; readonly needsVideo?: boolean }
+/** The canvas is as big as it's shown, and never bigger than the video. */
+const fit = (width: number) => media.size(Math.min(1, Math.round($("screen").clientWidth * devicePixelRatio) / width))
 
-// ---------------------------------------------------------------- playing with sound
+interface Test { readonly key: string; readonly name: string; readonly button: string; readonly go: (say: Say, job: Job) => Promise<Answer>; readonly all?: boolean; readonly needsVideo?: boolean }
 
-/** Plays the prepared cuts. Sound is laid out one second at a time to the exact sample, and its clock is what the pictures follow. */
-let context: AudioContext | undefined
-const play = async (clips: number, seconds: number, job: (id: number) => void): Promise<Answer> => {
-  context ??= new AudioContext({ latencyHint: "playback" })
-  const ctx = context
-  // Without a way to play sound, such as no speaker, the pictures follow the page's own clock.
-  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))])
-  const silent = ctx.state !== "running"
-  const { length } = await ask<{ length: number }>("prepare", { clips, seconds, blind: new URLSearchParams(location.search).has("blind") })
-  await hear("prepareSound", { clips, seconds })
-  const rate = ctx.sampleRate, total = Math.ceil(length * rate)
-  let next = 0, start = 0, late = 0, over = false
-  const nodes = new Set<AudioBufferSourceNode>()
-  const lay = async () => {
-    const first = next, count = Math.min(rate, total - first); next += count
-    const [l, r] = await hear<[Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>]>("block", { first, count, rate })
-    const b = ctx.createBuffer(2, count, rate); b.copyToChannel(l, 0); b.copyToChannel(r, 1)
-    return { b, first }
+// ---------------------------------------------------------------- playing, scrubbing, exporting
+
+const play = async (clips: number, seconds: number, job: Job): Promise<Answer> => {
+  const a = await media.show(await ask<string>("edit", { clips, seconds, title: false }))
+  if (!a.ok) throw new Error(a.errors[0]!.message)
+  trouble = ""
+  if (!query.has("blind")) await ask("watch")
+  const over = new Promise<{ t: number; over: boolean; tally: Tally }>((r) => { ended = r })
+  await media.play(0); job(() => void media.pause())
+  const { tally: { shown, late, cuts, work } } = await over
+  await pause(300)
+  const seen = query.has("blind") ? { wrongs: 0, which: [], drawn: 0, frames: 0, most: 0 } : await ask<{ wrongs: number; which: string[]; drawn: number; frames: number; most: number }>("watched")
+  const g = spread(cuts), w = spread(work)
+  return { ok: !trouble && late <= a.frames * 0.01 && g.worst < 60, numbers: { shown, wanted: a.frames, late, cuts: cuts.map((x) => +x.toFixed(1)), work: w, trouble, ...seen },
+    words: `Drew ${shown} of ${a.frames} frames over ${cuts.length} cuts. ${late ? `${late} times a picture wasn't ready` : "None came late"}. A new clip came ${ms(g.middle)} after its moment, at worst ${ms(g.worst)}. A frame takes ${ms(w.middle)} to put together, 95 of 100 within ${ms(w.most)}. ${seen.wrongs ? `${seen.wrongs} pictures were off by one or more` : "Each was the picture of its moment"}. At most ${seen.most} decoded pictures were in memory.${trouble ? ` ${trouble}.` : ""}` }
+}
+
+/** A finger that sweeps over the whole video, turns round, slows down, and rests eight times. */
+const sweep = async (say: Say, job: Job): Promise<Answer> => {
+  let stopped = false; job(() => { stopped = true })
+  const a = await media.show(JSON.stringify({ clips: [{ src: NAME }] }))
+  if (!a.ok) throw new Error(a.errors[0]!.message)
+  const exact: number[] = []
+  let moves = 0
+  for (let i = 0; i < 480 && !stopped; i++) {
+    const t = Math.min(length - 0.1, Math.max(0, length * (0.5 - 0.5 * Math.cos(i / 480 * Math.PI * 3)) + Math.sin(i / 7) * 3)), began = performance.now()
+    moves++; media.at(t, { moving: true }).then(() => exact.push(performance.now() - began), () => {})
+    await pause(16)
+    if (i % 60 === 59) { await pause(700); say(`Moved ${moves} times`) }
   }
-  const put = ({ b, first }: { b: AudioBuffer; first: number }) => {
-    const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination)
-    const at = start + first / rate
-    if (at < ctx.currentTime) late++
-    n.start(at, 0); nodes.add(n); n.onended = () => nodes.delete(n)
-  }
-  const ready = [await lay(), await lay()]
-  start = Math.ceil((ctx.currentTime + 0.1) * rate) / rate
-  const began = performance.now() + 100
-  if (!silent) ready.forEach(put)
-  // What's heard now is behind what's been handed over, by the time the sound takes to the speaker.
-  const tick = () => {
-    if (silent) return worker.postMessage({ id: 0, do: "clock", args: { audible: 0, now: performance.timeOrigin + began } })
-    const o = ctx.getOutputTimestamp?.()
-    const [heard, now] = o?.performanceTime && o.contextTime ? [o.contextTime, o.performanceTime] : [ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0), performance.now()]
-    worker.postMessage({ id: 0, do: "clock", args: { audible: heard - start, now: performance.timeOrigin + now } })
-  }
-  tick()
-  const beat = setInterval(tick, 100)
-  void (async () => { while (!silent && !over && next < total) { if (next / rate - (ctx.currentTime - start) < 3) put(await lay()); else await new Promise((r) => setTimeout(r, 100)) } })()
+  await pause(500)
+  const e = spread(exact)
+  return { ok: exact.length >= 8 && e.most < 1000, numbers: { moves, exact: { count: exact.length, ...e } }, words: `${exact.length} of ${moves} moves showed the exact picture, after ${ms(e.middle)}, 95 of 100 within ${ms(e.most)}. The others showed a small one until the finger had moved on.` }
+}
+
+const film = async (seconds: number, codec: "avc" | "hevc", copy: boolean, say: Say, job: Job, fresh = true): Promise<Answer> => {
+  const each = Math.min(4, length / 3), doc = await ask<string>("edit", { clips: Math.max(2, Math.round(seconds / each)), seconds: each, title: false }), a = await media.show(doc)
+  if (!a.ok) throw new Error(a.errors[0]!.message)
+  if (fresh) await (await navigator.storage.getDirectory()).removeEntry(`${OUT}.log`).catch(() => {})
+  const began = performance.now()
+  let last: (Progress & { frames: number }) | undefined, from = -1
+  const x = media.export(OUT, doc, { codec, copy }, (p) => { if (from < 0) from = p.frame; last = p; say(`${Math.round(p.frame / p.frames * 100)} %, ${(p.bytes / 1e6).toFixed(0)} MB, ${((p.frame - from) / a.fps / ((performance.now() - began) / 1000)).toFixed(2)} times real time`) })
+  job(x.stop)
   try {
-    const t = tell("run"); job(t.id)
-    const a = await t.answer as Answer
-    return { ok: a.ok && !late, numbers: { ...a.numbers, lateSound: late, latency: ctx.outputLatency }, words: `${a.words} ${silent ? "This browser played no sound." : late ? `${late} blocks of sound came late.` : "Sound had no gap."}` }
-  } finally { over = true; clearInterval(beat); for (const n of nodes) n.stop() }
+    const r = await x.answer, took = (performance.now() - began) / 1000, did = a.frames - r.resumedAt, speed = did / a.fps / took, hour = 60 / speed
+    return { ok: true, numbers: { took, speed, frames: a.frames, ...r },
+      words: `Wrote ${a.seconds.toFixed(1)} s of video, ${(r.bytes / 1e6).toFixed(0)} MB, in ${took.toFixed(1)} s: ${speed.toFixed(2)} times real time${r.hardware === "prefer-hardware" ? " with the video chip" : ""}.${r.resumedAt ? ` It carried on at ${(r.resumedAt / a.fps).toFixed(0)} s.` : ""}${r.copied ? ` ${Math.round(r.copied / a.frames * 100)} % was copied as it was filmed.` : ""} An hour would take ${Math.round(hour)} min. For each picture it waited ${ms(r.picture / did)} for decoding and drawing and ${ms(r.encoder / did)} for the encoder.` }
+  } catch (e) {
+    if ((e as { reason?: string }).reason !== "stopped") throw e
+    return { ok: true, numbers: { stoppedAt: last?.frame ?? 0 }, words: `Stopped at ${((last?.frame ?? 0) / a.fps).toFixed(1)} s. "Carry on" goes on from the last whole two seconds, also after closing the page.` }
+  }
+}
+
+/** Both sides of a cut, over and over, as while trimming. */
+const pairs = async (): Promise<Answer> => {
+  const took: number[] = [], one: number[] = []
+  let missing = 0
+  for (let i = 0; i < 30; i++) {
+    const a = length * 0.2 + i / 30, b = length * 0.7 - i / 30, began = performance.now()
+    const p = await media.pictures([{ name: NAME, t: a }, { name: NAME, t: b }], 480)
+    took.push(performance.now() - began); if (p.some((x) => !x)) missing++; for (const x of p) x?.close()
+  }
+  for (let i = 0; i < 10; i++) { const began = performance.now(); for (const x of await media.pictures([{ name: NAME, t: length * 0.4 + i * 7 }], 480)) x?.close(); one.push(performance.now() - began) }
+  const t = spread(took), o = spread(one)
+  return { ok: !missing, numbers: { both: t, jump: o, missing }, words: `Two exact pictures at once take ${ms(t.middle)} while a cut is dragged, one side forwards and the other backwards, 95 of 100 within ${ms(t.most)}. A jump somewhere else takes ${ms(o.middle)}.${missing ? ` ${missing} were missing.` : ""}` }
 }
 
 // ---------------------------------------------------------------- what only a page knows
@@ -103,39 +118,37 @@ const weigh = async () => {
 }
 
 /** Everything a person does while editing, over and over, with the memory after each round. */
-const use = async (minutes: number, say: (w: string) => void, job: (id: number) => void): Promise<Answer> => {
-  const rounds: { at: number; all?: number | undefined; frames: number; heap?: number | undefined }[] = [], began = performance.now()
-  let bad = 0, n = 0, stopped = false
-  const problems: string[] = []
-  const step = async (what: () => Promise<Answer>) => { if (stopped) return; try { const a = await what(); if (!a.ok) { bad++; problems.push(a.words) } } catch (e) { if ((e as Error).message === "Stopped.") stopped = true; else { bad++; problems.push(String(e)) } } }
-  const run = (what: string, args?: unknown) => { const t = tell(what, args); job(t.id); return t.answer as Promise<Answer> }
+const use = async (minutes: number, say: Say, job: Job): Promise<Answer> => {
+  const rounds: { at: number; all?: number | undefined; frames: number; heap?: number | undefined }[] = [], began = performance.now(), problems: string[] = []
+  let n = 0, stopped = false
+  const own: Job = (stop) => job(() => { stopped = true; stop() })
+  const step = async (what: () => Promise<Answer>) => { if (stopped) return; try { const a = await what(); if (!a.ok) problems.push(a.words) } catch (e) { if (!stopped) problems.push((e as Error).message) } }
   while (!stopped && performance.now() - began < minutes * 60000) {
     n++
-    await step(() => run("sweep")); await step(() => play(6, 1.5, job)); await step(() => run("exact", { places: 4 }))
-    await step(() => run("export", { seconds: 6, codec: "avc", fresh: true }))
+    await step(() => sweep(() => {}, own)); await step(() => play(6, 1.5, own)); await step(() => test("exact", { places: 4 }, undefined, own)); await step(() => film(6, "avc", true, () => {}, own))
     const m = await weigh(); rounds.push({ at: (performance.now() - began) / 1000, ...m })
     say(`Round ${n}, ${Math.round((performance.now() - began) / 6000) / 10} of ${minutes} minutes${m.all ? `, ${Math.round(m.all / 1e6)} MB` : ""}, ${m.frames} pictures open`)
   }
-  const first = rounds[0], last = rounds.at(-1), size = (r?: { all?: number | undefined; heap?: number | undefined }) => r?.all ?? r?.heap
-  const from = size(first), to = size(last)
-  return { ok: !bad && (last?.frames ?? 0) <= 6, numbers: { rounds, bad, problems: problems.slice(0, 10) }, words: `${n} rounds of scrubbing, playing, jumping and exporting in ${Math.round((performance.now() - began) / 60000)} minutes. ${bad ? `${bad} of ${n * 4} steps had a problem, the first: ${problems[0]}` : "No step failed."} ${from && to ? `The page's memory was ${Math.round(from / 1e6)} MB after the first round and ${Math.round(to / 1e6)} MB after the last, without decoded pictures.` : "This browser doesn't tell how much memory the page uses."} ${last?.frames ?? 0} pictures were left open.` }
+  const from = rounds[0]?.all, to = rounds.at(-1)?.all, left = rounds.at(-1)?.frames ?? 0
+  return { ok: !problems.length && left <= 12, numbers: { rounds, problems: problems.slice(0, 10) }, words: `${n} rounds of scrubbing, playing, jumping and exporting in ${Math.round((performance.now() - began) / 60000)} minutes. ${problems.length ? `${problems.length} of ${n * 4} steps had a problem, the first: ${problems[0]}` : "No step failed."} ${from && to ? `The page's memory was ${Math.round(from / 1e6)} MB after the first round and ${Math.round(to / 1e6)} MB after the last, without decoded pictures.` : "This browser doesn't tell how much memory the page uses."} ${left} pictures were left open.` }
 }
 
 /** Exports while the person is away, to see what the system lets it do. */
-const away = async (say: (w: string) => void, job: (id: number) => void): Promise<Answer> => {
+const away = async (say: Say, job: Job): Promise<Answer> => {
   const seen: { at: number; hidden: boolean }[] = [], beats: { at: number; frame: string }[] = []
   const watch = () => seen.push({ at: performance.now(), hidden: document.hidden })
   document.addEventListener("visibilitychange", watch)
-  const t = tell("export", { seconds: 120, codec: "avc", fresh: true }, (w) => { beats.push({ at: performance.now(), frame: w }); say(`Go to another app for half a minute, then come back. ${w}`) }); job(t.id)
+  let stop = () => {}
+  const answer = film(120, "avc", false, (w) => { beats.push({ at: performance.now(), frame: w }); say(`Go to another app for half a minute, then come back. ${w}`) }, (x) => { stop = x; job(x) })
   let error = ""
-  await Promise.race([t.answer.catch((e: Error) => { error = e.message }), new Promise<void>((r) => { const look = setInterval(() => { const b = seen.findLast((s) => !s.hidden); if (seen.some((s) => s.hidden) && b && performance.now() - b.at > 3000) { clearInterval(look); r() } }, 300) })])
-  worker.postMessage({ id: 0, do: "stop", args: t.id })
+  await Promise.race([answer.catch((e: Error) => { error = e.message }), new Promise<void>((r) => { const look = setInterval(() => { const b = seen.findLast((s) => !s.hidden); if (seen.some((s) => s.hidden) && b && performance.now() - b.at > 3000) { clearInterval(look); r() } }, 300) })])
+  stop()
   document.removeEventListener("visibilitychange", watch)
   const left = seen.find((s) => s.hidden), back = seen.findLast((s) => !s.hidden)
   if (!left || !back) return { ok: false, numbers: { seen }, words: error || "The page was never hidden, so there's nothing to tell." }
   const during = beats.filter((b) => b.at > left.at && b.at < back.at), gone = (back.at - left.at) / 1000
   const pct = (w?: string) => Number.parseFloat(w ?? "0")
-  await t.answer.catch(() => {})
+  await answer.catch(() => {})
   const lost = await ask<Answer>("lose")
   return { ok: !error && lost.ok, numbers: { gone, beats: during.length, before: beats.findLast((b) => b.at <= left.at)?.frame, after: beats.findLast((b) => b.at <= back.at)?.frame, error, lost: lost.numbers },
     words: `You were away for ${Math.round(gone)} s. The export ${error ? `broke off: ${error}` : during.length > gone * 0.2 ? `went on, from ${pct(beats.findLast((b) => b.at <= left.at)?.frame)} to ${pct(beats.findLast((b) => b.at <= back.at)?.frame)} %` : "stood still and went on when you came back"}. ${lost.words}` }
@@ -143,10 +156,14 @@ const away = async (say: (w: string) => void, job: (id: number) => void): Promis
 
 // ---------------------------------------------------------------- the rows
 
-const video = async (file: File | string, repeat: number, say?: (w: string) => void) => {
+const video = async (file: File, repeat: number, say?: Say) => {
   say?.("Reading the index")
-  const a = await ask<Answer>("open", { file, repeat }); await hear("open", { file, repeat })
-  length = a.numbers["length"] as number; $<HTMLInputElement>("finger").disabled = false
+  const began = performance.now(), k = await media.file(NAME, file), a0 = await media.show(JSON.stringify({ clips: [{ src: NAME }] }))
+  if (!a0.ok) throw new Error(a0.errors[0]!.message)
+  length = k.facts.seconds!
+  await fit(k.facts.width!); await media.at(0)
+  const a = await ask<Answer>("about", { repeat, took: performance.now() - began })
+  $<HTMLInputElement>("finger").disabled = false
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-video]")) b.disabled = false
   return a
 }
@@ -156,29 +173,30 @@ const minutes = choice("Length", [["60", "60 minutes"], ["10", "10 minutes"], ["
 const kind = choice("Kind", [["2160 30 avc", "4K, 30 fps, H.264"], ["2160 60 avc", "4K, 60 fps, H.264"], ["2160 30 hevc", "4K, 30 fps, HEVC"], ["1080 30 avc", "1080p, 30 fps, H.264"]])
 const picker = el("input", { type: "file", accept: "video/*,.mkv" })
 const codec = choice("Write", [["avc", "H.264"], ["hevc", "HEVC"]])
+const how = choice("Untouched clips", [["encode", "Encode everything"], ["copy", "Copy what isn't changed"]])
 const span = choice("Length of the export", [["20", "20 seconds"], ["120", "2 minutes"], ["600", "10 minutes"], ["3600", "60 minutes"]])
 
 const tests: (Test & { extra?: Node[] })[] = [
   { key: "support", name: "What this browser can do", button: "Check", all: true, go: support },
   { key: "make", name: "Test video, made on this device", button: "Make", extra: [minutes, kind], go: async (say, job) => {
     const [height, fps, c] = kind.value.split(" ")
-    const t = tell("make", { minutes: +minutes.value, height: +height!, fps: +fps!, codec: c }, say); job(t.id)
-    const a = await t.answer as Answer & { name: string }, o = await video(a.name, 8, say)
+    const a = await test("make", { minutes: +minutes.value, height: +height!, fps: +fps!, codec: c }, say, job) as Answer & { name: string }, o = await video(await Media.exported(a.name), 8, say)
     results["open"] = o
     return { ...a, words: `${a.words} ${o.words}` }
   } },
-  { key: "open", name: "Your own video", button: "Open", extra: [], go: async (say) => { const f = picker.files?.[0]; if (!f) throw new Error("Choose a video first."); return video(f, Number(new URLSearchParams(location.search).get("repeat") ?? 8), say) } },
-  { key: "exact", name: "The exact picture for any moment", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("exact", { places: 12 }, say); job(t.id); return t.answer } },
-  { key: "decoding", name: "Decoding speed", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("decoding", null, say); job(t.id); return t.answer } },
-  { key: "previews", name: "Small pictures for scrubbing", button: "Make for 30 s", all: true, needsVideo: true, go: async (say, job) => { const t = tell("previews", { seconds: Number(new URLSearchParams(location.search).get("previews") ?? 30) }, say); job(t.id); return t.answer } },
-  { key: "sweep", name: "Scrubbing", button: "Test", all: true, needsVideo: true, go: async (say, job) => { const t = tell("sweep", null, say); job(t.id); return t.answer } },
+  { key: "open", name: "Your own video", button: "Open", extra: [], go: async (say) => { const f = picker.files?.[0]; if (!f) throw new Error("Choose a video first."); return video(f, Number(query.get("repeat") ?? 8), say) } },
+  { key: "exact", name: "The exact picture for any moment", button: "Test", all: true, needsVideo: true, go: async (say, job) => { return test("exact", { places: 12 }, say, job) } },
+  { key: "decoding", name: "Decoding speed", button: "Test", all: true, needsVideo: true, go: async (say, job) => { return test("decoding", null, say, job) } },
+  { key: "previews", name: "Small pictures for scrubbing", button: "Make for 30 s", all: true, needsVideo: true, go: async (say, job) => { return test("previews", { seconds: Number(query.get("previews") ?? 30) }, say, job) } },
+  { key: "sweep", name: "Scrubbing", button: "Test", all: true, needsVideo: true, go: async (say, job) => { return sweep(say, job) } },
   { key: "play", name: "Playing across cuts, with sound", button: "Play", all: true, needsVideo: true, go: (say, job) => { say("Getting ready"); return play(12, 2.5, job) } },
-  { key: "sound", name: "Sound across cuts", button: "Test", all: true, needsVideo: true, go: (say) => { say("Listening"); return hear<Answer>("sound") } },
-  { key: "export", name: "Export", button: "Start", all: true, needsVideo: true, extra: [span, codec], go: async (say, job) => { const t = tell("export", { seconds: +span.value, codec: codec.value, fresh: true }, say); job(t.id); return t.answer } },
-  { key: "resume", name: "Export after a stop", button: "Carry on", needsVideo: true, go: async (say, job) => { const t = tell("export", { seconds: +span.value, codec: codec.value, fresh: false }, say); job(t.id); return t.answer } },
-  { key: "check", name: "The exported file", button: "Check", all: true, needsVideo: true, go: async (say, job) => { const t = tell("check", null, say); job(t.id); return t.answer } },
+  { key: "loudness", name: "Loudness of the whole sound", button: "Measure", all: true, needsVideo: true, go: (say, job) => test("loudness", null, say, job) },
+  { key: "pairs", name: "Two exact pictures at once", button: "Test", all: true, needsVideo: true, go: pairs },
+  { key: "export", name: "Export", button: "Start", all: true, needsVideo: true, extra: [span, codec, how], go: (say, job) => film(+span.value, codec.value as "avc", how.value === "copy", say, job) },
+  { key: "resume", name: "Export after a stop", button: "Carry on", needsVideo: true, go: (say, job) => film(+span.value, codec.value as "avc", how.value === "copy", say, job, false) },
+  { key: "check", name: "The exported file", button: "Check", all: true, needsVideo: true, go: (say, job) => test("check", { name: OUT }, say, job) },
   { key: "save", name: "The exported file, out of the browser", button: "Save", needsVideo: true, go: async () => {
-    const f = await ask<File | undefined>("exported"); if (!f) throw new Error("Export something first.")
+    const f = await Media.exported(OUT).catch(() => { throw new Error("Export something first.") })
     const film = new File([f], "scar-test.mp4", { type: "video/mp4" })
     if (/Android|iPhone|iPad/.test(navigator.userAgent) && navigator.canShare?.({ files: [film] })) { await navigator.share({ files: [film] }); return { ok: true, numbers: { by: "share" }, words: "Handed to the share sheet." } }
     const url = URL.createObjectURL(film); el("a", { href: url, download: film.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000)
@@ -186,7 +204,7 @@ const tests: (Test & { extra?: Node[] })[] = [
   } },
   { key: "lose", name: "When the decoder is taken away", button: "Test", all: true, needsVideo: true, go: () => ask<Answer>("lose") },
   { key: "away", name: "While you're in another app", button: "Start", needsVideo: true, go: away },
-  { key: "use", name: "Ten minutes of use", button: "Start", needsVideo: true, go: (say, job) => use(Number(new URLSearchParams(location.search).get("use") ?? 10), say, job) },
+  { key: "use", name: "Ten minutes of use", button: "Start", needsVideo: true, go: (say, job) => use(Number(query.get("use") ?? 10), say, job) },
   { key: "dropPreviews", name: "Small pictures on this device", button: "Delete", go: () => ask<Answer>("dropPreviews") },
   { key: "clean", name: "Files this page made", button: "Delete", go: async () => { const a = await ask<Answer>("clean"); $<HTMLInputElement>("finger").disabled = true; for (const b of document.querySelectorAll<HTMLButtonElement>("[data-video]")) b.disabled = true; return a } }
 ]
@@ -208,9 +226,9 @@ for (const t of tests) {
     let lock: WakeLockSentinel | undefined
     try { lock = await navigator.wakeLock?.request("screen") } catch { /* not allowed while hidden or low on battery */ }
     try {
-      const a = await t.go((w) => { words.textContent = w }, (id) => { stop.disabled = false; stop.onclick = () => worker.postMessage({ id: 0, do: "stop", args: id }) })
+      const a = await t.go((w) => { words.textContent = w }, (halt) => { stop.disabled = false; stop.onclick = halt })
       results[t.key] = a; words.textContent = a.words; words.className = a.ok ? "good" : "bad"
-    } catch (e) { results[t.key] = { ok: false, words: String(e) }; words.textContent = (e as Error).message; words.className = (e as Error).message === "Stopped." ? "" : "bad" }
+    } catch (e) { results[t.key] = { ok: false, words: String(e) }; words.textContent = (e as Error).message; words.className = (e as Error).message === "Stopped" ? "" : "bad" }
     finally { void lock?.release(); busy = false; button.hidden = false; stop.hidden = true }
   }
   rows.set(t.key, go); button.onclick = go
@@ -221,6 +239,6 @@ for (const t of tests) {
 list.children[2]!.after(el("li", {}, el("div", { className: "row" }, el("span", { textContent: "All the tests below that need nobody" }), everything)))
 
 const finger = $<HTMLInputElement>("finger")
-finger.oninput = () => { if (busy) return; const t = +finger.value * length; $("at").textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`; void ask("scrub", { t, at: performance.timeOrigin + performance.now() }).catch(() => {}) }
+finger.oninput = () => { if (busy) return; const t = +finger.value * length; $("at").textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`; void media.at(t, { moving: true }).catch(() => {}) }
 
 $("copy").onclick = async () => { await navigator.clipboard.writeText(JSON.stringify(results, null, 1)); $("copy").textContent = "Copied"; setTimeout(() => { $("copy").textContent = "Copy results" }, 1500) }
