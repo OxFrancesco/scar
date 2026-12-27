@@ -217,8 +217,6 @@ int32_t edit_same(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
 }
 // Whether something stands there that isn't a plain file, such as /dev/null, and so has to be written to as it is.
 int32_t edit_odd(const uint8_t *path, size_t n) { char *p = text_of(path, n); struct stat x; int odd = !stat(p, &x) && !S_ISREG(x.st_mode); free(p); return odd; }
-// Whether files can be made in a folder.
-int32_t edit_writable(const uint8_t *path, size_t n) { char *p = text_of(path, n); int ok = !access(p, W_OK | X_OK); if (!ok) snprintf(why, sizeof why, "%s", strerror(errno)); free(p); return ok; }
 // Puts a finished file in another's place in one step. It gets the permissions and the group of the one it replaces.
 int32_t edit_replace(const uint8_t *from, size_t fn, const uint8_t *to, size_t tn) {
   char *p = text_of(from, fn), *q = text_of(to, tn);

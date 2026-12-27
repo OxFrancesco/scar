@@ -8,7 +8,6 @@ pub extern service Probe {
     fn photo_take(h: i64, mut out: [u8]) = "edit_photo_take"
     fn same(a: [u8], b: [u8]) -> i32 = "edit_same"
     fn odd(path: [u8]) -> i32 = "edit_odd"
-    fn writable(folder: [u8]) -> i32 = "edit_writable"
     fn replace(from: [u8], to: [u8]) -> i32 = "edit_replace"
     fn hold(folder: [u8]) -> i32 = "edit_hold"
 }
