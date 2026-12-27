@@ -14,7 +14,7 @@ scar render edit.json draft.mp4 --draft        # half size, quick
 scar render edit.json out.mp4 --crf 18
 ```
 
-Change the file by hand, or with `set`, `add`, `rm` and `split`. Those write nothing when the change would add a mistake.
+Change the file by hand, or with `set`, `add`, `rm` and `split`. Those write nothing when the change would add a mistake, and neither do the commands for words below.
 
 ```sh
 scar set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 title.exit null
@@ -22,6 +22,24 @@ scar add edit.json layers '{"id": "logo", "type": "image", "src": "logo.png", "a
 scar split edit.json 4.5
 scar rm edit.json logo c3
 ```
+
+## By the words
+
+A recording with a transcript can be edited like a text.
+
+```sh
+scar words edit.json                           # the text with word numbers. [Struck words] stand in brackets
+scar strike edit.json 12-18 40 "you know"      # cuts words out
+scar strike edit.json "so this … anyway"       # from the first of these words to the last
+scar restore edit.json 12-18                   # brings them back, and the file is as it was before
+scar move edit.json 120-164 --before 12
+```
+
+Numbers are those of the recording and never change, so several edits can be planned from one `words`. Below the text, `words` lists what may be worth striking: `filler`, `maybe` (words such as "like" that sometimes matter), `broken` words, `noise`, words `doubled` in a row, and a `take` that was said again, with where. It strikes nothing itself. Read around each one, and keep the last complete take. After a round of edits, read `words` once more from start to end, without the brackets.
+
+Cuts go into the quiet beside a word, found in the sound. A warning names words that had no quiet beside them: listen there. The transcript is the one of the captions, or `"words": {"talk.mp4": "talk.json"}` in the timeline when the video shows none. With `--json`, `lines` has each line with its clip and times, `cut` the struck numbers in it, and `found` the hints. `--each` adds every word.
+
+## More
 
 `still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `scar COMMAND --help` has the options, and `scar schema` prints every setting with its meaning.
 
@@ -58,6 +76,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
+- `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.
 
@@ -69,6 +88,7 @@ They play in order with hard cuts.
 |---|---|
 | `src` | A video or a picture. Without it, a plain card of `color` |
 | `in`, `out` | Seconds of the file. The whole file when left out |
+| `struck` | Parts of a video that are left out, as `[[3.2, 4.1]]` in seconds of the file. `strike` writes them. What hangs on the clip, and its `zoom`, still count as if nothing were struck, and move along |
 | `duration` | Only for pictures and cards |
 | `speed`, `volume` | 2 is twice as fast, and voices keep their pitch. Volume is 0.5 or `"-6dB"` |
 | `sound` | Another file to hear at the same `in` and `out`, such as a cleaned-up voice |

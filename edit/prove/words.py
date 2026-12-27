@@ -61,22 +61,23 @@ def heard(s, i, a, b):
     c = np.concatenate([[0], np.cumsum(base)]); amp = 2 * np.abs(c[win::hop] - c[:-win:hop]) / win
     on = np.nonzero(amp > 0.175)[0]
     return (0, -1) if len(on) == 0 else ((on[-1] - on[0]) * hop / RATE, (lo + on[0] * hop + win / 2) / RATE)
-def check_video(name):
+def check_video(name, speed=1.0):
     """Renders and compares with what `scar words` promises: every kept word whole and on time, no struck one, pictures at the moments of the sound."""
     run("render", f"{name}.json", f"{name}.mp4", "--no-cache")
     s, w = sound(f"{name}.mp4"), run("words", f"{name}.json", "--each")["words"]
     short, late, ghosts, over = 0, 0, 0, None
+    slack = 0.012 if speed == 1 else 0.03  # speeding up without a higher pitch blurs the edges
     kept = [q for q in w if q["start"] is not None]
     for q in kept:
         i = q["word"]; a, b, _ = true[i]
-        long, at = heard(s, i, q["start"] - 0.25, q["start"] + (b - a) + 0.25)
-        if (b - a) - long > 0.012 or abs(at - q['start']) > 0.022: print(f"     {text[i]} ({i}): {long * 1000:.0f} of {(b - a) * 1000:.0f} ms, at {at:.3f} and not {q['start']:.3f}")
-        short = max(short, (b - a) - long); late = max(late, abs(at - q["start"]))
+        long, at = heard(s, i, q["start"] - 0.25, q["start"] + (b - a) / speed + 0.25)
+        if (b - a) / speed - long > slack or abs(at - q['start']) > 0.022: print(f"     {text[i]} ({i}): {long * 1000:.0f} of {(b - a) / speed * 1000:.0f} ms, at {at:.3f} and not {q['start']:.3f}")
+        short = max(short, (b - a) / speed - long); late = max(late, abs(at - q["start"]))
     for i in {q["word"] for q in w} - {q["word"] for q in kept}:
         long, at = heard(s, i, 0, len(s) / RATE)
         if long > ghosts: ghosts, over = long, text[i]
-    ok(f"{name}: {len(kept)} words whole", short < 0.012, f"the most that's missing of one is {short * 1000:.0f} ms")
-    ok(f"{name}: on time", late < 0.022, f"at most {late * 1000:.0f} ms off")
+    ok(f"{name}: {len(kept)} words whole", short < slack, f"the most that's missing of one is {short * 1000:.0f} ms")
+    ok(f"{name}: on time", late < (0.022 if speed == 1 else 0.035), f"at most {late * 1000:.0f} ms off")
     ok(f"{name}: nothing left of {len(w) - len(kept)} struck ones", ghosts < 0.02, f"{ghosts * 1000:.0f} ms of {over}" if over else "")
     # The squares tell which frame of the recording is on screen while a word is said.
     raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", f"{name}.mp4", "-vf", "format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
@@ -84,7 +85,7 @@ def check_video(name):
     off = 0
     for q in kept:
         mid = (q["start"] + q["end"]) / 2; n = int(mid * 30)
-        want = (true[q["word"]][0] + mid - q["start"]) * 30
+        want = (true[q["word"]][0] + (mid - q["start"]) * speed) * 30
         got = sum(1 << k for k in range(12) if pics[n][20, k * 40 + 20] > 128)
         off = max(off, abs(got + 0.5 - want) / 30)
     ok(f"{name}: picture and sound together", off < 0.034, f"at most {off * 1000:.0f} ms apart")
@@ -114,9 +115,10 @@ run("strike", E, f"{line}-{line + 8}")
 clips = json.loads(read(E))["clips"]
 ok("one clip, four struck parts", len(clips) == 2 and len(clips[0]["struck"]) == 4)
 check_video("talk")
-note = next(l for l in run("check", E)["layers"] if l["id"] == "note")
-w = {q["word"]: q for q in run("words", E, "--each")["words"]}
-ok("what hangs on a clip stays at its words", abs(note["start"] - w[21]["start"]) < 0.04 and abs(note["end"] - w[24]["end"]) < 0.08, f"{note['start']} to {note['end']}")
+def on_its_words():
+    n = next(l for l in run("check", E)["layers"] if l["id"] == "note"); w = {q["word"]: q for q in run("words", E, "--each")["words"]}
+    return abs(n["start"] - w[21]["start"]) < 0.04 and abs(n["end"] - w[24]["end"]) < 0.08
+ok("what hangs on a clip stays at its words", on_its_words())
 run("restore", E, f"{line}-{line + 8}")
 ok("bringing a line back leaves the rest as it was", read(E) == some)
 run("restore", E, "um", str(uh), f"{want}-{want + 2}")
@@ -143,12 +145,15 @@ run("restore", E, f"0-{len(text) - 1}"); ok("and brought back", read(E) == start
 
 # ---- a trimmed clip gets longer again
 r = run("strike", E, "71-77"); ok("says when a transition now runs over a word", any("runs over" in w["message"] for w in r["warnings"]))
-run("restore", E, "71-77"); run("set", E, "end.transition", "null", "talk.fadeOut", "null", "talk.in", str(true[10][0] - 0.05), "talk.out", str(true[40][1] + 0.05))
+run("restore", E, "71-77"); run("set", E, "end.transition", "null", "talk.fadeOut", "null", "talk.in", str(round(true[10][0] - 0.05, 3)), "note.start", str(round(true[21][0] - true[10][0] + 0.05, 3)), "note.end", str(round(true[24][1] - true[10][0] + 0.05, 3)), "talk.out", str(true[40][1] + 0.05))
 run("restore", E, "50-52"); w = {q["word"] for q in run("words", E, "--each")["words"] if q["start"] is not None}
 ok("words beyond a clip's end come back without those between", w == set(range(10, 41)) | {50, 51, 52})
 run("restore", E, "4-9"); w = {q["word"] for q in run("words", E, "--each")["words"] if q["start"] is not None}
 ok("and before its start", w == set(range(4, 41)) | {50, 51, 52})
+ok("and what hangs on it stays at its words", on_its_words())
 check_video("talk")
+open(E, "w").write(start)
+run("set", E, "talk.speed", "1.25"); run("strike", E, "um", str(uh), f"{want}-{want + 2}", f"{line}-{line + 8}"); check_video("talk", 1.25)
 open(E, "w").write(start)
 
 # ---- moving
