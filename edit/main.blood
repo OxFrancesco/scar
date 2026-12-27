@@ -107,7 +107,7 @@ fn understood(words: Vec<str>) -> Asked needs { std.sys.Host } fails { Stop } {
 }
 /// Runs Blotion's job with these words. `at` says which frame of the timeline each frame of the job is, when that isn't the same number.
 /// Where the frames of a job came from, and why nothing could be kept when that's so.
-struct Origin { from: blotion.Reuse, unkept: str }
+struct Origin { from: blotion.Reuse, unkept: str, uncopied: str }
 fn run_job(words: Vec<str>, mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Origin needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
     let (r, why) = provide { Told(words.clone()), Hushed } { try { (draw_all(mut s, plays, at, progress)?, "") } catch { blotion.Refused { why } => (nowhere(), why) } }
     if why != "" { fail stop(why) }
@@ -131,9 +131,9 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Ori
             if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
         }
     }
-    Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem() }
+    Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem(), uncopied: j.not_copied() }
 }
-fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "" } }
+fn nowhere() -> Origin { Origin { from: blotion.Reuse { reused: 0, copied: 0, uncacheable: 0 }, unkept: "", uncopied: "" } }
 
 /// `timeline` is the file it comes from, or empty.
 fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str, timeline: str) -> Reply needs { blotion.Native, Probe, std.sys.Host } fails { Stop } {
@@ -165,6 +165,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let sound = plays.len() > 0
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from
+    if origin.uncopied != "" { warnings.push(Problem { path: "", message: "--copy-footage copied nothing: ${origin.uncopied}" }) }
     if origin.unkept != "" { warnings.push(Problem { path: "", message: "not everything could be kept in the cache, so the next render won't be as quick: ${origin.unkept}. BLOTION_CACHE names another folder" }) }
     let size = if (try std.sys.Fs.stat(out)) is .Ok(x) { x.len } else { 0 }
     let took_s = blotion.Native.clock() - begun

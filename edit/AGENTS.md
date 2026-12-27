@@ -103,7 +103,7 @@ Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `s
 
 ## Limits
 
-- No GIFs, and no HEIC photos.
+- It writes no GIFs, though it can show them, and reads no HEIC photos.
 - Sound at another `speed` can be up to about 20 ms off the picture.
 - Loops of music are cut to whole frames, so a beat can slip by up to a frame each round.
 - A `sheet` shows the last frame before and the first after each cut, the keys of zooms, and each layer's first, middle and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.
