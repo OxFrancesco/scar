@@ -94,6 +94,7 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 - `at` is `top`, `center`, `off-center`, `bottom`, `left`, `right`, a corner such as `top-right`, or `[x, y]` for the middle.
 - Named places keep out of what Instagram covers on tall videos: at 1080 by 1920 that leaves 220 to 1430 down, and 130 to 950 across (870 below 890). Elsewhere they leave 5%. `check` warns about text outside of it.
 - Captions read Remotion's JSON, word times from Whisper or ElevenLabs, SRT and VTT. With `of`, their times are those of that recording, and they follow its cuts and speed. Without it, times count from the start of the video.
+- Lines follow the recording: they end at sentences and at silences of half a second, cut out or not. So an edit leaves the lines of other clips alone.
 - `hide` names layers that say the same words. Captions stay away while one is on.
 - `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `blotion font "Inter" 700 inter.ttf` downloads one.
 
