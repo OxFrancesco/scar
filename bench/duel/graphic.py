@@ -48,9 +48,9 @@ def svg(ink, soft, red, grey, line):
         body.append(bar(MX, y, xa, red, f"g{i}a")); body.append(bar(MX, y + 16, xb, grey, f"g{i}b"))
         body.append(f'<text x="{MX + max(xa, 3) + 8:.1f}" y="{y + 12}" class="v s n{i}a">{gb(ma)}</text><text x="{MX + xb + 8:.1f}" y="{y + 28}" class="v q n{i}b">{gb(mb)}</text>')
     head = (f'<text x="{LEFT}" y="22" class="h">Time to render</text><text x="{MX}" y="22" class="h">Memory it needs</text>'
-            f'<rect x="{LEFT}" y="42" width="12" height="12" rx="3" fill="{red}"/><text x="{LEFT + 19}" y="53" class="t">Blotion</text><rect x="{LEFT + 92}" y="42" width="12" height="12" rx="3" fill="{grey}"/><text x="{LEFT + 111}" y="53" class="t">Remotion</text>'
+            f'<rect x="{LEFT}" y="42" width="12" height="12" rx="3" fill="{red}"/><text x="{LEFT + 19}" y="53" class="t">Scar</text><rect x="{LEFT + 92}" y="42" width="12" height="12" rx="3" fill="{grey}"/><text x="{LEFT + 111}" y="53" class="t">Remotion</text>'
             f'<path d="M{LEFT} {TOP - 12}V{H - 16}M{MX} {TOP - 12}V{H - 16}" stroke="{line}"/>')
-    words = "; ".join(f"{n}: Blotion {sec(a)} and {gb(ma)}, Remotion {sec(b)} and {gb(mb)}" for n, a, b, ma, mb in rows)
+    words = "; ".join(f"{n}: Scar {sec(a)} and {gb(ma)}, Remotion {sec(b)} and {gb(mb)}" for n, a, b, ma, mb in rows)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{words}"><style>'
             f'text{{font-family:ui-sans-serif,-apple-system,"Segoe UI",Inter,Helvetica,Arial,sans-serif;fill:{ink}}}.h{{font-size:19px;font-weight:650}}.t{{font-size:14.5px}}.v{{font-size:13.5px;fill:{ink}}}.s{{font-weight:650}}.q{{fill:{soft}}}'
             + "".join(css) + "@media (prefers-reduced-motion:reduce){.b,.v{animation:none!important}}</style>" + head + "".join(body) + "</svg>\n")
@@ -59,5 +59,5 @@ open(f"{out}/race-light.svg", "w").write(svg("#1f2328", "#59636e", "#ec4647", "#
 open(f"{out}/race-dark.svg", "w").write(svg("#f0f6fc", "#9198a1", "#eb6263", "#77766f", "#3d444d"))
 n = min(len(d[s, x]) for s, _ in NAMES if d[s, "blotion"] for x in ("blotion", "remotion", "remotion-best"))
 print(f"at least {n} renders each, one round of the animation lasts {total:.1f} s")
-print("| Video | Blotion | Remotion | Faster | Blotion's memory | Remotion's memory | Less |\n|---|---|---|---|---|---|---|")
+print("| Video | Scar | Remotion | Faster | Scar's memory | Remotion's memory | Less |\n|---|---|---|---|---|---|---|")
 for name, a, b, ma, mb in rows: print(f"| {name} | {sec(a)} | {sec(b)} | {b / a:.1f}× | {gb(ma)} | {gb(mb)} | {mb / ma:.1f}× |")

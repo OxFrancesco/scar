@@ -1,6 +1,6 @@
 namespace edit
 
-/// ffmpeg's answers that Blotion has no question for, through `probe.c`.
+/// ffmpeg's answers that Scar has no question for, through `probe.c`.
 pub extern service Probe {
     fn why(mut out: [u8]) -> u64 = "edit_why"
     fn probe(path: [u8], all: i32, mut out: [i64], mut names: [u8]) -> i32 = "edit_probe"
@@ -14,7 +14,7 @@ pub extern service Probe {
     fn let_go() = "edit_let_go"
 }
 
-/// What a file holds. `name` is how the timeline writes it. Sizes are upright. `offset` is how much later its pictures start than Blotion
+/// What a file holds. `name` is how the timeline writes it. Sizes are upright. `offset` is how much later its pictures start than Scar
 /// counts its sound from, so both can be asked for the same moment.
 struct File { name: str, path: str, why: str = "", w: u64 = 0, h: u64 = 0, turn: u64 = 0, video: bool = false, sound: bool = false, clear: bool = false, picture: bool = false, hdr: bool = false, seconds: f64 = 0.0, sound_seconds: f64 = 0.0, fps: f64 = 0.0, finest: f64 = 0.0, offset: f64 = 0.0, channels: u64 = 0, rate: u64 = 0, codec: str = "", sound_codec: str = "", read: bool = false }
 
@@ -26,7 +26,7 @@ fn File.open(name: str, path: str, closely: bool) -> File needs { Probe, std.sys
     if !(std.sys.Fs.exists(path) catch { _ => false }) { f.why = "there's no file at $path${like_it(path)}"; return f }
     if path.ends_with(".svg") {
         let doc = std.sys.Fs.read_text(path) catch { _ => { f.why = "$name can't be read"; return f } }
-        let p = blotion.Pic.svg(doc, 0, 0) catch { _ => { f.why = "$name isn't an SVG that Blotion can read"; return f } }
+        let p = scar.Pic.svg(doc, 0, 0) catch { _ => { f.why = "$name isn't an SVG that Scar can read"; return f } }
         f.w = p.w; f.h = p.h; f.video = true; f.picture = true; f.clear = true; f.codec = "svg"
         return f
     }
@@ -134,13 +134,28 @@ fn files_in(page: str) -> Vec<str> {
             if quoted { at += 1 }
             if name == "src" || name == "poster" || (name == "href" || name == "xlink:href") && tag != "a" && tag != "link" && tag != "base" { keep_name(v, mut o) }
             // Several sizes of a picture, each with what it's for after a space.
-            if name == "srcset" || name == "imagesrcset" { for q in v.split(",") { keep_name(q.trim().split(" ")[0], mut o) } }
+            if name == "srcset" || name == "imagesrcset" { srcset_in(v, mut o) }
             if name == "style" { urls_in(v, mut o) }
         }
         i = at
         if tag == "style" { let end = page.find_from("</style", std.num.min(i, n)) catch { _ => n }; urls_in("${page[std.num.min(i, end)..end]}", mut o); i = end }
     }
     o
+}
+/// An address goes on to the next space, commas and all. A comma at its end, or the next one after what it's for, ends that picture.
+fn srcset_in(v: str, mut o: Vec<str>) {
+    let b: [u8] = v
+    let at: u64 = 0
+    let n = v.len()
+    while at < n {
+        while at < n && (b[at] <= ' ' || b[at] == ',') { at += 1 }
+        let begin = at
+        while at < n && b[at] > ' ' { at += 1 }
+        let end = at
+        while end > begin && b[end - 1] == ',' { end -= 1 }
+        if end > begin { keep_name("${v[begin..end]}", mut o) }
+        if end == at { while at < n && b[at] != ',' { at += 1 } }
+    }
 }
 fn is_name(c: u8) -> bool { let l = low(c); l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == ':' || c >= 128 }
 fn urls_in(css: str, mut o: Vec<str>) {
@@ -207,21 +222,21 @@ fn Desk.flat(mut d: Desk, i: u64, at: str) needs { std.sys.Fs } {
 }
 
 /// A still picture, upright and no larger than it needs to be to cover `w` by `h`.
-fn picture(f: File, w: f64, h: f64) -> blotion.Pic needs { Probe, std.sys.Fs } fails { blotion.Refused } {
+fn picture(f: File, w: f64, h: f64) -> scar.Pic needs { Probe, std.sys.Fs } fails { scar.Refused } {
     if f.codec == "svg" {
-        let doc = std.sys.Fs.read_text(f.path) catch { _ => fail blotion.Refused { why: "cannot read ${f.path}" } }
+        let doc = std.sys.Fs.read_text(f.path) catch { _ => fail scar.Refused { why: "cannot read ${f.path}" } }
         // No larger than a frame can be, however far it reaches or is zoomed.
         let k = std.num.min(std.num.max(w / f.w.to_f64(), h / f.h.to_f64()), 8192.0 / std.num.max(f.w, f.h).to_f64())
-        return blotion.Pic.svg(doc, (f.w.to_f64() * k + 0.5).to_u64(), (f.h.to_f64() * k + 0.5).to_u64())?
+        return scar.Pic.svg(doc, (f.w.to_f64() * k + 0.5).to_u64(), (f.h.to_f64() * k + 0.5).to_u64())?
     }
     let b = std.bytes.of_str(f.path)
     let size: [i32; 4] = [0, 0, 0, 0]
     let p = Probe.photo(b.view_of(), std.f64.ceil(w).to_i32(), std.f64.ceil(h).to_i32(), mut size)
-    if p < 0 { fail blotion.Refused { why: "cannot read ${f.path}: ${wrong()}" } }
+    if p < 0 { fail scar.Refused { why: "cannot read ${f.path}: ${wrong()}" } }
     let n = size[0].to_u64() * size[1].to_u64() * 4
     let px: Vec<u8> = Vec.filled<u8>(n, 0u8)
     Probe.photo_take(p, mut px.items.slice_mut(0, n))
-    blotion.Pic.of_rgba(size[0].to_u64(), size[1].to_u64(), px.view_of())
+    scar.Pic.of_rgba(size[0].to_u64(), size[1].to_u64(), px.view_of())
 }
 
 // ---- fonts
@@ -239,7 +254,7 @@ fn usual_font(weight: f64) -> str needs { std.sys.Fs } {
 }
 
 /// fontconfig counts weights its own way.
-fn fc_weight(w: f64) -> f64 { blotion.track(w, [100.0, 200.0, 300.0, 350.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0], [0.0, 40.0, 50.0, 55.0, 80.0, 100.0, 180.0, 200.0, 205.0, 210.0], blotion.linear()) }
+fn fc_weight(w: f64) -> f64 { scar.track(w, [100.0, 200.0, 300.0, 350.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0], [0.0, 40.0, 50.0, 55.0, 80.0, 100.0, 180.0, 200.0, 205.0, 210.0], scar.linear()) }
 
 /// The file for a font: a name from the timeline's `fonts`, a file, or a font installed here.
 fn Desk.font(mut d: Desk, fonts: std.json.Value, name: str, weight: f64, at: str) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -266,7 +281,7 @@ fn Desk.font(mut d: Desk, fonts: std.json.Value, name: str, weight: f64, at: str
     c.args.push("-f"); c.args.push("%{family}\n%{file}"); c.args.push("${name.replace("-", "\\-")}:weight=${shown(fc_weight(weight))}")
     let o = std.sys.Process.run_status(c) catch { _ => { d.bad(at, "$at: \"$name\" can't be looked up without fontconfig. Name a .ttf file"); return "" } }
     let l = o.stdout.split("\n")
-    if l.len() < 2 || !lower(l[0]).contains(lower(name)) { d.bad(at, "$at: there's no font called \"$name\" here. Get it with: blotion font \"$name\" ${shown(weight)} FILE.ttf, then write that file"); return "" }
+    if l.len() < 2 || !lower(l[0]).contains(lower(name)) { d.bad(at, "$at: there's no font called \"$name\" here. Get it with: scar font \"$name\" ${shown(weight)} FILE.ttf, then write that file"); return "" }
     l[1].clone()
 }
 fn lower(s: str) -> str { let b = std.bytes.of_str(s); for x in mut b { x = low(x) }; std.text.from_utf8_lossy(b.view_of()) }

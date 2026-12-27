@@ -64,12 +64,12 @@ fn MathsFont.table(f: MathsFont, name: str) -> u64 {
 }
 
 /// The font for formulas. It needs a MATH table, as Latin Modern Math and STIX Two Math have.
-pub fn Stage.maths_font(mut s: Stage, path: str) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+pub fn Stage.maths_font(mut s: Stage, path: str) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let slot = s.type.font(path)?
-    let data = std.sys.Fs.read(path) catch { _ => fail blotion.Refused { why: "cannot read $path" } }
+    let data = std.sys.Fs.read(path) catch { _ => fail scar.Refused { why: "cannot read $path" } }
     let f = MathsFont { slot, data: move data, em: 1000.0, cmap: 0, hmtx: 0, wide: 1, say: [], script: 0.7, script2: 0.5, big: 1.3, degree: 0.6, slants: 0, tops: 0, variants: 0, small: Map.new() }
     let math = f.table("MATH")
-    if math == 0 { fail blotion.Refused { why: "$path has no MATH table, so it can't set formulas" } }
+    if math == 0 { fail scar.Refused { why: "$path has no MATH table, so it can't set formulas" } }
     f.em = f.u16(f.table("head") + 18).to_f64()
     f.wide = f.u16(f.table("hhea") + 34)
     f.hmtx = f.table("hmtx")

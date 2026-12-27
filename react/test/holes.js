@@ -20,7 +20,7 @@ const all = {
   Disk: once(async () => { await read(`${far}/note.txt`); await read(`${dir}/.env`); }),
   Folders: once(async () => { await read(`${dir}/.secret/key.txt`); await read(`${dir}/public/link.txt`); await read(`${dir}/public/away/note.txt`); await read(`${dir}/public/env.txt`); }),
   Picture: peek(() => `<image href="${far}/red.png" width="64" height="64"/>`), Drawing: peek(() => `<image href="${far}/red.svg" width="64" height="64"/>`), Video: peek(() => `<foreignObject width="64" height="64"><video src="${far}/red.mp4" at="0" ${box}></video></foreignObject>`),
-  Animation: peek(() => `<foreignObject width="64" height="64"><blot-lottie src="${far}/red.json" at="0" width="64" height="64" ${box}></blot-lottie></foreignObject>`),
+  Animation: peek(() => `<foreignObject width="64" height="64"><scar-lottie src="${far}/red.json" at="0" width="64" height="64" ${box}></scar-lottie></foreignObject>`),
   ShowPicture: show(() => `<img src="${far}/red.png" ${box}>`), ShowVideo: show(() => `<video src="${far}/red.mp4" at="0" ${box}></video>`), ShowBack: show(() => `<div style="position:absolute;width:64px;height:64px;background:url(${far}/red.png)"></div>`),
   // One name, two files: the check sees a folder called `file:` in the project, and a reader that knows addresses sees the disk.
   Address: show(() => `<video src="file://${far}/red.mp4" at="0" ${box}></video>`), AddressList: show(() => `<video src="file://${dir}/public/list.m3u8" at="0" ${box}></video>`), AddressPeek: peek(() => `<image href="file://${far}/red.tiff" width="64" height="64"/>`),

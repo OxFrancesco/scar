@@ -50,7 +50,7 @@ class Context {
     G.BindFramebuffer(K.READ_FRAMEBUFFER, this.bound[K.READ_FRAMEBUFFER] ?? this.fb); G.BindFramebuffer(K.DRAW_FRAMEBUFFER, this.bound[K.DRAW_FRAMEBUFFER] ?? this.fb); if (scissor) G.enable(K.SCISSOR_TEST); if (pack) G.bindBuffer(K.PIXEL_PACK_BUFFER, pack);
     return u;
   }
-  _picture() { if (this.dirty || !this.path) { this.dirty = false; const p = `${T.__web.place.cache}/px-${N.pid}-g${T.__blot?.worker ?? 0}-${Context.made++}.qoi`; if (!N.writeQoi(p, this._pixels(), this.w, this.h, true, !this.o.alpha ? 2 : this.o.premultipliedAlpha ? 1 : 0)) throw new Error('cannot store the picture of a canvas'); this.path = p; } return this.path; }
+  _picture() { if (this.dirty || !this.path) { this.dirty = false; const p = `${T.__web.place.cache}/px-${N.pid}-g${T.__scar?.worker ?? 0}-${Context.made++}.qoi`; if (!N.writeQoi(p, this._pixels(), this.w, this.h, true, !this.o.alpha ? 2 : this.o.premultipliedAlpha ? 1 : 0)) throw new Error('cannot store the picture of a canvas'); this.path = p; } return this.path; }
 
   getContextAttributes() { return {...this.o}; } isContextLost() { return false; } makeXRCompatible() { return Promise.resolve(); }
   getSupportedExtensions() { return Object.keys(EXT); }
@@ -103,7 +103,7 @@ class Context {
   texSubImage2D(t, l, x, y, ...a) { this._on(); if (a.length <= 3) { const [f, k, s] = a, {o, w, h} = this._image(s, f, k); this._tight(() => G.TexSubImage2D(t, l, x, y, w, h, f, k === 0x8d61 ? K.HALF_FLOAT : k, o)); return; } const [w, h, f, k, s, at] = a; if (s && typeof s === 'object' && !ArrayBuffer.isView(s)) { const {o} = this._image(s, f, k); this._tight(() => G.TexSubImage2D(t, l, x, y, w, h, f, k, o)); return; } G.TexSubImage2D(t, l, x, y, w, h, f, k === 0x8d61 ? K.HALF_FLOAT : k, this._mem(s, w, h, at)); }
   texImage3D(t, l, i, w, h, d, b, f, y, s, at = 0) { this._on(); G.TexImage3D(t, l, i, w, h, d, b, f, y, at ? s.subarray(at) : s ?? null); } texSubImage3D(t, l, x, y, z, w, h, d, f, k, s, at = 0) { this._on(); G.TexSubImage3D(t, l, x, y, z, w, h, d, f, k, at ? s.subarray(at) : s ?? null); }
   compressedTexImage2D(t, l, i, w, h, b, d) { this._on(); G.CompressedTexImage2D(t, l, i, w, h, b, d.byteLength, d); } compressedTexSubImage2D(t, l, x, y, w, h, f, d) { this._on(); G.CompressedTexSubImage2D(t, l, x, y, w, h, f, d.byteLength, d); } compressedTexImage3D(t, l, i, w, h, z, b, d) { this._on(); G.CompressedTexImage3D(t, l, i, w, h, z, b, d.byteLength, d); } compressedTexSubImage3D(t, l, x, y, z, w, h, q, f, d) { this._on(); G.CompressedTexSubImage3D(t, l, x, y, z, w, h, q, f, d.byteLength, d); }
-  transformFeedbackVaryings() { throw new Error('transform feedback isn’t there in Blotion’s WebGL'); }
+  transformFeedbackVaryings() { throw new Error('transform feedback isn’t there in Scar’s WebGL'); }
   fenceSync(a, b) { this._on(); return new T.WebGLSync(G.FenceSync(a, b)); } deleteSync(s) { if (s) { this._on(); G.DeleteSync(s.id); } } isSync(s) { return !!s; } clientWaitSync() { return K.ALREADY_SIGNALED; } waitSync() {} getSyncParameter(s, p) { return p === K.SYNC_STATUS ? K.SIGNALED : 0; }
   getQueryParameter(q, p) { this._on(); const u = new Uint32Array(1); G.GetQueryObjectuiv(q, p, u); return p === K.QUERY_RESULT_AVAILABLE ? !!u[0] : u[0]; } getQuery() { return null; } getSamplerParameter() { return 0; } getIndexedParameter() { return null; }
   getParameter(p) {

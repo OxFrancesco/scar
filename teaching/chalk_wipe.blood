@@ -94,7 +94,7 @@ pub struct ChalkWiper { pub long: f64 = 0.15, pub wide: f64 = 0.055, pub deep: f
 
 pub fn ChalkMask.wiper(mut m: ChalkMask, c: ChalkView, p: ChalkPen, k: ChalkWiper) {
     if k.opacity <= 0.0 || !c.sees(p.u, p.v) { return }
-    let (s, q) = std.f64.sin_cos(k.turn * blotion.PI / 180.0)
+    let (s, q) = std.f64.sin_cos(k.turn * scar.PI / 180.0)
     let sides: [(f64, f64); 4] = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
     let at: Vec<(f64, f64)> = []
     for e in sides { at.push((p.u + e.0 * k.long * q - e.1 * k.wide * s, p.v + e.0 * k.long * s + e.1 * k.wide * q)) }

@@ -10,9 +10,9 @@ pub struct ChalkTraceStroke { pub group: str, pub p: Vec<f64> }
 @derive(std.Json)
 pub struct ChalkTrace { pub w: f64, pub h: f64, pub strokes: Vec<ChalkTraceStroke> }
 
-pub fn ChalkTrace.load(path: str) -> ChalkTrace needs { std.sys.Fs } fails { blotion.Refused } {
-    let s = std.sys.Fs.read_text(path) catch { _ => fail blotion.Refused { why: "cannot read drawing $path" } }
-    std.json.decode<ChalkTrace>(s) catch { _ => fail blotion.Refused { why: "$path is not a traced drawing" } }
+pub fn ChalkTrace.load(path: str) -> ChalkTrace needs { std.sys.Fs } fails { scar.Refused } {
+    let s = std.sys.Fs.read_text(path) catch { _ => fail scar.Refused { why: "cannot read drawing $path" } }
+    std.json.decode<ChalkTrace>(s) catch { _ => fail scar.Refused { why: "$path is not a traced drawing" } }
 }
 
 /// The strokes of one group, or of all with an empty name, on the board. A pixel is `scale` metres, and the picture's point (`x`, `y`) lands

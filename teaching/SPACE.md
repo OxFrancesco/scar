@@ -1,6 +1,6 @@
 # Space: lines, dust and a black hole
 
-Chalk drawings in 3D, on a frame of Blotion. Metres, Z up. `teaching/examples/space` uses most of it.
+Chalk drawings in 3D, on a frame of Scar. Metres, Z up. `teaching/examples/space` uses most of it.
 
 Everything adds light to a `SpaceSheet`, one number a pixel. `lay` turns the light into chalk on the frame, `mask` into bytes for a mask of your own.
 
@@ -13,7 +13,7 @@ s.clear()
 let cam = teaching.space_cam(teaching.p3(0.0, -8.0, 1.5), teaching.p3(0.0, 0.0, 0.9), 35.0, 1920.0, 1080.0)
 s.art(cam, ship, teaching.SpaceInk { thin: 0.9, drawn: p })
 s.glow(9.0, 0.2)
-s.lay(mut f, blotion.ink(0xe9ebe6), 1.0)
+s.lay(mut f, scar.ink(0xe9ebe6), 1.0)
 ```
 
 | For | Use |

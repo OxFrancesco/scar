@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# whisper.sh SOUND [OUT.json] [MODEL]: writes down what's said, word by word, as captions Blotion reads.
+# whisper.sh SOUND [OUT.json] [MODEL]: writes down what's said, word by word, as captions Scar reads.
 # Builds whisper.cpp (MIT) in out/whisper.cpp the first time. LANGUAGE_CODE=it helps it along; it guesses otherwise.
 set -euo pipefail
-die() { echo "blotion: $*" >&2; exit 1; }
+die() { echo "scar: $*" >&2; exit 1; }
 in=${1:?which sound file?}; out=${2:-${in%.*}.json}; model=${3:-base.en}
 w=${WHISPER:-$(cd "$(dirname "$0")/.." && pwd)/out/whisper.cpp}
 [ -f "$in" ] || die "there is no $in"

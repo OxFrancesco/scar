@@ -23,34 +23,34 @@ const SCENE: str = """
 
 fn title(s: str) -> str { let o = s.replace("-", " "); "${std.text.upper("${o[0..1]}")}${o[1..o.len()]}" }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    if c.args.len() == 0 { fail blotion.Refused { why: "usage: looks still 0 looks.jpg -- FONT.ttf" } }
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    if c.args.len() == 0 { fail scar.Refused { why: "usage: looks still 0 looks.jpg -- FONT.ttf" } }
     let font = c.args[0].clone()
-    let all: Vec<blotion.Lut> = []
-    for n in blotion.LOOKS { all.push(blotion.look(n)?) }
-    let j = c.start(blotion.Video { w: 1520, h: 1384, fps: 30, frames: 1 })?
+    let all: Vec<scar.Lut> = []
+    for n in scar.LOOKS { all.push(scar.look(n)?) }
+    let j = c.start(scar.Video { w: 1520, h: 1384, fps: 30, frames: 1 })?
     let f = j.frame()
-    let web = blotion.Web.new()
+    let web = scar.Web.new()
     web.font("Text", font, 0.0)?
     while j.next(mut f)? is .Some(_) {
-        f.clear(blotion.ink(0x15171c))
+        f.clear(scar.ink(0x15171c))
         for i in 0..12u64 {
             let x = 20 + i % 3 * 500
             let y = 20 + i / 3 * 340
-            let whole = blotion.place(x, y, 480, 300)
+            let whole = scar.place(x, y, 480, 300)
             f.svg(mut web, SCENE, whole)?
             // The right three quarters go through the look on a layer of their own.
             let g = f.open()
             g.svg(mut web, SCENE, whole)?
             g.lut(all[i], 1.0)
-            f.close(move g, blotion.Look { inside: .Some(blotion.place(x + 120, y, 360, 300)) })
-            f.rect(blotion.place(x + 119, y, 2, 300), blotion.ink(0xffffff), blotion.Look { opacity: 0.8 })
-            f.html_in(mut web, "<div style='font:600 17px Text;color:#e8eaef;line-height:26px'>${title(blotion.LOOKS[i])}</div>", blotion.place(x, y + 304, 480, 30))?
+            f.close(move g, scar.Look { inside: .Some(scar.place(x + 120, y, 360, 300)) })
+            f.rect(scar.place(x + 119, y, 2, 300), scar.ink(0xffffff), scar.Look { opacity: 0.8 })
+            f.html_in(mut web, "<div style='font:600 17px Text;color:#e8eaef;line-height:26px'>${title(scar.LOOKS[i])}</div>", scar.place(x, y + 304, 480, 30))?
         }
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } { try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
 }

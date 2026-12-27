@@ -1,4 +1,4 @@
-// SVG paths: reading, measuring and changing them. The same work as ../../blotion/path.blood, for scripts.
+// SVG paths: reading, measuring and changing them. The same work as ../../scar/path.blood, for scripts.
 const COUNT = {m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0};
 export const parse = (d) => {
   const o = [], re = /([a-zA-Z])|(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/g; let c = null, a = [], flags = null;

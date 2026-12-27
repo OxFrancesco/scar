@@ -45,7 +45,7 @@ export const due = () => { for (const v of timers.values()) if (v.at <= clock &&
 
 const show = (x, deep = 0) => { if (typeof x === 'string') return deep ? JSON.stringify(x) : x; if (x instanceof Error) return `${x.message}\n${x.stack ?? ''}`; if (typeof x === 'function') return `[function ${x.name}]`; if (typeof x !== 'object' || x === null) return String(x); if (x instanceof Node) return `<${x.nodeName}>`; if (deep > 2) return '…'; try { return Array.isArray(x) ? `[${x.slice(0, 50).map((v) => show(v, deep + 1)).join(', ')}]` : `{${Object.entries(x).slice(0, 30).map(([k, v]) => `${k}: ${show(v, deep + 1)}`).join(', ')}}`; } catch { return '[object]'; } };
 export const said = new Set();
-const say = (kind) => (...a) => { let s = a; if (typeof a[0] === 'string' && /%[sdifoOc]/.test(a[0])) { let i = 1; s = [a[0].replace(/%([sdifoOc])/g, (m, c) => (i < a.length ? (c === 'c' ? (i++, '') : show(a[i++])) : m)), ...a.slice(i)]; } const t = s.map((x) => show(x)).join(' '); if (g.__blot?.quiet || said.has(t)) return; if (said.size < 500) said.add(t); N.log(kind + t); };
+const say = (kind) => (...a) => { let s = a; if (typeof a[0] === 'string' && /%[sdifoOc]/.test(a[0])) { let i = 1; s = [a[0].replace(/%([sdifoOc])/g, (m, c) => (i < a.length ? (c === 'c' ? (i++, '') : show(a[i++])) : m)), ...a.slice(i)]; } const t = s.map((x) => show(x)).join(' '); if (g.__scar?.quiet || said.has(t)) return; if (said.size < 500) said.add(t); N.log(kind + t); };
 g.console = {log: say(''), info: say(''), debug() {}, trace() {}, warn: say('warning: '), error: say('error: '), group() {}, groupCollapsed() {}, groupEnd() {}, time() {}, timeEnd() {}, table: say(''), assert() {}, count() {}, dir: say('')};
 
 g.TextEncoder = class { get encoding() { return 'utf-8'; } encode(s = '') { s = String(s); const o = []; for (const ch of s) { const c = ch.codePointAt(0); if (c < 128) o.push(c); else if (c < 2048) o.push(192 | (c >> 6), 128 | (c & 63)); else if (c < 65536) o.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63)); else o.push(240 | (c >> 18), 128 | ((c >> 12) & 63), 128 | ((c >> 6) & 63), 128 | (c & 63)); } return new Uint8Array(o); } encodeInto(s, u) { const b = this.encode(s); u.set(b.subarray(0, u.length)); return {read: s.length, written: Math.min(b.length, u.length)}; } };
@@ -89,11 +89,11 @@ g.URL = class URL {
   get href() { return `${this.protocol}${this._slash ? '//' : ''}${this.username ? this.username + (this.password ? ':' + this.password : '') + '@' : ''}${this.host}${this.pathname}${this.search}${this.hash}`; }
   toString() { return this.href; } toJSON() { return this.href; }
   static canParse(u, b) { try { return !!new URL(u, b); } catch { return false; } }
-  static createObjectURL(b) { const k = `blob:blotion/${ids++}`; blobs.set(k, b); return k; } static revokeObjectURL() {}
+  static createObjectURL(b) { const k = `blob:scar/${ids++}`; blobs.set(k, b); return k; } static revokeObjectURL() {}
 };
 g.location = new g.URL('http://localhost:3000/'); g.location.reload = g.location.assign = g.location.replace = () => {}; g.location.ancestorOrigins = [];
 g.history = {pushState() {}, replaceState() {}, back() {}, forward() {}, state: null, length: 1};
-g.navigator = {userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Blotion', platform: 'Linux x86_64', vendor: 'Google Inc.', language: 'en-US', languages: ['en-US', 'en'], onLine: true, hardwareConcurrency: 1, maxTouchPoints: 0, mediaDevices: {}, clipboard: {}, permissions: {query: async () => ({state: 'denied'})}};
+g.navigator = {userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Scar', platform: 'Linux x86_64', vendor: 'Google Inc.', language: 'en-US', languages: ['en-US', 'en'], onLine: true, hardwareConcurrency: 1, maxTouchPoints: 0, mediaDevices: {}, clipboard: {}, permissions: {query: async () => ({state: 'denied'})}};
 
 // ---- files: a path on this computer, a data: or blob: address, or something on the web, which is fetched once and kept
 
@@ -151,7 +151,7 @@ g.FileReader = class extends EventTarget { _go(f) { Promise.resolve().then(() =>
 g.Response = class Response { constructor(b, o = {}) { this._u = b == null ? new Uint8Array(0) : bytesOf(b); this.status = o.status ?? 200; this.ok = this.status < 300; this.statusText = o.statusText ?? ''; this.headers = new Headers(o.headers); this.url = o.url ?? ''; this.type = 'basic'; } get body() { return (this._b ??= new g.ReadableStream({start: (c) => { if (this._u.length) c.enqueue(this._u); c.close(); }})); } get bodyUsed() { return false; } async arrayBuffer() { return this._u.slice().buffer; } async text() { return new g.TextDecoder().decode(this._u); } async json() { return JSON.parse(await this.text()); } async blob() { return new g.Blob([this._u], {type: this.headers.get('content-type') ?? ''}); } clone() { return new Response(this._u, this); } };
 g.Request = class { constructor(u, o = {}) { this.url = String(u.url ?? u); Object.assign(this, o); } };
 g.fetch = async (u, o = {}) => {
-  const url = String(u?.url ?? u); if (o.method && !/^(GET|HEAD)$/i.test(o.method)) throw new TypeError(`Blotion only fetches files and pages: ${o.method} ${url}`);
+  const url = String(u?.url ?? u); if (o.method && !/^(GET|HEAD)$/i.test(o.method)) throw new TypeError(`Scar only fetches files and pages: ${o.method} ${url}`);
   const p = fileOf(url, o.headers ? Object.fromEntries(new Headers(o.headers)) : undefined), b = p && N.readBytes(p);
   if (!b) { if (/^https?:/.test(url) && !/^https?:\/\/localhost/.test(url)) throw new TypeError(`Failed to fetch ${url}`); return new g.Response('not found', {status: 404, url}); }
   const e = (p.match(/\.(\w+)$/) ?? [])[1]?.toLowerCase(), part = /^bytes=(\d+)-(\d*)$/.exec(new Headers(o.headers ?? u?.headers).get('range') ?? '');
@@ -310,7 +310,7 @@ g.getComputedStyle = (el, which) => {
 };
 export const fontSize = (el) => { const up = el.parentNode?.nodeType === 1 ? fontSize(el.parentNode) : 16; let v = el._look?.()['font-size']; if (v === undefined) { const k = {h1: 2, h2: 1.5, h3: 1.17, small: 0.833}[el.localName]; return k ? up * k : up; } if (v.includes('var(')) v = resolveVars(v, el._custom()); const n = parseFloat(v); return /rem$/.test(v) ? n * 16 : /em$/.test(v) ? n * up : /%$/.test(v) ? (n / 100) * up : /vw$/.test(v) ? (n * g.innerWidth) / 100 : /vh$/.test(v) ? (n * g.innerHeight) / 100 : Number.isNaN(n) ? up : n; };
 
-// ---- fonts: names and files, handed to Blotion before it draws
+// ---- fonts: names and files, handed to Scar before it draws
 
 export const fonts = []; // {family, path, weight, slant}
 const has = new Set();
@@ -369,15 +369,15 @@ export const textWidth = (text, {family, size, weight = 400, italic = false, tra
 };
 export const fontBox = (family, size, weight, italic) => { const f = faceFor(family, weight, italic); if (!f) return {up: size * 0.9, down: size * 0.25, line: size * 1.15}; const [up, down, line] = N.fontBox(f.h, size, f.weight); return {up, down, line}; };
 
-// ---- where things are: Blotion lays the page out and tells
+// ---- where things are: Scar lays the page out and tells
 
 let boxes = null, boxesFor = null, told = 0;
 export const fontLine = (f) => `${f.weight || 0}\t${f.italic ? 1 : 0}\t${f.family}\t${f.path}`;
-// The page as Blotion gets it: what `html` and `body` pass on, and a serif font to start from, as in Chrome.
+// The page as Scar gets it: what `html` and `body` pass on, and a serif font to start from, as in Chrome.
 export const wrapped = (inside) => { const a = doc.documentElement, b = doc.body, css = [a, b].map((e) => { let c = e._cascaded().css + ';' + (e._style?.cssText ?? ''); if (c.includes('--')) { c = resolveVars(c, e._custom()); noteFonts(c); } return needsVars.urls(needsVars.colors.test(c) ? needsVars.plain(c) : c); }).join(';'); return `<div style="font-family:serif;${attr(css)};position:absolute;top:0;left:0;width:${sheetFor.size.w}px;height:${sheetFor.size.h}px;margin:0;padding:0;display:block;min-height:0">${inside}</div>`; };
 doc._boxOf = (el, plain) => {
   settle();
-  const root = g.__blot?.page ?? doc.body; let top = el; while (top.parentNode?.nodeType === 1) top = top.parentNode;
+  const root = g.__scar?.page ?? doc.body; let top = el; while (top.parentNode?.nodeType === 1) top = top.parentNode;
   if (top !== doc.documentElement) return [0, 0, 0, 0];
   const html = wrapped(root._write());
   if (boxesFor !== html) {
@@ -397,7 +397,7 @@ doc._boxOf = (el, plain) => {
   return plain ? [b[4], b[5], b[6], b[7]] : b.slice(0, 4);
 };
 
-// The pixels of a picture, a video at its moment, or a canvas. A 2D canvas is painted by Blotion for that.
+// The pixels of a picture, a video at its moment, or a canvas. A 2D canvas is painted by Scar for that.
 const pictures = new Map();
 export const pixelsOf = (x) => {
   if (x.localName === 'canvas') {

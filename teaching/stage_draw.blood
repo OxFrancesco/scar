@@ -13,7 +13,7 @@ fn StageMap.after(m: StageMap, n: StageMap) -> StageMap {
 }
 /// Scaled by `k` and turned to the left by `deg` around `about`, then moved by `by`.
 fn stage_move(k: f64, deg: f64, about: Spot, by: Spot) -> StageMap {
-    let (s, c) = std.f64.sin_cos(deg * blotion.PI / 180.0)
+    let (s, c) = std.f64.sin_cos(deg * scar.PI / 180.0)
     let (a, b) = (c * k, 0.0 - s * k)
     StageMap { a, b, c: about.x - a * about.x - b * about.y + by.x, d: s * k, e: a, f: about.y - s * k * about.x - a * about.y + by.y }
 }
@@ -252,10 +252,10 @@ fn stroke_piece(mut px: [u8], w: u64, h: u64, a: Spot, b: Spot, r: f64, most: f6
 // ---- onto the frame
 
 /// Lays one colour through a mask onto the frame.
-fn stage_lay(mut f: blotion.Frame, m: StageMask, rgb: u32, opacity: f64) {
+fn stage_lay(mut f: scar.Frame, m: StageMask, rgb: u32, opacity: f64) {
     let a = (stage_unit(opacity) * 256.0 + 0.5).to_u32()
     if a == 0 || m.w == 0 { return }
-    let c = blotion.ink(rgb)
+    let c = scar.ink(rgb)
     let luma = f.w * f.h
     let half = f.w / 2
     let glass = f.alpha.len() > 0
@@ -325,11 +325,11 @@ struct StageShow {
 }
 
 /// Draws a part.
-fn StagePen.draw(mut p: StagePen, mut f: blotion.Frame, loops: Vec<ThingLoop>, part: ThingPart, s: StageShow) {
+fn StagePen.draw(mut p: StagePen, mut f: scar.Frame, loops: Vec<ThingLoop>, part: ThingPart, s: StageShow) {
     let inside = part.fill_opacity * s.filled * s.opacity
     let edge = part.stroke_opacity * s.opacity
-    let fill = if s.tinted > 0.0 { blotion.mix_rgb(part.fill, s.tint, s.tinted) } else { part.fill }
-    let line = if s.tinted > 0.0 { blotion.mix_rgb(part.stroke, s.tint, s.tinted) } else { part.stroke }
+    let fill = if s.tinted > 0.0 { scar.mix_rgb(part.fill, s.tint, s.tinted) } else { part.fill }
+    let line = if s.tinted > 0.0 { scar.mix_rgb(part.stroke, s.tint, s.tinted) } else { part.stroke }
     let some = s.to > s.from
     let lined = part.width > 0.0 && edge > 0.0 && some
     let written = s.pencil > 0.0 && some && !lined
@@ -346,7 +346,7 @@ fn StagePen.draw(mut p: StagePen, mut f: blotion.Frame, loops: Vec<ThingLoop>, p
 /// A mask kept for later, with its colour.
 struct StageInk { mask: StageMask, rgb: u32, opacity: f64 }
 
-fn StagePen.put(mut p: StagePen, mut f: blotion.Frame, rgb: u32, opacity: f64) {
+fn StagePen.put(mut p: StagePen, mut f: scar.Frame, rgb: u32, opacity: f64) {
     stage_lay(mut f, p.mask, rgb, opacity)
     if !p.keeping { return }
     let m = StageMask { x: p.mask.x, y: p.mask.y, w: p.mask.w, h: p.mask.h, px: p.mask.px.slice(0, p.mask.w * p.mask.h), rows: p.mask.rows.clone() }

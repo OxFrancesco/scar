@@ -3,32 +3,32 @@ namespace titles
 const LINES: [str; 3] = ["Video from code", "Drawn in Blood", "On every core"]
 const BARS: [u32; 3] = [0xdc1f3a, 0x3a7bdc, 0xe8b840]
 
-fn out() -> blotion.Ease { blotion.bezier(0.16, 1.0, 0.3, 1.0) }
+fn out() -> scar.Ease { scar.bezier(0.16, 1.0, 0.3, 1.0) }
 
 /// Frame `n`: a bar grows from the left, and the line rises out from behind it.
-fn draw(mut f: blotion.Frame, lines: Vec<blotion.Stamp>, n: u64) {
+fn draw(mut f: scar.Frame, lines: Vec<scar.Stamp>, n: u64) {
     let card = n / 120
     let t = (n % 120).to_f64()
-    let grow = blotion.track(t, [0.0, 40.0], [0.0, 1.0], out())
-    let rise = blotion.track(t, [10.0, 50.0], [1.0, 0.0], out())
-    f.clear(blotion.ink(0x111214))
-    f.rect(blotion.Place { x: 240.0, y: 640.0, w: 1440.0 * grow, h: 16.0 }, blotion.ink(BARS[card]), blotion.Look { radius: 8.0 })
-    f.stamp(lines[card], 240.0, 440.0 + rise * 200.0, blotion.ink(0xeeeff1), blotion.Look { inside: .Some(blotion.place(200, 440, 1600, 196)) })
+    let grow = scar.track(t, [0.0, 40.0], [0.0, 1.0], out())
+    let rise = scar.track(t, [10.0, 50.0], [1.0, 0.0], out())
+    f.clear(scar.ink(0x111214))
+    f.rect(scar.Place { x: 240.0, y: 640.0, w: 1440.0 * grow, h: 16.0 }, scar.ink(BARS[card]), scar.Look { radius: 8.0 })
+    f.stamp(lines[card], 240.0, 440.0 + rise * 200.0, scar.ink(0xeeeff1), scar.Look { inside: .Some(scar.place(200, 440, 1600, 196)) })
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    if c.args.len() != 1 { fail blotion.Refused { why: "usage: titles render OUT.mp4 -- FONT.ttf" } }
-    let type = blotion.Setter.new()
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    if c.args.len() != 1 { fail scar.Refused { why: "usage: titles render OUT.mp4 -- FONT.ttf" } }
+    let type = scar.Setter.new()
     let bold = type.font(c.args[0])?
-    let lines = [type.set(s, blotion.Font { slot: bold, size: 150.0, tracking: -3.0 }, 200.0, 0.0)? for s in LINES]
-    let j = c.start(blotion.Video { w: 1920, h: 1080, fps: 60, frames: 360 })?
+    let lines = [type.set(s, scar.Font { slot: bold, size: 150.0, tracking: -3.0 }, 200.0, 0.0)? for s in LINES]
+    let j = c.start(scar.Video { w: 1920, h: 1080, fps: 60, frames: 360 })?
     let f = j.frame()
     while j.next(mut f)? is .Some(n) { draw(mut f, lines, n) }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } {
-        try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
+    provide { scar.Native } {
+        try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } }
     }
 }

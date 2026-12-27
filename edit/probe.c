@@ -18,12 +18,12 @@
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 
-// Blotion's own way to open a file, with its rules about what may be opened.
-int blot_open_media(AVFormatContext **f, const char *p);
+// Scar's own way to open a file, with its rules about what may be opened.
+int scar_open_media(AVFormatContext **f, const char *p);
 // And its reader, which knows how long an animated WebP is when ffmpeg doesn't.
-int64_t blot_video_open(const uint8_t *path, size_t n, int32_t threads);
-int32_t blot_video_info(int64_t h, int64_t *out, size_t n);
-void blot_video_close(int64_t h);
+int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads);
+int32_t scar_video_info(int64_t h, int64_t *out, size_t n);
+void scar_video_close(int64_t h);
 
 static _Thread_local char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
@@ -69,7 +69,7 @@ static int says_enough(AVFormatContext *f) {
     const AVStream *s = f->streams[i]; const AVCodecParameters *c = s->codecpar;
     if (c->codec_type != AVMEDIA_TYPE_VIDEO && c->codec_type != AVMEDIA_TYPE_AUDIO) continue;
     if (s->start_time == AV_NOPTS_VALUE || s->duration == AV_NOPTS_VALUE) return 0;
-    // These never carry transparency that Blotion could show.
+    // These never carry transparency that Scar could show.
     if (c->codec_type == AVMEDIA_TYPE_VIDEO && ((c->codec_id != AV_CODEC_ID_H264 && c->codec_id != AV_CODEC_ID_HEVC && c->codec_id != AV_CODEC_ID_AV1) || c->width <= 0 || !s->avg_frame_rate.num || !s->avg_frame_rate.den)) return 0;
     if (c->codec_type == AVMEDIA_TYPE_AUDIO && (c->sample_rate <= 0 || c->ch_layout.nb_channels <= 0)) return 0;
     int64_t t = micro(s->start_time, s->time_base); if (t < first) first = t;
@@ -81,7 +81,7 @@ static int says_enough(AVFormatContext *f) {
 
 // Width and height as shown, quarter turns, whether it has pictures, sound and transparency, whether it's a still picture, HDR,
 // length of the pictures and of the sound, frames per second times 1000 on average and at the finest, how much later the pictures start
-// than Blotion counts the sound from, channels and sample rate. Times are in microseconds. `names` gets the codecs, one a line. `all`
+// than Scar counts the sound from, channels and sample rate. Times are in microseconds. `names` gets the codecs, one a line. `all`
 // asks for everything. Without it HDR and the finest frame rate can be missing.
 int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, size_t n, uint8_t *names, size_t room) {
   if (n < 15) FAIL("no room for the answer");
@@ -92,14 +92,14 @@ int32_t edit_probe(const uint8_t *path, size_t pn, int32_t all, int64_t *out, si
   if (h) { if (fread(head, 1, 21, h) != 21) head[0] = 0; fclose(h); }
   if (!memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBPVP8X", 8) && (head[20] & 2)) {
     free(p);
-    int64_t o[6], v = blot_video_open(path, pn, 1);
+    int64_t o[6], v = scar_video_open(path, pn, 1);
     if (v <= 0) FAIL("animated WebP needs libwebpdemux");
-    blot_video_info(v, o, 6); blot_video_close(v);
+    scar_video_info(v, o, 6); scar_video_close(v);
     out[0] = o[0]; out[1] = o[1]; out[3] = 1; out[5] = 1; out[8] = o[4]; out[10] = out[11] = o[5];
     return snprintf((char *)names, room, "webp\n");
   }
   AVFormatContext *f = NULL;
-  int e = blot_open_media(&f, p);
+  int e = scar_open_media(&f, p);
   if (e >= 0 && (all || !says_enough(f))) e = avformat_find_stream_info(f, NULL);
   if (e < 0) { snprintf(why, sizeof why, "%s", av_err2str(e)); avformat_close_input(&f); free(p); return -1; }
 #if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(61, 0, 100)
@@ -154,7 +154,7 @@ int64_t edit_photo(const uint8_t *path, size_t pn, int32_t mw, int32_t mh, int32
   char *p = text_of(path, pn);
   AVFormatContext *f = NULL; AVCodecContext *c = NULL; const AVCodec *d = NULL;
   AVPacket *k = av_packet_alloc(); AVFrame *o = av_frame_alloc();
-  int e = blot_open_media(&f, p), st = -1, got = 0, flip, turn = photo_turn(p, &flip);
+  int e = scar_open_media(&f, p), st = -1, got = 0, flip, turn = photo_turn(p, &flip);
   free(p);
   if (e >= 0) e = avformat_find_stream_info(f, NULL);
   if (e >= 0) e = st = av_find_best_stream(f, AVMEDIA_TYPE_VIDEO, -1, -1, &d, 0);

@@ -1,5 +1,5 @@
 // A small page for React to build in: elements, text, styles and events, with no browser behind them.
-// It can write itself down as markup, which is what Blotion draws. Every element keeps its own markup until something in it changes,
+// It can write itself down as markup, which is what Scar draws. Every element keeps its own markup until something in it changes,
 // so a frame costs what moved, not what's on the page.
 import {matchOne, matches, parseSelector, sheetFor, cascade, needsVars, resolveVars} from './css.js';
 
@@ -200,7 +200,7 @@ export class Element extends Node {
   get innerText() { return this.textContent; } set innerText(v) { this.textContent = v; }
   get hidden() { return this._attrs.has('hidden'); } set hidden(v) { this.toggleAttribute('hidden', !!v); }
   get title() { return this.getAttribute('title') ?? ''; } set title(v) { this.setAttribute('title', v); }
-  // Sizes come from Blotion's own layout, asked for only when a script wants them.
+  // Sizes come from Scar's own layout, asked for only when a script wants them.
   getBoundingClientRect() { const [x, y, w, h] = this.ownerDocument._boxOf(this); return {x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, toJSON() { return this; }}; }
   getClientRects() { return [this.getBoundingClientRect()]; }
   get offsetWidth() { return Math.round(this.ownerDocument._boxOf(this, true)[2]); } get offsetHeight() { return Math.round(this.ownerDocument._boxOf(this, true)[3]); }
@@ -231,7 +231,7 @@ export class Element extends Node {
     return (this._vars = own);
   }
 
-  // This element as markup for Blotion.
+  // This element as markup for Scar.
   _write() {
     if (this._html !== null) return this._html;
     const tag = this.localName;
@@ -268,7 +268,7 @@ const pseudo = (el, css) => {
   let t = m[1];
   if (t.startsWith('attr(')) t = el.getAttribute(t.slice(5, -1).trim()) ?? '';
   else t = t.replace(/^["']|["']$/g, '').replace(/\\([0-9a-fA-F]{1,6}) ?/g, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/\\(.)/g, '$1');
-  return `<blot-p style="${escAttr(css.replace(m[0], ''))}">${esc(t)}</blot-p>`;
+  return `<scar-p style="${escAttr(css.replace(m[0], ''))}">${esc(t)}</scar-p>`;
 };
 
 const pick = (root, s, one) => {

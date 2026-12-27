@@ -1,7 +1,7 @@
 namespace edit
 
 const HELP: str = """
-blotion COMMAND ... : edits videos from one JSON timeline.
+scar COMMAND ... : edits videos from one JSON timeline.
 
   probe FILE...                      what's in a file: size, length, speed, sound
   silences FILE                      where a recording is quiet, and the parts to keep
@@ -17,75 +17,75 @@ blotion COMMAND ... : edits videos from one JSON timeline.
   split TIMELINE SECONDS             cuts the clip that's on at that moment in two
   schema                             the timeline's format as JSON Schema
 
-  react, font, emoji, whisper        as in blotion.sh: Remotion projects, Google Fonts, emoji, transcripts
+  react, font, emoji, whisper        as in scar.sh: Remotion projects, Google Fonts, emoji, transcripts
 
---json on any command prints one object: ok, command, what came out, errors and warnings. blotion COMMAND --help has an example.
+--json on any command prints one object: ok, command, what came out, errors and warnings. scar COMMAND --help has an example.
 Exit codes: 0 done, 1 something's wrong with the timeline or a file, 2 the command was written wrong.
 """
 
 /// Each command with what it takes, what it does and an example.
 fn help_for(verb: str) -> str {
     if verb == "probe" { """
-blotion probe FILE... [--json]
+scar probe FILE... [--json]
 Size as it's shown, length in seconds, frames per second, codecs and sound of each file.
-  blotion probe talk.mp4 song.mp3 --json
+  scar probe talk.mp4 song.mp3 --json
 """ } else if verb == "silences" { """
-blotion silences FILE [--db N] [--least S] [--pad S] [--json]
+scar silences FILE [--db N] [--least S] [--pad S] [--json]
 Lists quiet stretches of at least S seconds (0.5), and `keep`: the rest, with S seconds (0.12) of air at each end.
 Quiet is 28 dB under the recording's loud parts unless --db says how loud, such as --db -40.
-  blotion silences talk.mp4 --least 0.7
+  scar silences talk.mp4 --least 0.7
 """ } else if verb == "new" { """
-blotion new TIMELINE FILE[@IN-OUT]... [--tight] [--size WxH] [--fps N] [--captions FILE] [--music FILE] [--force] [--json]
+scar new TIMELINE FILE[@IN-OUT]... [--tight] [--size WxH] [--fps N] [--captions FILE] [--music FILE] [--force] [--json]
 Writes a timeline with one clip for each file, or for each part of one. Pictures stay 3 seconds.
 --tight leaves silences out: a clip for each part that `silences` would keep. --force replaces a file that's there.
-  blotion new edit.json talk.mp4@1.2-8.5 screen.mp4 --size 1080x1920 --captions talk.json --music song.mp3
+  scar new edit.json talk.mp4@1.2-8.5 screen.mp4 --size 1080x1920 --captions talk.json --music song.mp3
 """ } else if verb == "check" { """
-blotion check TIMELINE [--json]
+scar check TIMELINE [--json]
 Reads the timeline and every file it names, and tells all mistakes at once. With --json also when each clip and layer is on.
-  blotion check edit.json --json
+  scar check edit.json --json
 """ } else if verb == "sheet" { """
-blotion sheet TIMELINE OUT.png [--at S,S,...] [--only cuts|layers|ID,...] [--columns N] [--json]
+scar sheet TIMELINE OUT.png [--at S,S,...] [--only cuts|layers|ID,...] [--columns N] [--json]
 One picture of labelled frames: the last before and the first after every cut, the keys of zooms, and every layer's first, middle and last.
-  blotion sheet edit.json sheet.png
-  blotion sheet edit.json sheet.png --at 0,1.5,3
+  scar sheet edit.json sheet.png
+  scar sheet edit.json sheet.png --at 0,1.5,3
 """ } else if verb == "still" { """
-blotion still TIMELINE SECONDS OUT.png [--scale N] [--json]
+scar still TIMELINE SECONDS OUT.png [--scale N] [--json]
 The frame that's on at that second. The ending says the format: png, jpeg or webp.
-  blotion still edit.json 2.5 frame.png
+  scar still edit.json 2.5 frame.png
 """ } else if verb == "render" { """
-blotion render TIMELINE OUT [--draft] [--progress] [--json] [OPTIONS]
+scar render TIMELINE OUT [--draft] [--progress] [--json] [OPTIONS]
 Renders to mp4, mov, webm or mkv, or only the sound to wav, mp3, m4a or flac. --draft is half size and quick.
-Pieces of video are kept in ~/.cache/blotion, or in the folder that BLOTION_CACHE names, so after a change only what changed is rendered.
-Options go on to Blotion: --crf N, --preset NAME, --codec h264|h265|vp9|av1|prores, --scale N, --frames A-B, --video-bitrate N,
---audio-bitrate N, --muted, --jobs N, --no-cache, --cache-size 2G, --copy-footage, --hardware-acceleration if-possible, and all others of `blotion.sh render`.
-  blotion render edit.json out.mp4 --crf 18
-  blotion render edit.json draft.mp4 --draft --progress
+Pieces of video are kept in ~/.cache/scar, or in the folder that SCAR_CACHE names, so after a change only what changed is rendered.
+Options go on to Scar: --crf N, --preset NAME, --codec h264|h265|vp9|av1|prores, --scale N, --frames A-B, --video-bitrate N,
+--audio-bitrate N, --muted, --jobs N, --no-cache, --cache-size 2G, --copy-footage, --load gentle|full, --hardware-acceleration if-possible, and all others of `scar.sh render`.
+  scar render edit.json out.mp4 --crf 18
+  scar render edit.json draft.mp4 --draft --progress
 """ } else if verb == "cut" { """
-blotion cut OUT.mp4 FILE[@IN-OUT]... [--tight] [--save TIMELINE] [--force] [--size WxH] [--fps N] [--json] [OPTIONS]
+scar cut OUT.mp4 FILE[@IN-OUT]... [--tight] [--save TIMELINE] [--force] [--size WxH] [--fps N] [--json] [OPTIONS]
 Trims and joins without a timeline. --tight leaves silences out, --save keeps the timeline, and --force lets it replace
 one that's there. Options are those of render, after the files.
-  blotion cut short.mp4 talk.mp4@1.2-5 talk.mp4@8-12.5 end.mp4
+  scar cut short.mp4 talk.mp4@1.2-5 talk.mp4@8-12.5 end.mp4
 """ } else if verb == "set" { """
-blotion set TIMELINE ADDRESS VALUE [ADDRESS VALUE ...] [--json]
+scar set TIMELINE ADDRESS VALUE [ADDRESS VALUE ...] [--json]
 An address is an id or a place in a list, then a setting. A value is JSON, or plain words. null takes the setting away.
 Nothing is written when it would add a mistake.
-  blotion set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 fps 30
+  scar set edit.json hook.out 4.2 title.text "Ten cuts" clips[1].zoom 1.12 fps 30
 """ } else if verb == "add" { """
-blotion add TIMELINE clips|layers|audio JSON [--before ID | --after ID] [--json]
+scar add TIMELINE clips|layers|audio JSON [--before ID | --after ID] [--json]
 Adds to the end of the list, or next to something. It gets an id if it has none.
-  blotion add edit.json layers '{"id": "title", "type": "text", "text": "Hello", "end": 2, "at": "top"}'
+  scar add edit.json layers '{"id": "title", "type": "text", "text": "Hello", "end": 2, "at": "top"}'
 """ } else if verb == "rm" { """
-blotion rm TIMELINE ID... [--json]
+scar rm TIMELINE ID... [--json]
 Takes clips, layers and sounds out by id, or by place, such as clips[2].
-  blotion rm edit.json title c3
+  scar rm edit.json title c3
 """ } else if verb == "split" { """
-blotion split TIMELINE SECONDS [--json]
+scar split TIMELINE SECONDS [--json]
 Cuts the clip that's on at that second of the video in two. Nothing looks different until you change one half.
-  blotion split edit.json 4.5
+  scar split edit.json 4.5
 """ } else if verb == "schema" { """
-blotion schema
+scar schema
 Prints the timeline's format as JSON Schema, with a line on every setting.
-  blotion schema > timeline.schema.json
+  scar schema > timeline.schema.json
 """ } else { "" }
 }
 const VERBS: [str; 13] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "schema"]

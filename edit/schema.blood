@@ -1,11 +1,11 @@
 namespace edit
 
-// The timeline's format, as JSON Schema. `blotion schema` prints it and `Desk.walk` checks files against it, so the two can't disagree.
+// The timeline's format, as JSON Schema. `scar schema` prints it and `Desk.walk` checks files against it, so the two can't disagree.
 
 /// Everything a timeline can hold.
 const SCHEMA: str = r##"{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Blotion timeline",
+  "title": "Scar timeline",
   "description": "One video. Times are seconds, sizes are pixels of the finished video, and paths count from the folder of this file.",
   "type": "object",
   "additionalProperties": false,

@@ -4,7 +4,7 @@ namespace duel
 
 const LINES: u64 = 90
 
-fn footage(mut f: blotion.Frame, mut w: blotion.Web, dir: str, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn footage(mut f: scar.Frame, mut w: scar.Web, dir: str, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     // Three clips of 200 frames. Each fills the picture and moves in slowly, with the next one in a corner and a name below.
     let i = n / 200
     let t = n % 200
@@ -12,14 +12,14 @@ fn footage(mut f: blotion.Frame, mut w: blotion.Web, dir: str, n: u64) needs { b
     let names: [str; 3] = ["Colour bars", "Fractal", "Life"]
     let at = t.to_f64() / 30.0
     let z = 1.0 + 0.12 * t.to_f64() / 200.0
-    f.video("$dir/${clips[i]}.mp4", at, blotion.place(0, 0, 1920, 1080).zoom(z, 0.5, 0.5), blotion.Look {})?
-    f.video("$dir/${clips[(i + 1) % 3]}.mp4", at, blotion.place(1340, 90, 480, 270), blotion.Look { radius: 24.0 })?
-    let x = blotion.track(t.to_f64(), [0.0, 20.0], [-60.0, 0.0], blotion.ease(.Cubic).out())
-    let o = blotion.track(t.to_f64(), [0.0, 20.0], [0.0, 1.0], blotion.linear())
+    f.video("$dir/${clips[i]}.mp4", at, scar.place(0, 0, 1920, 1080).zoom(z, 0.5, 0.5), scar.Look {})?
+    f.video("$dir/${clips[(i + 1) % 3]}.mp4", at, scar.place(1340, 90, 480, 270), scar.Look { radius: 24.0 })?
+    let x = scar.track(t.to_f64(), [0.0, 20.0], [-60.0, 0.0], scar.ease(.Cubic).out())
+    let o = scar.track(t.to_f64(), [0.0, 20.0], [0.0, 1.0], scar.linear())
     f.html(mut w, "<div style='position:absolute;left:100px;bottom:90px;background:rgba(17,18,20,.82);color:#fff;font:400 54px Bold;padding:22px 40px;border-radius:20px;opacity:$o;transform:translateX(${x}px)'>${names[i]}</div>")?
 }
 
-fn credits(mut f: blotion.Frame, mut w: blotion.Web, rows: str, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn credits(mut f: scar.Frame, mut w: scar.Web, rows: str, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     f.html(mut w, "<div style='position:absolute;inset:0;background:#0d0f14;color:#e9ecf2;font-family:Bold;overflow:hidden'><div style='position:absolute;left:360px;width:1200px;top:0;transform:translateY(${1080.0 - n.to_f64() * 9.0}px)'>$rows</div></div>")?
 }
 fn rows() -> str {
@@ -29,7 +29,7 @@ fn rows() -> str {
     o
 }
 
-fn dots(mut f: blotion.Frame, mut w: blotion.Web, n: u64) needs { blotion.Native, std.sys.Fs } fails { blotion.Refused } {
+fn dots(mut f: scar.Frame, mut w: scar.Web, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let o = ""
     let t = n.to_f64() / 30.0
     for i in 0..1200u64 {
@@ -38,41 +38,41 @@ fn dots(mut f: blotion.Frame, mut w: blotion.Web, n: u64) needs { blotion.Native
         let hue = (i * 360 / 1200 + n) % 360
         o = "$o<circle cx='${960.0 + r * std.f64.cos(a)}' cy='${540.0 + r * std.f64.sin(a)}' r='${4.0 + (i % 5).to_f64()}' fill='hsl($hue, 70%, 60%)'/>"
     }
-    f.clear(blotion.ink(0x101218))
-    f.svg(mut w, "<svg width='1920' height='1080' viewBox='0 0 1920 1080'>$o</svg>", blotion.place(0, 0, 1920, 1080))?
+    f.clear(scar.ink(0x101218))
+    f.svg(mut w, "<svg width='1920' height='1080' viewBox='0 0 1920 1080'>$o</svg>", scar.place(0, 0, 1920, 1080))?
 }
 
-fn effects(mut f: blotion.Frame, still: blotion.Pic, n: u64) fails { blotion.Refused } {
+fn effects(mut f: scar.Frame, still: scar.Pic, n: u64) fails { scar.Refused } {
     let t = n.to_f64()
-    f.picture(still, blotion.place(0, 0, 1920, 1080), blotion.Look {})
+    f.picture(still, scar.place(0, 0, 1920, 1080), scar.Look {})
     let s = f.sheet()
-    let _ = s.effect("blur", blotion.Options.parse("{\"radius\": ${blotion.track(t, [0.0, 90.0], [40.0, 0.0], blotion.linear())}}")?)
-    let _ = s.effect("chromatic-aberration", blotion.Options.parse("{\"amount\": ${6.0 + 6.0 * std.f64.sin(t / 10.0)}}")?)
-    let _ = s.effect("vignette", blotion.Options.parse("{}")?)
+    let _ = s.effect("blur", scar.Options.parse("{\"radius\": ${scar.track(t, [0.0, 90.0], [40.0, 0.0], scar.linear())}}")?)
+    let _ = s.effect("chromatic-aberration", scar.Options.parse("{\"amount\": ${6.0 + 6.0 * std.f64.sin(t / 10.0)}}")?)
+    let _ = s.effect("vignette", scar.Options.parse("{}")?)
     f.lay_sheet(s)
 }
 
-fn slides(mut f: blotion.Frame, pics: Vec<blotion.Pic>, n: u64) {
+fn slides(mut f: scar.Frame, pics: Vec<scar.Pic>, n: u64) {
     // Ten pictures, six seconds each. The first half second mixes with the one before.
     let i = n / 180
     let t = n % 180
-    let all = blotion.place(0, 0, 1920, 1080)
-    if i > 0 && t < 15 { f.picture(pics[i - 1], all, blotion.Look {}); f.picture(pics[i], all, blotion.Look { opacity: t.to_f64() / 15.0 }) } else { f.picture(pics[i], all, blotion.Look {}) }
+    let all = scar.place(0, 0, 1920, 1080)
+    if i > 0 && t < 15 { f.picture(pics[i - 1], all, scar.Look {}); f.picture(pics[i], all, scar.Look { opacity: t.to_f64() / 15.0 }) } else { f.picture(pics[i], all, scar.Look {}) }
 }
 
-fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
-    let c = blotion.cli()?
-    if c.args.len() == 0 { fail blotion.Refused { why: "usage: duel render OUT.mp4 --comp footage|credits|dots|effects|slides -- CLIPS_DIR" } }
+fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
+    let c = scar.cli()?
+    if c.args.len() == 0 { fail scar.Refused { why: "usage: duel render OUT.mp4 --comp footage|credits|dots|effects|slides -- CLIPS_DIR" } }
     let dir = c.args[0].clone()
     let j = c.start_one([
-        blotion.Video { w: 1920, h: 1080, fps: 30, frames: 600, name: "footage" }, blotion.Video { w: 1920, h: 1080, fps: 30, frames: 600, name: "credits" }, blotion.Video { w: 1920, h: 1080, fps: 30, frames: 300, name: "dots" },
-        blotion.Video { w: 1920, h: 1080, fps: 30, frames: 150, name: "effects" }, blotion.Video { w: 1920, h: 1080, fps: 30, frames: 1800, name: "slides" }])?
+        scar.Video { w: 1920, h: 1080, fps: 30, frames: 600, name: "footage" }, scar.Video { w: 1920, h: 1080, fps: 30, frames: 600, name: "credits" }, scar.Video { w: 1920, h: 1080, fps: 30, frames: 300, name: "dots" },
+        scar.Video { w: 1920, h: 1080, fps: 30, frames: 150, name: "effects" }, scar.Video { w: 1920, h: 1080, fps: 30, frames: 1800, name: "slides" }])?
     let f = j.frame()
-    let w = blotion.Web.new()
+    let w = scar.Web.new()
     w.font("Bold", "$dir/bold.ttf", 400.0)?
-    let pics: Vec<blotion.Pic> = []
-    if j.video.name == "slides" { for i in 0..10u64 { pics.push(blotion.Pic.load("$dir/s$i.png")?) } }
-    if j.video.name == "effects" { pics.push(blotion.Pic.load("$dir/s3.png")?) }
+    let pics: Vec<scar.Pic> = []
+    if j.video.name == "slides" { for i in 0..10u64 { pics.push(scar.Pic.load("$dir/s$i.png")?) } }
+    if j.video.name == "effects" { pics.push(scar.Pic.load("$dir/s3.png")?) }
     let list = rows()
     while j.next(mut f)? is .Some(n) {
         if j.video.name == "footage" { footage(mut f, mut w, dir, n)? }
@@ -84,5 +84,5 @@ fn run() needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { blotion.Native } { try { run()?; 0 } catch { blotion.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
+    provide { scar.Native } { try { run()?; 0 } catch { scar.Refused { why } => { std.sys.Stdio.eprintln(why); 1 } } }
 }

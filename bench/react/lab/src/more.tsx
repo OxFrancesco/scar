@@ -1,4 +1,4 @@
-// Packages that Blotion draws with its own code: effects, shader transitions, Lottie, GIFs. And sound turned into pictures.
+// Packages that Scar draws with its own code: effects, shader transitions, Lottie, GIFs. And sound turned into pictures.
 import React, {useEffect, useState} from 'react';
 import {AbsoluteFill, CanvasImage, continueRender, delayRender, Solid, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {linearTiming, TransitionSeries} from '@remotion/transitions';

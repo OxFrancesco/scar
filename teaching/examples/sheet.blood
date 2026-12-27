@@ -1,7 +1,7 @@
 namespace lessons
 
 /// Pages of still things, to look at. Each stays for a second.
-fn sheet(move c: blotion.Cli, mut s: teaching.Stage) needs { blotion.Native, std.sys.Host } fails { blotion.Refused } {
+fn sheet(move c: scar.Cli, mut s: teaching.Stage) needs { scar.Native, std.sys.Host } fails { scar.Refused } {
     let lines = [
         r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", r"\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}", r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}",
         r"\lim_{h \to 0} \frac{f(x+h)-f(x)}{h}", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}\begin{bmatrix} x \\ y \end{bmatrix}", r"f(x)=\begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}",

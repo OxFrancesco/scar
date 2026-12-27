@@ -5,7 +5,7 @@ Copied pictures have to be the source's own, bit for bit, and the others close t
 """
 import json, os, re, shutil, subprocess, sys, tempfile
 prog, clips = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else "out/clips")
-d = os.environ.get("KEEP") or tempfile.mkdtemp(prefix="blotion-copy-"); os.makedirs(d, exist_ok=True); bad = []
+d = os.environ.get("KEEP") or tempfile.mkdtemp(prefix="scar-copy-"); os.makedirs(d, exist_ok=True); bad = []
 def sh(*a): return subprocess.run(a, check=True, capture_output=True, text=True).stdout
 TAGS = "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv".split()
 def clip(name, src, *how, vf="scale=1280:720", tags=TAGS, more=()):

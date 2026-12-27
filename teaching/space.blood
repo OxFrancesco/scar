@@ -395,7 +395,7 @@ pub fn SpaceSheet.glow(mut s: SpaceSheet, reach: f32, k: f32) {
 }
 
 /// Lays the light on a frame as chalk of one colour.
-pub fn SpaceSheet.lay(s: SpaceSheet, mut f: blotion.Frame, c: blotion.Ink, opacity: f32) requires s.w == f.w && s.h == f.h {
+pub fn SpaceSheet.lay(s: SpaceSheet, mut f: scar.Frame, c: scar.Ink, opacity: f32) requires s.w == f.w && s.h == f.h {
     space_lay(s.px.view_of(), mut f.px, s.w, s.h, c, opacity)
 }
 
@@ -404,7 +404,7 @@ pub fn SpaceSheet.lay(s: SpaceSheet, mut f: blotion.Frame, c: blotion.Ink, opaci
 pub fn space_solid(x: f32) -> f32 { let q = 1.0 + x * (1.0 + x * (0.5 + x * 0.35)); 1.0 - 1.0 / q }
 
 @overflow(wrap)
-fn space_lay(px: [f32], mut out: Vec<u8>, w: u64, h: u64, c: blotion.Ink, opacity: f32) requires px.len == w * h {
+fn space_lay(px: [f32], mut out: Vec<u8>, w: u64, h: u64, c: scar.Ink, opacity: f32) requires px.len == w * h {
     let n = w * h
     space_lay_row(px, mut out.items.slice_mut(0, n), c.y.to_f32(), opacity)
     let half = w / 2

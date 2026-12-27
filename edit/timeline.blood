@@ -6,10 +6,10 @@ namespace edit
 struct Colour { rgb: u32, a: f64 }
 /// A moment of a zoom: how close, and the point of the picture in the middle.
 @derive(Copy)
-struct Key { t: f64, scale: f64, x: f64, y: f64, ease: blotion.Ease }
+struct Key { t: f64, scale: f64, x: f64, y: f64, ease: scar.Ease }
 /// How a picture sits in its box. `crop` is in the file's own pixels.
-struct Shot { box: blotion.Place, contain: bool, blurred: bool, fx: f64, fy: f64, crop: Option<blotion.Place>, radius: f64, keys: Vec<Key> }
-struct Grade { name: str, amount: f64, tone: Option<blotion.Tone> }
+struct Shot { box: scar.Place, contain: bool, blurred: bool, fx: f64, fy: f64, crop: Option<scar.Place>, radius: f64, keys: Vec<Key> }
+struct Grade { name: str, amount: f64, tone: Option<scar.Tone> }
 /// Appearing or leaving: 0 none, 1 fade, 2 rise, 3 drop, 4 left, 5 right, 6 pop.
 @derive(Copy)
 struct Move { kind: u64, seconds: f64 }
@@ -35,10 +35,10 @@ struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Col
 /// What apps leave uncovered of a tall video, measured on 1080 by 1920 in Instagram, or a margin of 5% elsewhere.
 fn is_tall(w: f64, h: f64) -> bool { h >= w * 1.6 }
 /// The zone's box for something between `top` and `bottom`: it's narrower further down, where the buttons are.
-fn zone(w: f64, h: f64, bottom: f64) -> blotion.Place {
-    if !is_tall(w, h) { return blotion.Place { x: w * 0.05, y: h * 0.05, w: w * 0.9, h: h * 0.9 } }
+fn zone(w: f64, h: f64, bottom: f64) -> scar.Place {
+    if !is_tall(w, h) { return scar.Place { x: w * 0.05, y: h * 0.05, w: w * 0.9, h: h * 0.9 } }
     let (kx, ky) = (w / 1080.0, h / 1920.0)
-    blotion.Place { x: 130.0 * kx, y: 220.0 * ky, w: (if bottom > 890.0 * ky { 740.0 } else { 820.0 }) * kx, h: 1210.0 * ky }
+    scar.Place { x: 130.0 * kx, y: 220.0 * ky, w: (if bottom > 890.0 * ky { 740.0 } else { 820.0 }) * kx, h: 1210.0 * ky }
 }
 /// How wide something centred can be and stay inside it.
 fn column(w: f64, h: f64, name: str) -> f64 {
@@ -69,10 +69,10 @@ fn eighths(x: f32) -> u32 { (x.to_f64() * 255.0 + 0.5).to_u32() }
 fn Desk.colour(mut d: Desk, v: std.json.Value, k: str, path: str) -> Option<Colour> {
     let s = text(v, k)
     if s == "" { return .None }
-    let c = blotion.css(s)
+    let c = scar.css(s)
     let q = c.whole()
     let rgb = eighths(q.r) << 16 | eighths(q.g) << 8 | eighths(q.b)
-    // Blotion reads a colour it doesn't know as black.
+    // Scar reads a colour it doesn't know as black.
     let t = lower(s).trim()
     if rgb == 0 && c.a >= 1.0 && t != "black" && !t.starts_with("#00") && !t.starts_with("rgb") && !t.starts_with("hsl") || t.starts_with("#") && t.len() != 4 && t.len() != 5 && t.len() != 7 && t.len() != 9 {
         d.bad(if path == "" { k.clone() } else { "$path.$k" }, "${if path == "" { k.clone() } else { "$path.$k" }} is \"$s\", which isn't a colour. Write #rrggbb or a CSS name")
@@ -90,24 +90,24 @@ fn Desk.length(mut d: Desk, v: std.json.Value, path: str, whole: f64) -> f64 {
     }
     0.0
 }
-fn Desk.four(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<blotion.Place> {
+fn Desk.four(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<scar.Place> {
     if v is .List { items } { if items.len() == 4 {
-        let p = blotion.Place { x: d.length(items.get(0), "$path[0]", w), y: d.length(items.get(1), "$path[1]", h), w: d.length(items.get(2), "$path[2]", w), h: d.length(items.get(3), "$path[3]", h) }
+        let p = scar.Place { x: d.length(items.get(0), "$path[0]", w), y: d.length(items.get(1), "$path[1]", h), w: d.length(items.get(2), "$path[2]", w), h: d.length(items.get(3), "$path[3]", h) }
         if p.w <= 0.0 || p.h <= 0.0 { d.bad(path, "$path is ${shown(p.w)} wide and ${shown(p.h)} high. Both have to be more than 0"); return .None }
         return .Some(p)
     } }
     .None
 }
-fn Desk.box(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<blotion.Place> {
+fn Desk.box(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64) -> Option<scar.Place> {
     let .Some(b) = v.get_view("box") else { return .None }
     let s = text(v, "box")
-    if s == "full" { return .Some(blotion.Place { x: 0.0, y: 0.0, w, h }) }
+    if s == "full" { return .Some(scar.Place { x: 0.0, y: 0.0, w, h }) }
     // Halves meet on an even pixel, so no seam shows.
     let (mx, my) = (std.f64.floor(w / 4.0 + 0.5) * 2.0, std.f64.floor(h / 4.0 + 0.5) * 2.0)
-    if s == "left" { return .Some(blotion.Place { x: 0.0, y: 0.0, w: mx, h }) }
-    if s == "right" { return .Some(blotion.Place { x: mx, y: 0.0, w: w - mx, h }) }
-    if s == "top" { return .Some(blotion.Place { x: 0.0, y: 0.0, w, h: my }) }
-    if s == "bottom" { return .Some(blotion.Place { x: 0.0, y: my, w, h: h - my }) }
+    if s == "left" { return .Some(scar.Place { x: 0.0, y: 0.0, w: mx, h }) }
+    if s == "right" { return .Some(scar.Place { x: mx, y: 0.0, w: w - mx, h }) }
+    if s == "top" { return .Some(scar.Place { x: 0.0, y: 0.0, w, h: my }) }
+    if s == "bottom" { return .Some(scar.Place { x: 0.0, y: my, w, h: h - my }) }
     d.four(b, "$path.box", w, h)
 }
 fn Desk.spot(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64, other: str) -> Spot {
@@ -116,11 +116,11 @@ fn Desk.spot(mut d: Desk, v: std.json.Value, path: str, w: f64, h: f64, other: s
     Spot { name: if s == "" { other.clone() } else { s }, x: 0.0, y: 0.0 }
 }
 /// Slow at both ends, for zooms.
-fn glide() -> blotion.Ease { blotion.bezier(0.77, 0.0, 0.175, 1.0) }
-fn ease_of(v: std.json.Value) -> blotion.Ease {
-    if v.get_view("ease") is .Some(e) { if e is .List { items } { if items.len() == 4 { let q = [as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0, as_num(items.get(2)) ?? 1.0, as_num(items.get(3)) ?? 1.0]; return blotion.bezier(q[0], q[1], q[2], q[3]) } } }
+fn glide() -> scar.Ease { scar.bezier(0.77, 0.0, 0.175, 1.0) }
+fn ease_of(v: std.json.Value) -> scar.Ease {
+    if v.get_view("ease") is .Some(e) { if e is .List { items } { if items.len() == 4 { let q = [as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0, as_num(items.get(2)) ?? 1.0, as_num(items.get(3)) ?? 1.0]; return scar.bezier(q[0], q[1], q[2], q[3]) } } }
     let s = text(v, "ease")
-    if s == "linear" { blotion.linear() } else if s == "in" { blotion.ease(.Cubic) } else if s == "out" { blotion.ease(.Cubic).out() } else { glide() }
+    if s == "linear" { scar.linear() } else if s == "in" { scar.ease(.Cubic) } else if s == "out" { scar.ease(.Cubic).out() } else { glide() }
 }
 fn Desk.zoom(mut d: Desk, v: std.json.Value, path: str) -> Vec<Key> {
     let o: Vec<Key> = []
@@ -145,8 +145,8 @@ fn Desk.grade(mut d: Desk, v: std.json.Value, path: str) -> Option<Grade> needs 
         o.name = full_path(d.dir, name)
         d.named.push(o.name.clone())
         if !(std.sys.Fs.exists(o.name) catch { _ => false }) { d.bad(at, "$at: there's no file at ${o.name}") }
-    } else if name != "" && !blotion.LOOKS.to_vec().contains(name) { d.bad(at, "$at is \"$name\"${instead(name, blotion.LOOKS.to_vec())}") }
-    if has(g, "brightness") || has(g, "contrast") || has(g, "saturation") { o.tone = .Some(blotion.Tone {}.brightness(num(g, "brightness") ?? 1.0).contrast(num(g, "contrast") ?? 1.0).saturate(num(g, "saturation") ?? 1.0)) }
+    } else if name != "" && !scar.LOOKS.to_vec().contains(name) { d.bad(at, "$at is \"$name\"${instead(name, scar.LOOKS.to_vec())}") }
+    if has(g, "brightness") || has(g, "contrast") || has(g, "saturation") { o.tone = .Some(scar.Tone {}.brightness(num(g, "brightness") ?? 1.0).contrast(num(g, "contrast") ?? 1.0).saturate(num(g, "saturation") ?? 1.0)) }
     .Some(o)
 }
 fn move_of(v: std.json.Value, k: str) -> Move {
@@ -156,7 +156,7 @@ fn move_of(v: std.json.Value, k: str) -> Move {
     Move { kind, seconds: if kind == 0 { 0.0 } else { num(m, "duration") ?? 0.3 } }
 }
 /// Fit, focus, crop and zoom, for clips and for pictures and videos in layers. `box` is filled in by whoever knows it.
-fn Desk.shot(mut d: Desk, v: std.json.Value, path: str, f: Option<u64>, box: blotion.Place) -> Shot {
+fn Desk.shot(mut d: Desk, v: std.json.Value, path: str, f: Option<u64>, box: scar.Place) -> Shot {
     let s = Shot { box, contain: text(v, "fit") == "contain" || text(v, "fit") == "blur", blurred: text(v, "fit") == "blur", fx: 0.5, fy: 0.5, crop: .None, radius: std.num.max(num(v, "radius") ?? 0.0, 0.0), keys: d.zoom(v, path) }
     if v.get_view("focus") is .Some(p) { if p is .List { items } { if items.len() == 2 { s.fx = as_num(items.get(0)) ?? 0.5; s.fy = as_num(items.get(1)) ?? 0.5 } } }
     if v.get_view("crop") is .Some(c) { if f is .Some(i) {
@@ -169,7 +169,7 @@ fn Desk.shot(mut d: Desk, v: std.json.Value, path: str, f: Option<u64>, box: blo
     s
 }
 /// How large the used part of a picture is.
-fn Shot.source(s: Shot, f: File) -> blotion.Place { s.crop ?? blotion.place(0, 0, f.w, f.h) }
+fn Shot.source(s: Shot, f: File) -> scar.Place { s.crop ?? scar.place(0, 0, f.w, f.h) }
 
 fn Desk.type_of(mut d: Desk, v: std.json.Value, path: str, fonts: std.json.Value, w: f64, h: f64) -> Type needs { std.sys.Fs, std.sys.Process } {
     let weight = num(v, "weight") ?? 700.0
@@ -233,7 +233,7 @@ fn Desk.name(mut d: Desk, v: std.json.Value, path: str, mut ids: Vec<str>) -> st
 
 fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i: u64, usual: Option<Grade>, mut ids: Vec<str>) needs { Probe, std.sys.Fs } {
     let src = text(v, "src")
-    let all = blotion.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
+    let all = scar.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
     let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
     let c = Clip { id: d.name(v, path, mut ids), src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
@@ -316,7 +316,7 @@ fn Desk.span(mut d: Desk, t: Timeline, v: std.json.Value, path: str, natural: f6
 fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _i: u64, fonts: std.json.Value, mut ids: Vec<str>) needs { Probe, std.sys.Fs, std.sys.Process } {
     let kind = text(v, "type")
     if !["text", "image", "video", "html", "captions"].to_vec().contains(kind) { return }
-    let all = blotion.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
+    let all = scar.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
     let src = text(v, "src")
     let media = kind == "image" || kind == "video"
     let f: Option<u64> = if media && src != "" { d.file(src, "$path.src") } else { .None }
@@ -362,7 +362,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
         let w = if l.width > 0.0 { l.width } else if kind == "image" { std.num.min(q.w, std.num.min(column(t.w, t.h, l.spot.name), t.h * 0.6 * q.w / q.h)) } else { t.w * 0.3 }
         let h = w * q.h / q.w
         let (x, y) = l.spot.corner(t.w, t.h, w, h)
-        l.shot.box = blotion.Place { x, y, w, h }
+        l.shot.box = scar.Place { x, y, w, h }
     } }
     let long = b - a
     if l.enter.seconds + l.exit.seconds > long + 0.0001 && long > 0.0 { let k = long / (l.enter.seconds + l.exit.seconds); l.enter.seconds = l.enter.seconds * k; l.exit.seconds = l.exit.seconds * k }

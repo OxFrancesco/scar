@@ -1,0 +1,158 @@
+namespace scar
+
+/// A still picture, kept the way frames are. `soft` is its transparency for the colour planes.
+pub struct Pic { pub w: u64, pub h: u64, px: Vec<u8>, al: Vec<u8>, soft: Vec<u8>, key: u64, smaller: Vec<Pic> }
+
+/// From straight RGBA, four bytes a pixel. Odd sides gain a clear pixel.
+@overflow(wrap)
+pub fn Pic.of_rgba(w: u64, h: u64, rgba: [u8]) -> Pic requires w > 0 && h > 0 && rgba.len == w * h * 4 {
+    let pw = std.num.max((w + 1) / 2 * 2, 4)
+    let ph = std.num.max((h + 1) / 2 * 2, 4)
+    let n = pw * ph
+    let px: Vec<u8> = Vec.filled<u8>(n * 3 / 2, 128u8)
+    let al: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let solid = pw == w && ph == h
+    for i in 0..n { px[i] = 16 }
+    // Colours times transparency, kept at full size for two rows until they're halved.
+    let cu: Vec<i32> = Vec.filled<i32>(pw * 2, 0i32)
+    let cv: Vec<i32> = Vec.filled<i32>(pw * 2, 0i32)
+    let hw = pw / 2
+    for j in 0..ph / 2 {
+        for q in 0..2u64 {
+            let y = j * 2 + q
+            if y >= h { for i in q * pw..q * pw + pw { cu[i] = 0; cv[i] = 0 }; continue }
+            if !rgba_row(rgba[y * w * 4..y * w * 4 + w * 4], mut px.items.slice_mut(y * pw, y * pw + w), mut cu.items.slice_mut(q * pw, q * pw + w), mut cv.items.slice_mut(q * pw, q * pw + w), mut al.items.slice_mut(y * pw, y * pw + w)) { solid = false }
+        }
+        halve_two(cu.view_of()[0..pw], cu.view_of()[pw..pw * 2], mut px.items.slice_mut(n + j * hw, n + j * hw + hw))
+        halve_two(cv.view_of()[0..pw], cv.view_of()[pw..pw * 2], mut px.items.slice_mut(n * 5 / 4 + j * hw, n * 5 / 4 + j * hw + hw))
+    }
+    let key = std.hash.wyhash(rgba, w)
+    let soft: Vec<u8> = []
+    if solid { al = [] } else { soft = halve_side(al.view_of(), pw, ph) }
+    Pic { w: pw, h: ph, px: move px, al: move al, soft: move soft, key, smaller: [] }.steps()
+}
+
+/// A row of RGBA as light, both colours in 65536ths and transparency. False when any of it lets something through.
+@overflow(wrap)
+fn rgba_row(p: [u8], mut y: [u8], mut u: [i32], mut v: [i32], mut al: [u8]) -> bool requires p.len == y.len * 4 && u.len == y.len && v.len == y.len && al.len == y.len {
+    let least: u8 = 255
+    for i in 0..y.len {
+        let r = p[i * 4].to_i32()
+        let g = p[i * 4 + 1].to_i32()
+        let b = p[i * 4 + 2].to_i32()
+        let a = p[i * 4 + 3].to_i32()
+        // BT.709, 16 fraction bits.
+        y[i] = (16 + (((11966 * r + 40254 * g + 4064 * b) / 255 * a + 32768) >> 16)).to_u8()
+        u[i] = (-6596 * r - 22189 * g + 28784 * b) / 255 * a
+        v[i] = (28784 * r - 26145 * g - 2639 * b) / 255 * a
+        al[i] = p[i * 4 + 3]
+        least = least & p[i * 4 + 3]
+    }
+    least == 255
+}
+/// Two rows of colour at half size, level with every other column. Each part is rounded towards zero by itself.
+@overflow(wrap)
+fn halve_two(a: [i32], b: [i32], mut o: [u8]) requires a.len == o.len * 2 && b.len == a.len && o.len > 0 {
+    let one = a[0] / 8 + b[0] / 8 + a[0] / 4 + b[0] / 4 + a[1] / 8 + b[1] / 8
+    o[0] = clamp8(128 + ((one + 32768) >> 16))
+    for i in 1..o.len {
+        let m = i * 2
+        let s = a[m - 1] / 8 + b[m - 1] / 8 + a[m] / 4 + b[m] / 4 + a[m + 1] / 8 + b[m + 1] / 8
+        o[i] = clamp8(128 + ((s + 32768) >> 16))
+    }
+}
+
+/// Smaller copies for drawing it at less than half size without shimmer.
+fn Pic.steps(move p: Pic) -> Pic {
+    let (w, h) = (p.w, p.h)
+    while w >= 16 && h >= 16 {
+        let k = p.smaller.len()
+        let next = if k == 0 { p.half_size() } else { p.smaller[k - 1].half_size() }
+        w = next.w
+        h = next.h
+        p.smaller.push(move next)
+    }
+    p
+}
+fn Pic.half_size(p: Pic) -> Pic {
+    let w = std.num.max(p.w / 4 * 2, 4)
+    let h = std.num.max(p.h / 4 * 2, 4)
+    let g = if p.al.len() > 0 { Frame.glass(w, h) } else { Frame.new(w, h) }
+    g.lay_picture(p.w, p.h, p.px.view_of(), p.al.view_of(), p.soft.view_of(), place(0, 0, w, h), edge_of(place(0, 0, w, h), 0.0), 255)
+    let soft: Vec<u8> = if g.alpha.len() > 0 { halve_side(g.alpha.view_of(), w, h) } else { [] }
+    Pic { w, h, px: std.mem.take(mut g.px), al: std.mem.take(mut g.alpha), soft: move soft, key: p.key, smaller: [] }
+}
+
+/// PNG, JPEG, WebP, GIF, BMP or QOI. For a GIF, its first picture.
+pub fn Pic.load(path: str) -> Pic needs { std.sys.Fs } fails { Refused } {
+    let bytes = std.sys.Fs.read(path) catch { _ => fail Refused { why: "cannot read picture $path" } }
+    let i = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => fail Refused { why: "$path is not a picture Scar can read" } }
+    Pic.of_rgba(i.w.to_u64(), i.h.to_u64(), i.pixels.view_of())
+}
+
+/// Any picture ffmpeg reads, such as lossy WebP, AVIF, TIFF or the first frame of a video.
+pub fn Pic.open(path: str) -> Pic needs { Native } fails { Refused } {
+    let f = Frame.new(16, 16)
+    let i = f.video_info(path)?
+    let k = f.feed(path)?
+    let n = i.w * i.h
+    let px: Vec<u8> = Vec.filled<u8>(n * 3 / 2, 0u8)
+    let al: Vec<u8> = if i.is_clear { Vec.filled<u8>(n, 0u8) } else { [] }
+    let m = al.len()
+    let r = Native.video_frame(f.feeds[k].h, 0.0, mut px.items.slice_mut(0, n * 3 / 2), mut al.items.slice_mut(0, m))
+    let bad = refused()
+    Native.video_close(f.feeds[k].h)
+    if r < 0 { fail bad }
+    if m > 0 { premultiply(mut px, al.view_of(), i.w, i.h) }
+    let soft: Vec<u8> = if m > 0 { halve_side(al.view_of(), i.w, i.h) } else { [] }
+    let key = std.hash.wyhash(al.view_of(), std.hash.wyhash(px.view_of(), i.w))
+    Pic { w: i.w, h: i.h, px: move px, al: move al, soft: move soft, key, smaller: [] }.steps()
+}
+
+/// An SVG drawing at a size of your choice. 0 keeps the drawing's own width or height.
+pub fn Pic.svg(doc: str, w: u64, h: u64) -> Pic fails { Refused } {
+    let b = std.bytes.of_str(doc)
+    let s = svg.render(b.view_of(), w, h) catch { _ => fail Refused { why: "Scar can't read this SVG" } }
+    Pic.of_rgba(s.width, s.height, s.pixels.view_of())
+}
+
+/// Its transparency as a mask, to use as a stamp or shadow.
+pub fn Pic.mask(p: Pic) -> Stamp {
+    if p.al.len() == 0 { return Stamp.of(p.w, p.h, Vec.filled<u8>(p.w * p.h, 255u8)) }
+    Stamp.of(p.w, p.h, p.al.clone())
+}
+
+/// Lays a picture over the box `to`.
+pub fn Frame.picture(mut f: Frame, p: Pic, to: Place, look: Look) {
+    if f.noted(p.key, [to.x, to.y, to.w, to.h]) { let _ = f.noted(5, look_notes(look)); return }
+    let a = faint(look.opacity)
+    if a == 0 || to.w <= 0.0 || to.h <= 0.0 { return }
+    let scale = match look.matrix { .Some(m) => std.num.max(std.f64.hypot(m.a, m.d), std.f64.hypot(m.b, m.e)), .None => 1.0 }
+    let at: u64 = 0
+    let w = p.w
+    while at < p.smaller.len() && to.w * scale * 2.0 <= w.to_f64() { w = p.smaller[at].w; at += 1 }
+    if at == 0 { f.lay_any(p.w, p.h, p.px.view_of(), p.al.view_of(), p.soft.view_of(), to, look) }
+    else { let q = p.smaller[at - 1]; f.lay_any(q.w, q.h, q.px.view_of(), q.al.view_of(), q.soft.view_of(), to, look) }
+}
+
+/// The straight way when the look allows it, pixel by pixel when it doesn't.
+fn Frame.lay_any(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8], to: Place, look: Look) { f.lay_part(w, h, px, al, ah, .None, to, look) }
+
+/// The same when only `part` of the picture holds anything.
+fn Frame.lay_part(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8], part: Option<Place>, to: Place, look: Look) {
+    let at = to
+    if look.matrix is .Some(m) {
+        if !m.is_plain() { f.warp(Tex { w, h, px, al, ah, c: ink(0), flat: false, part }, to, look); return }
+        at = Place { x: to.x * m.a + m.c, y: to.y * m.e + m.f, w: to.w * m.a, h: to.h * m.e }
+    }
+    if !(look.blend is .Normal) { f.warp(Tex { w, h, px, al, ah, c: ink(0), flat: false, part }, to, look); return }
+    let e = edge_of(at, if look.inside is .Some(_) { 0.0 } else { look.radius })
+    if look.inside is .Some(p) { e = edge_of(p, look.radius).within(e) }
+    if part is .Some(q) {
+        let kx = at.w / w.to_f64()
+        let ky = at.h / h.to_f64()
+        let p = Edge { x0: std.f64.floor(at.x + q.x * kx) - 1.0, y0: std.f64.floor(at.y + q.y * ky) - 1.0, x1: std.f64.ceil(at.x + (q.x + q.w) * kx) + 1.0, y1: std.f64.ceil(at.y + (q.y + q.h) * ky) + 1.0, r: 0.0 }
+        if e.r <= 0.25 { e = e.within(p) }
+    }
+    f.lay_picture(w, h, px, al, ah, at, e, faint(look.opacity))
+}
