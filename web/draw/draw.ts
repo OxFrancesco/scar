@@ -8,7 +8,7 @@ export interface Planes {
   readonly data: Uint8Array
   readonly offsets: ReadonlyArray<number>
   readonly strides: ReadonlyArray<number>
-  /** What the file says about its colours. Without a word, footage under 720 lines is taken for BT.601, as Blotion does. */
+  /** What the file says about its colours. Without a word, footage under 720 lines is taken for BT.601, as Scar does. */
   readonly matrix?: string | null | undefined
   readonly fullRange?: boolean | null | undefined
 }

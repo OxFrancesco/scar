@@ -1,5 +1,5 @@
-// assemble.mjs ROOT OUT [--no-html]: Blotion and its editor as packages without ffmpeg, for the core. The source stays where it is and is shared. Only the lines
-// below differ, and each has to be found exactly once, so a change in Blotion that moves one of them stops the build instead of passing unseen.
+// assemble.mjs ROOT OUT [--no-html]: Scar and its editor as packages without ffmpeg, for the core. The source stays where it is and is shared. Only the lines
+// below differ, and each has to be found exactly once, so a change in Scar that moves one of them stops the build instead of passing unseen.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 const [root, out, less] = process.argv.slice(2)
 const changes = {

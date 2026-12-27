@@ -1,4 +1,4 @@
-// The shaders. Pixels are counted from the top left, as Blotion counts them, and colours are multiplied by how solid they are.
+// The shaders. Pixels are counted from the top left, as Scar counts them, and colours are multiplied by how solid they are.
 // The rules for edges, for sampling and for pictures that shrink are those of `blotion/frame.blood`, `video.blood` and `warp.blood`.
 
 export const VERTEX = `#version 300 es
@@ -152,7 +152,7 @@ void main() {
   o_color = sum / all_;
 }`
 
-// Transitions. The mixes come from GL Transitions (https://github.com/gl-transitions/gl-transitions), each under the MIT licence, as Blotion has them in
+// Transitions. The mixes come from GL Transitions (https://github.com/gl-transitions/gl-transitions), each under the MIT licence, as Scar has them in
 // `blotion/gl.blood`, where their authors are named. `x` and `y` run from the bottom left there.
 const JOIN = `${HEAD}
 uniform sampler2D u_a, u_b;
@@ -247,7 +247,7 @@ export const joins: Readonly<Record<number, string>> = {
     vec4 c = vec4(0);
     for (int i = 0; i < 48; i++) { vec2 s = fract(vec2(q.x, 1.0 - q.y) + to * shift + to * len * ((float(i) + 0.5) / 48.0 - 0.5)); c += mix(texture(u_a, s), texture(u_b, s), k); }
     return c / 48.0; ${TAIL}`,
-  // Blotion runs these two backwards with the scenes exchanged, as Remotion does.
+  // Scar runs these two backwards with the scenes exchanged, as Remotion does.
   16: `${JOIN}
     float p = 1.0 - u_p, r = u_p, s1 = mix(1.0, 3.0, p), s2 = mix(1.0, 3.0, r);
     vec2 a = vec2(q.x * s1 / (1.0 - 0.2 * p), (q.y - 0.5) * s1 / (1.0 - s1 * 0.2 * p * q.x) + 0.5);

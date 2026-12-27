@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # build.sh [--no-html]: the core as one WebAssembly file, web/build/core.wasm. Without HTML it's web/build/core-small.wasm, for timelines that have no
-# html layer. Needs Blood 0.0.19, node, and in $BLOTION_WASM (~/.cache/blotion-wasm) wasi-sdk,
+# html layer. Needs Blood 0.0.19, node, and in $SCAR_WASM (~/.cache/scar-wasm) wasi-sdk,
 # FreeType and HarfBuzz, which it fetches the first time.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); kit=${BLOTION_WASM:-$HOME/.cache/blotion-wasm}; less=${1:-}; out=$root/web/build/core${less:+-small}.wasm; ws=$root/web/build/ws${less:+-small}; ob=$root/web/build/o
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); kit=${SCAR_WASM:-$HOME/.cache/scar-wasm}; less=${1:-}; out=$root/web/build/core${less:+-small}.wasm; ws=$root/web/build/ws${less:+-small}; ob=$root/web/build/o
 [ ! -x "$HOME/.blood/toolchains/v0.0.19/blood" ] || PATH=$HOME/.blood/toolchains/v0.0.19:$PATH
 get() { [ -d "$kit/$1" ] || { mkdir -p "$kit"; echo "fetching $1" >&2; curl -fsSL "$2" -o "$kit/get"; echo "$3  $kit/get" | sha256sum -c --quiet; tar xf "$kit/get" -C "$kit"; rm "$kit/get"; }; }
 sdk=wasi-sdk-35.0-x86_64-linux

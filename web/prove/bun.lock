@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "blotion-prove",
+      "name": "scar-prove",
       "dependencies": {
         "mediabunny": "1.24.0",
         "playwright-core": "1.56.1",

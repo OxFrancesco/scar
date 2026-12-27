@@ -1,4 +1,4 @@
-// Blotion's timeline in the page: core.wasm with names and types. Nothing here waits for anything. When a timeline names a file that the core doesn't
+// Scar's timeline in the page: core.wasm with names and types. Nothing here waits for anything. When a timeline names a file that the core doesn't
 // have yet, `load` says so in `wants`: hand it over with `file`, `facts` or `levels` and load again.
 
 interface Exports {

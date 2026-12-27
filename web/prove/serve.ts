@@ -15,7 +15,7 @@ export const serve = async (dir: string) => {
     async fetch(q) {
       const u = new URL(q.url), name = decodeURIComponent(u.search.slice(1))
       const path = name.startsWith("/") ? name : resolve(dir, name)
-      if (u.pathname === "/") return new Response(`<!doctype html><meta charset=utf-8><title>Proof</title><style>body{margin:0;background:#222}canvas{display:block;max-width:100vw;max-height:100vh}</style><canvas></canvas><script type=module src=/page.js></script>`, { headers: { "content-type": "text/html" } })
+      if (u.pathname === "/") return new Response(`<!doctype html><meta charset=utf-8><title>Scar proof</title><style>body{margin:0;background:#222}canvas{display:block;max-width:100vw;max-height:100vh}</style><canvas></canvas><script type=module src=/page.js></script>`, { headers: { "content-type": "text/html" } })
       if (u.pathname === "/page.js") return new Response(script, { headers: { "content-type": "text/javascript" } })
       if (u.pathname === "/core.wasm") return new Response(Bun.file(process.env.CORE ?? `${import.meta.dir}/../build/core.wasm`), { headers: { "content-type": "application/wasm" } })
       if (u.pathname === "/probe") { const a = JSON.parse(run([blotion, "probe", path, "--json"]).out); return Response.json(a.ok ? a.files[0] : a.errors[0].message) }
