@@ -32,7 +32,7 @@ Until the timeline has a place for it, `src` stays the name (`talk.mp4`), and th
 `core.ts` is Scar's own timeline in the page. Nothing in it waits. The document is the timeline JSON of `edit/AGENTS.md`, and `core.text()` is that file as the command would write it.
 
 ```ts
-import { Core, step, sumOf } from "./core/core"
+import { Core, step, sumOf } from "./core/core.ts"
 const core = await Core.open(fetch("core-small.wasm"), scale)   // the full core.wasm only when a layer has type html
 let a = core.load(text, { past })                               // past: what log() gave earlier, for undo after a reload
 ```
@@ -49,13 +49,17 @@ let a = core.load(text, { past })                               // past: what lo
 | `leaveOut(clip, from, to)`, `bringBack(clip, from, to)` | seconds of a clip's file, for footage without words |
 | `footage(src, await sumOf(file))` | what the file behind a name is |
 
+`core.set(…)`, `core.strike(…)` and the others with these names are changes of one step.
+
 **Asking.** `places()` pieces and layers in time, `words()` the text with what's cut and its pauses, `finds(recording)`, `boxes(n)` where layers lie on a frame, to tap them, `frame(n)` the draw list for `web/draw`, `sounds()` for the mix.
 
 **Undo.** `undo(who)`, `redo(who)`, `past()`. "me" is the person. A file that an agent wrote goes in with `load(text, { who: "Claude" })`, and is undone by `undo("Claude")`.
 
 **The log.** `log(from)` gives what happened since a number, in order, with who did it and the clips it touched. Keep it beside the timeline and give it to `load`. An `n` that comes again replaces the one before. This is also what two devices would exchange one day.
 
-**Footage by content.** `src` stays a readable name. `files` in the timeline says what's behind it: `{"talk.mp4": {"sum": "s1-…", "size": 123, "name": "talk.mp4"}}`. Where the bytes are is the business of whoever keeps them. Look them up by `sum`. A timeline without `files` works as before.
+**Footage by content.** `src` stays a readable name. `files` in the timeline says what's behind it: `{"talk.mp4": {"sum": "1c0f…", "size": 123, "name": "talk.mp4"}}`. Where the bytes are is the business of whoever keeps them. Look them up by `sum`, which is the page's own way of making it (`sumOf` in `sum.ts`, and `scar files` on the PC). A timeline without `files` works as before.
+
+**Fonts.** Write no font name for text that has none. In a browser alone the page answers the core with its Inter. On the PC it asks `find` for the first path in `wants` that exists there: that's the font the native engine takes too, so the export looks like the screen. A video that has to look the same everywhere names a file: `"fonts": {"Brand": "brand.ttf"}`.
 
 **Colours.** `colour.ts` tells the decoder what an H.264 file says about its colours. Browsers don't read it themselves.
 
@@ -75,7 +79,7 @@ A timeline can only be saved when all files in it were named by the file on the 
 
 The page has to live with these rules, which the server sends: scripts, styles, fonts, pictures and workers only from itself (`blob:` too, inline styles are fine, inline scripts aren't), WebAssembly allowed, `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. It serves `web/app/dist` as it is, with `index.html` at `/`. Another folder goes in with `--app`.
 
-What `web/media` would need: `open()` for `{ url, headers }` besides a `File`, reading in parts.
+What `web/media` would need for footage on the PC: `open()` and `listen()` for `{ url, headers }` besides a `File`, reading in parts. The PC's `facts` have an `offset`, as `scar probe` tells it. Leave it out for the core when the sound comes from `web/media`, which counts from the first picture.
 
 Proofs: `web/prove/all.sh`.
 
