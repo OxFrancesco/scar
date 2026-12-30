@@ -68,7 +68,7 @@ pub fn Sheet.sphere(mut s: Sheet, o: Sphere) {
     s.shade { from, x, y, _ => {
         let dx = x - cx
         let dy = y - cy
-        let d = std.f32.hypot(dx, dy)
+        let d = hypot32(dx, dy)
         if d >= r { Px {} } else {
             let z = std.f32.sqrt(r * r - d * d)
             let out = Px {}

@@ -128,7 +128,7 @@ pub fn Sheet.fisheye(mut s: Sheet, o: Fisheye) {
     let cy = o.center[1].to_f32() * s.h.to_f32()
     let far = std.f32.tan(half)
     s.pull { x, y => {
-        let d = std.f32.hypot(x - cx, y - cy)
+        let d = hypot32(x - cx, y - cy)
         let k = if d >= r { 1.0f32 } else if half <= 0.0 || d <= 0.0 { 1.0 / zoom } else { std.f32.tan(d / r * half) / far * r / d / zoom }
         (cx + (x - cx) * k, cy + (y - cy) * k)
     } }
@@ -150,7 +150,7 @@ pub fn Sheet.magnify(mut s: Sheet, o: Magnify) {
     s.shade { from, x, y, p => {
         let dx = x - cx
         let dy = y - cy
-        let d = size - (if round { std.f32.hypot(dx, dy) } else { std.num.max(std.f32.abs(dx), std.f32.abs(dy)) })
+        let d = size - (if round { hypot32(dx, dy) } else { std.num.max(std.f32.abs(dx), std.f32.abs(dy)) })
         let m = op * (if size <= 0.0 { 0.0 } else if soft > 0.0 { smoothstep(0.0, soft, d) } else { sat(d + 0.5) })
         if m <= 0.0 { if alone { Px {} } else { p } } else {
             let u = cx + dx / k

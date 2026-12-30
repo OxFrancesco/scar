@@ -117,7 +117,7 @@ fn shards_of(o: Shatter, w: f32, h: f32, cell: f32) -> Vec<Shard> {
     let (sn, cs) = sin_cos32(o.direction)
     let ox = o.origin[0].to_f32() * w
     let oy = o.origin[1].to_f32() * h
-    let n = (std.f32.hypot(w, h) * 1.5 / cell).to_i64() + 3
+    let n = (hypot32(w, h) * 1.5 / cell).to_i64() + 3
     let seed = std.num.max(o.seed, 0.0).to_u64() + 60
     for j in 0..n * 4 + 1 {
         for i in 0..n * 2 + 1 {

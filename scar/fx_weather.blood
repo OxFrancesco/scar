@@ -25,7 +25,7 @@ fn Sheet.take_layer(mut s: Sheet, v: Vec<f32>, with: bool, lighten: bool) {
 fn off_segment(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let l = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
     let t = if l > 0.0 { sat(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l) } else { 0.0 }
-    std.f32.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay))
+    hypot32(x - ax - t * (bx - ax), y - ay - t * (by - ay))
 }
 /// The whole pixels from `a` to `b`, kept inside `n`.
 fn span_in(a: f32, b: f32, n: u64) -> (u64, u64) { let m = n.to_f32(); (std.num.clamp(std.f32.floor(a), 0.0, m).to_u64(), std.num.clamp(std.f32.ceil(b), 0.0, m).to_u64()) }
@@ -97,7 +97,7 @@ pub fn Sheet.snow_fall(mut s: Sheet, o: SnowFall) {
         let (y0, y1) = span_in(y - wide, y + wide, s.h)
         for j in y0..y1 {
             for q in x0..x1 {
-                let d = std.f32.hypot(q.to_f32() + 0.5 - x, j.to_f32() + 0.5 - y) / wide
+                let d = hypot32(q.to_f32() + 0.5 - x, j.to_f32() + 0.5 - y) / wide
                 if d < 1.0 { lay_over(mut v.items.slice_mut(0, len), (j * s.w + q) * 4, ink, fade * (1.0 - smoothstep(0.15, 1.0, d))) }
             }
         }
@@ -146,7 +146,7 @@ fn Sheet.bolts(s: Sheet, o: Lightning) -> Vec<Bolt> {
     let seed = std.num.max(o.seed, 0.0).to_u64() * 7919 + std.num.max(o.conductivityState, 0.0).to_u64()
     let (ax, ay) = (o.origin[0].to_f32() * w, o.origin[1].to_f32() * h)
     let (bx, by) = (o.direction[0].to_f32() * w, o.direction[1].to_f32() * h)
-    let far = std.f32.hypot(bx - ax, by - ay)
+    let far = hypot32(bx - ax, by - ay)
     let kind = o.lightningType
     let v: Vec<Bolt> = []
     if kind == "omni" || kind == "anywhere" {
@@ -171,7 +171,7 @@ fn Sheet.bolts(s: Sheet, o: Lightning) -> Vec<Bolt> {
     for step in 0..steps { v = s.split_bolts(o, v, seed, step, bend, forks) }
     for i in 0..v.len() {
         let b = v[i]
-        let d = sat(std.f32.hypot((b.ax + b.bx) / 2.0 - ax, (b.ay + b.by) / 2.0 - ay) / std.num.max(far, 1.0))
+        let d = sat(hypot32((b.ax + b.bx) / 2.0 - ax, (b.ay + b.by) / 2.0 - ay) / std.num.max(far, 1.0))
         let k = b.k
         if !b.fork { k *= 1.0 - o.coreDrain.to_f32() * d }
         if o.decayMainCore { k *= 1.0 - o.decay.to_f32() * d }
@@ -200,7 +200,7 @@ fn Sheet.split_bolts(s: Sheet, o: Lightning, v: Vec<Bolt>, seed: u64, step: u64,
         r.push(Bolt { ax: b.ax, ay: b.ay, bx: mx, by: my, k: b.k, fork: b.fork })
         r.push(Bolt { ax: mx, ay: my, bx: b.bx, by: b.by, k: b.k, fork: b.fork })
         let k = b.k * (1.0 - o.decay.to_f32()) * o.forkStrength.to_f32() * 2.0 * (1.0 - chance(seed, id, round, 3) * o.forkVariation.to_f32())
-        if chance(seed, id, round, 4) < forks && k >= o.terminationThreshold.to_f32() && std.f32.hypot(dx, dy) >= o.minForkDistance.to_f32() {
+        if chance(seed, id, round, 4) < forks && k >= o.terminationThreshold.to_f32() && hypot32(dx, dy) >= o.minForkDistance.to_f32() {
             let side = if chance(seed, id, round, 5) < 0.5 { -1.0f32 } else { 1.0f32 }
             let t = side * (0.35 + 0.5 * chance(seed, id, round, 6))
             let (sn, cs) = (std.f32.sin(t) * 0.45, std.f32.cos(t) * 0.45)

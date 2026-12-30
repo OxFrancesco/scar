@@ -80,7 +80,7 @@ pub fn Sheet.halftone(mut s: Sheet, o: Halftone) {
         let r = size / 2.0 * sat(k)
         let ax = std.f32.abs(gx - cx) * gap
         let ay = std.f32.abs(gy - cy) * gap
-        let hit = if o.shape == "circle" { dot_edge(r - std.f32.hypot(ax, ay)) } else { side_edge(r - (if o.shape == "square" { std.f32.max(ax, ay) } else { ay })) }
+        let hit = if o.shape == "circle" { dot_edge(r - hypot32(ax, ay)) } else { side_edge(r - (if o.shape == "square" { most(ax, ay) } else { ay })) }
         // Lines thinner than two pixels are left out.
         if r <= 0.0 || o.shape == "line" && r < 1.0 { return Px {} }
         (if o.colorMode == "source" { c } else { ink }).scale(hit)
@@ -160,7 +160,7 @@ pub fn Sheet.rings(mut s: Sheet, o: Rings) {
     let off = o.offset.to_f32()
     let cx = (o.center[0] - 0.5).to_f32() * s.w.to_f32()
     let cy = (0.5 - o.center[1]).to_f32() * s.h.to_f32()
-    s.lay_marks(0.0, o.maskToSourceAlpha) { x, y => striped(c, std.f32.hypot(x - cx, y - cy) + off, thick, gap) }
+    s.lay_marks(0.0, o.maskToSourceAlpha) { x, y => striped(c, hypot32(x - cx, y - cy) + off, thick, gap) }
 }
 
 /// `starburst`: rays from a point, in place of the picture. It has no see-through colours.
@@ -218,7 +218,7 @@ pub fn Sheet.dot_grid(mut s: Sheet, o: DotGrid) {
     let w = s.w.to_f32() / 2.0
     let h = s.h.to_f32() / 2.0
     s.shade_own { x, y, p => {
-        let k = if r <= 0.0 { 0.0 } else { dot_edge(r - std.f32.hypot(off_line(x - w, g), off_line(y - h, g))) }
+        let k = if r <= 0.0 { 0.0 } else { dot_edge(r - hypot32(off_line(x - w, g), off_line(y - h, g))) }
         p.scale(if o.invert { 1.0 - k } else { k })
     } }
 }
@@ -237,7 +237,7 @@ pub fn Sheet.halftone_linear_gradient(mut s: Sheet, o: HalftoneLinearGradient) {
         let cx = std.f32.floor((x - w / 2.0) / g + 0.5) * g + w / 2.0
         let cy = std.f32.floor((y - h / 2.0) / g + 0.5) * g + h / 2.0
         let r = a + (b - a) * sat(along(o.firstStopPosition, o.secondStopPosition, cx / w, cy / h))
-        let k = if r <= 0.0 { 0.0 } else { dot_edge(r - std.f32.hypot(x - cx, y - cy)) }
+        let k = if r <= 0.0 { 0.0 } else { dot_edge(r - hypot32(x - cx, y - cy)) }
         // The picture under the dots is one colour a cell too.
         let c = from.at(cx / w, cy / h)
         if o.colorMode == "source" { c.scale(k) } else { c.under(ink.scale(if o.maskToSourceAlpha { k * c.a } else { k })) }
@@ -250,7 +250,7 @@ pub fn Sheet.scanlines(mut s: Sheet, o: Scanlines) {
     if s.noted("scanlines", "${o.amount} ${o.spacing} ${o.thickness} ${o.offset} ${o.premultiply}") { return }
     let k = o.amount.to_f32()
     let gap = o.spacing.to_f32()
-    let thick = std.f32.min(o.thickness.to_f32(), gap)
+    let thick = least(o.thickness.to_f32(), gap)
     let off = o.offset.to_f32()
     let h = s.h.to_f32()
     s.shade_own { _, y, p => {
@@ -277,9 +277,9 @@ pub fn Sheet.gridlines(mut s: Sheet, o: Gridlines) {
         // Widths are in pixels of the picture, so the grid's own units are measured across one of them.
         let (ur, vr, _) = t.at(x + 1.0, y)
         let (uu, vu, _) = t.at(x, y + 1.0)
-        let du = std.f32.max(std.f32.abs(ur - u) + std.f32.abs(uu - u), 0.000001)
-        let dv = std.f32.max(std.f32.abs(vr - v) + std.f32.abs(vu - v), 0.000001)
-        let d = std.f32.min(off_line(u + ox, g) / du, off_line(v + oy, g) / dv)
+        let du = most(std.f32.abs(ur - u) + std.f32.abs(uu - u), 0.000001)
+        let dv = most(std.f32.abs(vr - v) + std.f32.abs(vu - v), 0.000001)
+        let d = least(off_line(u + ox, g) / du, off_line(v + oy, g) / dv)
         let k = if half <= 0.0 { 0.0 } else { 1.0 - smoothstep(half - 1.0, half + 1.0, d) }
         back.under(line.scale(k))
     } }
@@ -362,7 +362,7 @@ pub struct Emboss { pub amount: f64 = 0.7, pub size: f64 = 26.0, pub lineWidth: 
 pub fn Sheet.emboss(mut s: Sheet, o: Emboss) {
     if s.noted("emboss", "${o.amount} ${o.size} ${o.lineWidth} ${o.depth} ${o.angle} ${o.lightAngle} ${o.offset}") { return }
     let size = o.size.to_f32()
-    let r = std.f32.min(o.lineWidth.to_f32(), size) / 2.0
+    let r = least(o.lineWidth.to_f32(), size) / 2.0
     let k = o.amount.to_f32()
     let depth = o.depth.to_f32()
     let off = o.offset.to_f32()
@@ -398,12 +398,12 @@ fn dash_height(x: f32, y: f32, size: f32, r: f32) -> f32 {
     let j = std.f32.floor(y / size)
     let u = x - (i + 0.5) * size
     let v = y - (j + 0.5) * size
-    let half = std.f32.max(size * 0.36 - r, 0.0)
+    let half = most(size * 0.36 - r, 0.0)
     let lean: f32 = if wrap(i + j, 2.0) < 1.0 { 1.0 } else { -1.0 }
     let along = (u + v * lean) * 0.70710678
     let across = (u - v * lean) * 0.70710678
-    let past = std.f32.max(std.f32.abs(along) - half, 0.0)
-    1.0 - smoothstep(-0.63, 0.65, std.f32.hypot(past, across) - r)
+    let past = most(std.f32.abs(along) - half, 0.0)
+    1.0 - smoothstep(-0.63, 0.65, hypot32(past, across) - r)
 }
 
 /// `flannel`: a plaid cloth, as light as the picture under it.
@@ -419,9 +419,9 @@ pub fn Sheet.flannel(mut s: Sheet, o: Flannel) {
     s.shade_own { x, y, p => {
         let (wx, tx) = plaid(fract(x / size), soft)
         let (wy, ty) = plaid(fract((h - y) / size), soft)
-        let cover = std.f32.max(std.f32.max(wx, wy), std.f32.max(tx, ty) * 0.72)
+        let cover = most(most(wx, wy), most(tx, ty) * 0.72)
         // Where two stripes of a kind cross, a darker stripe lies on top.
-        let cross = std.f32.max(wx * wy, tx * ty)
+        let cross = most(wx * wy, tx * ty)
         let q = p.whole()
         let thread: f32 = if wrap(std.f32.floor(x) + std.f32.floor(h - y), 2.0) < 1.0 { 0.61 } else { 0.55 }
         let l = q.light() * 0.6 + thread
@@ -433,7 +433,7 @@ pub fn Sheet.flannel(mut s: Sheet, o: Flannel) {
 @inline(always)
 fn plaid(t: f32, soft: f32) -> (f32, f32) {
     let d = std.f32.abs(t - 0.5)
-    (1.0 - smoothstep(0.17, 0.17 + std.f32.max(0.08 * soft, 0.002), d), 1.0 - smoothstep(0.018, 0.018 + std.f32.max(0.02 * soft, 0.0005), std.f32.abs(d - 0.25)))
+    (1.0 - smoothstep(0.17, 0.17 + most(0.08 * soft, 0.002), d), 1.0 - smoothstep(0.018, 0.018 + most(0.02 * soft, 0.0005), std.f32.abs(d - 0.25)))
 }
 
 // ---- textures made of noise
@@ -532,7 +532,7 @@ fn Clouds.at(c: Clouds, x: f32, y: f32) -> f32 {
         if w <= 0.0 { break }
         if c.kind >= 4 && c.kind <= 6 { let (a, b) = c.moved(x, y, i); px = a; py = b }
         let n = c.shaped(c.cell(px * z + 31.7 * i.to_f32(), py * z + 11.9 * i.to_f32(), i))
-        if c.kind == 7 { t = std.f32.max(t, n * w) } else { t += n * w; all += w }
+        if c.kind == 7 { t = most(t, n * w) } else { t += n * w; all += w }
         k *= c.keep
         z *= c.finer
     }
@@ -541,7 +541,7 @@ fn Clouds.at(c: Clouds, x: f32, y: f32) -> f32 {
 /// How each style bends one layer.
 fn Clouds.shaped(c: Clouds, n: f32) -> f32 {
     let d = std.f32.abs(2.0 * n - 1.0)
-    if c.kind == 1 { 1.0 - d * d } else if c.kind == 2 { 1.0 - d } else if c.kind == 3 { (1.0 - d) * (1.0 - d) } else if c.kind == 8 { std.f32.max(1.0 - d * d * 66.7, 0.0) } else { n }
+    if c.kind == 1 { 1.0 - d * d } else if c.kind == 2 { 1.0 - d } else if c.kind == 3 { (1.0 - d) * (1.0 - d) } else if c.kind == 8 { most(1.0 - d * d * 66.7, 0.0) } else { n }
 }
 /// Where the moving styles look for layer `i`: pushed about, twisted, or pushed more the finer the layer.
 fn Clouds.moved(c: Clouds, x: f32, y: f32, i: u64) -> (f32, f32) {
@@ -604,8 +604,8 @@ pub fn Sheet.contour_lines(mut s: Sheet, o: ContourLines) {
         let h = land(x + ox, y + oy, scale, detail, smooth, salt)
         let gx = land(x + ox + 1.0, y + oy, scale, detail, smooth, salt) - h
         let gy = land(x + ox, y + oy + 1.0, scale, detail, smooth, salt) - h
-        let d = off_line(h, gap) / std.f32.max(std.f32.hypot(gx, gy), 0.02)
-        c.scale(1.0 - smoothstep(std.f32.max(half - 0.5, 0.0), half + 0.75, d))
+        let d = off_line(h, gap) / most(hypot32(gx, gy), 0.02)
+        c.scale(1.0 - smoothstep(most(half - 0.5, 0.0), half + 0.75, d))
     } }
 }
 
@@ -628,7 +628,7 @@ pub fn Sheet.liquid_contours(mut s: Sheet, o: LiquidContours) {
         let gx = land(x + ox + 1.0, y + oy, scale, detail, 0.0, salt) - h
         let gy = land(x + ox, y + oy + 1.0, scale, detail, 0.0, salt) - h
         // How far into the first colour's band this is, in pixels.
-        let d = (0.25 - std.f32.abs(fract(h / gap + phase) - 0.5)) * gap / std.f32.max(std.f32.hypot(gx, gy), 0.02)
+        let d = (0.25 - std.f32.abs(fract(h / gap + phase) - 0.5)) * gap / most(hypot32(gx, gy), 0.02)
         b.mix(a, smoothstep(0.0 - soft, soft, d))
     } }
 }
@@ -655,7 +655,7 @@ pub fn Sheet.speckle(mut s: Sheet, o: Speckle) {
         let room = (cell - size) / 2.0 * wild
         let cx = (i + 0.5) * cell + (dice(a, b, 3) * 2.0 - 1.0) * room
         let cy = (j + 0.5) * cell + (dice(a, b, 4) * 2.0 - 1.0) * room
-        p.scale(1.0 - smoothstep(-1.0, 1.0, r - std.f32.hypot(x - cx, up - cy)))
+        p.scale(1.0 - smoothstep(-1.0, 1.0, r - hypot32(x - cx, up - cy)))
     } }
 }
 
@@ -680,7 +680,7 @@ pub fn Sheet.burlap(mut s: Sheet, o: Burlap) {
         let dy = off_line(y, 1.0)
         let gx = 1.0 - smoothstep(0.0, 0.26, dx)
         let gy = 1.0 - smoothstep(0.0, 0.22, dy)
-        let faint = std.f32.max(gx * dice(std.f32.floor(x + 0.5).to_i64(), std.f32.floor(y).to_i64(), salt + 20), gy * dice(std.f32.floor(x).to_i64(), std.f32.floor(y + 0.5).to_i64(), salt + 21))
+        let faint = most(gx * dice(std.f32.floor(x + 0.5).to_i64(), std.f32.floor(y).to_i64(), salt + 20), gy * dice(std.f32.floor(x).to_i64(), std.f32.floor(y + 0.5).to_i64(), salt + 21))
         let hole = sat(gx * gy * 0.96 + faint * (0.12 + 0.75 * rough * sat(patch * 3.0 + near)))
         let light = 1.03 + rough * near * 0.1
         let q = p.whole()
@@ -700,8 +700,8 @@ pub fn Sheet.light_leak(mut s: Sheet, o: LightLeak) {
     let salt = seeded(o.seed)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    let first = std.f32.min(o.progress.to_f32() * 2.0, 1.0)
-    let then = std.f32.max(o.progress.to_f32() * 2.0 - 1.0, 0.0)
+    let first = least(o.progress.to_f32() * 2.0, 1.0)
+    let then = most(o.progress.to_f32() * 2.0 - 1.0, 0.0)
     // Which corner it comes from.
     let left = dice(1, 1, salt) < 0.5 || o.seed == 0.0
     let low = dice(2, 1, salt) < 0.5 || o.seed == 0.0
@@ -746,8 +746,8 @@ pub fn Sheet.paper(mut s: Sheet, o: Paper) {
     let fade = o.fade.to_f32()
     let salt = seeded(o.seed)
     let unit = s.h.to_f32() * o.scale.to_f32()
-    let strand = std.f32.max(o.fiberSize.to_f32(), 0.01) * 12.0
-    let crease = std.f32.max(o.crumpleSize.to_f32(), 0.01) * unit * 0.6
+    let strand = most(o.fiberSize.to_f32(), 0.01) * 12.0
+    let crease = most(o.crumpleSize.to_f32(), 0.01) * unit * 0.6
     let lines = fold_lines(o.foldCount, salt)
     let strong = 0.6 + contrast * 1.3
     let sink = 0.14 * std.f32.pow(contrast, 0.45)
@@ -767,12 +767,12 @@ pub fn Sheet.paper(mut s: Sheet, o: Paper) {
         lit *= strong
         let q = p.whole()
         // Light places take the front colour and dark ones the back colour, and all of it gets a little darker.
-        let up = std.f32.max(lit, 0.0)
-        let down = std.f32.max(0.0 - lit, 0.0)
+        let up = most(lit, 0.0)
+        let down = most(0.0 - lit, 0.0)
         let d = Px {
-            r: sat(q.r * 0.8 - sink * std.f32.min(q.r * 4.0, 1.0) + (up * front.r * front.a - down * back.r * back.a) * 1.4),
-            g: sat(q.g * 0.8 - sink * std.f32.min(q.g * 4.0, 1.0) + (up * front.g * front.a - down * back.g * back.a) * 1.4),
-            b: sat(q.b * 0.8 - sink * std.f32.min(q.b * 4.0, 1.0) + (up * front.b * front.a - down * back.b * back.a) * 1.4),
+            r: sat(q.r * 0.8 - sink * least(q.r * 4.0, 1.0) + (up * front.r * front.a - down * back.r * back.a) * 1.4),
+            g: sat(q.g * 0.8 - sink * least(q.g * 4.0, 1.0) + (up * front.g * front.a - down * back.g * back.a) * 1.4),
+            b: sat(q.b * 0.8 - sink * least(q.b * 4.0, 1.0) + (up * front.b * front.a - down * back.b * back.a) * 1.4),
             a: q.a,
         }
         q.mix(d, k).times_alpha()
@@ -793,7 +793,7 @@ fn folded(lines: Vec<[f32; 4]>, x: f32, y: f32) -> f32 {
     let t: f32 = 0.0
     for l in lines {
         let d = (x - l[0]) * l[2] + (y - l[1]) * l[3]
-        if d > 0.0 { t = std.f32.max(t, std.f32.exp(-d * 1.8)) }
+        if d > 0.0 { t = most(t, std.f32.exp(-d * 1.8)) }
     }
     t
 }
@@ -809,7 +809,7 @@ fn crumpled(x: f32, y: f32, seed: u64) -> f32 {
         let m = j + (q / 3).to_i64() - 1
         let dx = n.to_f32() + dice(n, m, seed) - x
         let dy = m.to_f32() + dice(n, m, seed + 1) - y
-        let d = std.f32.hypot(dx, dy)
+        let d = hypot32(dx, dy)
         if d < a { b = a; a = d; side = if dx + dy > 0.0 { 1.0 } else { -1.0 } } else if d < b { b = d }
     }
     std.f32.exp((a - b) * 14.0) * side
@@ -822,7 +822,7 @@ fn speck(x: f32, y: f32, seed: u64) -> f32 {
     let b = j.to_i64()
     if dice(a, b, seed) > 0.04 { return 0.0 }
     let r = 0.1 + 0.25 * dice(a, b, seed + 1)
-    1.0 - smoothstep(r * 0.7, r, std.f32.hypot(x - i - 0.5, y - j - 0.5))
+    1.0 - smoothstep(r * 0.7, r, hypot32(x - i - 0.5, y - j - 0.5))
 }
 
 /// `shrinkwrap`: tight clear plastic, with wrinkles that bend the picture and catch the light.
@@ -845,7 +845,7 @@ pub fn Sheet.shrinkwrap(mut s: Sheet, o: Shrinkwrap) {
         let q = from.at((x + gx * push * 4.0) / w, (y + gy * push * 4.0) / h)
         // Ridges glint in patches.
         let patch = smoothstep(0.3, 0.8, bumps(x * tight * 0.8, y * tight * 0.8, salt + 7))
-        let rim = 1.0 + edge * 0.4 * smoothstep(0.7, 1.0, std.f32.max(std.f32.abs(x / w * 2.0 - 1.0), std.f32.abs(y / h * 2.0 - 1.0)))
+        let rim = 1.0 + edge * 0.4 * smoothstep(0.7, 1.0, most(std.f32.abs(x / w * 2.0 - 1.0), std.f32.abs(y / h * 2.0 - 1.0)))
         let glint = sat(std.f32.pow(a, 3.0) * patch * rim * shine * 0.72)
         let shade = 1.0 - 0.03 * (1.0 - a)
         let c = Px { r: q.r * shade, g: q.g * shade, b: q.b * shade, a: q.a }

@@ -82,7 +82,7 @@ pub fn Sheet.noise_displacement(mut s: Sheet, o: NoiseDisplacement) {
     if o.blur > 0.0 { soft.smear(o.blur, true, true) }
     let blurs = o.blur > 0.0
     s.shade { from, x, y, p => {
-        let d = std.f32.hypot(x - cx, y - cy)
+        let d = hypot32(x - cx, y - cy)
         if d >= r { p } else {
             let m = if f > 0.0 { smoothstep(0.0, f, r - d) } else { 1.0 }
             let dx = (soft_noise(seed, x / grain, y / grain) * far + cs * bias) * m
@@ -202,12 +202,12 @@ pub fn Sheet.film_burn(mut s: Sheet, o: FilmBurnEffect) {
     let h = s.h.to_f32()
     let cx = o.center[0].to_f32() * w
     let cy = o.center[1].to_f32() * h
-    let far = std.f32.hypot(std.num.max(cx, w - cx), std.num.max(cy, h - cy))
+    let far = hypot32(std.num.max(cx, w - cx), std.num.max(cy, h - cy))
     let cell = std.num.min(w, h) * 0.17
     let seed = std.num.max(o.seed, 0.0).to_u64() * 977 + 5
     s.shade_own { x, y, c => {
         // How much longer this place has. The middle goes first.
-        let left = 0.345 + 0.155 * std.f32.hypot(x - cx, y - cy) / far + 0.28 * layered_noise(seed, x / cell, y / cell, 4) - p
+        let left = 0.345 + 0.155 * hypot32(x - cx, y - cy) / far + 0.28 * layered_noise(seed, x / cell, y / cell, 4) - p
         if left <= 0.0 { Px {} } else {
             let char_ = 0.145 + 0.855 * smoothstep(0.1, 0.3, left)
             let there = smoothstep(0.02, 0.105, left)

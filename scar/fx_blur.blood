@@ -155,7 +155,7 @@ pub fn Sheet.region_blur(mut s: Sheet, o: RegionBlur) {
         // `d` is how far inside the box this is.
         let qx = std.f32.abs(x - cx) - hw + r
         let qy = std.f32.abs(y - cy) - hh + r
-        let d = r - std.f32.hypot(std.num.max(qx, 0.0), std.num.max(qy, 0.0)) - std.num.min(std.num.max(qx, qy), 0.0)
+        let d = r - hypot32(std.num.max(qx, 0.0), std.num.max(qy, 0.0)) - std.num.min(std.num.max(qx, qy), 0.0)
         let m = if f > 0.0 { smoothstep(0.0 - f / 2.0, f / 2.0, d) } else if d >= 0.0 { 1.0 } else { 0.0 }
         if m <= 0.0 { p } else { p.mix(soft.get(x.to_i64(), y.to_i64()), m) }
     } }

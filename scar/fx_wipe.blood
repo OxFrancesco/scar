@@ -55,7 +55,7 @@ pub fn Sheet.iris_wipe(mut s: Sheet, o: IrisWipe) {
         let b = if odd { far } else { close }
         // How far out the side is, looking this way.
         let under = a * std.f32.sin(part) + b * std.f32.sin(q * rad - part)
-        c.scale(ramp(std.f32.hypot(x - cx, y - cy) - (if under > 0.0 { a * b * whole / under } else { 0.0 }), f))
+        c.scale(ramp(hypot32(x - cx, y - cy) - (if under > 0.0 { a * b * whole / under } else { 0.0 }), f))
     } }
 }
 

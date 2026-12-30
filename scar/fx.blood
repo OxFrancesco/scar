@@ -83,6 +83,38 @@ fn hsl(s: str) -> Px {
     Px { r: (r + m).to_f32(), g: (g + m).to_f32(), b: (b + m).to_f32(), a: (if n.len() > 3 { n[3] } else { 1.0 }).to_f32() }.times_alpha()
 }
 
+// ---- sums that a loop over many pixels can do several at a time. The standard ones look for infinities and what isn't a number first,
+// which keeps compilers from doing that.
+
+/// How long a line `x` across and `y` down is.
+@inline(always)
+fn hypot32(x: f32, y: f32) -> f32 { let (a, b) = (x.to_f64(), y.to_f64()); std.f64.sqrt(a * a + b * b).to_f32() }
+
+/// The base-2 logarithm of a number above 0, to about seven digits. The polynomial is the one of Cephes' `logf`.
+@inline(always)
+@overflow(wrap)
+fn log32(x: f32) -> f32 {
+    // `x` is `m` times a power of two, with `m` around 1.
+    let bits = x.to_bits()
+    let up = (bits - 0x3F35_04F3) & 0xFF80_0000
+    let f = std.f32.from_bits(bits - up) - 1.0
+    let p = ((((((((0.070376836 * f - 0.11514610) * f + 0.11676999) * f - 0.12420141) * f + 0.14249323) * f - 0.16668058) * f + 0.20000715) * f - 0.24999999) * f + 0.33333331) * f * f * f - 0.5 * f * f
+    (((up >> 23) ^ 256).to_i32() - 256).to_f32() + (p + f) * 1.4426950
+}
+/// 2 to the power of `x`, for `x` from -126 to 126. The polynomial is the one of Cephes' `expf`.
+@inline(always)
+@overflow(wrap)
+fn exp32(x: f32) -> f32 {
+    let n = std.f32.floor(x + 0.5)
+    let r = (x - n) * 0.69314718
+    let p = (((((0.00019875691 * r + 0.0013981999) * r + 0.0083334519) * r + 0.041665796) * r + 0.16666667) * r + 0.5) * r * r + r + 1.0
+    // 12582912 is 1.5 times 2 to the 23rd: adding it leaves the whole number in the lowest bits.
+    p * std.f32.from_bits(((n + 12582912.0).to_bits() - 0x4B40_0000 + 127) << 23)
+}
+/// `x` to the power of `y`, for `x` above 0.
+@inline(always)
+fn pow32(x: f32, y: f32) -> f32 { exp32(y * log32(x)) }
+
 // ---- between frames and sheets
 
 /// Takes the picture off the frame as RGBA. On the dry run it stays empty and only takes notes.
