@@ -296,6 +296,30 @@ pub fn Sheet.shade_own(mut s: Sheet, how: (f32, f32, Px) -> Px) {
         join_row(r, g, b, a, mut line)
     }
 }
+/// The same with a second sheet of the same size: `how` gets its pixel last.
+@inline(always)
+fn Sheet.shade_with(mut s: Sheet, t: Sheet, how: (f32, f32, Px, Px) -> Px) {
+    let w = s.w
+    let vr: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let (vg, vb, va) = (vr.clone(), vr.clone(), vr.clone())
+    let (tr, tg, tb, ta) = (vr.clone(), vr.clone(), vr.clone(), vr.clone())
+    for y in 0..s.h {
+        let line = s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4)
+        let (r, g, b, a) = (vr.items.slice_mut(0, w), vg.items.slice_mut(0, w), vb.items.slice_mut(0, w), va.items.slice_mut(0, w))
+        let (r2, g2, b2, a2) = (tr.items.slice_mut(0, w), tg.items.slice_mut(0, w), tb.items.slice_mut(0, w), ta.items.slice_mut(0, w))
+        part_row(line, mut r, mut g, mut b, mut a)
+        part_row(t.px.view_of()[y * w * 4..y * w * 4 + w * 4], mut r2, mut g2, mut b2, mut a2)
+        let fy = y.to_u32().to_f32() + 0.5
+        for x in 0..w {
+            let q = how(x.to_u32().to_f32() + 0.5, fy, Px { r: r[x], g: g[x], b: b[x], a: a[x] }, Px { r: r2[x], g: g2[x], b: b2[x], a: a2[x] })
+            r[x] = q.r
+            g[x] = q.g
+            b[x] = q.b
+            a[x] = q.a
+        }
+        join_row(r, g, b, a, mut line)
+    }
+}
 /// A row of pixels as four rows of numbers from 0 to 1, and back.
 @overflow(wrap)
 fn part_row(p: [u8], mut r: [f32], mut g: [f32], mut b: [f32], mut a: [f32]) requires p.len == r.len * 4 && g.len == r.len && b.len == r.len && a.len == r.len {

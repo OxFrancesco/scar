@@ -78,9 +78,9 @@ pub fn Sheet.noise_displacement(mut s: Sheet, o: NoiseDisplacement) {
     let n = std.num.clamp(o.passes, 1.0, 12.0).to_u64()
     // A seed can have a fraction, so its bits count and not its size.
     let seed = std.hash.wyhash(std.bytes.of_str("${o.seed}").view_of(), 11)
-    let soft = s.copy_of()
-    if o.blur > 0.0 { soft.smear(o.blur, true, true) }
     let blurs = o.blur > 0.0
+    let soft = if blurs { s.copy_of() } else { Sheet { w: s.w, h: s.h, px: [], plan: false, mark: 0 } }
+    if blurs { soft.smear(o.blur, true, true) }
     s.shade { from, x, y, p => {
         let d = hypot32(x - cx, y - cy)
         if d >= r { p } else {
@@ -174,15 +174,16 @@ pub fn Sheet.roughen_edges(mut s: Sheet, o: RoughenEdges) {
     if s.noted("roughenEdges", "${o.amount} ${o.border} ${o.scale} ${o.seed}") { return }
     if o.amount <= 0.0 || o.border <= 0.0 { return }
     // A blur as wide as the border says where an edge is close enough to matter.
-    let close = s.copy_of()
-    close.smear(o.border, true, true)
+    let close = s.solids()
+    smear_plane(mut close.items.slice_mut(0, s.w * s.h), s.w, s.h, 1, o.border, true, true)
+    let wide = s.w
     let far = (o.border * o.amount).to_f32() * 0.9
     let cell = std.num.max(o.scale, 0.001).to_f32() * 38.0
     let seed = std.hash.wyhash(std.bytes.of_str("${o.seed}").view_of(), 23)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
     s.shade { from, x, y, p => {
-        let c = close.get(x.to_i64(), y.to_i64()).a
+        let c = close[y.to_u32().to_u64() * wide + x.to_u32().to_u64()].to_f32() / 255.0
         if c <= 0.004 || c >= 0.996 { p } else {
             let dx = layered_noise(seed, x / cell, y / cell, 3) * far
             let dy = layered_noise(seed + 901, x / cell, y / cell, 3) * far
