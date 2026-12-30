@@ -80,7 +80,7 @@ fn add_up(mut t: [u32], s: [u16], up: u32) requires s.len == t.len { let k = up 
 @overflow(wrap)
 fn times(a: u16, b: u16) -> u16 { ((a.to_u32() * b.to_u32()) >> 16).to_u16() }
 @overflow(wrap)
-fn give_sums(t: [u32], mut d: [u8]) requires d.len == t.len { for i in 0..t.len { d[i] = ((t[i] + 16384) >> 15).to_u8() } }
+fn give_sums(t: [u32], up: u32, mut d: [u8]) requires d.len == t.len { for i in 0..t.len { d[i] = ((t[i] + up) >> 15).to_u8() } }
 fn wipe_sums(mut t: [u32]) { for x in mut t { x = 0 } }
 fn add_floats(mut t: [f32], s: [f32], k: f32) requires s.len == t.len { for i in 0..t.len { t[i] += s[i] * k } }
 fn wipe_floats(mut t: [f32]) { for i in 0..t.len { t[i] = 0.0 } }
@@ -99,9 +99,15 @@ fn smear_rows_by(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], across
     if across { smear_across(mut px, row, h, each, radii, room * each, mut sum) }
     if down { smear_down(mut px, row, h, radii, room, mut sum) }
 }
-/// The pairs of a blur, ready to add up.
-struct Bell { r: f32, taps: Vec<Pair>, parts: Vec<u16> }
-fn Bell.of(r: f32) -> Bell { let taps = if r > 0.0 { bell(r.to_f64()) } else { [] }; let parts = parts_of(taps); Bell { r, taps: move taps, parts: move parts } }
+/// The pairs of a blur, ready to add up. `up` is what rounds the sum.
+struct Bell { r: f32, taps: Vec<Pair>, parts: Vec<u16>, up: u32 }
+fn Bell.of(r: f32) -> Bell { let taps = if r > 0.0 { bell(r.to_f64()) } else { [] }; let parts = parts_of(taps); let up = rounding(taps); Bell { r, taps: move taps, parts: move parts, up } }
+/// Half a step, and what the pairs lose on average. `half` is a whole number, so for a large part it comes to less than half of one.
+fn rounding(taps: Vec<Pair>) -> u32 {
+    let lost = 0.0f64
+    for t in taps { if t.k > 0 { lost += (0.5 - t.half.to_f64() * t.k.to_f64() / 65536.0) * (1u32 << (7 - t.fine.to_u32())).to_f64() } }
+    16384 + (lost + 0.5).to_u32()
+}
 /// How many numbers of a row add up at a time: few enough to stay in the processor's nearest memory.
 const SPELL: u64 = 512
 
@@ -128,7 +134,7 @@ fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64,
                 add_pairs(mut sum.items.slice_mut(0, n), mut four.items.slice_mut(0, n), l, at, b.taps.view_of()[i..i + 4], b.parts.view_of()[i * SPELL..(i + 4) * SPELL])
                 i += 4
             }
-            give_sums(sum.view_of()[0..n], mut px[y * row + a..y * row + a + n])
+            give_sums(sum.view_of()[0..n], b.up, mut px[y * row + a..y * row + a + n])
             a += n
         }
     }
@@ -157,7 +163,7 @@ fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, mut sum: Vec
                 add_pairs(mut sum.items.slice_mut(0, n), mut four.items.slice_mut(0, n), l, at, b.taps.view_of()[i..i + 4], b.parts.view_of()[i * SPELL..(i + 4) * SPELL])
                 i += 4
             }
-            give_sums(sum.view_of()[0..n], mut px[y * row + a..y * row + a + n])
+            give_sums(sum.view_of()[0..n], b.up, mut px[y * row + a..y * row + a + n])
             a += n
         }
     }
