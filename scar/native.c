@@ -1348,7 +1348,8 @@ int32_t scar_line_open(int32_t lanes, int32_t slots, int64_t count, int64_t fram
   line->lanes = lanes; line->slots = slots; line->count = count; line->frame = frame; line->pics = pics; line->pic = pic; line->reads = pic > 0; line->all = all;
   pthread_mutexattr_t m; pthread_mutexattr_init(&m); pthread_mutexattr_setpshared(&m, PTHREAD_PROCESS_SHARED); pthread_mutex_init(&line->mu, &m);
   pthread_condattr_t c; pthread_condattr_init(&c); pthread_condattr_setpshared(&c, PTHREAD_PROCESS_SHARED); pthread_condattr_setclock(&c, CLOCK_MONOTONIC); for (int i = 0; i < 2 * LANES; i++) pthread_cond_init(&line->cv[i], &c); for (int i = 0; i < WORKERS; i++) pthread_cond_init(&line->nap[i], &c);
-  line->enough = jobs * 3 / 8 > 4 ? jobs * 3 / 8 : 4; line->limit = jobs;
+  // A worker keeps about ten bytes for every pixel, and one is often enough for plain pages, so the others join when the encoders wait.
+  line->enough = lanes + 1; line->limit = jobs;
   return 0;
 }
 // Picture `n` looks just like the one before.
