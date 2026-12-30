@@ -27,6 +27,7 @@
 
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 
 #include "quickjs/quickjs.h"
@@ -358,7 +359,12 @@ int rjs_write_qoi(const char *p, const uint8_t *px, int w, int h, int flip, int 
     for (int x = 0; x < w; x++, from += 4) {
       // A pixel like the one before it needs no work, and most pictures have long rows of those.
       uint32_t now; memcpy(&now, from, 4);
-      if (any && now == raw) { if (++run == 62) { *o++ = 0xc0 | 61; run = 0; } continue; }
+      if (any && now == raw) {
+        uint64_t two = (uint64_t)raw << 32 | raw, next; int k = 1;
+        while (x + k + 2 <= w && (memcpy(&next, from + k * 4, 8), next == two)) k += 2;
+        for (run += k; run >= 62; run -= 62) *o++ = 0xc0 | 61;
+        x += k - 1; from += (k - 1) * 4; continue;
+      }
       any = true; raw = now; memcpy(s, from, 4);
       if (how == 2) s[3] = 255;
       else if (how == 1 && s[3] < 255) { if (!s[3]) memset(s, 0, 4); else for (int k = 0; k < 3; k++) { int v = (s[k] * 255 + s[3] / 2) / s[3]; s[k] = v > 255 ? 255 : v; } }
@@ -488,6 +494,37 @@ static Reel *reel_open(const char *p) {
   r->h = h; r->path = strdup(p); r->used = ++turn;
   return r;
 }
+// A picture as RGBA, w * h * 4 bytes. ffmpeg works out packed RGBA one pixel at a time, but red, green and blue apart many at once, with the same sums.
+// So pictures without transparency come apart, a strip of rows after another, and are put together here.
+enum { STRIP = 32, ROOM = STRIP * 2 };
+bool rjs_rgba(struct SwsContext **z, const AVFrame *v, uint8_t *b, bool packed) {
+  int w = v->width, h = v->height; const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(v->format);
+  if (!d) return false;
+  bool apart = !packed && d->nb_components == 3 && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_ALPHA | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_BITSTREAM)) && d->log2_chroma_h <= 2 && h > 8;
+  *z = sws_getCachedContext(*z, w, h, v->format, w, h, apart ? AV_PIX_FMT_GBRP : AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, NULL, NULL, NULL);
+  if (!*z) return false;
+  const int *in = sws_getCoefficients(v->colorspace == AVCOL_SPC_BT709 || (v->colorspace == AVCOL_SPC_UNSPECIFIED && h >= 720) ? SWS_CS_ITU709 : SWS_CS_ITU601);
+  sws_setColorspaceDetails(*z, in, v->color_range == AVCOL_RANGE_JPEG, in, 1, 0, 1 << 16, 1 << 16);
+  if (!apart) { int line[4] = {w * 4}; uint8_t *to[4] = {b}; return sws_scale(*z, (const uint8_t *const *)v->data, v->linesize, 0, h, to, line) == h; }
+  static uint8_t *strip; static size_t room; size_t row = ((size_t)w + 63 & ~(size_t)63) + 64, all = row * ROOM;
+  if (room < all * 3) { free(strip); strip = NULL; room = 0; if (posix_memalign((void **)&strip, 64, all * 3)) return false; room = all * 3; }
+  int done = 0;
+  for (int y = 0; y < h; y += STRIP) {
+    const uint8_t *from[4] = {0}; int n = h - y < STRIP ? h - y : STRIP, planes = av_pix_fmt_count_planes(v->format);
+    for (int i = 0; i < planes; i++) from[i] = v->data[i] + (ptrdiff_t)(i ? y >> d->log2_chroma_h : y) * v->linesize[i];
+    // ffmpeg counts rows from the top of the picture. The strip starts at the first row that isn't out yet.
+    uint8_t *to[4]; int line[4] = {row, row, row}; for (int i = 0; i < 3; i++) to[i] = (uint8_t *)((uintptr_t)(strip + all * i) - (uintptr_t)done * row); to[3] = NULL;
+    int got = sws_scale(*z, from, v->linesize, y, n, to, line);
+    if (got < 0 || got > ROOM || done + got > h) return false;
+    for (int k = 0; k < got; k++) {
+      const uint8_t *restrict g = strip + k * row, *restrict u = g + all, *restrict r = u + all; uint8_t *restrict o = b + (size_t)(done + k) * w * 4;
+      for (int x = 0; x < w; x++) { o[x * 4] = r[x]; o[x * 4 + 1] = g[x]; o[x * 4 + 2] = u[x]; o[x * 4 + 3] = 255; }
+    }
+    done += got;
+  }
+  return done == h;
+}
+static bool rgba_of(struct SwsContext **z, const AVFrame *v, uint8_t *b) { return rjs_rgba(z, v, b, false); }
 FN(js_pixels) {
   ARG_STR(p, 0); char real[PATH_MAX]; if (!may_read(p, real)) { JS_FreeCString(ctx, p); return JS_NULL; }
   double at = 0; if (argc > 1) JS_ToFloat64(ctx, &at, argv[1]);
@@ -495,15 +532,9 @@ FN(js_pixels) {
   if (!r) return JS_NULL;
   // Times come from scripts, rounded, so a picture may be up to a millisecond away.
   AVFrame *v = scar_video_at(r->h, at + 0.0009); if (!v) return JS_NULL;
-  int w = v->width, h = v->height, line[4] = {w * 4}; uint8_t *b = big_take((size_t)w * h * 4), *to[4] = {b};
+  int w = v->width, h = v->height; uint8_t *b = big_take((size_t)w * h * 4);
   if (v->format == AV_PIX_FMT_RGBA) for (int y = 0; y < h; y++) memcpy(b + (size_t)y * w * 4, v->data[0] + (ptrdiff_t)y * v->linesize[0], (size_t)w * 4);
-  else {
-  r->z = sws_getCachedContext(r->z, w, h, v->format, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, NULL, NULL, NULL);
-  if (!r->z) { free(b); return JS_NULL; }
-  const int *in = sws_getCoefficients(v->colorspace == AVCOL_SPC_BT709 || (v->colorspace == AVCOL_SPC_UNSPECIFIED && h >= 720) ? SWS_CS_ITU709 : SWS_CS_ITU601);
-  sws_setColorspaceDetails(r->z, in, v->color_range == AVCOL_RANGE_JPEG, in, 1, 0, 1 << 16, 1 << 16);
-  sws_scale(r->z, (const uint8_t *const *)v->data, v->linesize, 0, h, to, line);
-  }
+  else if (!rgba_of(&r->z, v, b)) { free(b); return JS_NULL; }
   JSValue o = JS_NewObject(ctx);
   JS_SetPropertyStr(ctx, o, "w", JS_NewInt32(ctx, w)); JS_SetPropertyStr(ctx, o, "h", JS_NewInt32(ctx, h)); JS_SetPropertyStr(ctx, o, "px", JS_NewArrayBuffer(ctx, b, (size_t)w * h * 4, 0, free_ab, NULL, false));
   return o;
