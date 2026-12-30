@@ -143,9 +143,9 @@ fn Frame.warp(mut f: Frame, t: Tex, to: Place, look: Look) {
     let op = unit(look.opacity).to_f32()
     if op <= 0.0 || to.w <= 0.0 || to.h <= 0.0 { return }
     // For pictures and words, round corners are the clip's when there is one, as in `lay_part` and `stamp_in`. A plain box keeps them for itself, as in
-    // `rect`, and so does everything under a matrix, because only that turns with it.
+    // `rect`, and so does everything under a matrix that turns it.
     let shown = look.inside
-    let clipped = shown is .Some(_) && look.matrix is .None && !(t.flat && t.al.len == 0)
+    let clipped = shown is .Some(_) && (if look.matrix is .Some(q) { q.is_plain() } else { true }) && !(t.flat && t.al.len == 0)
     let e = edge_of(to, if clipped { 0.0 } else { look.radius })
     let cut = edge_of(shown ?? to, if clipped { look.radius } else { 0.0 })
     // The corners say which rows and columns can change.
@@ -211,6 +211,8 @@ fn Frame.warp(mut f: Frame, t: Tex, to: Place, look: Look) {
                 } else { unit(std.num.min(x - e.x0, e.x1 - x) / gx + 0.5) * unit(std.num.min(y - e.y0, e.y1 - y) / gy + 0.5) }
                 if c <= 0.0 { continue }
                 if shown is .Some(_) { c *= cut.at(bx * 2 + (q & 1), by * 2 + (q >> 1)).to_f64() / 255.0 }
+                // Nothing shows here. Going through RGB would still change colours that it can't hold.
+                if c <= 0.0 { continue }
                 any = true
                 cov[q] = c.to_f32() * op
                 lx[q] = ((x - to.x) * sx - 0.5).to_f32()
