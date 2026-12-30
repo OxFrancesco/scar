@@ -489,6 +489,43 @@ static int start(void) {
   return 0;
 }
 
+// ---- compiled scripts
+
+// A script is compiled once. The result lies beside it, as NAME.jsc, for the next time. The engine doesn't check compiled code, so it may only
+// come from here: scripts write in the cache folder alone, and this is outside of it. What was compiled from other text or by another engine,
+// or wasn't written whole, is compiled again.
+typedef struct { char what[24]; uint64_t source, source_len, code, code_len; } Compiled;
+static uint64_t sum_of(const uint8_t *b, size_t n) {
+  uint64_t h = 0x9e3779b97f4a7c15u ^ n, w;
+  for (; n >= 8; b += 8, n -= 8) { memcpy(&w, b, 8); h = (h ^ w) * 0xff51afd7ed558ccdu; h ^= h >> 32; }
+  w = 0; memcpy(&w, b, n); h = (h ^ w) * 0xc4ceb9fe1a85ec53u;
+  return h ^ h >> 29;
+}
+static JSValue load_script(const uint8_t *b, size_t n) {
+  Compiled c = {.source = sum_of(b, n), .source_len = n};
+  snprintf(c.what, sizeof c.what, "scar1 %s %zu", JS_GetVersion(), sizeof(void *));
+  char p[PATH_MAX], t[PATH_MAX]; bool named = (size_t)snprintf(p, sizeof p, "%sc", arg_in) < sizeof p && (size_t)snprintf(t, sizeof t, "%s.%d", p, getpid()) < sizeof t;
+  size_t m = 0; uint8_t *k = named ? slurp(p, &m) : NULL; const Compiled *h = (const Compiled *)k;
+  if (k && m > sizeof c && !memcmp(h->what, c.what, sizeof c.what) && h->source == c.source && h->source_len == n && h->code_len == m - sizeof c && h->code == sum_of(k + sizeof c, m - sizeof c)) {
+    JSValue f = JS_ReadObject(cx, k + sizeof c, m - sizeof c, JS_READ_OBJ_BYTECODE);
+    if (!JS_IsException(f)) { free(k); return JS_EvalFunction(cx, f); }
+    JS_FreeValue(cx, JS_GetException(cx));
+  }
+  free(k);
+  JSValue f = JS_Eval(cx, (const char *)b, n, arg_in, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+  if (JS_IsException(f)) return f;
+  uint8_t *o = named ? JS_WriteObject(cx, &m, f, JS_WRITE_OBJ_BYTECODE) : NULL;
+  if (o) {
+    c.code = sum_of(o, m); c.code_len = m;
+    // It goes there whole or not at all. Without it the next run compiles again.
+    FILE *w = write_new(t); bool ok = w && fwrite(&c, sizeof c, 1, w) == 1 && fwrite(o, 1, m, w) == m;
+    if (w && fclose(w)) ok = false;
+    if (w && (!ok || rename(t, p))) unlink(t);
+    js_free(cx, o);
+  } else if (JS_HasException(cx)) JS_FreeValue(cx, JS_GetException(cx));
+  return JS_EvalFunction(cx, f);
+}
+
 // Answers calls one after another, for as long as the program runs. A call named "load" runs a script file, and "eval" a script.
 static void loop(void) {
   start();
@@ -498,7 +535,7 @@ static void loop(void) {
     if (!strcmp(name_in, "load")) {
       size_t n; uint8_t *b = slurp(arg_in, &n);
       if (!b) { char m[600]; snprintf(m, sizeof m, "cannot read %.500s", arg_in); set_out(m, strlen(m)); status = -1; swapcontext(&inside, &outside); continue; }
-      r = JS_Eval(cx, (char *)b, n, arg_in, JS_EVAL_TYPE_GLOBAL);
+      r = load_script(b, n);
       free(b);
     } else if (!strcmp(name_in, "eval")) r = JS_Eval(cx, arg_in, arg_len, "scar", JS_EVAL_TYPE_GLOBAL);
     else {

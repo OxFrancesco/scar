@@ -6,6 +6,13 @@ player=${PLAYER:-$PWD/out/reactor}; [ -n "${PLAYER:-}" ] || blood build react.ma
 bad() { echo "failed: $*" >&2; exit 1; }
 node react/bundle.mjs react/test/suite.js "$d/suite"
 "$player" info -- "$d/suite" >/dev/null
+# What was compiled lies beside the script. A spoiled one, or one of another script, is made again.
+again() { "$player" info -- "$d/suite" >/dev/null 2>&1 || bad "$1"; cmp -s "$d/app.jsc" "$d/suite/app.jsc" || bad "$1, and it wasn't made again"; }
+[ -s "$d/suite/app.jsc" ] || bad "the compiled script isn't kept"; cp "$d/suite/app.jsc" "$d/app.jsc"
+printf XXXXXXXX | dd of="$d/suite/app.jsc" bs=1 seek=90000 conv=notrunc status=none; again "a compiled script with other bytes in it stops the player"
+head -c 5000 "$d/app.jsc" > "$d/suite/app.jsc"; again "half a compiled script stops the player"
+cp "$d/suite/page.jsc" "$d/suite/app.jsc"; again "the compiled code of another script is used"
+rm "$d/suite/app.jsc"; mkdir "$d/suite/app.jsc"; "$player" info -- "$d/suite" >/dev/null 2>&1 || bad "without a place for compiled code the player stops"; rmdir "$d/suite/app.jsc"
 
 # Scenes with timers that never stop, and with pictures that lie beside other files.
 p=$d/public; mkdir -p "$p/art" "$p/cards/in"; q="ffmpeg -nostdin -v error -y"

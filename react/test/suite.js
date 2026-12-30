@@ -35,6 +35,9 @@ const log = [], box = document.createElement('div'), root = createRoot(box);
 const Test = ({n}) => { const [v, set] = useState(1), ref = useRef(null); useLayoutEffect(() => { log.push(`layout ${ref.current.tagName}`); }, []); useEffect(() => { set(n * 2); return () => log.push('gone'); }, [n]); return React.createElement('b', {ref, className: 'x', style: {width: 10, opacity: 0.5}}, `${v}`); };
 flushSync(() => root.render(React.createElement(Test, {n: 4}))); N.jobs(); while (__web.tick(0)) {} is('effects', box.innerHTML, '<b class="x" style="width:10px;opacity:0.5">8</b>'); flushSync(() => root.unmount()); is('layout effect and cleanup', log.join(), 'layout B,gone');
 
+// Compiled code isn't checked by the engine, so no script may put any where the player looks for it.
+{ const c = __web.place.cache, u = new Uint8Array(8); for (const p of [`${c}/../app.jsc`, `${c}/../page.jsc`, `${c.replace(/\/cache$/, '')}/app.jsc`]) { is(`write ${p.slice(c.length - 6)}`, N.writeBytes(p, u), false); is('fetch there', N.fetch('http://127.0.0.1:9/', p, []), false); is('link there', N.link(`${c}/x`, p), false); } }
+
 // Around the page.
 is('currency', new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'}).format(1234.5), '$1,234.50'); is('compact', new Intl.NumberFormat('en-US', {notation: 'compact', maximumFractionDigits: 1}).format(1264000), '1.3M'); is('German', (1234567.891).toLocaleString('de-DE'), '1.234.567,891'); is('percent', (0.256).toLocaleString('en-US', {style: 'percent'}), '26%');
 is('date', new Date(Date.UTC(2026, 11, 23)).toLocaleDateString('fr-FR', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}), '23 décembre 2026'); is('graphemes', [...new Intl.Segmenter('en').segment('a👨‍👩‍👧é')].length, 3);
