@@ -40,6 +40,8 @@ fn moved_side(x: f64, w: f64, by: f64) -> (f64, f64) {
     let (a, e) = (x - by, x + w - by)
     if a + w == e || w <= 0.0 { return (a, w) }
     let v = e - a
+    // Squeezed to nothing: there's no number just below 0 to try.
+    if v <= 0.0 { return (a, w) }
     for q in [v, std.f64.from_bits(v.to_bits() + 1), std.f64.from_bits(v.to_bits() - 1)] { if a + q == e { return (a, q) } }
     (a, w)
 }
@@ -1634,11 +1636,12 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
     let covers = px <= 0.01 && py <= 0.01 && px + pw >= at.w - 0.01 && py + ph >= at.h - 0.01 && one_x && one_y
     let exact = covers && px > -0.01 && py > -0.01 && pw < at.w + 0.01 && ph < at.h + 0.01
     // A box with odd corners, or one turned on its side, keeps the layer in shape with a mask.
-    let odd = r < 0.0 || r > 0.0 && b.round > 0.0 && !(b.is_flat() && meets_well(b.clip, b.round, b.lay(at, 1.0).0, r * z)) || !b.is_flat() && !exact
+    let odd = r < 0.0 || r > 0.0 && b.round > 0.0 && !(b.is_flat() && meets_well(b.clip, b.round, b.lay(at, 1.0).0, r * z)) || !b.is_flat() && (!exact || r > 0.0 && picture && !sheet && (part_x != 1.0 || part_y != 1.0))
     if !(b.blend is .Normal) {
         // One picture that lies on the frame pixel by pixel blends as it is. Anything else needs a layer first.
         let v = w.paints.get_view(key)
-        let exact_on = !odd && covers && (sheet || !picture) && (if b.m is .Some(m) { m.a == 1.0 && m.e == 1.0 } else { true })
+        // Round corners are the clip's then, and `picture` would give them to the picture itself.
+        let exact_on = !odd && b.round <= 0.25 && covers && (sheet || !picture) && (if b.m is .Some(m) { m.a == 1.0 && m.e == 1.0 } else { true })
         let spot = b.on(b.lay(Place { x: at.x + px, y: at.y + py, w: pw, h: ph }, 1.0).0)
         if v is .Some(q) && exact_on && spot.x == even_at(spot.x) && spot.y == even_at(spot.y) && pw == q.w.to_f64() && ph == q.h.to_f64() && pw == at.w && ph == at.h {
             f.picture(q, spot, b.look_on(Look { opacity: b.opacity, inside: b.clip, radius: b.round, blend: b.blend }))
@@ -2404,9 +2407,14 @@ fn Tree.paint_media(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     let (nw, nh) = t.natural(mut w, mut f, i)?
     let to = if n.tag == "svg" { box } else { fitted(box, nw, nh, s.fit, s.fit_pos, k) }
     let spills = to.x < box.x - 0.01 || to.y < box.y - 0.01 || to.x + to.w > box.x + box.w + 0.01 || to.y + to.h > box.y + box.h + 0.01
-    let odd = r < 0.0 || r > 0.0 && b.round > 0.0 && !(b.is_flat() && meets_well(b.clip, b.round, b.lay(box, 1.0).0, r * b.zoom())) || !b.is_flat() && (spills || r > 0.0 && to.w != box.w)
+    let pictured = n.tag == "img" || n.tag == "Img" || n.tag == "#picture"
+    let z = b.zoom_most()
+    let none: (str, f64, f64) = ("", 1.0, 1.0)
+    let (pic, part_x, part_y) = if pictured { w.shown_at(src, to.w * z, to.h * z)? } else { none }
+    // A drawing with odd sides has a spare row or column, which round corners would take for its own.
+    let odd = r < 0.0 || r > 0.0 && b.round > 0.0 && !(b.is_flat() && meets_well(b.clip, b.round, b.lay(box, 1.0).0, r * b.zoom())) || !b.is_flat() && (spills || r > 0.0 && (to.w != box.w || part_x != 1.0 || part_y != 1.0))
     let part = b
-    let near: Option<Place> = if n.tag == "img" || n.tag == "Img" || n.tag == "#picture" { b.shown(box, c) } else { .None }
+    let near: Option<Place> = if pictured { b.shown(box, c) } else { .None }
     let (g, own) = if odd { f.open_near(b, near) } else { (Frame.new(2, 2), b) }
     if odd { part = own }
     else if b.is_flat() && (spills || r > 0.0) { let (q, _) = b.lay(box, 1.0); let m = meet(b.clip, b.round, q, r * b.zoom()); part.clip = m.0; part.round = m.1 }
@@ -2414,9 +2422,7 @@ fn Tree.paint_media(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     if !b.is_flat() && !odd { look.radius = r }
     if n.tag == "svg" {
         if odd { w.lay_svg(mut g, t, n.el, to, b.bare(), s)? } else { w.lay_svg(mut f, t, n.el, to, part, s)? }
-    } else if n.tag == "img" || n.tag == "Img" || n.tag == "#picture" {
-        let z = b.zoom_most()
-        let (pic, part_x, part_y) = w.shown_at(src, to.w * z, to.h * z)?
+    } else if pictured {
         // The spare row or column of a drawing with odd sides holds nothing.
         let (at, _) = part.lay(Place { w: to.w / part_x, h: to.h / part_y, ..to }, 1.0)
         if w.pics.get_view(pic) is .Some(p) { let (q, k) = part.put(at, look); if odd { g.picture(p, q, k) } else { f.picture(p, q, k) } }

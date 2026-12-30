@@ -78,7 +78,8 @@ fn Web.thin(mut w: Web) {
         idle -= q.2
     }
 }
-fn Web.touch_pic(mut w: Web, k: str) { w.shown.insert(k.clone(), (w.turn, w.pages)) }
+/// Notes that this page shows a picture. One from the dry run stays marked as that, with turn 0.
+fn Web.touch_pic(mut w: Web, k: str) { let early = if w.shown.lookup(k) is .Some(p) { p.0 == 0 } else { false }; w.shown.insert(k.clone(), (if early { 0 } else { w.turn }, w.pages)) }
 /// Pictures are kept by their size too. The dry run loads what a video shows once for all workers, up to 48 bytes for every pixel of the page. A worker
 /// keeps 8 more of what it has loaded itself and doesn't show at the moment. What came from the dry run stays, since every worker has the same memory of it.
 fn Web.thin_pics(mut w: Web) {
