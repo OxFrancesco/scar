@@ -14,33 +14,33 @@ It lays out HTML, CSS and SVG by itself, style sheets, Tailwind and CSS animatio
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/race-dark.svg"><img alt="Scar against Remotion: time and memory for eight videos" src="docs/race-light.svg"></picture>
 
-Bars grow at 4x real speed. Scar beat Remotion 4.0.550 on all eight videos, 2.2x to 6.8x faster with 2.6x to 12.6x less memory. The smallest speed lead was 2.2x on 1,200 moving dots.
+Bars grow at 4x real speed. On 8 processors, Scar beat Remotion 4.0.553 on all eight videos. It ran 2.1x faster on 1,200 moving dots, its smallest lead, up to 26.1x faster on effects. It used 3.5x less memory on credits and up to 13.2x less on mixed.
 
 | Video | Scar | Remotion | Faster | Scar's memory | Remotion's memory | Less |
 |---|---|---|---|---|---|---|
-| Effects | 5.1 s | 34.6 s | 6.8× | 574 MB | 1.9 GB | 3.5× |
-| Mixed | 5.5 s | 36.6 s | 6.7× | 619 MB | 7.6 GB | 12.6× |
-| Footage | 5.6 s | 28.0 s | 5.0× | 646 MB | 4.2 GB | 6.7× |
-| Web page | 1.0 s | 5.1 s | 5.0× | 496 MB | 1.3 GB | 2.6× |
-| Titles | 1.0 s | 4.6 s | 4.7× | 346 MB | 1.2 GB | 3.5× |
-| Slides | 6.4 s | 21.9 s | 3.4× | 442 MB | 2.2 GB | 5.0× |
-| Credits | 2.4 s | 7.6 s | 3.2× | 352 MB | 1.2 GB | 3.5× |
-| 1,200 dots | 2.5 s | 5.5 s | 2.2× | 356 MB | 1.6 GB | 4.5× |
+| Effects | 1.9 s | 48.6 s | 26.1× | 436 MB | 1.9 GB | 4.5× |
+| Mixed | 5.6 s | 41.6 s | 7.5× | 523 MB | 6.7 GB | 13.2× |
+| Web page | 0.7 s | 3.9 s | 5.6× | 324 MB | 1.3 GB | 4.0× |
+| Titles | 0.7 s | 4.0 s | 5.3× | 313 MB | 1.2 GB | 3.8× |
+| Footage | 6.4 s | 32.7 s | 5.1× | 492 MB | 4.3 GB | 9.0× |
+| Credits | 1.8 s | 7.5 s | 4.1× | 310 MB | 1.1 GB | 3.5× |
+| Slides | 6.5 s | 23.6 s | 3.6× | 390 MB | 1.9 GB | 4.9× |
+| 1,200 dots | 2.1 s | 4.4 s | 2.1× | 318 MB | 1.6 GB | 5.0× |
 
-Numbers are medians of 10 random alternating runs per side on one 8-processor cloud machine without a graphics card, 23 December 2026. Both matched size, frame rate, H.264 encoder, and quality. The kernel measured all render processes, excluding build and bundle time. Scar used defaults. Remotion was tuned per video for processes, concurrent pages, video tag, and drawing backend, keeping defaults when faster.
+Numbers are medians of 10 renders per side in a random order on 8-processor cloud machines without a graphics card, on 30 December 2026. For each machine size, three machines of the same kind shared the eight videos, and each comparison pairs renders from one machine. Both sides matched size, frame rate, H.264 encoder, and quality. The kernel measured all render processes and excluded build and bundle time. Scar used defaults. A run just before found Remotion's settings for each video and machine size across processes, concurrent pages, video tag, and drawing backend, and kept defaults when they ran faster.
 
-The table below compares the same eight videos across four machines. The [GitHub Actions run](https://github.com/OxFrancesco/scar/actions/runs/51400942697) is public. Across all 31 counted comparisons, Scar ran faster and used less memory. On the 1,200 moving dots video, Scar was 1.5 to 2.6 times faster. On every other video, it was 3.1 to 10.9 times faster. Each speed comparison uses whichever Remotion setup ran faster for that video. Even the Remotion setup that needed the least memory still used 1.7 to 6.6 times as much as Scar.
+The table below compares the same eight videos across three machine sizes, with 4, 8, and 16 processors. Across all 24 comparisons and 960 renders, no render failed. Scar ran faster and used less memory in all 24. On 1,200 moving dots, Scar was 2.1 to 3.0 times faster. On every other video, it was 3.3 to 26.4 times faster. Effects gained the most since the 23 December run because Scar's effects now work on many pixels at once. Each speed comparison uses whichever Remotion setup ran faster for that video. Even the leaner of the two measured Remotion setups used 2.4 to 10.1 times as much memory as Scar. The public [GitHub Actions run](https://github.com/OxFrancesco/scar/actions/runs/51400942697) is from 23 December, with an older Scar and Remotion 4.0.550. Its data is in `bench/duel/results/2026-12-23/github`.
 
-| Video | 4 processors | 8 processors | 16 processors | GitHub, 4 processors |
-|---|---|---|---|---|
-| Titles | 5.5× faster, 2.9× less memory | 4.7× faster, 3.5× less memory | 7.9× faster, 2.6× less memory | 5.2× faster, 2.9× less memory |
-| Web page | 4.9× faster, 2.3× less memory | 5.0× faster, 2.6× less memory | 6.3× faster, 2.3× less memory | 4.4× faster, 2.2× less memory |
-| 1,200 dots | 1.9× faster, 4.2× less memory | 2.2× faster, 4.5× less memory | 2.6× faster, 2.7× less memory | 1.5× faster, 4.1× less memory |
-| Credits | 3.3× faster, 2.9× less memory | 3.2× faster, 3.5× less memory | 6.1× faster, 2.6× less memory | 3.1× faster, 2.9× less memory |
-| Slides | 3.6× faster, 4.1× less memory | 3.4× faster, 5.0× less memory | 6.3× faster, 3.1× less memory | 3.5× faster, 3.5× less memory |
-| Footage | 3.4× faster, 5.7× less memory | 5.0× faster, 6.7× less memory | 7.0× faster, 8.6× less memory | 3.6× faster, 3.6× less memory |
-| Effects | 6.8× faster, 3.0× less memory | 6.8× faster, 3.5× less memory | 10.9× faster, 3.4× less memory | 6.9× faster, 2.9× less memory |
-| Mixed | not counted | 6.7× faster, 12.6× less memory | 6.8× faster, 7.6× less memory | 9.0× faster, 13.0× less memory |
+| Video | 4 processors | 8 processors | 16 processors |
+|---|---|---|---|
+| Titles | 7.2× faster, 3.0× less memory | 5.3× faster, 3.8× less memory | 7.4× faster, 2.9× less memory |
+| Web page | 8.1× faster, 2.7× less memory | 5.6× faster, 4.0× less memory | 8.1× faster, 3.4× less memory |
+| 1,200 dots | 2.5× faster, 4.1× less memory | 2.1× faster, 5.0× less memory | 3.0× faster, 3.0× less memory |
+| Credits | 4.1× faster, 3.1× less memory | 4.1× faster, 3.5× less memory | 6.0× faster, 2.5× less memory |
+| Slides | 4.0× faster, 3.9× less memory | 3.6× faster, 4.9× less memory | 5.7× faster, 3.7× less memory |
+| Footage | 3.3× faster, 7.4× less memory | 5.1× faster, 9.0× less memory | 6.0× faster, 10.8× less memory |
+| Effects | 22.3× faster, 3.5× less memory | 26.1× faster, 4.5× less memory | 26.4× faster, 4.4× less memory |
+| Mixed | 7.8× faster, 11.5× less memory | 7.5× faster, 13.2× less memory | 10.4× faster, 8.7× less memory |
 
 Your video may differ. Some Remotion effects can use a graphics card. Method, limits, and raw data are in [bench/duel/README.md](bench/duel/README.md). Fork and run "Benchmark against Remotion" under Actions on GitHub's machines.
 
@@ -127,13 +127,13 @@ Renders give way to your other programs. Several at once share the memory and th
 | One minute of 1080 × 1920 video, 20 clips with captions, an inset and music | Seconds |
 |---|---|
 | Check the timeline | 0.04 |
-| Draw one frame | 0.14 |
-| Draft at half size | 1.7 |
-| First render | 5.5 |
-| Render after another title | 0.6 |
-| Render with nothing changed | 0.4 |
+| Draw one frame | 0.12 |
+| Draft at half size | 2.1 |
+| First render | 7.2 |
+| Render after another title | 0.7 |
+| Render with nothing changed | 0.2 |
 
-Middle of five turns on a cloud machine with 16 processors, 27 December 2026, measured with [`edit/prove/speed.py`](edit/prove/speed.py). An edit that moves most of the later frames takes about as long as a first render. Phone footage in 4K takes much longer the first time, because decoding it is most of the work.
+[`edit/prove/speed.py`](edit/prove/speed.py) measured the median of five turns on a 16-processor cloud machine on 30 December 2026. That machine was busy, so the first render's five turns took 6.9 to 8.6 s. In alternating turns on another 16-processor machine, the first render took 5.9 s compared with 5.8 s on the 27 December code, so speed did not change. An edit that moves most of the later frames takes about as long as a first render. Phone footage in 4K takes much longer the first time, because decoding it is most of the work.
 
 [edit/AGENTS.md](edit/AGENTS.md) describes every setting, and `scar schema` prints the format as JSON Schema.
 
@@ -200,25 +200,25 @@ A project written for Remotion renders as it is, without Chrome:
 
 esbuild turns the project into one script. QuickJS-ng, a small JavaScript engine, runs it inside Scar with the project's own React, in a small page made for this. `remotion` and `@remotion/*` lead to an implementation of our own with the same public API. Every frame becomes HTML, which Scar lays out and paints. The workers share the frames, so scripts run on every core too.
 
-| Seconds, three runs, by turns | Scar | Remotion 4.0.550, concurrency 8 | Middle run | SSIM, whole video |
-|---|---|---|---|---|
-| **Titles**: words and shapes. 360 frames, 1920 × 1080 | 0.80, 0.79, 1.31 | 7.0, 6.6, 7.5 | **9 times faster** | 0.998 |
-| **Dashboard**: cards and a chart. 300 frames, 1920 × 1080 | 1.1, 1.1, 1.0 | 6.3, 5.9, 6.2 | **6 times faster** | 0.998 |
-| **Mixed**: footage, blurred backdrops, transitions, captions, sound. 600 frames, 1080 × 1920 | 10.1, 8.2, 7.9 | 44.2, 46.5, 42.5 | **5 times faster** | 0.992 |
-| **3D phone**: three.js with lights and a video on the screen. 300 frames, 1280 × 720 | 4.9, 5.0, 5.1 | 19.9, 19.8, 19.2 | **4 times faster** | 1.000 |
-| **Promo**: large soft glows and blended grain. 450 frames, 1920 × 1080 | 13.8, 13.6, 17.2 | 25.1, 27.1, 27.5 | **2 times faster** | 0.995 |
+| Video | Scar | Remotion 4.0.553 | Faster | Scar's memory | Remotion's memory | SSIM, whole video |
+|---|---|---|---|---|---|---|
+| **Titles**: words and shapes. 360 frames, 1920 × 1080 | 0.7 s | 4.0 s | **5.5×** | 320 MB | 1.2 GB | 0.998 |
+| **Dashboard**: cards and a chart. 300 frames, 1920 × 1080 | 0.7 s | 4.0 s | **5.4×** | 331 MB | 1.3 GB | 0.998 |
+| **Mixed**: footage, blurred backdrops, transitions, captions, sound. 600 frames, 1080 × 1920 | 5.3 s | 29.6 s | **5.6×** | 876 MB | 6.8 GB | 0.992 |
+| **3D phone**: three.js with lights and a video on the screen. 300 frames, 1280 × 720 | 1.7 s | 12.3 s | **7.2×** | 814 MB | 1.7 GB | 1.000 |
+| **Promo**: large soft glows and blended grain. 450 frames, 1920 × 1080 | 2.5 s | 18.2 s | **7.3×** | 882 MB | 2.8 GB | 0.995 |
 
-Same machine as above, H.264 at CRF 14, `veryfast`. Bundling isn't counted for either. The first three are [our own scenes](bench/remotion/src/index.jsx), unchanged. The others are by [`remotion-dev/template-three`](https://github.com/remotion-dev/template-three) and [`claude-remotion-skill`](https://github.com/haidrrrry/claude-remotion-skill), both MIT. Remotion drew the 3D scene with `--gl=swangle`. For the dashboard a frame takes about 2 ms of JavaScript, 1 ms of layout and 8 ms of painting, each on one core.
+[`bench/react/duel.py`](bench/react/duel.py) ran five renders per side in a random order on the same kind of 8-processor cloud machine as above on 30 December 2026, and the table shows the medians. All runs are in `bench/react/results/8-cores`. Both sides used H.264 at CRF 14 and the `veryfast` preset, and neither time includes bundling. The first three are [our own scenes](bench/remotion/src/index.jsx), unchanged. Mixed uses Remotion's `OffthreadVideo` tag because it ran faster here. The other two come from [`remotion-dev/template-three`](https://github.com/remotion-dev/template-three) and [`claude-remotion-skill`](https://github.com/haidrrrry/claude-remotion-skill), both MIT. Remotion rendered each video with 4 pages and with 8 pages at a time, and the table shows the faster setup. Its leaner setup used 917 MB on Titles, 958 MB on Dashboard, 6.2 GB on Mixed, 1.7 GB on 3D phone, and 1.7 GB on Promo, which is still more than Scar in all five. Remotion drew the 3D scene with `--gl=swangle`. On Promo, Remotion wrote a 9.7 MB file and Scar wrote a 1.8 MB file at the same settings. Chrome dithers gradients and adds fine noise that Scar does not draw, so Remotion has more to encode there. That explains part of the difference, though we did not measure whether it is the only reason.
 
 How alike the pictures are, at three to five moments of each video:
 
 | Projects | Videos | At 0.98 or better | Mean SSIM |
 |---|---|---|---|
 | Ten projects by other people: product promos, explainers, talk trailers, Tailwind templates, 3D ([list](bench/react/projects.txt)) | 33 | 31 | 0.990 |
-| Hand-drawn looks: chalk, crayon, watercolour | 7 | 1 | 0.831 |
+| Hand-drawn looks: chalk, crayon, watercolour | 7 | 6 | 0.991 |
 | [The lab](bench/react/lab/src): a scene for each library and feature | 58 | 54 | 0.993 |
 
-The hand-drawn looks are close to the eye, but their paper and pencil grain falls in other places. The rest is in [PORTING.md](PORTING.md#react-projects).
+The hand-drawn looks rose from 0.831 to 0.991 because Scar's `feTurbulence` noise now puts its specks where Chrome does. The crayon look is the lowest at 0.970. The rest is in [PORTING.md](PORTING.md#react-projects).
 
 Works: hooks, context, class components, portals, Suspense, effects with `delayRender`, CSS, CSS modules, Tailwind 3 and 4, pictures and data that are imported or fetched, Google Fonts, sound with a volume for each frame, D3, Recharts, Chart.js, GSAP, framer-motion, styled-components, date-fns, lodash, zod, icon sets, `<canvas>` in 2D, and three.js with `@remotion/three`, shaders included. WebGL is drawn by Mesa, in software when there is no graphics card.
 
@@ -272,17 +272,17 @@ Run a built program without arguments to see every option. `./scar.sh font "Inte
 - **Sound is encoded while the pictures are drawn.** Long AAC sound is encoded on several cores.
 - **It can keep finished pieces.** With `--cache FOLDER`, the next render draws and encodes only what changed. The `scar` command does this by itself.
 
-What's left is mostly H.264. In the footage and mixed videos, 86 to 92 % of the processor time goes into decoding and encoding, and 4 to 10 % into Scar's own drawing. Going much faster means changing the output, for example `--preset ultrafast` for larger files.
+What's left is mostly H.264. In the credits video, encoding takes 76 % of the processor time. Going much faster means changing the output, for example `--preset ultrafast` for larger files.
 
 ## Tests
 
-`blood test scar`. Springs, easings, paths, shapes, noise and captions are checked against numbers recorded from Remotion 4.0.550. `react/test/run.sh` checks the JavaScript half the same way, in its own engine: 236 checks and a few scenes. It ends with `react/test/holes.sh`, where a project tries to reach what isn't its own in 31 ways.
+`blood test scar`. Springs, easings, paths, shapes, noise and captions are checked against numbers recorded from Remotion 4.0.550. `react/test/run.sh` checks the JavaScript half the same way, in its own engine, with 245 checks and a few scenes. It ends with `react/test/holes.sh`, where a project tries to reach what isn't its own in 31 ways.
 
 [`bench/react`](bench/react/stills.mjs) draws moments of whole React projects with Remotion and with Scar and scores them. `lab` holds a small scene for each library and feature.
 
-[`edit/prove/run.sh`](edit/prove/run.sh) renders timelines from made footage and measures cuts, sync and ducking in the finished videos. [`bench/cache/check.py`](bench/cache/check.py) changes one thing after another and compares each cached render with one that starts from an empty cache. [`bench/cache/copy.py`](bench/cache/copy.py) compares copied footage with its source, picture by picture.
+[`edit/prove/run.sh`](edit/prove/run.sh) renders timelines from made footage and measures cuts, sync and ducking in the finished videos. [`bench/cache/check.py`](bench/cache/check.py) changes one thing after another and compares each cached render with one that starts from an empty cache. [`bench/cache/copy.py`](bench/cache/copy.py) compares copied footage with its source, picture by picture. [`bench/cache/sound.py`](bench/cache/sound.py) tries in 47 steps to get a wrong sound out of the cache.
 
-[`bench/match`](bench/match/match.sh) draws 472 effects, transitions and HTML pages with both and scores how alike they are. 406 reach 0.98, where 1 is identical. Most of the others are noise textures whose specks fall in other places. [What's ported](PORTING.md) has the scores for each group.
+[`bench/match`](bench/match/match.sh) draws 482 effects, transitions and HTML pages with both and scores how alike they are. 415 reach 0.98, where 1 is identical. Most of the others are noise textures in Remotion's own effects, such as paper and snow, whose specks fall in other places. SVG's `feTurbulence` now puts its specks where Chrome does. [What's ported](PORTING.md) has the scores for each group.
 
 ## Licence
 

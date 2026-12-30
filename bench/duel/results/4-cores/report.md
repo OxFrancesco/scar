@@ -1,59 +1,62 @@
-4 CPUs, 8 GB of memory, at least 10 renders each, 0 failed, 13.6 % of processor time at most taken by other machines.
+4 CPUs, 8 GB of memory, 10 renders each, 0 failed, 29.2 % of processor time at most taken by other machines. Three machines of the same kind shared the videos: titles, page, dots and credits, then footage and mix, then effects and slides.
 
 **Seconds** (middle, and least to most)
 
-| Scene | Blotion | Blotion, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Blotion |
+| Scene | Scar | Scar, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Scar |
 |---|---|---|---|---|---|
-| titles | 1.40 (1.22 to 2.14) | 1.69 (1.61 to 1.95) | 13.26 (12.57 to 13.62) | 7.70 (7.17 to 11.43) | 5.48 (4.53 to 6.84) |
-| page | 1.52 (1.41 to 2.40) | 1.66 (1.58 to 2.41) | 11.32 (10.96 to 13.38) | 7.36 (6.29 to 9.31) | 4.85 (3.68 to 5.91) |
-| footage | 11.41 (10.92 to 15.88) | 15.17 (14.58 to 19.42) | 45.83 (37.89 to 56.67) | 39.34 (36.14 to 56.77) | 3.45 (2.56 to 4.73) |
-| credits | 3.72 (3.53 to 5.36) | 4.28 (3.90 to 4.79) | 21.38 (21.17 to 25.70) | 12.31 (11.51 to 20.42) | 3.31 (2.59 to 4.09) |
-| dots | 4.97 (4.83 to 7.83) | 5.26 (5.07 to 8.52) | 11.97 (11.42 to 18.74) | 9.29 (8.16 to 16.39) | 1.87 (1.28 to 2.62) |
-| effects | 13.50 (13.34 to 22.36) | 13.74 (13.30 to 23.30) | 91.44 (89.09 to 151.17) | 91.37 (89.38 to 151.85) | 6.77 (4.92 to 9.16) |
-| slides | 10.77 (9.96 to 14.86) | 13.34 (12.83 to 14.48) | 62.46 (60.82 to 75.20) | 38.97 (33.52 to 47.51) | 3.62 (2.73 to 4.38) |
+| titles | 0.92 (0.87 to 1.11) | 1.23 (1.19 to 1.36) | 9.97 (9.48 to 13.35) | 6.61 (6.45 to 7.26) | 7.21 (6.66 to 7.57) |
+| page | 0.90 (0.87 to 1.01) | 1.18 (1.09 to 1.35) | 9.44 (8.83 to 11.65) | 7.29 (6.85 to 7.98) | 8.13 (7.55 to 8.51) |
+| footage | 9.16 (8.66 to 12.13) | 12.02 (11.50 to 13.37) | 34.34 (32.02 to 48.82) | 30.46 (27.78 to 47.21) | 3.32 (3.04 to 3.58) |
+| mix | 7.83 (7.00 to 9.13) | 10.31 (9.86 to 13.82) | 100.87 (92.47 to 113.40) | 60.69 (55.77 to 71.94) | 7.75 (7.16 to 8.54) |
+| credits | 2.63 (2.49 to 2.77) | 2.96 (2.89 to 3.09) | 17.82 (16.61 to 20.89) | 10.75 (10.48 to 11.72) | 4.09 (4.00 to 4.29) |
+| dots | 2.77 (2.68 to 3.99) | 3.76 (3.65 to 4.34) | 10.80 (10.47 to 11.38) | 6.81 (6.64 to 7.65) | 2.46 (2.36 to 2.61) |
+| effects | 2.83 (2.66 to 2.96) | 4.04 (3.85 to 4.21) | 63.67 (59.49 to 65.15) | 63.30 (59.89 to 69.55) | 22.34 (21.52 to 23.69) |
+| slides | 8.80 (8.00 to 10.25) | 10.73 (10.26 to 11.34) | 61.19 (51.73 to 62.38) | 34.98 (30.51 to 36.10) | 3.97 (3.61 to 4.25) |
 
 **Processor seconds** (middle, and least to most)
 
-| Scene | Blotion | Blotion, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Blotion |
+| Scene | Scar | Scar, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Scar |
 |---|---|---|---|---|---|
-| titles | 3.50 (3.27 to 3.86) | 3.23 (3.16 to 3.75) | 17.93 (16.39 to 19.94) | 17.95 (16.60 to 20.81) | 5.12 (4.80 to 5.42) |
-| page | 4.43 (4.27 to 4.89) | 4.25 (4.14 to 4.90) | 17.71 (15.61 to 19.43) | 17.35 (15.50 to 18.94) | 3.92 (3.73 to 4.10) |
-| footage | 39.01 (38.12 to 40.62) | 39.59 (38.76 to 41.77) | 103.80 (94.72 to 116.05) | 118.44 (110.35 to 136.24) | 3.04 (2.87 to 3.22) |
-| credits | 9.86 (9.11 to 10.89) | 9.44 (9.11 to 10.44) | 33.33 (31.07 to 36.95) | 32.12 (30.27 to 33.74) | 3.26 (3.05 to 3.39) |
-| dots | 17.19 (16.84 to 19.04) | 17.27 (16.69 to 17.62) | 26.42 (25.72 to 28.73) | 28.13 (26.34 to 31.25) | 1.64 (1.54 to 1.73) |
-| effects | 52.21 (52.02 to 54.11) | 52.12 (51.45 to 52.71) | 340.02 (336.79 to 344.44) | 339.44 (337.02 to 347.89) | 6.50 (6.46 to 6.54) |
-| slides | 26.20 (25.49 to 27.46) | 24.48 (23.51 to 25.92) | 96.00 (88.63 to 103.12) | 96.04 (88.97 to 104.70) | 3.66 (3.48 to 3.84) |
+| titles | 2.49 (2.29 to 2.85) | 2.36 (2.26 to 2.60) | 13.03 (11.63 to 16.41) | 12.97 (12.43 to 15.15) | 5.22 (4.82 to 5.72) |
+| page | 2.71 (2.62 to 2.93) | 2.62 (2.41 to 2.87) | 12.50 (11.78 to 15.52) | 12.96 (11.81 to 14.76) | 4.78 (4.45 to 5.12) |
+| footage | 30.99 (30.29 to 32.48) | 31.15 (30.15 to 32.10) | 73.98 (69.32 to 88.70) | 86.06 (80.55 to 102.87) | 2.78 (2.70 to 2.88) |
+| mix | 25.27 (24.44 to 26.57) | 25.03 (24.61 to 27.47) | 153.16 (144.03 to 161.27) | 208.06 (197.57 to 223.82) | 8.23 (8.00 to 8.51) |
+| credits | 6.77 (6.53 to 7.26) | 6.82 (6.53 to 7.21) | 24.03 (22.33 to 28.39) | 24.12 (22.36 to 27.59) | 3.56 (3.35 to 3.81) |
+| dots | 8.88 (8.59 to 9.80) | 8.98 (8.74 to 9.36) | 21.02 (20.05 to 23.05) | 20.82 (20.13 to 22.47) | 2.34 (2.25 to 2.45) |
+| effects | 9.36 (8.99 to 9.68) | 9.23 (8.89 to 9.54) | 231.48 (220.72 to 233.75) | 229.29 (222.19 to 233.07) | 24.48 (23.66 to 24.95) |
+| slides | 21.89 (20.51 to 22.84) | 19.66 (18.88 to 20.63) | 90.31 (71.22 to 93.49) | 86.01 (72.47 to 87.27) | 3.93 (3.60 to 4.09) |
 
 **Memory held at the peak** (middle, and least to most)
 
-| Scene | Blotion | Blotion, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Blotion |
+| Scene | Scar | Scar, more encoders | Remotion as it comes | Remotion, tuned | The faster Remotion, divided by Scar |
 |---|---|---|---|---|---|
-| titles | 270 (270 to 270) | 363 (363 to 363) | 627 (624 to 633) | 782 (776 to 786) | 2.89 (2.88 to 2.90) |
-| page | 368 (367 to 369) | 442 (441 to 446) | 649 (645 to 654) | 830 (823 to 837) | 2.26 (2.24 to 2.28) |
-| footage | 496 (492 to 504) | 705 (699 to 713) | 1786 (1649 to 1826) | 2831 (2099 to 3133) | 5.71 (4.28 to 6.11) |
-| credits | 270 (270 to 270) | 362 (362 to 362) | 630 (629 to 635) | 794 (787 to 802) | 2.94 (2.93 to 2.96) |
-| dots | 262 (262 to 262) | 357 (357 to 358) | 771 (764 to 777) | 1097 (1071 to 1109) | 4.19 (4.13 to 4.20) |
-| effects | 388 (387 to 389) | 475 (474 to 476) | 1180 (1176 to 1182) | 1180 (1177 to 1182) | 3.04 (3.03 to 3.04) |
-| slides | 361 (360 to 361) | 451 (451 to 452) | 991 (971 to 1040) | 1480 (1454 to 1512) | 4.10 (4.06 to 4.14) |
+| titles | 261 (261 to 261) | 360 (360 to 360) | 634 (623 to 645) | 776 (772 to 786) | 2.97 (2.97 to 2.98) |
+| page | 272 (271 to 273) | 376 (370 to 378) | 656 (645 to 662) | 742 (726 to 746) | 2.73 (2.68 to 2.74) |
+| footage | 445 (436 to 452) | 647 (642 to 659) | 1910 (1849 to 2040) | 3301 (2800 to 3502) | 7.41 (6.88 to 7.66) |
+| mix | 460 (451 to 464) | 647 (642 to 651) | 1938 (1812 to 1979) | 5309 (5231 to 5387) | 11.53 (11.40 to 11.65) |
+| credits | 259 (259 to 259) | 362 (359 to 365) | 641 (639 to 650) | 797 (791 to 802) | 3.08 (3.07 to 3.09) |
+| dots | 261 (245 to 261) | 356 (356 to 357) | 762 (750 to 773) | 1068 (1062 to 1089) | 4.09 (4.09 to 4.22) |
+| effects | 322 (317 to 323) | 400 (399 to 401) | 1134 (1131 to 1138) | 1133 (1129 to 1140) | 3.52 (3.51 to 3.53) |
+| slides | 329 (329 to 330) | 422 (422 to 424) | 847 (808 to 854) | 1269 (1261 to 1283) | 3.86 (3.85 to 3.88) |
 
 **Least memory it finishes in** (MB)
 
-| Scene | Blotion | Remotion at its best | Remotion, one page at a time |
+| Scene | Scar | Remotion at its best | Remotion, one page at a time |
 |---|---|---|---|
-| titles | 188 | 781 | 553 |
-| page | 254 | 815 | 577 |
-| footage | 359 | 3107 | 1428 |
+| titles | 196 | 781 | 553 |
+| page | 205 | 748 | 553 |
+| footage | 315 | 3387 | 1428 |
+| mix | 315 | 5447 | 4583 |
 
 **Same picture?** (SSIM between the two videos, 1 is identical, and file sizes)
 
-| Scene | SSIM | Blotion | Remotion | Remotion's best settings |
+| Scene | SSIM | Scar | Remotion | Remotion's best settings |
 |---|---|---|---|---|
-| titles | 0.9980 | 202 KB | 104 KB | multi=True, concurrency=4, gl=egl |
-| page | 0.9975 | 464 KB | 690 KB | multi=False, concurrency=4 |
-| footage | 0.9894 | 69320 KB | 69928 KB | multi=True, tag=media, concurrency=3, gl=swiftshader |
-| credits | 0.9976 | 1372 KB | 1423 KB | multi=True, concurrency=4, gl=swiftshader |
-| dots | 0.9947 | 21162 KB | 22275 KB | multi=False, concurrency=4, gl=swiftshader |
-| effects | 0.9294 | 47557 KB | 64183 KB | multi=False |
-| slides | 0.9297 | 117250 KB | 114264 KB | multi=True, concurrency=4, gl=vulkan |
-
-`mix` is left out here. Remotion's tuned video tag drew its backdrop smaller on this machine. The measurements are in the files called `mix-wrong-backdrop`.
+| titles | 0.9980 | 202 KB | 104 KB | multi=False, concurrency=4, gl=vulkan |
+| page | 0.9975 | 464 KB | 695 KB | multi=True, concurrency=3, gl=vulkan |
+| footage | 0.9894 | 69320 KB | 69928 KB | multi=True, tag=media, concurrency=3 |
+| mix | 0.9916 | 30014 KB | 29406 KB | multi=True, tag=offthread, concurrency=4 |
+| credits | 0.9976 | 1372 KB | 1423 KB | multi=False, concurrency=4 |
+| dots | 0.9947 | 21162 KB | 22269 KB | multi=True, concurrency=4 |
+| effects | 0.9285 | 47660 KB | 64301 KB | multi=False |
+| slides | 0.9299 | 117177 KB | 113895 KB | multi=False, concurrency=4, gl=swiftshader |

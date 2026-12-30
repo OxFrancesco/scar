@@ -25,7 +25,9 @@ Remotion shows a web page in Chrome for every frame. Scar has no browser. A prog
 | Shape, blur, edge and 3D effects | 85 of 110 | 0.954 |
 | Pattern effects | 49 of 79 | 0.930 |
 
-Most of what falls short is noise. Paper, contour lines, white noise, shatter, snow, rain, film burn and the like have Remotion's options and close to its look, but the specks fall in other places. The rest is lost to colour at half resolution, which any H.264 file loses too.
+We scored ten newer cases for grain, round corners and blending against Remotion 4.0.553 on 30 December. Nine reach 0.98. The tenth, blended colours on fine red and white stripes, gets 0.962 because video keeps colour at half resolution.
+
+Most of what falls short is noise in Remotion's own effects. Paper, contour lines, white noise, shatter, snow, rain, film burn and the like have Remotion's options and close to its look, but the specks fall in other places. SVG's `feTurbulence` now matches Chrome at 0.98 or better. The rest is lost to colour at half resolution, which any H.264 file loses too.
 
 ## `remotion`: timing
 
@@ -92,7 +94,7 @@ Most of what falls short is noise. Paper, contour lines, white noise, shatter, s
 | Mapbox and MapLibre | No | They need Web Workers |
 | Web Workers, Web Audio, `<IFrame>`, `player` | No | |
 
-Scored against Remotion 4.0.550 with [`bench/react/stills.mjs`](bench/react/stills.mjs), on 23 December 2026:
+[`bench/react/stills.mjs`](bench/react/stills.mjs) scored these against Remotion 4.0.550 on 23 December 2026. It scored the hand-drawn row again on 30 December against Remotion 4.0.553:
 
 | Project | Videos | Mean | Lowest | What differs |
 |---|---|---|---|---|
@@ -104,7 +106,7 @@ Scored against Remotion 4.0.550 with [`bench/react/stills.mjs`](bench/react/stil
 | `SwiftClip`, Tailwind 3 | 7 | 0.992 | 0.984 | |
 | `weilanx-claude-videos`, in Chinese | 4 | 0.987 | 0.986 | |
 | `shortvid.io` | 5 | 0.989 | 0.964 | |
-| `animation-styles`, hand-drawn | 7 | 0.831 | 0.586 | Grain from `feTurbulence` in other places, crayon a little less bright |
+| `animation-styles`, hand-drawn | 7 | 0.991 | 0.970 | Crayon a little less bright |
 | The lab, libraries and features | 58 | 0.993 | 0.882 | `cube()` at 1280 × 720 folds differently: 0.65 at its middle. Footage without a width sits in another box in three scenes |
 
 Sound was compared too: a talk 1.000, loops 0.997, and a changing volume with a clip at 1.25 times the speed 0.93 as correlation. Volumes follow the same curve, about a frame earlier.

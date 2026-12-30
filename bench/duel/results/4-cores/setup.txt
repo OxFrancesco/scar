@@ -1,15 +1,15 @@
-Blotion: setup.sh, compiler and libraries    15.9 s
-test pictures and clips                      22.0 s
-Blotion: building all four programs          36.4 s
-Remotion: npm install                        14.0 s
-Remotion: its Chrome                         4.9 s
-Remotion: bundling                           14.4 s
+Scar: setup.sh, compiler and libraries       14.3 s
+test pictures and clips                      16.3 s
+Scar: building all four programs             43.7 s
+Remotion: npm install                        11.0 s
+Remotion: its Chrome                         2.2 s
+Remotion: bundling                           9.3 s
 CPU(s):                                  16
 Model name:                              AMD EPYC
-Mem:            8032         794        4666           2        3031        7238
+Mem:            8032         723        4469           0        3302        7308
 6.18.60-instabox
 v22.23.5
 blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)
 ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
-777M	node_modules of Remotion on disk
-5.0M	total of Blotion programs
+789M	node_modules of Remotion on disk
+10M	total of Scar programs

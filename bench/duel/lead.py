@@ -3,7 +3,7 @@
 import json, os, statistics, collections
 here = os.path.dirname(os.path.abspath(__file__))
 NAMES = [("titles", "Titles"), ("page", "Web page"), ("dots", "1,200 dots"), ("credits", "Credits"), ("slides", "Slides"), ("footage", "Footage"), ("effects", "Effects"), ("mix", "Mixed")]
-MACHINES = [("4-cores", "4 processors"), ("8-cores", "8 processors"), ("16-cores", "16 processors"), ("github", "GitHub, 4 processors")]
+MACHINES = [("4-cores", "4 processors"), ("8-cores", "8 processors"), ("16-cores", "16 processors")]
 rows, speed, less, lean = {n: [] for _, n in NAMES}, [], [], []
 for m, _ in MACHINES:
     d = collections.defaultdict(list)

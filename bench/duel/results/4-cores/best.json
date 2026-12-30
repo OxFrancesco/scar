@@ -1,0 +1,38 @@
+{
+ "titles": {
+  "multi": false,
+  "concurrency": 4,
+  "gl": "vulkan"
+ },
+ "page": {
+  "multi": true,
+  "concurrency": 3,
+  "gl": "vulkan"
+ },
+ "footage": {
+  "multi": true,
+  "tag": "media",
+  "concurrency": 3
+ },
+ "mix": {
+  "multi": true,
+  "tag": "offthread",
+  "concurrency": 4
+ },
+ "credits": {
+  "multi": false,
+  "concurrency": 4
+ },
+ "dots": {
+  "multi": true,
+  "concurrency": 4
+ },
+ "effects": {
+  "multi": false
+ },
+ "slides": {
+  "multi": false,
+  "concurrency": 4,
+  "gl": "swiftshader"
+ }
+}

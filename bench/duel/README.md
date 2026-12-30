@@ -16,9 +16,11 @@ Or fork the repository and run **Benchmark against Remotion** under Actions. It 
 
 ## Results
 
-`results/8-cores` has the run shown in the README graphic. `results/4-cores` and `results/16-cores` are the same cloud machine type in other sizes. `results/github` is the public run on GitHub's machines. `python3 lead.py` prints the table for all four runs, and `python3 graphic.py OUT_DIR RUNS.jsonl` draws the graphic.
+`results/4-cores`, `results/8-cores` and `results/16-cores` hold the 30 December 2026 run against Remotion 4.0.553, across three sizes of the same cloud machine type. `results/8-cores` has the run shown in the README graphic. `results/2026-12-23` holds the older run from 23 December across all four machines, including the public run on GitHub's machines. `python3 lead.py` prints the table for the three newer runs, and `python3 graphic.py OUT_DIR RUNS.jsonl` draws the graphic.
 
-The table excludes the Mixed video on the 4-core machine because Remotion's newer video tag drew its backdrop smaller, so the two sides did not render the same image. Those measurements stay in the `mix-wrong-backdrop` files. The scene was fixed before the GitHub run. On the 16-core machine, one of Remotion's 160 renders failed. No Scar render failed.
+In the 30 December run, every video counts and no render failed. The exclusions apply only to the older 23 December run. In that run, the table left out the Mixed video on the 4-core machine because Remotion's newer video tag drew its backdrop smaller, so the two sides did not render the same image. Those measurements stay in the `mix-wrong-backdrop` files, and we fixed the scene before the GitHub run. Also in that older run, one of Remotion's 160 renders on the 16-core machine failed, while no Scar render failed.
+
+Remotion's memory numbers from the 23 December cloud runs were too high because of how we measured. Those three cloud machines kept `/tmp` in memory, and Remotion writes its temporary files there, so the kernel counted those files as Remotion's memory. The benchmark now writes temporary files for both sides to disk and refuses to run otherwise. As far as we know, this did not affect the speed numbers. On 30 December we rendered all eight videos across all three sizes twice with the same Remotion settings, first with `/tmp` in memory and then on disk. The earlier data is in `results/2026-12-30-tmp-in-memory`, and the later data is in `results/4-cores`, `results/8-cores` and `results/16-cores`. On disk, Remotion's memory came out up to 16 % lower on slides, up to 14 % lower on mixed and up to 6 % lower on footage. The middle of all 48 comparisons is 1 %. Scar's own code also changed between those two runs, so this compares only Remotion's side.
 
 ## What makes it fair
 
