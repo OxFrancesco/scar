@@ -133,9 +133,9 @@ fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64,
         }
     }
 }
-/// The rows a blur of the row at hand needs are kept as they were in `ring`, `2 m + 1` of them.
+/// The rows a blur of the row at hand needs are kept as they were in `ring`: `2 m + 1` of them, or all when there are fewer.
 fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, mut sum: Vec<u32>) requires radii.len > 0 {
-    let many = 2 * m + 1
+    let many = std.num.min(2 * m + 1, h)
     let b = Bell.of(radii[0])
     let four: Vec<u16> = Vec.filled<u16>(SPELL, 0u16)
     let ring: Vec<u8> = Vec.filled<u8>(row * many, 0u8)

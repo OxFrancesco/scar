@@ -62,7 +62,7 @@ pub fn Sheet.chromatic_aberration(mut s: Sheet, o: ChromaticAberration) {
     // The rows around the one at hand are kept as they were in `ring`, with `mx` pixels of room on either side.
     let mx = std.f32.ceil(std.f32.abs(dx)).to_u64() + 1
     let my = std.f32.ceil(std.f32.abs(dy)).to_u64() + 1
-    let many = 2 * my + 1
+    let many = std.num.min(2 * my + 1, h)
     let wide = (w + 2 * mx) * 4
     let ring: Vec<u8> = Vec.filled<u8>(many * wide, 0u8)
     for y in 0..std.num.min(my, h) { roomy_row(s.px.view_of()[y * w * 4..y * w * 4 + w * 4], mx, mut ring.items.slice_mut(y * wide, y * wide + wide)) }
