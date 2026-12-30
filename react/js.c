@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <fts.h>
 #include <limits.h>
+#include <malloc.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -156,7 +157,17 @@ static uint8_t *slurp(const char *p, size_t *n) {
   *n = fread(b, 1, s.st_size, f); b[*n] = 0; fclose(f);
   return b;
 }
-static void *free_ab(JSRuntime *r, void *o, void *p, size_t n) { if (n) return realloc(p, n); free(p); return NULL; }
+// Pictures come and go once a frame. The last two buffers are kept for the next ones, which otherwise cost the kernel a thousand empty pages each.
+static void *spare[2];
+static uint8_t *big_take(size_t n) {
+  for (int i = 0; i < 2; i++) { size_t has = spare[i] ? malloc_usable_size(spare[i]) : 0; if (has >= n && has - n <= n / 4) { uint8_t *p = spare[i]; spare[i] = NULL; return p; } }
+  return malloc(n);
+}
+static void big_give(void *p) {
+  if (!p || malloc_usable_size(p) < 1u << 20) { free(p); return; }
+  free(spare[1]); spare[1] = spare[0]; spare[0] = p;
+}
+static void *free_ab(JSRuntime *r, void *o, void *p, size_t n) { if (n) return realloc(p, n); big_give(p); return NULL; }
 
 FN(js_read_text) { ARG_STR(p, 0); char r[PATH_MAX]; size_t n; uint8_t *b = may_read(p, r) ? slurp(r, &n) : NULL; JSValue v = b ? JS_NewStringLen(ctx, (char *)b, n) : JS_NULL; free(b); JS_FreeCString(ctx, p); return v; }
 FN(js_read_bytes) { ARG_STR(p, 0); char r[PATH_MAX]; size_t n; uint8_t *b = may_read(p, r) ? slurp(r, &n) : NULL; JS_FreeCString(ctx, p); return b ? JS_NewArrayBuffer(ctx, b, n, 0, free_ab, NULL, false) : JS_NULL; }
@@ -296,6 +307,20 @@ FN(js_tidy) {
   return JS_UNDEFINED;
 }
 
+// turn(bytes, bytes in a row, rows, upside down, multiply): a copy with its rows in the other order, or with colours multiplied by their transparency, or both.
+FN(js_turn) {
+  int64_t row = 0, rows = 0; JS_ToInt64(ctx, &row, argv[1]); JS_ToInt64(ctx, &rows, argv[2]); int flip = JS_ToBool(ctx, argv[3]), mul = JS_ToBool(ctx, argv[4]);
+  if (JS_HasException(ctx)) return JS_EXCEPTION;
+  size_t n; const uint8_t *px = bytes_of(ctx, argv[0], &n);
+  if (!px || row < 1 || rows < 1 || (uint64_t)row > n || (uint64_t)rows > n / row) return JS_ThrowRangeError(ctx, "not enough pixels");
+  size_t used = (size_t)row * rows; uint8_t *b = big_take(n);
+  if (!b) return JS_ThrowOutOfMemory(ctx);
+  for (int64_t y = 0; y < rows; y++) memcpy(b + y * row, px + (flip ? rows - 1 - y : y) * row, row);
+  memset(b + used, 0, n - used);
+  if (mul) for (size_t i = 0; i + 4 <= used; i += 4) if (b[i + 3] < 255) for (int k = 0; k < 3; k++) b[i + k] = b[i + k] * b[i + 3] / 255.0 + 0.5;
+  return JS_NewArrayBuffer(ctx, b, n, 0, free_ab, NULL, false);
+}
+
 // Straight RGBA as a QOI file (https://qoiformat.org, a public domain format). `flip` when the first row is the lowest, as OpenGL has it.
 FN(js_write_qoi) {
   ARG_STR(p, 0);
@@ -312,7 +337,9 @@ FN(js_write_qoi) {
 }
 // `how`: 1 when colours are multiplied by their transparency, 2 when everything is solid.
 int rjs_write_qoi(const char *p, const uint8_t *px, int w, int h, int flip, int how) {
-  uint8_t *b = malloc((size_t)w * h * 5 + 22), *o = b; uint32_t seen[64] = {0}, last = 0xff000000u; int run = 0;
+  static uint8_t *b; static size_t room; uint32_t seen[64] = {0}, last = 0xff000000u, raw = 0; int run = 0; bool any = false;
+  if (room < (size_t)w * h * 5 + 22) { free(b); b = malloc(room = (size_t)w * h * 5 + 22); if (!b) { room = 0; return -1; } }
+  uint8_t *o = b;
   memcpy(o, "qoif", 4); o += 4;
   for (int i = 0; i < 4; i++) *o++ = w >> (24 - i * 8);
   for (int i = 0; i < 4; i++) *o++ = h >> (24 - i * 8);
@@ -320,7 +347,10 @@ int rjs_write_qoi(const char *p, const uint8_t *px, int w, int h, int flip, int 
   for (int y = 0; y < h; y++) {
     const uint8_t *from = px + (size_t)(flip ? h - 1 - y : y) * w * 4; uint8_t s[4];
     for (int x = 0; x < w; x++, from += 4) {
-      memcpy(s, from, 4);
+      // A pixel like the one before it needs no work, and most pictures have long rows of those.
+      uint32_t now; memcpy(&now, from, 4);
+      if (any && now == raw) { if (++run == 62) { *o++ = 0xc0 | 61; run = 0; } continue; }
+      any = true; raw = now; memcpy(s, from, 4);
       if (how == 2) s[3] = 255;
       else if (how == 1 && s[3] < 255) { if (!s[3]) memset(s, 0, 4); else for (int k = 0; k < 3; k++) { int v = (s[k] * 255 + s[3] / 2) / s[3]; s[k] = v > 255 ? 255 : v; } }
       uint32_t c; memcpy(&c, s, 4);
@@ -346,7 +376,6 @@ int rjs_write_qoi(const char *p, const uint8_t *px, int w, int h, int flip, int 
   FILE *f = write_new(p);
   int ok = f && fwrite(b, 1, o - b, f) == (size_t)(o - b);
   if (f && fclose(f)) ok = 0;
-  free(b);
   return ok ? 0 : -1;
 }
 
@@ -457,7 +486,7 @@ FN(js_pixels) {
   if (!r) return JS_NULL;
   // Times come from scripts, rounded, so a picture may be up to a millisecond away.
   AVFrame *v = scar_video_at(r->h, at + 0.0009); if (!v) return JS_NULL;
-  int w = v->width, h = v->height, line[4] = {w * 4}; uint8_t *b = malloc((size_t)w * h * 4), *to[4] = {b};
+  int w = v->width, h = v->height, line[4] = {w * 4}; uint8_t *b = big_take((size_t)w * h * 4), *to[4] = {b};
   if (v->format == AV_PIX_FMT_RGBA) for (int y = 0; y < h; y++) memcpy(b + (size_t)y * w * 4, v->data[0] + (ptrdiff_t)y * v->linesize[0], (size_t)w * 4);
   else {
   r->z = sws_getCachedContext(r->z, w, h, v->format, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, NULL, NULL, NULL);
@@ -478,7 +507,7 @@ static int start(void) {
   cx = JS_NewContext(rt);
   JSValue g = JS_GetGlobalObject(cx), n = JS_NewObject(cx);
   static const struct { const char *n; JSCFunction *f; int a; } all[] = {
-    {"readText", js_read_text, 1}, {"readBytes", js_read_bytes, 1}, {"writeBytes", js_write_bytes, 2}, {"exists", js_exists, 1}, {"writeQoi", js_write_qoi, 6}, {"pixels", js_pixels, 2}, {"fetch", js_fetch, 3}, {"fontMatch", js_font_match, 3}, {"link", js_link, 2}, {"files", js_files, 0}, {"drop", js_drop, 1}, {"tidy", js_tidy, 0}, {"log", js_log, 1},
+    {"readText", js_read_text, 1}, {"readBytes", js_read_bytes, 1}, {"writeBytes", js_write_bytes, 2}, {"exists", js_exists, 1}, {"writeQoi", js_write_qoi, 6}, {"turn", js_turn, 5}, {"pixels", js_pixels, 2}, {"fetch", js_fetch, 3}, {"fontMatch", js_font_match, 3}, {"link", js_link, 2}, {"files", js_files, 0}, {"drop", js_drop, 1}, {"tidy", js_tidy, 0}, {"log", js_log, 1},
     {"jobs", js_jobs, 0}, {"ask", js_ask, 1}, {"font", js_font, 1}, {"covers", js_covers, 2}, {"fontBox", js_font_box, 3}, {"textWidth", js_text_width, 5}, {"sound", js_sound, 2}, {"probe", js_probe, 1}};
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) JS_SetPropertyStr(cx, n, all[i].n, JS_NewCFunction(cx, all[i].f, all[i].n, all[i].a));
   JS_SetPropertyStr(cx, n, "pid", JS_NewInt32(cx, own_pid = getpid()));

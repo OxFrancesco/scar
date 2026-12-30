@@ -114,7 +114,7 @@ class Context extends Path2D {
     let [sx, sy, sw, sh, x, y, dw, dh] = a.length > 4 ? a : [0, 0, w, h, a[0], a[1], a[2] ?? w, a[3] ?? h]; if (!sw || !sh || !dw || !dh) return;
     const whole = sx === 0 && sy === 0 && Math.abs(sw - w) < 0.01 && Math.abs(sh - h) < 0.01, kx = dw / sw, ky = dh / sh, video = img.localName === 'video';
     // A video laid straight over the whole canvas, which is how it gets onto a 3D object: its pixels are the canvas's.
-    if (video && whole && this.m.every((v, i) => v === BLANK[i]) && x === 0 && y === 0 && dw === this.canvas.width && dh === this.canvas.height && dw === w && dh === h && this.globalAlpha === 1 && !this.clips.length) { this.out = []; this.defs = []; this.direct = globalThis.__web.pixelsOf(img); this.out.push(null); this.canvas._drawn(); return; }
+    if (video && whole && this.m.every((v, i) => v === BLANK[i]) && x === 0 && y === 0 && dw === this.canvas.width && dh === this.canvas.height && dw === w && dh === h && this.globalAlpha === 1 && !this.clips.length) { this.out = []; this.defs = []; this.direct = this.last = null; this.direct = globalThis.__web.pixelsOf(img); this.out.push(null); this.canvas._drawn(); return; }
     const draw = pictureOf(img); let s = `<g transform="matrix(${this.m.map(f).join(' ')})">`;
     if (whole) s += draw(x, y, dw, dh); else { const id = this._id(); this.defs.push(`<clipPath id="${id}"><rect x="${f(x)}" y="${f(y)}" width="${f(dw)}" height="${f(dh)}"/></clipPath>`); s += `<g clip-path="url(#${id})">${draw(x - sx * kx, y - sy * ky, w * kx, h * ky)}</g>`; }
     this._put(s + '</g>');

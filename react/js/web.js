@@ -401,19 +401,21 @@ doc._boxOf = (el, plain) => {
 };
 
 // The pixels of a picture, a video at its moment, or a canvas. A 2D canvas is painted by Scar for that.
-const pictures = new Map();
+const pictures = new Map(), moving = new Map();
 export const pixelsOf = (x) => {
   if (x.localName === 'canvas') {
-    if (x._gl) { const u = x._gl._pixels(), {w, h} = x._gl, o = new Uint8Array(u.length); for (let y = 0; y < h; y++) o.set(u.subarray(y * w * 4, y * w * 4 + w * 4), (h - 1 - y) * w * 4); return {px: o, w, h}; }
+    if (x._gl) { const u = x._gl._pixels(), {w, h} = x._gl; return {px: new Uint8Array(N.turn(u, w * 4, h, true, false)), w, h}; }
     if (x._c2?.direct) return x._c2.direct;
     const w = x.width, h = x.height, key = x._inside(); if (x._px?.key === key) return x._px; systemFonts(); const more = fonts.slice(told).map(fontLine).join('\n'); told = fonts.length;
     const r = N.ask(`${w} ${h} draw${more ? `\n${more}` : ''}\n\n<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block">${key}</svg>`), i = N.pixels(r); if (!i) throw new Error('cannot read a canvas back'); N.drop(r);
     const px = new Uint8Array(i.px); return (x._px = {key, px: i.w === w && i.h === h ? px : (() => { const o = new Uint8Array(w * h * 4); for (let y = 0; y < h; y++) o.set(px.subarray(y * i.w * 4, y * i.w * 4 + w * 4), y * w * 4); return o; })(), w, h});
   }
   const src = x.currentSrc || x.src, video = x.localName === 'video', p = fileOf(src), key = `${p}@${video ? x.currentTime : 0}`; let r = pictures.get(key); if (r) return r;
+  // Of a video only what this frame shows is kept, and what went before makes room first.
+  if (video) { const m = moving.get(key); if (m) { m.on = clock; return m.r; } for (const [k, m] of moving) if (m.on !== clock) moving.delete(k); if (moving.size > 2) moving.clear(); }
   if (/\.svg$/i.test(p)) { const c = doc.createElement('canvas'), [w, h] = pictureSize(p); c.width = x.width || w; c.height = x.height || h; c.getContext('2d').drawImage(x, 0, 0, c.width, c.height); return pixelsOf(c); }
   const i = p && N.pixels(p, video ? x.currentTime : 0); if (!i) throw new Error(`cannot read the pixels of ${src}`);
-  r = {px: new Uint8Array(i.px), w: i.w, h: i.h}; if (pictures.size > (video ? 2 : 50)) pictures.clear(); pictures.set(key, r); return r;
+  r = {px: new Uint8Array(i.px), w: i.w, h: i.h}; if (video) { moving.set(key, {r, on: clock}); return r; } if (pictures.size > 50) pictures.clear(); pictures.set(key, r); return r;
 };
 
 // ---- SVG measures
