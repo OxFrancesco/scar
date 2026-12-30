@@ -79,11 +79,25 @@ fn Frame.open_near(mut f: Frame, b: Brush, at: Option<Place>) -> (Frame, Brush) 
     own.oy = b.oy + y0
     (f.open_sized(w.to_u64(), h.to_u64(), true), own)
 }
-/// Lays such a layer over the frame it came from. `b` is the brush it was opened with and `own` its own.
-fn Frame.close_near(mut f: Frame, move g: Frame, b: Brush, own: Brush, look: Look) {
+/// Lays such a layer over the frame it came from. `b` is the brush it was opened with, `own` its own and `area` the pixels of the whole page.
+fn Frame.close_near(mut f: Frame, move g: Frame, b: Brush, own: Brush, area: u64, look: Look) {
     if g.w == f.w && g.h == f.h { f.close(move g, b.look_on(look)); return }
     f.take_back(mut g)
     f.lay_frame(g, Place { x: own.ox - b.ox, y: own.oy - b.oy, w: g.w.to_f64(), h: g.h.to_f64() }, b.look_on(look))
+    f.keep_small(move g, area)
+}
+/// Keeps a layer for the next one of its size. Small ones come in many sizes, so all of them together only get as much memory as one of the whole page.
+fn Frame.keep_small(mut f: Frame, move g: Frame, area: u64) {
+    let sum = g.w * g.h
+    let i = f.spare.len()
+    // The newest come last, and stay.
+    while i > 0 {
+        i -= 1
+        let n = f.spare[i].w * f.spare[i].h
+        if n <= 4 || n >= area { continue }
+        sum += n
+        if sum > area { let _ = f.spare.remove(i) catch { _ => Frame.new(2, 2) }; sum -= n }
+    }
     f.keep(move g)
 }
 /// Layers that no recent frame used give their memory back.
@@ -436,7 +450,7 @@ fn Tree.run(t: Tree, mut w: Web, mut f: Frame, ops: Vec<Op>, ch: Vec<Chain>, bas
             w.lay_path(mut k, p, hole.x, hole.y, false, 0.0, white(), own)
             g.keep_shape(move k)
         }
-        f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
+        f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
     }
 }
 fn white() -> Px { Px { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
@@ -633,7 +647,7 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
         if t.bounds(mut w, i, x, y, b)? is .Some(at) {
             let (g, own) = f.open_near(b, .Some(at))
             t.run(mut w, mut g, ops.0, ops.1, own)?
-            f.close_near(move g, b, own, Look { opacity: b.opacity * s.opacity, inside: b.clip, radius: b.round })
+            f.close_near(move g, b, own, w.area, Look { opacity: b.opacity * s.opacity, inside: b.clip, radius: b.round })
             return
         }
     }
@@ -666,7 +680,7 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     if gw == fw && gh == fh { f.close(move g, look); return }
     f.take_back(mut g)
     f.lay_frame(g, Place { x: gx.to_f64() - pad.to_f64(), y: gy.to_f64() - pad.to_f64(), w: g.w.to_f64(), h: g.h.to_f64() }, look)
-    if !f.plan { f.keep(move g) }
+    if !f.plan { f.keep_small(move g, w.area) }
 }
 
 /// How often a blur halves a plane before it works on it, as `soften_any` does.
@@ -1030,7 +1044,7 @@ fn Tree.paint_skin(t: Tree, mut w: Web, mut f: Frame, i: u64, at: Place, c: [(f6
         if s.back.a > 0.0 && clip < 3 {
             let (r, k) = if clip == 0 { (at, c) } else { let e = bd; if clip == 2 { for q in 0..4u64 { e[q] += s.padding[q].of(t.nodes[i].w) } }; (Place { x: at.x + e[3], y: at.y + e[0], w: at.w - e[1] - e[3], h: at.h - e[0] - e[2] }, shrink(c, e)) }
             w.lay_box(mut f, r, k, s.back, b)
-        } else if s.back.a > 0.0 { let (g, own) = f.open_near(b, b.shown(at, c)); w.lay_box(mut g, at, c, s.back, own); t.keep_words(mut w, mut g, i, x, y, own, line.clone())?; f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round }) }
+        } else if s.back.a > 0.0 { let (g, own) = f.open_near(b, b.shown(at, c)); w.lay_box(mut g, at, c, s.back, own); t.keep_words(mut w, mut g, i, x, y, own, line.clone())?; f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round }) }
         let n = layers.len()
         while n > 0 { n -= 1; t.paint_back(mut w, mut f, layers[n], i, x, y, b, line.clone())? }
     }
@@ -1264,7 +1278,7 @@ fn Web.lay_border(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], bd: [
         p.d.close()
         w.lay_path(mut k, p, at.x, at.y, false, 0.0, white(), own)
         g.keep_shape(move k)
-        f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
+        f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
     }
     let _ = none
 }
@@ -1407,7 +1421,7 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
         plain.what = l.what.clone()
         t.paint_back(mut w, mut g, plain, i, x, y, own, line.clone())?
         t.keep_words(mut w, mut g, i, x, y, own, line.clone())?
-        f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
+        f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
         return
     }
     let (nw, nh) = match l.what { .Gradient { .. } => (from.w, from.h), .Picture(p) => w.load(p)? }
@@ -1504,7 +1518,7 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
         let m = g.open()
         w.lay_box(mut m, at, c, white(), own)
         g.keep_shape(move m)
-        f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
+        f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
     }
 }
 
@@ -2241,6 +2255,6 @@ fn Tree.paint_media(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
         let m = g.open()
         w.lay_box(mut m, box, c, Px { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, own)
         g.keep_shape(move m)
-        f.close_near(move g, b, own, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
+        f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
     }
 }
