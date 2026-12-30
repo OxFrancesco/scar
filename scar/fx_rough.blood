@@ -205,7 +205,7 @@ pub fn Sheet.film_burn(mut s: Sheet, o: FilmBurnEffect) {
     let far = std.f32.hypot(std.num.max(cx, w - cx), std.num.max(cy, h - cy))
     let cell = std.num.min(w, h) * 0.17
     let seed = std.num.max(o.seed, 0.0).to_u64() * 977 + 5
-    s.shade { _, x, y, c => {
+    s.shade_own { x, y, c => {
         // How much longer this place has. The middle goes first.
         let left = 0.345 + 0.155 * std.f32.hypot(x - cx, y - cy) / far + 0.28 * layered_noise(seed, x / cell, y / cell, 4) - p
         if left <= 0.0 { Px {} } else {

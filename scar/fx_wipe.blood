@@ -23,7 +23,7 @@ pub fn Sheet.evolve(mut s: Sheet, o: Evolve) {
     let pixels = o.featherUnit == "pixels"
     let f = (if pixels { o.featherPixels } else { o.feather }).to_f32()
     let edge = (p * 2.0 - 1.0) * (half + f)
-    s.shade { _, x, y, c => {
+    s.shade_own { x, y, c => {
         let d = (x - w / 2.0) * sn - (y - h / 2.0) * cs
         let t = d / (2.0 * half) + 0.5
         c.scale(if pixels { ramp(edge - d, f) } else if f > 0.0 { 1.0 - smoothstep(p, p + f, t) } else if t <= p { 1.0 } else { 0.0 })
@@ -46,7 +46,7 @@ pub fn Sheet.iris_wipe(mut s: Sheet, o: IrisWipe) {
     let f = o.feather.to_f32()
     let rad = (PI / 180.0).to_f32()
     let whole = std.f32.sin(q * rad)
-    s.shade { _, x, y, c => {
+    s.shade_own { x, y, c => {
         let t = modulo(clock_angle(x - cx, y - cy) - turn, 360.0)
         let k = std.f32.floor(t / q)
         let part = (t - k * q) * rad
@@ -72,7 +72,7 @@ pub fn Sheet.pixel_dissolve(mut s: Sheet, o: PixelDissolve) {
     let across = std.num.max(o.columns, 1.0).to_f32()
     let down = std.num.max(o.rows, 1.0).to_f32()
     let seed = o.seed.to_f32()
-    s.shade { _, x, y, c => {
+    s.shade_own { x, y, c => {
         let r = hash21(std.f32.floor(x / w * across) + seed * 17.0, std.f32.floor(y / h * down) + seed * 31.0)
         c.scale(if f > 0.0 { smoothstep(p - f / 2.0, p + f / 2.0, r) } else if r >= p { 1.0 } else { 0.0 })
     } }
@@ -92,7 +92,7 @@ pub fn Sheet.radial_wipe(mut s: Sheet, o: RadialWipe) {
     let both = o.direction == "both"
     let back = o.direction == "counterclockwise"
     let edge = p * (if both { 180.0 } else { 360.0 })
-    s.shade { _, x, y, c => {
+    s.shade_own { x, y, c => {
         let t = modulo(clock_angle(x - cx, y - cy) - first, 360.0)
         let d = if both { std.num.min(t, 360.0 - t) } else if back { modulo(0.0 - t, 360.0) } else { t }
         c.scale(ramp(d - edge, f))
@@ -109,7 +109,7 @@ pub fn Sheet.venetian_blinds(mut s: Sheet, o: VenetianBlinds) {
     let flat = o.direction == "horizontal"
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { _, x, y, c => { let t = fract((if flat { y / h } else { x / w }) * n); if std.f32.abs(t - 0.5) * 2.0 < p { c } else { Px {} } } }
+    s.shade_own { x, y, c => { let t = fract((if flat { y / h } else { x / w }) * n); if std.f32.abs(t - 0.5) * 2.0 < p { c } else { Px {} } } }
 }
 
 /// `tear`: rips the picture along a zigzag, and the two halves swing apart.

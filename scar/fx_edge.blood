@@ -51,7 +51,7 @@ pub fn Sheet.bevel_alpha(mut s: Sheet, o: BevelAlpha) {
     let (sn, cs) = sin_cos32(o.lightAngle)
     let ink = css(o.lightColor)
     let power = o.lightIntensity.to_f32() * std.f32.sqrt(2.0)
-    s.shade { _, fx, fy, p => {
+    s.shade_own { fx, fy, p => {
         if p.a <= 0.0 { p } else {
             let x = fx.to_u64()
             let y = fy.to_u64()
@@ -75,7 +75,7 @@ pub fn Sheet.drop_shadow(mut s: Sheet, o: DropShadow) {
     let ink = css(o.color).scale(o.opacity.to_f32())
     let dx = o.offsetX.to_f32()
     let dy = o.offsetY.to_f32()
-    s.shade { _, x, y, p => ink.scale(soft.solid_at(x - dx, y - dy)).under(p) }
+    s.shade_own { x, y, p => ink.scale(soft.solid_at(x - dx, y - dy)).under(p) }
 }
 
 /// `longShadows`: the outline drawn out into a flat shadow. `angle` is clockwise from the right.
@@ -131,7 +131,7 @@ fn Sheet.outline_straight(mut s: Sheet, o: Outline, ink: Px) {
         fill_shape(mut mask.items.slice_mut(0, w * h), w, h, moved_out(p, o.width))
     }
     let only = o.outlineOnly
-    s.shade { _, x, y, p => { let hit = mask[y.to_u64() * w + x.to_u64()] > 0; if only { if hit { ink } else { Px {} } } else if hit { ink.under(p) } else { p } } }
+    s.shade_own { x, y, p => { let hit = mask[y.to_u64() * w + x.to_u64()] > 0; if only { if hit { ink } else { Px {} } } else if hit { ink.under(p) } else { p } } }
 }
 
 /// Every outer contour, walked along the pixel corners with the solid side on the right.

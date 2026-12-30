@@ -130,11 +130,11 @@ pub fn Sheet.glow(mut s: Sheet, o: Glow) {
     if s.noted("glow", "${o.radius} ${o.intensity} ${o.threshold} ${o.color}") { return }
     let t = o.threshold.to_f32()
     let light = s.copy_of()
-    light.shade { _, _, _, p => { let l = p.a * (if t >= 1.0 { 0.0 } else { sat((p.whole().luma() - t) / (1.0 - t)) }); Px { r: l, g: l, b: l, a: l } } }
+    light.shade_own { _, _, p => { let l = p.a * (if t >= 1.0 { 0.0 } else { sat((p.whole().luma() - t) / (1.0 - t)) }); Px { r: l, g: l, b: l, a: l } } }
     light.smear(o.radius, true, true)
     let ink = css(o.color)
     let k = o.intensity.to_f32()
-    s.shade { _, x, y, p => p.add(ink.scale(sat(light.get(x.to_i64(), y.to_i64()).a * k))).held() }
+    s.shade_own { x, y, p => p.add(ink.scale(sat(light.get(x.to_i64(), y.to_i64()).a * k))).held() }
 }
 
 /// `regionBlur`: blurs inside a box, for faces and number plates. Corners run from 0 to 1.
@@ -151,7 +151,7 @@ pub fn Sheet.region_blur(mut s: Sheet, o: RegionBlur) {
     let cy = ((o.bottomRight[1] + o.topLeft[1]) * h / 2.0).to_f32()
     let r = std.num.min(hw, hh) * o.roundness.to_f32()
     let f = o.feather.to_f32()
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         // `d` is how far inside the box this is.
         let qx = std.f32.abs(x - cx) - hw + r
         let qy = std.f32.abs(y - cy) - hh + r

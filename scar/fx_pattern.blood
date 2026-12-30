@@ -5,23 +5,29 @@ namespace scar
 // Remotion measures patterns from the middle of the picture with y going up, so the first stripe starts at the middle.
 
 /// The edge of a round dot, softened over a pixel and a half, and of a square or line, over one. `d` is how far inside it is.
+@inline(always)
 fn dot_edge(d: f32) -> f32 { smoothstep(-0.75, 0.75, d) }
+@inline(always)
 fn side_edge(d: f32) -> f32 { smoothstep(-0.5, 0.5, d) }
+@inline(always)
 fn wrap(x: f32, n: f32) -> f32 { x - std.f32.floor(x / n) * n }
 /// How far `x` is from the nearest multiple of `n`.
+@inline(always)
 fn off_line(x: f32, n: f32) -> f32 { std.f32.abs(x - std.f32.floor(x / n + 0.5) * n) }
 /// Which of `n` colours comes at place `i`, going round and round.
+@inline(always)
 fn cycle(i: f32, n: u64) -> u64 { let m = n.to_f32(); std.num.min(wrap(i, m).to_u64(), n - 1) }
 
 /// Lays `how`'s colour over each pixel. It gets the place from the middle with y going up, turned by `angle` degrees.
 /// With `mask`, nothing is drawn where the picture is clear.
+@inline(always)
 fn Sheet.lay_marks(mut s: Sheet, angle: f64, mask: bool, how: (f32, f32) -> Px) {
     let (sn, cs) = std.f64.sin_cos(angle * PI / 180.0)
     let n = sn.to_f32()
     let c = cs.to_f32()
     let w = s.w.to_f32() / 2.0
     let h = s.h.to_f32() / 2.0
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let dx = x - w
         let up = h - y
         let q = how(dx * c - up * n, up * c + dx * n)
@@ -30,6 +36,7 @@ fn Sheet.lay_marks(mut s: Sheet, angle: f64, mask: bool, how: (f32, f32) -> Px) 
 }
 
 /// The colour `t` along a row of stripes: `thick` of colour, then `gap` of nothing.
+@inline(always)
 fn striped(c: Vec<Px>, t: f32, thick: f32, gap: f32) -> Px {
     let one = thick + gap
     let i = std.f32.floor(t / one)
@@ -166,7 +173,7 @@ pub fn Sheet.starburst(mut s: Sheet, o: Starburst) {
     let turn = (o.rotation / 360.0).to_f32()
     let cx = o.origin[0].to_f32() * s.w.to_f32()
     let cy = o.origin[1].to_f32() * s.h.to_f32()
-    s.shade { _, x, y, _ => {
+    s.shade_own { x, y, _ => {
         let t = fract(std.f32.atan2(cy - y, x - cx) * 0.15915494 + 0.5 + turn) * n
         let i = std.f32.floor(t)
         let f = t - i
@@ -185,7 +192,7 @@ pub fn Sheet.linear_gradient(mut s: Sheet, o: LinearGradient) {
     let to = css(o.endColor).whole()
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { _, x, y, _ => from.mix(to, sat(along(o.start, o.end, x / w, y / h))).times_alpha() }
+    s.shade_own { x, y, _ => from.mix(to, sat(along(o.start, o.end, x / w, y / h))).times_alpha() }
 }
 
 /// `repeatingLinearGradient`: the same gradient over and over.
@@ -199,7 +206,7 @@ pub fn Sheet.repeating_linear_gradient(mut s: Sheet, o: RepeatingLinearGradient)
     let b = [o.end[0] * w, o.end[1] * h]
     let from = css(o.startColor).whole()
     let to = css(o.endColor).whole()
-    s.shade { _, x, y, _ => from.mix(to, fract(along(a, b, x, y))).times_alpha() }
+    s.shade_own { x, y, _ => from.mix(to, fract(along(a, b, x, y))).times_alpha() }
 }
 
 /// `dotGrid`: shows the picture through round dots, or with `invert` around them.
@@ -210,7 +217,7 @@ pub fn Sheet.dot_grid(mut s: Sheet, o: DotGrid) {
     let g = o.gridSize.to_f32()
     let w = s.w.to_f32() / 2.0
     let h = s.h.to_f32() / 2.0
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let k = if r <= 0.0 { 0.0 } else { dot_edge(r - std.f32.hypot(off_line(x - w, g), off_line(y - h, g))) }
         p.scale(if o.invert { 1.0 - k } else { k })
     } }
@@ -246,8 +253,7 @@ pub fn Sheet.scanlines(mut s: Sheet, o: Scanlines) {
     let thick = std.f32.min(o.thickness.to_f32(), gap)
     let off = o.offset.to_f32()
     let h = s.h.to_f32()
-    s.shade { _, _, y, p => {
-        if p.a <= 0.0 { return Px {} }
+    s.shade_own { _, y, p => {
         let line = 1.0 - smoothstep(thick / 2.0, thick / 2.0 + 1.0, off_line(h - y + off, gap))
         let d = (line - thick / gap) * k
         p.whole().each { v => sat(v + (if o.premultiply { d * v } else { d })) }.times_alpha()
@@ -323,7 +329,7 @@ pub fn Sheet.shine(mut s: Sheet, o: Shine) {
     let ck = o.coreIntensity.to_f32()
     let mx = s.w.to_f32() / 2.0
     let my = s.h.to_f32() / 2.0
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let d = (x - mx) * c + (my - y) * n - at
         let k = sat(std.f32.exp(-(d * d) / (halo * halo)) * hk + std.f32.exp(-(d * d) / (core * core)) * ck)
         Px { r: p.r + (p.a - p.r) * k, g: p.g + (p.a - p.g) * k, b: p.b + (p.a - p.b) * k, a: p.a }
@@ -337,7 +343,7 @@ pub fn Sheet.tv_signal_off(mut s: Sheet, o: TvSignalOff) {
     let k = o.amount.to_f32()
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { _, x, y, p => p.mix(test_card(x / w, y / h).scale(p.a), k) }
+    s.shade_own { x, y, p => p.mix(test_card(x / w, y / h).scale(p.a), k) }
 }
 fn test_card(u: f32, v: f32) -> Px {
     let g: f32 = 0.74
@@ -368,8 +374,7 @@ pub fn Sheet.emboss(mut s: Sheet, o: Emboss) {
     let ly = ls.to_f32() * 0.5846
     let mx = s.w.to_f32() / 2.0
     let my = s.h.to_f32() / 2.0
-    s.shade { _, px, py, p => {
-        if p.a <= 0.0 { return Px {} }
+    s.shade_own { px, py, p => {
         let dx = px - mx
         let up = my - py
         // Unlike the other patterns, this one turns with the clock. The light stays where it is.
@@ -387,6 +392,7 @@ pub fn Sheet.emboss(mut s: Sheet, o: Emboss) {
     } }
 }
 /// How high the relief is, from 0 to 1.
+@inline(always)
 fn dash_height(x: f32, y: f32, size: f32, r: f32) -> f32 {
     let i = std.f32.floor(x / size)
     let j = std.f32.floor(y / size)
@@ -410,8 +416,7 @@ pub fn Sheet.flannel(mut s: Sheet, o: Flannel) {
     let base = css(o.baseColor).whole()
     let stripe = css(o.stripeColor).whole()
     let h = s.h.to_f32()
-    s.shade { _, x, y, p => {
-        if p.a <= 0.0 { return Px {} }
+    s.shade_own { x, y, p => {
         let (wx, tx) = plaid(fract(x / size), soft)
         let (wy, ty) = plaid(fract((h - y) / size), soft)
         let cover = std.f32.max(std.f32.max(wx, wy), std.f32.max(tx, ty) * 0.72)
@@ -425,6 +430,7 @@ pub fn Sheet.flannel(mut s: Sheet, o: Flannel) {
     } }
 }
 /// The wide stripe in the middle of a repeat, and the thin ones beside it.
+@inline(always)
 fn plaid(t: f32, soft: f32) -> (f32, f32) {
     let d = std.f32.abs(t - 0.5)
     (1.0 - smoothstep(0.17, 0.17 + std.f32.max(0.08 * soft, 0.002), d), 1.0 - smoothstep(0.018, 0.018 + std.f32.max(0.02 * soft, 0.0005), std.f32.abs(d - 0.25)))
@@ -484,7 +490,7 @@ pub fn Sheet.fractal_noise(mut s: Sheet, o: FractalNoise) {
     let contrast = o.contrast.to_f32()
     let bright = o.brightness.to_f32()
     let k = o.amount.to_f32()
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         if p.a <= 0.0 { return Px {} }
         let v = sat((n.at((x - mx) / scale, (y - my) / scale) - 0.5) * contrast + 0.5 + bright)
         let g = (if o.invert { 1.0 - v } else { v }) * p.a
@@ -637,7 +643,7 @@ pub fn Sheet.speckle(mut s: Sheet, o: Speckle) {
     let some = o.density.to_f32()
     let wild = o.randomness.to_f32()
     let h = s.h.to_f32()
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let up = h - y
         let i = std.f32.floor(x / cell)
         let j = std.f32.floor(up / cell)
@@ -663,7 +669,7 @@ pub fn Sheet.burlap(mut s: Sheet, o: Burlap) {
     let c = css(o.color).whole()
     let salt = seeded(o.seed)
     let h = s.h.to_f32()
-    s.shade { _, px, py, p => {
+    s.shade_own { px, py, p => {
         if p.a <= 0.0 { return Px {} }
         let x = px / size
         let y = (h - py) / size
@@ -702,7 +708,7 @@ pub fn Sheet.light_leak(mut s: Sheet, o: LightLeak) {
     let (hs, hc) = std.f64.sin_cos(o.hueShift * PI / 180.0)
     let hs = hs.to_f32()
     let hc = hc.to_f32()
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let u = x / w
         let v = y / h
         let far = (if left { u } else { 1.0 - u }) * 0.75 + (if low { 1.0 - v } else { v }) * 0.35
@@ -747,7 +753,7 @@ pub fn Sheet.paper(mut s: Sheet, o: Paper) {
     let sink = 0.14 * std.f32.pow(contrast, 0.45)
     let mx = s.w.to_f32() / 2.0
     let my = s.h.to_f32() / 2.0
-    s.shade { _, px, py, p => {
+    s.shade_own { px, py, p => {
         if p.a <= 0.0 { return Px {} }
         let x = px - mx
         let y = my - py

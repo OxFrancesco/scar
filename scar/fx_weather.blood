@@ -15,7 +15,7 @@ fn lay_over(mut v: [f32], i: u64, c: Px, k: f32) {
 /// Puts a finished layer over the picture, or keeps the lighter of the two, or shows it alone.
 fn Sheet.take_layer(mut s: Sheet, v: Vec<f32>, with: bool, lighten: bool) {
     let w = s.w
-    s.shade { _, x, y, p => {
+    s.shade_own { x, y, p => {
         let i = (y.to_u64() * w + x.to_u64()) * 4
         let q = Px { r: v[i], g: v[i + 1], b: v[i + 2], a: v[i + 3] }
         if !with { q } else if lighten { Px { r: std.num.max(p.r, q.r), g: std.num.max(p.g, q.g), b: std.num.max(p.b, q.b), a: std.num.max(p.a, q.a) } } else { p.under(q) }
@@ -136,7 +136,7 @@ pub fn Sheet.lightning(mut s: Sheet, o: Lightning) {
     let white = css(o.coreColor).scale(o.coreOpacity.to_f32())
     let blue = css(o.glowColor).scale(o.glowOpacity.to_f32() * 0.4)
     let with = o.compositeOnOriginal
-    s.shade { _, x, y, p => { let i = y.to_u64() * row + x.to_u64(); (if with { p } else { Px {} }).add(white.scale(core[i])).add(blue.scale(glow[i])) } }
+    s.shade_own { x, y, p => { let i = y.to_u64() * row + x.to_u64(); (if with { p } else { Px {} }).add(white.scale(core[i])).add(blue.scale(glow[i])) } }
 }
 
 /// Every piece of the bolt: the main ones, split over and over, and the forks they grow.

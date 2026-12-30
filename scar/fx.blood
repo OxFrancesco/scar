@@ -23,7 +23,11 @@ pub fn Px.mix(p: Px, q: Px, k: f32) -> Px { Px { r: p.r + (q.r - p.r) * k, g: p.
 pub fn Px.under(p: Px, q: Px) -> Px { p.scale(1.0 - q.a).add(q) }
 /// The colour without the transparency in it.
 @inline(always)
-pub fn Px.whole(p: Px) -> Px { if p.a > 0.0 { Px { r: p.r / p.a, g: p.g / p.a, b: p.b / p.a, a: p.a } } else { Px {} } }
+pub fn Px.whole(p: Px) -> Px {
+    // Without a branch, so loops over many pixels can do several at once. Where nothing is, this gives nothing.
+    let (k, on) = if p.a > 0.0 { (p.a, 1.0f32) } else { (1.0f32, 0.0f32) }
+    Px { r: p.r / k * on, g: p.g / k * on, b: p.b / k * on, a: p.a * on }
+}
 /// Back again, for a colour that was `whole`.
 @inline(always)
 pub fn Px.times_alpha(p: Px) -> Px { Px { r: p.r * p.a, g: p.g * p.a, b: p.b * p.a, a: p.a } }
@@ -231,8 +235,52 @@ pub fn Sheet.shade(mut s: Sheet, how: (Sheet, f32, f32, Px) -> Px) {
     if s.plan { s.unseen() }
     let from = Sheet { w, h, px: s.px.clone(), plan: false, mark: 0 }
     for y in 0..h {
-        let at = y * w * 4
-        for x in 0..w { let i = at + x * 4; px_put(mut s.px.items.slice_mut(i, i + 4), how(from, x.to_f32() + 0.5, y.to_f32() + 0.5, px_at(from.px.view_of(), i))) }
+        let line = s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4)
+        let old = from.px.view_of()[y * w * 4..y * w * 4 + w * 4]
+        let fy = y.to_u32().to_f32() + 0.5
+        for x in 0..w { px_put(mut line[x * 4..x * 4 + 4], how(from, x.to_u32().to_f32() + 0.5, fy, px_at(old, x * 4))) }
+    }
+}
+/// The same for a shader that only looks at the pixel itself. It works in place, so the sheet isn't copied, and a row at a time with each
+/// colour by itself, which lets the compiler do eight pixels at once.
+@inline(always)
+pub fn Sheet.shade_own(mut s: Sheet, how: (f32, f32, Px) -> Px) {
+    let w = s.w
+    if s.plan { s.unseen() }
+    let vr: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let (vg, vb, va) = (vr.clone(), vr.clone(), vr.clone())
+    for y in 0..s.h {
+        let line = s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4)
+        let (r, g, b, a) = (vr.items.slice_mut(0, w), vg.items.slice_mut(0, w), vb.items.slice_mut(0, w), va.items.slice_mut(0, w))
+        part_row(line, mut r, mut g, mut b, mut a)
+        let fy = y.to_u32().to_f32() + 0.5
+        for x in 0..w {
+            let q = how(x.to_u32().to_f32() + 0.5, fy, Px { r: r[x], g: g[x], b: b[x], a: a[x] })
+            r[x] = q.r
+            g[x] = q.g
+            b[x] = q.b
+            a[x] = q.a
+        }
+        join_row(r, g, b, a, mut line)
+    }
+}
+/// A row of pixels as four rows of numbers from 0 to 1, and back.
+@overflow(wrap)
+fn part_row(p: [u8], mut r: [f32], mut g: [f32], mut b: [f32], mut a: [f32]) requires p.len == r.len * 4 && g.len == r.len && b.len == r.len && a.len == r.len {
+    for x in 0..r.len {
+        r[x] = p[x * 4].to_f32() / 255.0
+        g[x] = p[x * 4 + 1].to_f32() / 255.0
+        b[x] = p[x * 4 + 2].to_f32() / 255.0
+        a[x] = p[x * 4 + 3].to_f32() / 255.0
+    }
+}
+@overflow(wrap)
+fn join_row(r: [f32], g: [f32], b: [f32], a: [f32], mut p: [u8]) requires p.len == r.len * 4 && g.len == r.len && b.len == r.len && a.len == r.len {
+    for x in 0..r.len {
+        p[x * 4] = floor32(sat(r[x]) * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 1] = floor32(sat(g[x]) * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 2] = floor32(sat(b[x]) * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 3] = floor32(sat(a[x]) * 255.0 + 0.5).0.to_u8()
     }
 }
 
