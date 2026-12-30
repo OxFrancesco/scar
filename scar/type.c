@@ -115,7 +115,7 @@ int32_t scar_in_color(int64_t h) { FT_Face f = ((Face *)P(h))->face; return FT_H
 int32_t scar_covers(int64_t h, uint32_t c) { return FT_Get_Char_Index(((Face *)P(h))->face, c) != 0; }
 
 // Shapes a line. For every glyph: its number, x, y and the byte of the text it came from. Returns how many, and the line's width in the last slot.
-int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
+static int64_t shape_new(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
   Face *f = P(h);
   face_set(f, size, weight);
   hb_buffer_t *b = hb_buffer_create();
@@ -144,6 +144,41 @@ int64_t scar_shape(int64_t h, double size, double weight, double tracking, const
   hb_buffer_destroy(b);
   return k;
 }
+
+#ifdef scar_shape
+// The web editor renames this one and keeps shaped lines itself, in shelf.c.
+int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) { return shape_new(h, size, weight, tracking, s, n, out, cap); }
+#else
+// The lines shaped lately. A page that moves asks for the same words again on every frame. They lie one after the other in one block, which starts
+// over when it's full, so they never take more than that and leave no gaps among other memory.
+#define SHAPED 1024
+typedef struct { int64_t h; double set[4]; uint32_t back, tuned, n, count; double *out; uint8_t *text; } Shaped;
+static Shaped shaped[SHAPED];
+static _Alignas(double) uint8_t shaped_room[512 << 10];
+static size_t shaped_end;
+static uint64_t shape_stir(uint64_t h, const void *p, size_t n) { const uint8_t *b = p; for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3; return h ^ h >> 29; }
+int64_t scar_shape(int64_t h, double size, double weight, double tracking, const uint8_t *s, size_t n, double *out, size_t cap) {
+  Face *f = P(h);
+  size_t t = strlen(f->tune);
+  // Everything that decides how a line comes out: the font, its axes and features, the direction and the text.
+  double set[4] = {size, weight, tracking, f->optical};
+  Shaped *k = &shaped[shape_stir(shape_stir(0xcbf29ce484222325 ^ (uint64_t)h, set, sizeof set), s, n) >> 7 & (SHAPED - 1)];
+  if (k->out && k->h == h && k->n == n && k->tuned == t && k->back == (uint32_t)f->back && cap >= (size_t)k->count * 4 + 1 && !memcmp(k->set, set, sizeof set) && !memcmp(k->text, s, n) && !memcmp(k->text + n, f->tune, t)) {
+    memcpy(out, k->out, (size_t)k->count * 4 * sizeof *out);
+    out[cap - 1] = k->out[(size_t)k->count * 4];
+    return k->count;
+  }
+  int64_t c = shape_new(h, size, weight, tracking, s, n, out, cap);
+  if (c < 0 || n > 128 || c > 128) return c;
+  size_t wide = ((size_t)c * 4 + 1) * sizeof *out, need = (wide + n + t + 7) & ~(size_t)7;
+  if (shaped_end + need > sizeof shaped_room) { memset(shaped, 0, sizeof shaped); shaped_end = 0; }
+  *k = (Shaped){h, {size, weight, tracking, f->optical}, f->back, t, n, c, (double *)(shaped_room + shaped_end), shaped_room + shaped_end + wide};
+  shaped_end += need;
+  memcpy(k->out, out, wide - sizeof *out); k->out[c * 4] = out[cap - 1];
+  memcpy(k->text, s, n); memcpy(k->text + n, f->tune, t);
+  return c;
+}
+#endif
 
 // Adds one glyph's coverage to a mask, its origin at (x, y).
 int32_t scar_glyph(int64_t h, double size, double weight, uint32_t glyph, double x, double y, uint8_t *mask, size_t n, uint32_t w, uint32_t hh) {
