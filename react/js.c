@@ -321,6 +321,15 @@ FN(js_turn) {
   return JS_NewArrayBuffer(ctx, b, n, 0, free_ab, NULL, false);
 }
 
+// room(bytes): empty memory for a picture that's gone again within the frame.
+FN(js_room) {
+  int64_t n = 0; JS_ToInt64(ctx, &n, argv[0]); if (JS_HasException(ctx)) return JS_EXCEPTION;
+  if (n < 1 || n > 1 << 30) return JS_ThrowRangeError(ctx, "no room for that");
+  uint8_t *b = big_take(n); if (!b) return JS_ThrowOutOfMemory(ctx);
+  memset(b, 0, n);
+  return JS_NewArrayBuffer(ctx, b, n, 0, free_ab, NULL, false);
+}
+
 // Straight RGBA as a QOI file (https://qoiformat.org, a public domain format). `flip` when the first row is the lowest, as OpenGL has it.
 FN(js_write_qoi) {
   ARG_STR(p, 0);
@@ -507,7 +516,7 @@ static int start(void) {
   cx = JS_NewContext(rt);
   JSValue g = JS_GetGlobalObject(cx), n = JS_NewObject(cx);
   static const struct { const char *n; JSCFunction *f; int a; } all[] = {
-    {"readText", js_read_text, 1}, {"readBytes", js_read_bytes, 1}, {"writeBytes", js_write_bytes, 2}, {"exists", js_exists, 1}, {"writeQoi", js_write_qoi, 6}, {"turn", js_turn, 5}, {"pixels", js_pixels, 2}, {"fetch", js_fetch, 3}, {"fontMatch", js_font_match, 3}, {"link", js_link, 2}, {"files", js_files, 0}, {"drop", js_drop, 1}, {"tidy", js_tidy, 0}, {"log", js_log, 1},
+    {"readText", js_read_text, 1}, {"readBytes", js_read_bytes, 1}, {"writeBytes", js_write_bytes, 2}, {"exists", js_exists, 1}, {"writeQoi", js_write_qoi, 6}, {"turn", js_turn, 5}, {"room", js_room, 1}, {"pixels", js_pixels, 2}, {"fetch", js_fetch, 3}, {"fontMatch", js_font_match, 3}, {"link", js_link, 2}, {"files", js_files, 0}, {"drop", js_drop, 1}, {"tidy", js_tidy, 0}, {"log", js_log, 1},
     {"jobs", js_jobs, 0}, {"ask", js_ask, 1}, {"font", js_font, 1}, {"covers", js_covers, 2}, {"fontBox", js_font_box, 3}, {"textWidth", js_text_width, 5}, {"sound", js_sound, 2}, {"probe", js_probe, 1}};
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) JS_SetPropertyStr(cx, n, all[i].n, JS_NewCFunction(cx, all[i].f, all[i].n, all[i].a));
   JS_SetPropertyStr(cx, n, "pid", JS_NewInt32(cx, own_pid = getpid()));

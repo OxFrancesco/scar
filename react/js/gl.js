@@ -46,7 +46,7 @@ class Context {
     this._on(); const {w, h} = this, scissor = G.isEnabled(K.SCISSOR_TEST), pack = this.bound[K.PIXEL_PACK_BUFFER];
     if (scissor) G.disable(K.SCISSOR_TEST); if (pack) G.bindBuffer(K.PIXEL_PACK_BUFFER, null);
     G.BindFramebuffer(K.READ_FRAMEBUFFER, this.fb); G.BindFramebuffer(K.DRAW_FRAMEBUFFER, this.flat); G.blitFramebuffer(0, 0, w, h, 0, 0, w, h, K.COLOR_BUFFER_BIT, K.NEAREST);
-    G.BindFramebuffer(K.READ_FRAMEBUFFER, this.flat); const u = (this.px && this.px.length === w * h * 4 ? this.px : (this.px = new Uint8Array(w * h * 4))); G.PixelStorei(K.PACK_ALIGNMENT, 4); G.ReadPixels(0, 0, w, h, K.RGBA, K.UNSIGNED_BYTE, u);
+    G.BindFramebuffer(K.READ_FRAMEBUFFER, this.flat); const u = new Uint8Array(N.room(w * h * 4)); G.PixelStorei(K.PACK_ALIGNMENT, 4); G.ReadPixels(0, 0, w, h, K.RGBA, K.UNSIGNED_BYTE, u);
     G.BindFramebuffer(K.READ_FRAMEBUFFER, this.bound[K.READ_FRAMEBUFFER] ?? this.fb); G.BindFramebuffer(K.DRAW_FRAMEBUFFER, this.bound[K.DRAW_FRAMEBUFFER] ?? this.fb); if (scissor) G.enable(K.SCISSOR_TEST); if (pack) G.bindBuffer(K.PIXEL_PACK_BUFFER, pack);
     return u;
   }
