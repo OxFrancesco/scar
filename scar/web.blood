@@ -20,6 +20,8 @@ fn Brush.zoom(b: Brush) -> f64 {
     let z = std.num.max(std.f64.hypot(m.a, m.d), std.f64.hypot(m.b, m.e))
     std.num.max(0.25, std.f64.ceil(z * 4.0 - 0.01) / 4.0)
 }
+/// How large a pixel of the page is on the frame, the longer side of it.
+fn Brush.zoom_most(b: Brush) -> f64 { let .Some(m) = b.m else { return 1.0 }; if m.is_plain() { std.num.max(m.a, m.e) } else if m.g != 0.0 || m.h != 0.0 { b.zoom() } else { std.num.max(std.f64.hypot(m.a, m.d), std.f64.hypot(m.b, m.e)) } }
 /// Whether something may be shown at half its size or less.
 fn Brush.shrinks(b: Brush) -> bool { if b.m is .Some(m) { std.num.max(std.f64.hypot(m.a, m.d), std.f64.hypot(m.b, m.e)) < 0.6 || !m.is_plain() && (m.g != 0.0 || m.h != 0.0) } else { false } }
 /// The place on the frame, and the look that takes it there. Upright boxes go straight to their pixels, which is quicker.
@@ -1558,7 +1560,7 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
         f.close_near(move g, b, own, w.area, Look { opacity: b.opacity, inside: b.clip, radius: b.round })
         return
     }
-    let (nw, nh) = match l.what { .Gradient { .. } => (from.w, from.h), .Picture(p) => w.load(p)? }
+    let (nw, nh) = match l.what { .Gradient { .. } => (from.w, from.h), .Picture(p) => w.size_of(p)? }
     if nw <= 0.0 || nh <= 0.0 { return }
     let picture = l.what is .Picture(_)
     let (tw, th) = (nw, nh)
@@ -1595,16 +1597,18 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
     let (px, py, pw, ph) = (sx, sy, tw, th)
     let count = (if one_x { 1.0 } else { std.f64.ceil((at.w - sx) / step_x) }) * if one_y { 1.0 } else { std.f64.ceil((at.h - sy) / step_y) }
     let sheet = count > 9.0
+    // Tiles of a sheet are put together at the page's own size, one that's drawn by itself at the frame's.
+    let (pic, part_x, part_y) = if picture { let z = if sheet { 1.0 } else { b.zoom_most() }; w.shown_at(name, tw * z, th * z)? } else { ("", 1.0f64, 1.0f64) }
     if sheet {
         // Many small tiles are put together once.
-        let full = std.hash.wymix(if picture { if w.pic(name) is .Some(p) { p.key } else { 0 } } else { key }, key_of(22, [at.w, at.h, sx, sy, step_x, step_y, tw, th]))
+        let full = std.hash.wymix(if picture { if w.pics.get_view(pic) is .Some(p) { p.key } else { 0 } } else { key }, key_of(22, [at.w, at.h, sx, sy, step_x, step_y, tw, th]))
         w.touch(full)
         if w.paints.get_view(full) is .None {
             let (fw, fh) = (std.num.max(4u64, std.f64.ceil(at.w / 2.0).to_u64() * 2), std.num.max(4u64, std.f64.ceil(at.h / 2.0).to_u64() * 2))
             // On whole pixels it's the same few pixels over and over, so one round of them is enough, however the tiles move.
             let round = whole_even(step_x) && whole_even(step_y) && whole_even(at.w) && whole_even(at.h) && sx == std.f64.floor(sx) && sy == std.f64.floor(sy) && !one_x && !one_y
             let (ox, oy) = (sx - even_at(sx), sy - even_at(sy))
-            let cell = std.hash.wymix(if picture { if w.pic(name) is .Some(p) { p.key } else { 0 } } else { key }, key_of(24, [step_x, step_y, tw, th, ox, oy]))
+            let cell = std.hash.wymix(if picture { if w.pics.get_view(pic) is .Some(p) { p.key } else { 0 } } else { key }, key_of(24, [step_x, step_y, tw, th, ox, oy]))
             let (gw, gh) = if round { (step_x.to_u64() * 3, step_y.to_u64() * 3) } else { (fw, fh) }
             if round {
                 w.touch(cell)
@@ -1616,10 +1620,10 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
             let made: Option<Pic> = .None
             if !round || w.paints.get_view(cell) is .None {
                 let g = Frame.glass(gw, gh)
-                let q = if picture { w.pic(name) } else { w.paints.get_view(key) }
+                let q = if picture { w.pics.get_view(pic) } else { w.paints.get_view(key) }
                 let (from_x, from_y) = if round { (ox - step_x, oy - step_y) } else { (sx, sy) }
                 let (to_x, to_y) = if round { (gw.to_f64(), gh.to_f64()) } else { (at.w, at.h) }
-                if q is .Some(v) { let yy = from_y; while yy < to_y { let xx = from_x; while xx < to_x { if picture { g.picture(v, Place { x: xx, y: yy, w: tw, h: th }, Look {}) } else { g.picture(v, Place { x: xx, y: yy, w: even_side(tw), h: even_side(th) }, Look { inside: .Some(Place { x: xx, y: yy, w: tw, h: th }) }) }; xx += step_x; if one_x { break } }; yy += step_y; if one_y { break } } }
+                if q is .Some(v) { let yy = from_y; while yy < to_y { let xx = from_x; while xx < to_x { if picture { g.picture(v, Place { x: xx, y: yy, w: tw / part_x, h: th / part_y }, Look {}) } else { g.picture(v, Place { x: xx, y: yy, w: even_side(tw), h: even_side(th) }, Look { inside: .Some(Place { x: xx, y: yy, w: tw, h: th }) }) }; xx += step_x; if one_x { break } }; yy += step_y; if one_y { break } } }
                 let p = Pic { w: gw, h: gh, px: std.mem.take(mut g.px), al: std.mem.take(mut g.alpha), soft: [], key: full, smaller: [] }
                 if round { w.paints.insert(cell, p.middle(step_x.to_u64(), step_y.to_u64())) } else { made = .Some(move p) }
             }
@@ -1665,20 +1669,20 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
         let xx = px
         while xx < at.w {
             let plain = Place { x: at.x + xx, y: at.y + yy, w: pw, h: ph }
-            let full = if picture || sheet { plain } else { Place { w: even_side(pw), h: even_side(ph), ..plain } }
+            let full = if picture && !sheet && !part.is_flat() { Place { w: pw / part_x, h: ph / part_y, ..plain } } else if picture || sheet { plain } else { Place { w: even_side(pw), h: even_side(ph), ..plain } }
             let (to, look) = part.lay(full, 1.0)
-            if full.w != pw || full.h != ph {
+            if (full.w != pw || full.h != ph) && !(picture && !sheet) {
                 // The spare row is outside of the clip already when the tile fills the box.
                 if part.is_flat() { if !covers { let (q, _) = part.lay(plain, 1.0); let m = meet(part.clip, part.round, q, 0.0); look.inside = m.0; look.radius = m.1 } }
                 else { let (q, _) = part.lay(plain, 1.0); to = q }
             }
             if !odd && !b.is_flat() { look.radius = r }
-            let q = if picture && !sheet { w.pic(name) } else { w.paints.get_view(key) }
+            let q = if picture && !sheet { w.pics.get_view(pic) } else { w.paints.get_view(key) }
             if q is .Some(v) {
                 // On a see-through layer, only what's as solid as it comes rounds the same in pieces.
                 let whole = if odd { false } else { !f.plan && (f.alpha.len() == 0 || look.opacity >= 1.0) }
                 if !picture && !sheet && whole && w.sights.get_view(key) is .Some(e) { for one in e.looks(v, to, look) { let (at, k) = part.put(to, one); f.picture(v, at, k) } }
-                else { let (at, k) = part.put(to, look); if odd { g.picture(v, at, k) } else { f.picture(v, at, k) } }
+                else { let whole_pic = if picture && !sheet && part.is_flat() { Place { w: to.w / part_x, h: to.h / part_y, ..to } } else { to }; let (at, k) = part.put(whole_pic, look); if odd { g.picture(v, at, k) } else { f.picture(v, at, k) } }
             }
             xx += step_x
             if one_x { break }
@@ -2417,7 +2421,11 @@ fn Tree.paint_media(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     if n.tag == "svg" {
         if odd { w.lay_svg(mut g, t, n.el, to, b.bare(), s)? } else { w.lay_svg(mut f, t, n.el, to, part, s)? }
     } else if n.tag == "img" || n.tag == "Img" || n.tag == "#picture" {
-        if w.pic(src) is .Some(p) { let (q, k) = part.put(at, look); if odd { g.picture(p, q, k) } else { f.picture(p, q, k) } }
+        let z = b.zoom_most()
+        let (pic, part_x, part_y) = w.shown_at(src, to.w * z, to.h * z)?
+        // The spare row or column of a drawing with odd sides holds nothing.
+        let (at, _) = part.lay(Place { w: to.w / part_x, h: to.h / part_y, ..to }, 1.0)
+        if w.pics.get_view(pic) is .Some(p) { let (q, k) = part.put(at, look); if odd { g.picture(p, q, k) } else { f.picture(p, q, k) } }
     } else {
         // `at` is the moment to show, in seconds.
         let when = css_num(t.attr(i, "at"), 0.0)
