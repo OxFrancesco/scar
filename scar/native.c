@@ -210,10 +210,13 @@ static void video_free(Video *v) {
   free(v);
 }
 
-static int only_reader(void);
+static int only_reader(void), lined_up(void);
 // `threads` is the most it may use, for large footage that one reader decodes for everybody.
 int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads) {
   char *p = checked_text(path, n, 0); if (!p) return -1;
+  // A reader opens and closes one clip after the other. Decoded pictures that the system hands out one by one go back to it when their clip closes.
+  // Otherwise they stay behind in pieces that fit nothing else.
+  if (lined_up()) mallopt(M_MMAP_THRESHOLD, 256 << 10);
   Video *v = calloc(1, sizeof *v);
   const AVCodec *dec = NULL;
   int e, bad;
@@ -1202,6 +1205,7 @@ static Line *line;
 static pid_t first; __attribute__((constructor)) static void note_first(void) { first = getpid(); }
 // Whether this process decodes for everybody: the line's reader, or a program that never split up.
 static int only_reader(void) { return line || getpid() == first; }
+static int lined_up(void) { return line != NULL; }
 static int lane_now = -1; static int64_t n_now = -1;
 static size_t page_up(size_t n) { return (n + 4095) & ~(size_t)4095; }
 static uint8_t *line_same(void) { return (uint8_t *)line + page_up(sizeof(Line)); }
