@@ -353,42 +353,65 @@ double scar_video_key(int64_t h, double t) {
   return x ? (x->timestamp - v->start) * v->tb : -1;
 }
 
-static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn) {
-  if (turn == 0) { for (int y = 0; y < h; y++) memcpy(d + (size_t)y * w, s + (ptrdiff_t)y * stride, w); return; }
-  if (turn == 2) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) d[(size_t)(h - 1 - y) * w + w - 1 - x] = s[(ptrdiff_t)y * stride + x]; return; }
+// Puts the rows `first` to `last` of a plane in their place, turned. `s` is where row `first` starts.
+static void turn_rows(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn, int first, int last) {
+  if (turn == 0) { for (int y = first; y < last; y++) memcpy(d + (size_t)y * w, s + (ptrdiff_t)(y - first) * stride, w); return; }
+  if (turn == 2) { for (int y = first; y < last; y++) for (int x = 0; x < w; x++) d[(size_t)(h - 1 - y) * w + w - 1 - x] = s[(ptrdiff_t)(y - first) * stride + x]; return; }
   // Turned pictures are h wide. In small squares, so that few rows of either side are in use at once.
-  for (int top = 0; top < h; top += 16) for (int left = 0; left < w; left += 16) {
-    int end = top + 16 < h ? top + 16 : h, side = left + 16 < w ? left + 16 : w;
+  for (int top = first; top < last; top += 16) for (int left = 0; left < w; left += 16) {
+    int end = top + 16 < last ? top + 16 : last, side = left + 16 < w ? left + 16 : w;
     for (int x = left; x < side; x++) {
-      const uint8_t *from = s + (ptrdiff_t)top * stride + x;
+      const uint8_t *from = s + (ptrdiff_t)(top - first) * stride + x;
       if (turn == 1) { uint8_t *to = d + (size_t)x * h + (h - 1 - top); for (int y = top; y < end; y++, from += stride) *to-- = *from; }
       else { uint8_t *to = d + (size_t)(w - 1 - x) * h + top; for (int y = top; y < end; y++, from += stride) *to++ = *from; }
     }
   }
 }
 
-// HDR colours squeezed into what BT.709 can show.
-static AVFrame *tone_map(Video *v, AVFrame *f) {
+static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn) { turn_rows(d, s, stride, w, h, turn, 0, h); }
+
+// HDR colours squeezed into what BT.709 can show, written to `px`. The steps on the way hold floats, 300 MB of them for a whole picture in 4K, so
+// it's done in strips. Colours are spread over neighbouring rows, so each strip is worked out with a few more on both sides. 1 when it worked.
+enum { STRIP = 144, BESIDE = 8 };
+static int tone_map(Video *v, AVFrame *f, int w, int g, uint8_t *px) {
+  int rows = STRIP + 2 * BESIDE + (f->height & 1);
+  if (rows > f->height) rows = f->height;
   if (!v->tone) {
     char a[400];
-    snprintf(a, sizeof a, "video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d", f->width, f->height, f->format, f->colorspace, f->color_range);
+    snprintf(a, sizeof a, "video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d", f->width, rows, f->format, f->colorspace, f->color_range);
     v->tone = avfilter_graph_alloc();
-    v->tone->nb_threads = v->c ? v->c->thread_count : 1;
+    v->tone->nb_threads = 1;  // with more, the filters cut each strip up again and their seams show, by a shade or two
     AVFilterInOut *in = avfilter_inout_alloc(), *out = avfilter_inout_alloc();
     if (avfilter_graph_create_filter(&v->in, avfilter_get_by_name("buffer"), "in", a, NULL, v->tone) < 0 || avfilter_graph_create_filter(&v->out, avfilter_get_by_name("buffersink"), "out", NULL, NULL, v->tone) < 0) goto bad;
     out->name = av_strdup("in"); out->filter_ctx = v->in; in->name = av_strdup("out"); in->filter_ctx = v->out;
     if (avfilter_graph_parse_ptr(v->tone, "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p", &in, &out, NULL) < 0 || avfilter_graph_config(v->tone, NULL) < 0) goto bad;
     avfilter_inout_free(&in); avfilter_inout_free(&out);
   }
-  av_frame_unref(v->conv);
-  if (av_buffersrc_add_frame_flags(v->in, f, AV_BUFFERSRC_FLAG_KEEP_REF) < 0 || av_buffersink_get_frame(v->out, v->conv) < 0) return NULL;
-  return v->conv;
+  int down = av_pix_fmt_desc_get(f->format)->log2_chroma_h, ok = 1;
+  size_t a = (size_t)w * g;
+  AVFrame *o = av_frame_alloc();
+  for (int from = 0; ok && from < g; from += STRIP) {
+    int to = from + STRIP < g ? from + STRIP : g, top = from > BESIDE ? from - BESIDE : 0;
+    if (top > f->height - rows) top = f->height - rows;
+    AVFrame *s = av_frame_clone(f);
+    if (!s) { ok = 0; break; }
+    s->height = rows;
+    for (int i = 0; i < 4 && s->data[i]; i++) s->data[i] += (ptrdiff_t)(i == 1 || i == 2 ? top >> down : top) * s->linesize[i];
+    ok = av_buffersrc_add_frame_flags(v->in, s, 0) >= 0 && av_buffersink_get_frame(v->out, o) >= 0;
+    av_frame_free(&s);
+    if (!ok) break;
+    int skip = from - top;
+    turn_rows(px, o->data[0] + (ptrdiff_t)skip * o->linesize[0], o->linesize[0], w, g, v->turn, from, to);
+    for (int i = 1; i < 3; i++) turn_rows(px + a + (i - 1) * (a / 4), o->data[i] + (ptrdiff_t)(skip / 2) * o->linesize[i], o->linesize[i], w / 2, g / 2, v->turn, from / 2, to / 2);
+    av_frame_unref(o);
+  }
+  av_frame_free(&o);
+  return ok;
 bad:
   avfilter_graph_free(&v->tone);
-  return NULL;
+  return 0;
 }
 
-static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn);
 static int32_t anim_frame(Video *v, double t, uint8_t *px, size_t n, uint8_t *al, size_t an) {
   Anim *a = v->anim;
   int ms = (int)(t * 1000 + .5), w = a->info.w & ~1, g = a->info.h & ~1;
@@ -480,10 +503,7 @@ static int32_t video_pixels(Video *v, AVFrame *f, int w, int g, uint8_t *px, siz
   int full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
   int rgb = (av_pix_fmt_desc_get(f->format)->flags & AV_PIX_FMT_FLAG_RGB) != 0;
   int old = f->colorspace == AVCOL_SPC_BT470BG || f->colorspace == AVCOL_SPC_SMPTE170M || (f->colorspace == AVCOL_SPC_UNSPECIFIED && g < 720 && !rgb);
-  if ((f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) && !v->alpha) {
-    AVFrame *m = tone_map(v, f);
-    if (m) { f = m; full = old = 0; }
-  }
+  if ((f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) && !v->alpha && tone_map(v, f, w, g, px)) return 1;
   if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVA420P) || full || old) {
     enum AVPixelFormat to = v->alpha ? AV_PIX_FMT_YUVA420P : AV_PIX_FMT_YUV420P;
     if (!v->sws) {
