@@ -1133,6 +1133,8 @@ int64_t scar_still(const uint8_t *path, size_t pn, const uint8_t *kind, size_t k
 // ---------------------------------------------------------------- reading sound
 
 typedef struct { float *s; size_t n, cap; } Sound;
+static int broke_off;  // whether reading a sound ever stopped before its end
+int32_t scar_sound_whole(void) { return !broke_off; }
 
 static int sink_all(AVFilterContext *sink, AVFrame *o, Sound *out) {
   int e;
@@ -1186,18 +1188,24 @@ int64_t scar_audio_open(const uint8_t *path, size_t n, const uint8_t *filter, si
   while (!done) {
     e = av_read_frame(f, pk);
     if (e >= 0 && pk->stream_index != st) { av_packet_unref(pk); continue; }
-    avcodec_send_packet(c, e < 0 ? NULL : pk);
+    if (e < 0 && e != AVERROR_EOF) broke_off = 1;
+    if (avcodec_send_packet(c, e < 0 ? NULL : pk) == AVERROR(ENOMEM)) broke_off = 1;
     av_packet_unref(pk);
-    while (avcodec_receive_frame(c, a) == 0) {
+    int got;
+    while ((got = avcodec_receive_frame(c, a)) == 0) {
       double t = a->best_effort_timestamp == AV_NOPTS_VALUE ? 0 : a->best_effort_timestamp * av_q2d(s->time_base) - base;
       a->pts = llround(t * c->sample_rate);
       if (len >= 0 && t > from + len + 1) done = 1;
-      if (av_buffersrc_add_frame(src, a) < 0) { done = 1; break; }
-      if (sink_all(sink, o, out) < 0) { done = 1; break; }
+      // The filters say that they have reached the end as soon as they've heard enough.
+      int fed = av_buffersrc_add_frame(src, a), out_of = fed < 0 ? 0 : sink_all(sink, o, out);
+      if ((fed < 0 && fed != AVERROR_EOF) || out_of < 0) broke_off = 1;
+      if (fed < 0 || out_of < 0) { done = 1; break; }
     }
+    if (got == AVERROR(ENOMEM)) broke_off = 1;
     if (e < 0) done = 1;
   }
-  if (av_buffersrc_add_frame(src, NULL) >= 0) sink_all(sink, o, out);
+  int last = av_buffersrc_add_frame(src, NULL);
+  if ((last < 0 && last != AVERROR_EOF) || (last >= 0 && sink_all(sink, o, out) < 0)) broke_off = 1;
   av_packet_free(&pk); av_frame_free(&a); av_frame_free(&o);
   avfilter_graph_free(&g); avcodec_free_context(&c); avformat_close_input(&f);
   avfilter_inout_free(&in); avfilter_inout_free(&ou);

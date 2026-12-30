@@ -459,13 +459,9 @@ fn nine(n: u64) -> str {
 fn Job.finish(mut j: Job, only_sound: bool) needs { Native, std.sys.Stdio } fails { Refused } {
     let total = j.count()
     let fps = j.video.fps.to_f64()
-    let sound: Vec<f32> = if j.cli.muted || j.cli.verb == "sequence" { [] } else { mix_sounds(j.sounds, j.cli.audio, total, j.cli.every, fps) catch { Refused { why } => { let _ = Native.gather(); fail Refused { why } } } }
-    if j.cli.silence && sound.len() == 0 && j.cli.verb != "sequence" { sound = Vec.filled<f32>((total.to_f64() * 48000.0 / fps * j.cli.every.to_f64() + 0.5).to_u64() * 2, 0.0f32) }
-    // The sound is encoded while the workers draw.
-    let heard = ""
-    if sound.len() > 0 { heard = j.encode_sound(if j.cli.apart != "" { j.cli.apart } else { j.cli.out }, sound) catch { Refused { why } => { let _ = Native.gather(); fail Refused { why } } } }
-    let with = sound.len() > 0
-    sound = []
+    // The sound is made while the workers draw.
+    let heard = if j.cli.muted || j.cli.verb == "sequence" { "" } else { j.make_sound(if j.cli.apart != "" { j.cli.apart } else { j.cli.out }, total, fps) catch { Refused { why } => { let _ = Native.gather(); fail Refused { why } } } }
+    let with = heard != ""
     if Native.gather() != 0 { fail Refused { why: if Native.starved() != 0 { "the computer ran out of memory, so the system stopped this render. Nothing was written. Close something, or render smaller, with --scale 0.5 for example" } else { "a worker failed, so there is no video" } } }
     if j.cli.verb == "sequence" { std.sys.Stdio.write_out("${j.cli.out}: $total pictures, ${j.video.w}x${j.video.h}\n") catch { _ => () }; return }
     if j.cli.apart != "" && with {
@@ -485,24 +481,43 @@ fn Job.finish(mut j: Job, only_sound: bool) needs { Native, std.sys.Stdio } fail
     std.sys.Stdio.write_out("${j.cli.out}: $n frames, ${j.video.w}x${j.video.h} at ${j.video.fps}${if with { ", with sound" } else { "" }}\n") catch { _ => () }
 }
 
-/// Encodes the sound for the file `path`, or takes it from the cache, and says where it lies.
-fn Job.encode_sound(j: Job, path: str, sound: Vec<f32>) -> str needs { Native } fails { Refused } {
+/// Mixes and encodes the sound for the file `path`, or takes it from the cache, and says where it lies. Empty when there's none.
+fn Job.make_sound(j: Job, path: str, total: u64, fps: f64) -> str needs { Native } fails { Refused } {
     let kind = ending(path)
     let codec = if j.cli.audio_codec != "" { j.cli.audio_codec.clone() } else if kind == "webm" { "libopus" } else if kind == "wav" { "pcm_s16le" } else if kind == "mp3" { "libmp3lame" } else if kind == "flac" { "flac" } else if kind == "mov" { "pcm_s16le" } else { "aac" }
     let at = "${j.dir}/sound"
-    let part = std.bytes.of_str(at)
+    let had = "${j.kept.room}/sound"
     let dir = std.bytes.of_str(j.cli.keep)
-    let n = (sound.len() / 2).to_i64()
+    let keeps = j.kept.on && j.cli.keep != ""
+    let any = j.sounds.len() > 0 || j.cli.audio != ""
+    // A cache knows the sound by what goes into it, so nothing is decoded for one that's there.
     let key = ""
-    if j.kept.on && j.cli.keep != "" {
+    let head = ""
+    if keeps {
         let rate = ""
         for l in j.cli.notes.split("\n") { if l.starts_with("-rate=") { rate = l.clone() } }
-        key = name_of(std.hash.blake3(std.bytes.of_str("sound 1 ${j.kept.made_by[0]} ${j.kept.made_by[1]} $kind $codec ${j.cli.audio_bits} $rate $n ${Native.sound_sum(sound.view_of(), 1)} ${Native.sound_sum(sound.view_of(), 2)}").view_of()))
-        let had = "${j.kept.room}/sound"
+        head = "${j.kept.made_by[0]} ${j.kept.made_by[1]} $kind $codec ${j.cli.audio_bits} $rate"
+        if any && sound_recipe(j.sounds, j.cli.audio, total, j.cli.every, fps) is .Some(r) {
+            let h = std.hash.Blake3.new()
+            h.update(std.bytes.of_str("sound of $head\n").view_of())
+            h.update(r.view_of())
+            key = name_of(h.finish())
+            if Native.keep_take(dir.view_of(), key, had, samples_in(total, j.cli.every, fps).to_i64()) > 0 { return had }
+        }
+    }
+    let sound = mix_sounds(j.sounds, j.cli.audio, total, j.cli.every, fps)?
+    if j.cli.silence && sound.len() == 0 { sound = Vec.filled<f32>((total.to_f64() * 48000.0 / fps * j.cli.every.to_f64() + 0.5).to_u64() * 2, 0.0f32) }
+    if sound.len() == 0 { return "" }
+    let n = (sound.len() / 2).to_i64()
+    if keeps && key == "" {
+        // Something in it may change without a trace, so only the samples themselves tell.
+        key = name_of(std.hash.blake3(std.bytes.of_str("sound 1 $head $n ${Native.sound_sum(sound.view_of(), 1)} ${Native.sound_sum(sound.view_of(), 2)}").view_of()))
         if Native.keep_take(dir.view_of(), key, had, n) > 0 { return had }
     }
+    let part = std.bytes.of_str(at)
     if Native.sound(part.view_of(), path, sound.view_of(), sound.len() / 2, 48000, codec, j.cli.audio_bits.to_i64(), j.notes()) < 0 { fail refused() }
-    if key != "" { let _ = Native.keep_put(part.view_of(), dir.view_of(), j.kept.room, key, n) }
+    // One that broke off while it was read may be whole the next time.
+    if key != "" && Native.sound_whole() != 0 { let _ = Native.keep_put(part.view_of(), dir.view_of(), j.kept.room, key, n) }
     at
 }
 

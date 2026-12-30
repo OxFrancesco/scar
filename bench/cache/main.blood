@@ -1,7 +1,12 @@
 namespace cache
 
 @derive(std.Json)
-struct Clip { file: str, @std.Json(default: true) from: Option<f64>, frames: u64 }
+struct Clip {
+    file: str, @std.Json(default: true) from: Option<f64>, frames: u64
+    @std.Json(default: true) volume: Option<f64>
+    @std.Json(default: true) rate: Option<f64>
+    @std.Json(default: true) filter: Option<str>
+}
 
 /// `title`, `picture`, `page` and `own` show from frame `at` on, for `long` frames. A clip without a file is black. `timed` tells the page the time, as
 /// `scar render` does.
@@ -42,7 +47,8 @@ fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused, std.json.Bad 
             if k.file != "" && n >= from && n < from + k.frames {
                 let i = f.video_info(k.file)?
                 f.video(k.file, (k.from ?? 0.0) + (n - from).to_f64() / 30.0, scar.place(0, 0, p.w, p.h).fit(i.w, i.h, true), scar.Look {})?
-                if i.has_sound { f.sound(k.file, (k.from ?? 0.0) + (n - from).to_f64() / 30.0, scar.Sound {}) }
+                let words = if k.filter is .Some(q) { q.clone() } else { "" }
+                if i.has_sound { f.sound(k.file, (k.from ?? 0.0) + (n - from).to_f64() / 30.0 * (k.rate ?? 1.0), scar.Sound { volume: k.volume ?? 1.0, rate: k.rate ?? 1.0, filter: move words }) }
             }
             from += k.frames
         }

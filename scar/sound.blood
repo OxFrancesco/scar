@@ -52,17 +52,59 @@ fn tempo(rate: f64) -> str {
     s
 }
 
+/// How many samples the whole sound has, for each ear.
+fn samples_in(frames: u64, every: u64, fps: f64) -> u64 { (frames.to_f64() * (48000.0 / fps * every.to_f64()) + 0.5).to_u64() }
+fn Take.is_loud(t: Take) -> bool { for v in t.volumes { if v > 0.0 { return true } }; false }
+
+/// Filters that only follow from their own words. Others may read a file, which a name can't know of.
+const PLAIN: [str; 15] = ["aresample", "asetrate", "atempo", "afade", "volume", "lowpass", "highpass", "bandpass", "bass", "treble", "equalizer", "acompressor", "alimiter", "aecho", "adelay"]
+/// Whether a filter gives the same for the same sound every time. A slash can stand for a file and a bracket for the time of day, so both say no,
+/// and so does whatever is quoted or branches.
+fn is_plain(filter: str) -> bool {
+    for i in 0..filter.len() { for c in ["/", "\\", "(", "[", ";", "'"] { if filter[i..].starts_with(c) { return false } } }
+    if filter == "" { return true }
+    for one in filter.split(",") {
+        let known = false
+        for name in PLAIN { if one == name || one.starts_with("$name=") { known = true } }
+        if !known { return false }
+    }
+    true
+}
+/// A number for a sound file as it is now, or 0 when it has none or may not be opened.
+fn sound_mark(path: str) -> u64 needs { Native } {
+    let p = std.bytes.of_str(path)
+    let room: Vec<u8> = Vec.filled<u8>(4096, 0u8)
+    if Native.may_open(p.view_of(), mut room.items.slice_mut(0, 4096)) < 0 { 0 } else { Native.file_mark(p.view_of()) }
+}
+/// All that `mix_sounds` makes its sound from, so two that are the same here sound the same. `.None` when that can't be told without listening.
+/// Raise the number in front whenever the mixing itself changes in a way that can be heard. The program is part of the name as well.
+fn sound_recipe(all: Vec<Heard>, track: str, frames: u64, every: u64, fps: f64) -> Option<std.bytes.Bytes> needs { Native } {
+    let b = std.bytes.Bytes.new()
+    let whole: [u64; 5] = [2, frames, every, fps.to_bits(), if track == "" { 0 } else { 1 }]
+    for x in whole { b.push_u64_le(x) }
+    if track != "" { let m = sound_mark(track); if m == 0 { return .None }; b.push_u64_le(m) }
+    for t in takes(all, every.to_f64() / fps) {
+        if !t.is_loud() { continue }
+        let m = sound_mark(t.path)
+        if m == 0 || !is_plain(t.filter) { return .None }
+        let one: [u64; 5] = [m, t.from, t.at.to_bits(), t.rate.to_bits(), t.filter.len()]
+        for x in one { b.push_u64_le(x) }
+        b.push_str(t.filter)
+        b.push_u64_le(t.volumes.len())
+        for v in t.volumes { b.push_u64_le(v.to_bits()) }
+    }
+    .Some(b)
+}
+
 /// Every sound of the video as one stereo track at 48 kHz.
 fn mix_sounds(all: Vec<Heard>, track: str, frames: u64, every: u64, fps: f64) -> Vec<f32> needs { Native } fails { Refused } {
     if all.len() == 0 && track == "" { return [] }
     let per = 48000.0 / fps * every.to_f64()
-    let total = (frames.to_f64() * per + 0.5).to_u64()
+    let total = samples_in(frames, every, fps)
     let out: Vec<f32> = Vec.filled<f32>(total * 2, 0.0f32)
     if track != "" { add_take(mut out, load_sound(track, "", 0.0, frames.to_f64() * every.to_f64() / fps)?.view_of(), 0, [1.0], total.to_f64()) }
     for t in takes(all, every.to_f64() / fps) {
-        let loud = false
-        for v in t.volumes { if v > 0.0 { loud = true } }
-        if !loud { continue }
+        if !t.is_loud() { continue }
         let f = tempo(t.rate)
         if t.filter != "" { if f != "" { f.push(",") }; f.push(t.filter) }
         let s = load_sound(t.path, f, t.at, t.volumes.len().to_f64() * every.to_f64() / fps * t.rate)?
