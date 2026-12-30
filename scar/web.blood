@@ -5,7 +5,9 @@ namespace scar
 /// How a branch of the page reaches the frame. On a layer smaller than the frame, `ox` and `oy` say where its corner lies. They're whole and even, and
 /// come off last, in `put`: everything else counts from the frame's corner, so it all lands on the same pixels as on a layer of full size.
 @derive(Copy)
-struct Brush { m: Option<Matrix> = .None, opacity: f64 = 1.0, clip: Option<Place> = .None, round: f64 = 0.0, ox: f64 = 0.0, oy: f64 = 0.0 }
+struct Brush { m: Option<Matrix> = .None, opacity: f64 = 1.0, clip: Option<Place> = .None, round: f64 = 0.0, ox: f64 = 0.0, oy: f64 = 0.0
+    /// Only for an element that is one background and nothing else, which `paint_back` can blend without a layer.
+    blend: Blend = .Normal }
 
 /// The same way to the frame without a clip, solid.
 fn Brush.bare(b: Brush) -> Brush { Brush { m: b.m, ox: b.ox, oy: b.oy } }
@@ -642,6 +644,14 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     let group = s.filter != "" || s.clip != "" || s.mask_image != "" || !(s.blend is .Normal) || s.opacity < 1.0 && !t.is_thin(i) || i > 0 && has_blend(t, ops.0)
     if !group { b.opacity = b.opacity * s.opacity; t.run(mut w, mut f, ops.0, ops.1, b)?; return }
     if s.behind != "" { t.paint_behind(mut w, mut f, i, x, y, b) }
+    if !f.plan && !(s.blend is .Normal) && s.filter == "" && s.clip == "" && s.mask_image == "" && b.is_flat() && ops.0.len() == 1 && t.is_one_back(i) {
+        let k = b
+        k.opacity = b.opacity * s.opacity
+        k.blend = s.blend
+        if s.unseen { return }
+        for l in s.back_layers() { t.paint_back(mut w, mut f, l, i, x, y, k, .None)? }
+        return
+    }
     if s.opacity < 1.0 && !f.plan {
         // One that only fades needs a layer as large as itself.
         if t.bounds(mut w, i, x, y, b)? is .Some(at) {
@@ -681,6 +691,16 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     f.take_back(mut g)
     f.lay_frame(g, Place { x: gx.to_f64() - pad.to_f64(), y: gy.to_f64() - pad.to_f64(), w: g.w.to_f64(), h: g.h.to_f64() }, look)
     if !f.plan { f.keep_small(move g, w.area) }
+}
+
+/// Whether an element paints one layer of background and nothing else, in a box with plain corners.
+fn Tree.is_one_back(t: Tree, i: u64) -> bool {
+    let s = t.nodes[i].style
+    if t.special || t.nodes[i].is_media() || s.back.a > 0.0 || s.back_image == "" || s.frame_image != "" || s.shadows.len() > 0 || s.outline > 0.0 || s.show != Show.Block && s.show != Show.Flex { return false }
+    for b in s.border { if b > 0.0 { return false } }
+    for r in s.radius { if r.px != 0.0 || r.part != 0.0 { return false } }
+    let l = s.back_layers()
+    l.len() == 1 && l[0].clip < 3 && (l[0].blend is .Normal)
 }
 
 /// How often a blur halves a plane before it works on it, as `soften_any` does.
@@ -1586,7 +1606,13 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
             let (ox, oy) = (sx - even_at(sx), sy - even_at(sy))
             let cell = std.hash.wymix(if picture { if w.pic(name) is .Some(p) { p.key } else { 0 } } else { key }, key_of(24, [step_x, step_y, tw, th, ox, oy]))
             let (gw, gh) = if round { (step_x.to_u64() * 3, step_y.to_u64() * 3) } else { (fw, fh) }
-            if round { w.touch(cell) }
+            if round {
+                w.touch(cell)
+                // Tiles that move leave the last sheet behind.
+                let last = w.sheet_last
+                if last != 0 && (w.used.lookup(last) ?? (0, 0)).0 != w.turn { let _ = w.paints.remove(last); let _ = w.used.remove(last) }
+                w.sheet_last = full
+            }
             let made: Option<Pic> = .None
             if !round || w.paints.get_view(cell) is .None {
                 let g = Frame.glass(gw, gh)
@@ -1611,6 +1637,20 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
     let exact = covers && px > -0.01 && py > -0.01 && pw < at.w + 0.01 && ph < at.h + 0.01
     // A box with odd corners, or one turned on its side, keeps the layer in shape with a mask.
     let odd = r < 0.0 || r > 0.0 && b.round > 0.0 && !(b.is_flat() && meets_well(b.clip, b.round, b.lay(at, 1.0).0, r * z)) || !b.is_flat() && !exact
+    if !(b.blend is .Normal) {
+        // One picture that lies on the frame pixel by pixel blends as it is. Anything else needs a layer first.
+        let v = w.paints.get_view(key)
+        let exact_on = !odd && covers && (sheet || !picture) && (if b.m is .Some(m) { m.a == 1.0 && m.e == 1.0 } else { true })
+        let spot = b.on(b.lay(Place { x: at.x + px, y: at.y + py, w: pw, h: ph }, 1.0).0)
+        if v is .Some(q) && exact_on && spot.x == even_at(spot.x) && spot.y == even_at(spot.y) && pw == q.w.to_f64() && ph == q.h.to_f64() && pw == at.w && ph == at.h {
+            f.picture(q, spot, b.look_on(Look { opacity: b.opacity, inside: b.clip, radius: b.round, blend: b.blend }))
+            return
+        }
+        let g = f.open()
+        t.paint_back(mut w, mut g, l, i, x, y, b.bare(), line.clone())?
+        f.close(move g, b.look_on(Look { opacity: b.opacity, inside: b.clip, radius: b.round, blend: b.blend }))
+        return
+    }
     let part = b
     if !odd && b.is_flat() {
         let (q, _) = b.lay(at, 1.0)
