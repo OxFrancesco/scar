@@ -23,7 +23,9 @@ struct Key { at: f64, list: Vec<Decl>, ease: str }
 struct Known { inherits: bool, initial: str }
 struct FontFace { family: str, src: str, low: f64, high: f64, slant: bool }
 /// A style sheet, ready to be asked. Rules are found by the class, id or tag their last part needs.
-struct Rules { rules: Vec<Rule>, by_name: Map<str, Vec<(u64, u64)>>, by_id: Map<str, Vec<(u64, u64)>>, by_tag: Map<str, Vec<(u64, u64)>>, any: Vec<(u64, u64)>, layers: Vec<str>, moves: Map<str, Vec<Key>>, known: Map<str, Known>, faces: Vec<FontFace>, starts: bool, sides: bool, key: u64, ranks: Vec<u64>, asking: Vec<str> = [], boxed: bool = false }
+struct Rules { rules: Vec<Rule>, by_name: Map<str, Vec<(u64, u64)>>, by_id: Map<str, Vec<(u64, u64)>>, by_tag: Map<str, Vec<(u64, u64)>>, any: Vec<(u64, u64)>, layers: Vec<str>, moves: Map<str, Vec<Key>>, known: Map<str, Known>, faces: Vec<FontFace>, starts: bool, sides: bool, key: u64, ranks: Vec<u64>, asking: Vec<str> = [], boxed: bool = false
+    /// What selectors look at besides an element and those around it: 1 its siblings, 2 something that `Memo` can't tell from the outside.
+    looks: u8 = 0 }
 
 fn Rules.new() -> Rules { Rules { ranks: [], rules: [], by_name: Map.new(), by_id: Map.new(), by_tag: Map.new(), any: [], layers: [], moves: Map.new(), known: Map.new(), faces: [], starts: false, sides: false, key: 0 } }
 
@@ -100,9 +102,22 @@ fn Rules.read(css: str, k: Units) -> Rules {
         for p in 0..rule.picks.len() {
             let pick = rule.picks[p]
             if pick.side > 0 { o.sides = true }
+            o.looks = std.num.max(o.looks, pick.looks())
             if pick.parts.len() == 0 || pick.side == 9 { continue }
             let last = pick.parts[pick.parts.len() - 1]
             if last.id != "" { put_in(mut o.by_id, last.id, r, p) } else if last.names.len() > 0 { put_in(mut o.by_name, last.names[0], r, p) } else if last.tag != "" { put_in(mut o.by_tag, last.tag, r, p) } else { o.any.push((r, p)) }
+        }
+    }
+    o
+}
+/// What a selector looks at, as `Rules.looks` counts it.
+fn Pick.looks(p: Pick) -> u8 {
+    let o: u8 = 0
+    for q in p.parts {
+        if q.join == '+' || q.join == '~' { o = std.num.max(o, 1) }
+        for t in q.tests {
+            if t.kind >= 1 && t.kind <= 4 { o = std.num.max(o, 1) } else if t.kind == 7 || t.kind == 9 || t.kind == 0 && t.name == "style" { return 2 }
+            for r in t.of { o = std.num.max(o, r.looks()) }
         }
     }
     o
@@ -495,7 +510,60 @@ fn Dom.fits(d: Dom, i: u64, p: Pick, at: u64, here: u64) -> bool {
 /// The variables set on one element, and where to look next.
 struct Scope { up: u64, list: Vec<(str, str)> }
 /// What decides styles: the browser's own sheet, the page's, the variables so far and the moment.
-struct Cast { base: Rules, rules: Rules, scopes: Vec<Scope>, k: Units, time: f64, rooms: Vec<(f64, f64)> = [] }
+/// `moved` says that the last element asked for depends on the moment. `own` holds a number for every element that says what selectors see of it, `made`
+/// one for everything its style comes from, or 0 when that's not known. Both are empty without a memo.
+struct Cast { base: Rules, rules: Rules, scopes: Vec<Scope>, k: Units, time: f64, rooms: Vec<(f64, f64)> = [], moved: bool = false, memo: Memo = Memo { now: Map.new(), was: Map.new(), gone: Set.new(), went: Set.new(), turn: 0 }, own: Vec<u64> = [], made: Vec<u64> = [] }
+
+/// Styles worked out for a page, for the next one that has the same elements in the same places. Most frames change a few numbers of a page and nothing
+/// else. What neither this frame nor the last one asked for goes.
+/// `gone` has the numbers of what could stand before or after an element and doesn't. `was` and `went` are from the frame before.
+struct Memo { now: Map<u64, Dressed>, was: Map<u64, Dressed>, gone: Set<u64>, went: Set<u64>, turn: u64 }
+fn Memo.new() -> Memo { Memo { now: Map.new(), was: Map.new(), gone: Set.new(), went: Set.new(), turn: 0 } }
+/// An element's style, the only thing in `style`, with the variables it sets and what it passes on to drawings. A style is large, so it gets memory of its
+/// own size.
+struct Dressed { style: Vec<Style>, vars: Vec<(str, str)>, passed: Vec<(str, str)> }
+
+fn Memo.turn_to(mut m: Memo, turn: u64) {
+    if m.turn == turn && m.now.len() < 4000 { return }
+    m.turn = turn
+    m.was = std.mem.replace(mut m.now, Map.new())
+    m.went = std.mem.replace(mut m.gone, Set.new())
+}
+/// Whether nothing is known to stand there.
+fn Memo.has_none(mut m: Memo, k: u64) -> bool { if m.gone.contains(k) { return true }; if m.went.contains(k) { let _ = m.gone.insert(k); return true }; false }
+/// Brings what was kept under `k` over from the last frame, and says whether there is anything.
+fn Memo.has(mut m: Memo, k: u64) -> bool {
+    if m.now.contains(k) { return true }
+    if m.was.remove(k) is .Some(v) { m.now.insert(k, move v); return true }
+    false
+}
+
+/// Gives every element its number, when the selectors at hand allow it. `sheet` stands for the style sheet and the size of the page.
+fn Cast.number(mut c: Cast, d: Dom, sheet: u64) {
+    let looks = std.num.max(c.base.looks, c.rules.looks)
+    // A page with few rules is as quick to work out again.
+    if looks > 1 || c.rules.boxed || c.rooms.len() > 0 || c.rules.rules.len() < 32 { return }
+    let own: Vec<u64> = []
+    for m in d.marks {
+        let k = std.hash.wyhash(m.tag, 31)
+        for a in m.attrs { if a.0 != "style" { k = std.hash.wymix(k ^ std.hash.wyhash(a.0, 5), std.hash.wyhash(a.1, 11) ^ 0x9E37_79B9_7F4A_7C15) } }
+        own.push(k)
+    }
+    if looks == 1 {
+        let alone = own.clone()
+        for m in d.marks {
+            let all: u64 = 0x2545_F491_4F6C_DD1D
+            for q in m.kids { if d.marks[q].tag != "#text" { all = std.hash.wymix(all ^ alone[q], 0xE703_7ED1_A0B4_28DB) } }
+            let at: u64 = 0
+            for q in m.kids { if d.marks[q].tag != "#text" { at += 1; own[q] = std.hash.wymix(own[q] ^ all, at ^ 0xA076_1D64_78BD_642F) } }
+        }
+    }
+    c.made = Vec.filled<u64>(own.len(), 0u64)
+    if !c.moved { c.made[0] = std.hash.wymix(sheet ^ own[0], 0xD6E8_FEB8_6659_FD93) | 1 }
+    c.own = move own
+}
+/// The number for everything that makes up the style of element `i` under element `up`, or 0.
+fn Cast.key(c: Cast, d: Dom, i: u64, up: u64) -> u64 { if c.made.len() == 0 || c.made[up] == 0 { return 0 }; std.hash.wymix(c.made[up] ^ c.own[i], std.hash.wyhash(d.marks[i].get("style"), 3)) | 1 }
 
 /// The size of the nearest container around an element, or `.None` before that's known.
 fn Cast.room_of(c: Cast, d: Dom, i: u64) -> Option<(f64, f64)> {
@@ -636,7 +704,7 @@ fn Cast.list(mut c: Cast, d: Dom, i: u64, up: u64, side: u8) -> (Vec<(str, str)>
     }
     for h in hits { if h.hard { c.say_hit(h, scope, mut o, mut moving) } }
     for e in inline { if e.hard { c.say(e, scope, mut o, mut moving) } }
-    if c.rules.starts && moving { c.arrive(d, i, side, scope, mut o) }
+    if c.rules.starts && moving { c.moved = true; c.arrive(d, i, side, scope, mut o) }
     (move o, scope)
 }
 fn Cast.say_hit(c: Cast, h: Hit, scope: u64, mut o: Vec<(str, str)>, mut moving: bool) { if h.own { c.say(c.rules.rules[h.rule].list[h.decl], scope, mut o, mut moving) } else { c.say(c.base.rules[h.rule].list[h.decl], scope, mut o, mut moving) } }
@@ -755,6 +823,7 @@ fn Cast.animate(mut c: Cast, mut o: Vec<(str, str)>, scope: u64, up: u64) -> u64
     for m in all {
         let keys: Vec<Key> = c.rules.moves.lookup(m.name) ?? []
         if keys.len() == 0 { continue }
+        c.moved = true
         let t = (if m.still { 0.0 } else { c.time - since }) - m.delay
         let whole = m.long * m.count
         let ends = t >= whole

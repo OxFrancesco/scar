@@ -173,7 +173,9 @@ fn Tree.read(src: str, w: f64, h: f64) -> Tree {
 }
 
 /// Gives every element its style and builds the boxes that will be laid out.
-fn Tree.of(move d: Dom, move c: Cast, w: f64, h: f64) -> Tree {
+fn Tree.of(move d: Dom, move c: Cast, w: f64, h: f64) -> Tree { Tree.of_sheet(move d, move c, w, h, 0) }
+/// The same with the number of the style sheet, which lets styles come from the memo.
+fn Tree.of_sheet(move d: Dom, move c: Cast, w: f64, h: f64, sheet: u64) -> Tree {
     let said: Vec<Vec<(str, str)>> = []
     let passed: Vec<Vec<(str, str)>> = []
     for _ in d.marks { said.push([]); passed.push([]) }
@@ -181,6 +183,7 @@ fn Tree.of(move d: Dom, move c: Cast, w: f64, h: f64) -> Tree {
     let t = Tree { nodes: [], k, dom: move d, said: move said, passed: move passed, cast: move c }
     let root = Style.root()
     let (list, scope) = t.cast.list(t.dom, 0, 0, 0)
+    if sheet != 0 { t.cast.number(t.dom, sheet) }
     let bare = Style.root()
     root.take(list, t.k, bare)
     t.k.rem = root.size
@@ -200,10 +203,36 @@ fn Tree.of(move d: Dom, move c: Cast, w: f64, h: f64) -> Tree {
 /// Adds an element under the box `p`. Its style comes down from `look`, which is another box when the element between has none of its own.
 fn Tree.grow(mut t: Tree, el: u64, p: u64, look: u64) {
     if t.dom.marks[el].tag == "#text" { let text = t.dom.marks[el].text.clone(); t.add_text(p, look, text); return }
-    let (list, scope) = t.cast.list(t.dom, el, t.nodes[look].scope, 0)
-    let s = t.nodes[look].style.child()
-    let k = Units { em: t.nodes[look].style.size, ..t.k }
-    s.take(list, if t.cast.rooms.len() > 0 { t.cast.units_at(t.dom, el, k) } else { k }, t.nodes[look].style)
+    let vector = t.dom.marks[el].vector
+    let key = if vector { 0 } else { t.cast.key(t.dom, el, t.nodes[look].el) }
+    let list: Vec<(str, str)> = []
+    let scope = t.nodes[look].scope
+    let s = Style {}
+    if key != 0 && t.cast.memo.has(key) {
+        if t.cast.memo.now.get_view(key) is .Some(q) {
+            s = q.style[0].clone()
+            if q.vars.len() > 0 { t.cast.scopes.push(Scope { up: scope, list: q.vars.clone() }); scope = t.cast.scopes.len() - 1 }
+            t.passed[el] = q.passed.clone()
+        }
+        t.cast.made[el] = key
+    } else {
+        t.cast.moved = false
+        let up = scope
+        let got = t.cast.list(t.dom, el, up, 0)
+        list = got.0
+        scope = got.1
+        s = t.nodes[look].style.child()
+        let k = Units { em: t.nodes[look].style.size, ..t.k }
+        s.take(list, if t.cast.rooms.len() > 0 { t.cast.units_at(t.dom, el, k) } else { k }, t.nodes[look].style)
+        // Lines and fills of drawings can be set on an element around them.
+        if !vector { for q in list { if q.0.starts_with("stroke") || q.0.starts_with("fill") { t.passed[el].push((q.0.clone(), q.1.clone())) } } }
+        if key != 0 && !t.cast.moved {
+            t.cast.made[el] = key
+            let one: Vec<Style> = Vec.with_capacity<Style>(1)
+            one.push(s.clone())
+            t.cast.memo.now.insert(key, Dressed { style: move one, vars: if scope != up { t.cast.scopes[scope].list.clone() } else { [] }, passed: t.passed[el].clone() })
+        }
+    }
     if s.show == Show.None { return }
     let tag = t.dom.marks[el].tag.clone()
     // Buttons and fields nobody styled are drawn by the browser: a thin grey line with round corners.
@@ -212,8 +241,6 @@ fn Tree.grow(mut t: Tree, el: u64, p: u64, look: u64) {
         let grey = px_of([0.4627, 0.4627, 0.4627], 1.0)
         for q in 0..4u64 { s.border[q] = 1.0; s.border_style[q] = 1; s.border_color[q] = grey; s.padding[q].px += 1.0; s.radius[q] = px_len(2.5); s.radius_y[q] = px_len(2.5) }
     }
-    // Lines and fills of drawings can be set on an element around them.
-    if !t.dom.marks[el].vector { for q in list { if q.0.starts_with("stroke") || q.0.starts_with("fill") { t.passed[el].push((q.0.clone(), q.1.clone())) } } }
     if s.show == Show.Contents {
         t.nodes.push(Node { tag: "#contents", text: "", up: p, el, scope, kids: [], style: move s })
         let n = t.nodes.len() - 1
@@ -396,14 +423,22 @@ fn css_text(s: str) -> str {
     std.text.from_utf8_lossy(o.view_of())
 }
 
+/// What the memo keeps `::before` and the like of an element under, or 0. It only knows of those that aren't there.
+fn Tree.side_key(t: Tree, el: u64, side: u8) -> u64 { if t.cast.made.len() == 0 || t.cast.made[el] == 0 { 0 } else { std.hash.wymix(t.cast.made[el], side.to_u64() ^ 0x51ED_270B_7A3C_9B1D) | 1 } }
+fn Tree.nothing(mut t: Tree, key: u64) { if key != 0 && !t.cast.moved { let _ = t.cast.memo.gone.insert(key) } }
+
 /// `::before` (1) or `::after` (2).
 fn Tree.add_side(mut t: Tree, n: u64, el: u64, up: u64, side: u8) {
+    let key = t.side_key(el, side)
+    if key != 0 && t.cast.memo.has_none(key) { return }
+    t.cast.moved = false
     let (list, scope) = t.cast.list(t.dom, el, up, side)
-    if list.len() == 0 { return }
+    if list.len() == 0 { t.nothing(key); return }
     let s = t.nodes[n].style.child()
     s.take(list, Units { em: t.nodes[n].style.size, ..t.k }, t.nodes[n].style)
-    if s.show == Show.None { return }
+    if s.show == Show.None { t.nothing(key); return }
     let (inner, quotes) = (s.inner.clone(), s.quotes.clone())
+    if (inner == "" || inner == "none" || inner == "normal") && s.count_reset == "" && s.count_up == "" { t.nothing(key); return }
     let picture = css_call(css_first(inner, ' '))
     if picture.0 == "url" { s.show = if s.show == Show.Inline { .InlineBlock } else { s.show }; let q = t.add(n, "#picture", unquote(picture.1), el, scope, move s); let _ = q; return }
     let home = n
@@ -448,8 +483,12 @@ fn Tree.add_value(mut t: Tree, n: u64, el: u64, scope: u64) {
 
 /// `::first-letter`: the letter leaves its text for a box of its own.
 fn Tree.add_letter(mut t: Tree, n: u64, el: u64, up: u64) {
+    let key = t.side_key(el, 4)
+    if key != 0 && t.cast.memo.has_none(key) { return }
+    t.cast.moved = false
     let (list, scope) = t.cast.list(t.dom, el, up, 4)
-    if list.len() == 0 || t.nodes[n].is_inline() { return }
+    if list.len() == 0 { t.nothing(key); return }
+    if t.nodes[n].is_inline() { return }
     let q = n
     while t.nodes[q].tag != "#text" { let next = q; for c in t.nodes[q].kids { if t.nodes[c].tag == "#text" && is_blank(t.nodes[c].text) || t.nodes[c].is_out() || t.nodes[c].tag == "#marker" { continue }; next = c; break }; if next == q { return }; q = next }
     let text = std.text.trim_start(t.nodes[q].text)
