@@ -25,6 +25,10 @@ int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads);
 int32_t scar_video_info(int64_t h, int64_t *out, size_t n);
 void scar_video_close(int64_t h);
 
+// How loud a stretch of a file is, as an earlier render kept it.
+int64_t scar_keep_heard(const char *dir, const char *path, double from, double seconds, double *out, size_t most);
+void scar_keep_hear(const char *dir, const char *path, double from, double seconds, const double *all, size_t n);
+
 static _Thread_local char why[512];
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); return -1; } while (0)
 
@@ -261,4 +265,18 @@ int32_t edit_hold(const uint8_t *folder, size_t n) {
   if (e) { snprintf(why, sizeof why, "%s", strerror(errno)); if (f >= 0) close(f); return -1; }
   held = f;
   return 0;
+}
+
+// ---------------------------------------------------------------- what was heard before
+
+int64_t edit_heard(const uint8_t *dir, size_t dn, const uint8_t *path, size_t pn, double from, double seconds, double *out, size_t n) {
+  char *d = text_of(dir, dn), *p = text_of(path, pn);
+  int64_t r = d && p ? scar_keep_heard(d, p, from, seconds, out, n) : -1;
+  free(d); free(p);
+  return r;
+}
+void edit_hear(const uint8_t *dir, size_t dn, const uint8_t *path, size_t pn, double from, double seconds, const double *all, size_t n) {
+  char *d = text_of(dir, dn), *p = text_of(path, pn);
+  if (d && p) scar_keep_hear(d, p, from, seconds, all, n);
+  free(d); free(p);
 }

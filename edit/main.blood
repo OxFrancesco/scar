@@ -96,11 +96,11 @@ fn name_of(id: str, list: str, i: u64) -> str { if id != "" { id.clone() } else 
 
 fn no(r: scar.Refused) -> Stop { stop(r.why) }
 
-/// What Scar makes of the options: the size, the frames it takes and every how many, and the sound file that `--audio` names.
-struct Asked { scale: f64, from: u64, to: Option<u64>, every: u64, muted: bool, named: Vec<str> }
+/// What Scar makes of the options: the size, the frames it takes and every how many, the sound file that `--audio` names, and the folder of the cache.
+struct Asked { scale: f64, from: u64, to: Option<u64>, every: u64, muted: bool, named: Vec<str>, keep: str }
 /// Lets Scar read the words first, so a wrong option is told before any work is done.
 fn understood(words: Vec<str>) -> Asked needs { std.sys.Host } fails { Stop } {
-    let (o, why) = provide { Told(words.clone()) } { try { let c = scar.cli()?; (Asked { scale: c.scale, from: c.first, to: c.last, every: c.every, muted: c.muted, named: c.named() }, "") } catch { scar.Refused { why } => (Asked { scale: 1.0, from: 0, to: .None, every: 1, muted: false, named: [] }, why) } }
+    let (o, why) = provide { Told(words.clone()) } { try { let c = scar.cli()?; (Asked { scale: c.scale, from: c.first, to: c.last, every: c.every, muted: c.muted, named: c.named(), keep: c.keep.clone() }, "") } catch { scar.Refused { why } => (Asked { scale: 1.0, from: 0, to: .None, every: 1, muted: false, named: [], keep: "" }, why) } }
     if why != "" { fail misuse(why) }
     if !(o.scale > 0.0 && o.scale <= 8.0) { fail misuse("--scale takes a number from 0 to 8") }
     o
@@ -165,7 +165,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     spare([out.clone(), apart.clone()], made_from)?
     let scale = asked.scale
     let r = Range { from: asked.from, to: std.num.min(asked.to ?? s.t.frames, s.t.frames) }
-    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r) catch { e => fail no(e) } }
+    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r, asked.keep) catch { e => fail no(e) } }
     let sound = plays.len() > 0
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from

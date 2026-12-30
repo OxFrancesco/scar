@@ -18,7 +18,8 @@ fn unit(x: f64) -> f64 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x }
 /// A straight way up at the start and down at the end.
 fn fades(t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { unit(t / up) } else { 1.0 }) * (if down > 0.0 { unit((long - t) / down) } else { 1.0 }) }
 
-fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { scar.Native } fails { scar.Refused } {
+/// `keep` is the folder of the cache, or empty.
+fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Play> needs { scar.Native, Probe } fails { scar.Refused } {
     let o: Vec<Play> = []
     let fps = t.fps.to_f64()
     for i in 0..t.clips.len() {
@@ -53,7 +54,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range) -> Vec<Play> needs { 
         for n in 0..p.frames + 1 { p.gains.push(l.gain * fades(n.to_f64() / fps, l.end - l.start, l.enter.seconds, l.exit.seconds)) }
         o.push(move p)
     }
-    let speech = t.speech(files, o)?
+    let speech = t.speech(files, o, keep)?
     for q in t.tracks {
         let first = std.f64.floor(q.start * fps + 0.5).to_u64()
         let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
@@ -146,15 +147,27 @@ fn loud_parts(all: Vec<f64>, limit: f64, gap: f64) -> Vec<(f64, f64)> {
 }
 
 /// When somebody speaks, on the video's clock. Empty when nothing ducks.
-fn Timeline.speech(t: Timeline, files: Vec<File>, plays: Vec<Play>) -> Vec<(f64, f64)> needs { scar.Native } fails { scar.Refused } {
+fn Timeline.speech(t: Timeline, files: Vec<File>, plays: Vec<Play>, keep: str) -> Vec<(f64, f64)> needs { scar.Native, Probe } fails { scar.Refused } {
     let any = false
     for q in t.tracks { if q.duck is .Some(_) { any = true } }
     if !any { return [] }
     let fps = t.fps.to_f64()
     let all: Vec<f64> = Vec.filled<f64>((t.seconds * 100.0).to_u64() + 2, 0.0f64)
-    for p in plays { if p.clip { hear(mut all, levels(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } }
-    for q in t.tracks { if q.voice { hear(mut all, levels(files[q.file].path, q.from, q.end - q.start)?, q.start, 1.0, [q.gain], fps) } }
+    for p in plays { if p.clip { hear(mut all, levels_kept(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate, keep)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } }
+    for q in t.tracks { if q.voice { hear(mut all, levels_kept(files[q.file].path, q.from, q.end - q.start, keep)?, q.start, 1.0, [q.gain], fps) } }
     loud_parts(all, quiet_under(all), 0.6)
+}
+/// `levels`, or what an earlier render put into the cache `keep` when it listened to the same stretch of the same file.
+fn levels_kept(path: str, from: f64, seconds: f64, keep: str) -> Vec<f64> needs { scar.Native, Probe } fails { scar.Refused } {
+    if keep == "" || seconds <= 0.0 { return levels(path, from, seconds)? }
+    let (dir, file) = (std.bytes.of_str(keep), std.bytes.of_str(path))
+    let most = (seconds * 100.0).to_u64() + (seconds / 60.0).to_u64() + 2
+    let b: Vec<f64> = Vec.filled<f64>(most, 0.0f64)
+    let n = Probe.heard(dir.view_of(), file.view_of(), from, seconds, mut b.items.slice_mut(0, most))
+    if n >= 0 { b.truncate(n.to_u64()); return b }
+    let o = levels(path, from, seconds)?
+    Probe.hear(dir.view_of(), file.view_of(), from, seconds, o.view_of())
+    o
 }
 fn hear(mut all: Vec<f64>, l: Vec<f64>, at: f64, rate: f64, gains: Vec<f64>, fps: f64) {
     if l.len() == 0 { return }

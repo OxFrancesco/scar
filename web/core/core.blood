@@ -516,9 +516,9 @@ pub fn core_sounds(h: u64) -> u32 {
     c.list.clear()
     c.reply = ""
     if c.stage.len() > 0 {
-        provide { Shelf, scar.Native } { try {
+        provide { Probe, Shelf, scar.Native } { try {
             let t = c.stage[0].t
-            for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames })? {
+            for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames }, "")? {
                 let file: f64 = -1.0
                 for k in 0..c.stage[0].files.len() { if c.stage[0].files[k].path == p.path { file = k.to_f64() } }
                 for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, p.out, p.gains.len().to_f64()] { c.list.push(x) }

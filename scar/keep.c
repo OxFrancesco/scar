@@ -267,9 +267,10 @@ static int add_library(struct dl_phdr_info *i, size_t n, void *sum) {
   }
   return 0;
 }
-// Starts noting. Gives numbers for the program itself, byte for byte, for every library it's linked with, and one that no other run gets.
-int32_t scar_keep_start(int64_t *out, size_t n) {
-  if (n < 3) return -1;
+// Numbers for the program itself, byte for byte, and for every library it's linked with.
+static int made_by(uint64_t out[2]) {
+  static uint64_t was[2]; static int known_already;
+  if (known_already) { memcpy(out, was, sizeof was); return 0; }
   uint64_t libs = fold(avcodec_version(), av_get_cpu_flags()), me = 0;
   dl_iterate_phdr(add_library, &libs);
   int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC); struct stat s;
@@ -279,11 +280,18 @@ int32_t scar_keep_start(int64_t *out, size_t n) {
   if (at == MAP_FAILED) FAIL("cannot read the program itself: %s", strerror(errno));
   me = sum_of(at, s.st_size, 10);
   munmap(at, s.st_size);
+  out[0] = was[0] = me; out[1] = was[1] = libs; known_already = 1;
+  return 0;
+}
+// Starts noting. Gives the numbers of `made_by`, and one that no other run gets.
+int32_t scar_keep_start(int64_t *out, size_t n) {
+  uint64_t by[2];
+  if (n < 3 || made_by(by)) return -1;
   struct timespec t; clock_gettime(CLOCK_REALTIME, &t);
   uint64_t one = 0;
   if (getentropy(&one, sizeof one)) one = 0;
   one = fold(fold(one, t.tv_sec), fold(t.tv_nsec, getpid())) | 1;
-  out[0] = me >> 1; out[1] = libs >> 1; out[2] = one >> 1 | 1;
+  out[0] = by[0] >> 1; out[1] = by[1] >> 1; out[2] = one >> 1 | 1;
   noting = 1;
   for (size_t i = 0; i < knowns; i++) study(known[i].real, known[i].mark.size);
   return 0;
@@ -558,6 +566,43 @@ int32_t scar_keep_put(const uint8_t *from, size_t pn, const uint8_t *dir, size_t
   if (fd >= 0) close(fd);
   free(part); free(d); free(w); free(k);
   return r;
+}
+// How loud a stretch of a file is, kept beside the pieces so nobody has to listen to it again. The file says what it's for, so a name that fits by chance
+// is no match. `scar_keep_heard` gives how many numbers it has, or -1, and `scar_keep_hear` puts them there when the file is still the one that was
+// opened. Whatever goes wrong only means listening again. A new file has no name until it's whole, so nothing is left of one that isn't.
+typedef struct { uint64_t kind, by[2], file, from, seconds; } Heard;
+static int heard_name(char *o, size_t room, const char *dir, const char *path, double from, double seconds, Heard *h) {
+  *h = (Heard){.kind = 1, .file = scar_file_mark((const uint8_t *)path, strlen(path))};
+  memcpy(&h->from, &from, 8); memcpy(&h->seconds, &seconds, 8);
+  if (!h->file || made_by(h->by)) return -1;
+  char key[65];
+  for (int i = 0; i < 4; i++) snprintf(key + i * 16, 17, "%016llx", (unsigned long long)sum_of(h, sizeof *h, 40 + i));
+  piece_name(o, room, dir, key);
+  return 0;
+}
+int64_t scar_keep_heard(const char *dir, const char *path, double from, double seconds, double *out, size_t most) {
+  char p[PATH_MAX + 80]; Heard want, have; int64_t m[5], n = -1; struct stat s;
+  if (heard_name(p, sizeof p, dir, path, from, seconds, &want)) return -1;
+  int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return -1;
+  if (!fstat(fd, &s) && S_ISREG(s.st_mode) && s.st_size >= (off_t)(sizeof have + sizeof m) && (size_t)s.st_size <= sizeof have + sizeof m + most * sizeof *out) {
+    size_t size = s.st_size - sizeof have - sizeof m;
+    if (size % sizeof *out == 0 && pread(fd, &have, sizeof have, 0) == sizeof have && !memcmp(&have, &want, sizeof want) && pread(fd, out, size, sizeof have) == (ssize_t)size &&
+        pread(fd, m, sizeof m, sizeof have + size) == sizeof m && m[0] == ENDED && m[1] == (int64_t)(size / sizeof *out) && (uint64_t)m[3] == sum_of(out, size, 12)) n = m[1];
+  }
+  if (n >= 0) futimens(fd, (struct timespec[2]){{.tv_nsec = UTIME_NOW}, {.tv_nsec = UTIME_NOW}}); else unlink(p);
+  close(fd);
+  return n;
+}
+void scar_keep_hear(const char *dir, const char *path, double from, double seconds, const double *all, size_t n) {
+  char p[PATH_MAX + 80], real[PATH_MAX], at[64]; Heard h; Mark now; Known *k;
+  if (heard_name(p, sizeof p, dir, path, from, seconds, &h) || !realpath(path, real) || !(k = find(real)) || !mark_of(real, &now) || memcmp(&now, &k->mark, sizeof now) || make_folders(dir)) return;
+  int fd = open(dir, O_TMPFILE | O_RDWR | O_CLOEXEC, 0666);
+  if (fd < 0) return;
+  int64_t m[5] = {ENDED, n, sizeof h + n * sizeof *all, (int64_t)sum_of(all, n * sizeof *all, 12), 0};
+  snprintf(at, sizeof at, "/proc/self/fd/%d", fd);
+  if (write(fd, &h, sizeof h) == sizeof h && write(fd, all, n * sizeof *all) == (ssize_t)(n * sizeof *all) && write(fd, m, sizeof m) == sizeof m && linkat(AT_FDCWD, at, AT_FDCWD, p, AT_SYMLINK_FOLLOW)) { /* somebody else was first, or it can't be kept */ }
+  close(fd);
 }
 int scar_piece_ends(int64_t first) { return first == ENDED; }
 
