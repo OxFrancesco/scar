@@ -96,8 +96,9 @@ pub fn Path.bounds(p: Path) -> Place {
         match c {
             .Move { x, y } => { b.to(x, y); cx = x; cy = y; sx = x; sy = y }
             .Line { x, y } => { b.to(x, y); cx = x; cy = y }
-            .Quad { cx: ax, cy: ay, x, y } => { for i in 1..STEPS + 1 { let q = quad_at(i, cx, cy, ax, ay, x, y); b.to(q.0, q.1) }; cx = x; cy = y }
-            .Cubic { c1x, c1y, c2x, c2y, x, y } => { for i in 1..STEPS + 1 { let q = cubic_at(i, cx, cy, c1x, c1y, c2x, c2y, x, y); b.to(q.0, q.1) }; cx = x; cy = y }
+            // A curve stays between its points, so it's only followed when one of them lies outside.
+            .Quad { cx: ax, cy: ay, x, y } => { b.to(x, y); if !b.has(ax, ay) { for i in 1..STEPS + 1 { let q = quad_at(i, cx, cy, ax, ay, x, y); b.to(q.0, q.1) } }; cx = x; cy = y }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => { b.to(x, y); if !(b.has(c1x, c1y) && b.has(c2x, c2y)) { for i in 1..STEPS + 1 { let q = cubic_at(i, cx, cy, c1x, c1y, c2x, c2y, x, y); b.to(q.0, q.1) } }; cx = x; cy = y }
             .Close => { if b.x1 >= b.x0 && (cx != sx || cy != sy) { b.to(sx, sy) }; cx = sx; cy = sy }
         }
     }
@@ -106,6 +107,9 @@ pub fn Path.bounds(p: Path) -> Place {
 struct Extent { x0: f64, y0: f64, x1: f64, y1: f64 }
 @inline(always)
 fn Extent.to(mut b: Extent, x: f64, y: f64) { b.x0 = low(b.x0, x); b.y0 = low(b.y0, y); b.x1 = high(b.x1, x); b.y1 = high(b.y1, y) }
+
+@inline(always)
+fn Extent.has(b: Extent, x: f64, y: f64) -> bool { x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 }
 
 /// Step `i` of `STEPS` along a curve.
 @inline(always)

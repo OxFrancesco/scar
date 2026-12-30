@@ -178,6 +178,9 @@ fn Edge.within(e: Edge, b: Edge) -> Edge {
 @inline
 fn Edge.round_box(e: Edge) -> (f64, f64, f64, f64) { if e.cut { (e.cx0, e.cy0, e.cx1, e.cy1) } else { (e.x0, e.y0, e.x1, e.y1) } }
 
+/// Whether it covers whole pixels only.
+fn Edge.is_whole(e: Edge) -> bool { !e.cut && e.r <= 0.25 && std.f64.floor(e.x0) == e.x0 && std.f64.floor(e.y0) == e.y0 && std.f64.floor(e.x1) == e.x1 && std.f64.floor(e.y1) == e.y1 }
+
 fn unit(x: f64) -> f64 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x } }
 
 @inline
@@ -247,6 +250,17 @@ fn run_mask(mut d: [u8], c: u8, m: [u8]) requires m.len == d.len {
     let k = c.to_u16()
     for i in 0..d.len {
         let a = m[i].to_u16()
+        d[i] = part255(d[i].to_u16() * (255 - a) + k * a + 127)
+    }
+}
+
+/// The same, all of it fainter.
+@overflow(wrap)
+fn run_mask_dim(mut d: [u8], c: u8, m: [u8], o: u32) requires m.len == d.len {
+    let k = c.to_u16()
+    let q = o.to_u16()
+    for i in 0..d.len {
+        let a = part255(m[i].to_u16() * q + 127).to_u16()
         d[i] = part255(d[i].to_u16() * (255 - a) + k * a + 127)
     }
 }
@@ -422,6 +436,16 @@ fn lay(src: [u8], sa: [u8], sw: u64, sh: u64, mut dst: [u8], dw: u64, dh: u64, e
     if b.w == 0 || p.a == 0 { return }
     let unit = m.kx == 1.0 && m.ky == 1.0 && std.f64.floor(m.x) == m.x && std.f64.floor(m.y) == m.y
         && b.x.to_f64() + m.x >= 0.0 && b.y.to_f64() + m.y >= 0.0 && (b.x + b.w).to_f64() + m.x <= sw.to_f64() && (b.y + b.h).to_f64() + m.y <= sh.to_f64()
+    if unit && p.flat && e.is_whole() {
+        // A mask that lies on whole pixels goes straight on.
+        let from = (b.y.to_f64() + m.y).to_u64() * sw + (b.x.to_f64() + m.x).to_u64()
+        for j in 0..b.h {
+            let at = (b.y + j) * dw + b.x
+            let q = from + j * sw
+            if p.a >= 255 { run_mask(mut dst[at..at + b.w], p.c, sa[q..q + b.w]) } else { run_mask_dim(mut dst[at..at + b.w], p.c, sa[q..q + b.w], p.a) }
+        }
+        return
+    }
     if !unit {
         s.cols.plan(b.x, b.w, m.kx, m.x, sw)
         room16(mut s.a, b.w); room16(mut s.b, b.w)
