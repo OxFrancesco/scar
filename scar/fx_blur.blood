@@ -422,17 +422,16 @@ pub fn Sheet.zoom_blur(mut s: Sheet, o: ZoomBlurEffect) {
     if s.noted("zoomBlur", "${o.amount} ${o.center[0]} ${o.center[1]} ${o.samples}") { return }
     let n = std.num.clamp(o.samples, 1.0, 64.0).to_u64()
     if n < 2 || o.amount == 0.0 { return }
-    let w = s.w.to_f32()
-    let h = s.h.to_f32()
-    let cx = o.center[0].to_f32()
-    let cy = 1.0 - o.center[1].to_f32()
-    let step = o.amount.to_f32() / std.num.min(w, h) / (n - 1).to_f32()
+    let cx = o.center[0].to_f32() * s.w.to_f32()
+    let cy = (1.0 - o.center[1].to_f32()) * s.h.to_f32()
+    let step = o.amount.to_f32() / std.num.min(s.w, s.h).to_f32() / (n - 1).to_f32()
+    let part = std.simd.f32x4.splat(1.0 / (n.to_f32() * 255.0))
     s.shade { from, x, y, _ => {
-        let u = x / w
-        let v = y / h
-        let t = Px {}
-        for i in 0..n { let k = i.to_f32() * step; t = t.add(from.at(u - (u - cx) * k, v - (v - cy) * k)) }
-        t.scale(1.0 / n.to_f32())
+        // From this place towards the point, evenly.
+        let (dx, dy) = ((cx - x) * step, (cy - y) * step)
+        let t = std.simd.f32x4.splat(0.0)
+        for i in 0..n { let k = i.to_u32().to_f32(); t = t + from.taken(x + dx * k - 0.5, y + dy * k - 0.5) }
+        px_from(t * part)
     } }
 }
 

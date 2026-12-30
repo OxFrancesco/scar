@@ -236,16 +236,48 @@ fn px_at(p: [u8], i: u64) -> Px {
 }
 
 /// GLSL's `texture(source, uv)` with edges that go on for ever: `u` and `v` run from 0 to 1.
-@overflow(wrap)
-pub fn Sheet.at(s: Sheet, u: f32, v: f32) -> Px {
-    let q = s.spot_at(u, v)
-    let p = s.px.view_of()
-    px_at(p, q.a * 4).mix(px_at(p, (q.a + q.r) * 4), q.fx).mix(px_at(p, (q.a + q.d) * 4).mix(px_at(p, (q.a + q.d + q.r) * 4), q.fx), q.fy)
-}
-
+@inline
+pub fn Sheet.at(s: Sheet, u: f32, v: f32) -> Px { px_from(s.taken(u * side32(s.w) - 0.5, v * side32(s.h) - 0.5) * std.simd.f32x4.splat(1.0 / 255.0)) }
+/// A width or a height as a number with a fraction. By way of `i32`, which processors have an instruction for.
 @inline(always)
-fn Sheet.spot_at(s: Sheet, u: f32, v: f32) -> Sample { spot(s.w, s.h, u * s.w.to_u32().to_f32() - 0.5, v * s.h.to_u32().to_f32() - 0.5) }
+@overflow(wrap)
+fn side32(n: u64) -> f32 { (n & 0xFF_FFFF).to_i32().to_f32() }
+/// The four colours at a place, mixed from the pixels around it, from 0 to 255. Places are in pixels, counted from the middle of the first.
+@inline(always)
+@overflow(wrap)
+fn Sheet.taken(s: Sheet, x: f32, y: f32) -> simd<f32, 4> {
+    if s.w < 2 || s.h < 2 { return s.taken_thin(x, y) }
+    let (mx, my) = (side32(s.w) - 1.0, side32(s.h) - 1.0)
+    // Written so that what isn't a number lands on the first sample too.
+    let cx = if x > 0.0 { if x < mx { x } else { mx } } else { 0.0 }
+    let cy = if y > 0.0 { if y < my { y } else { my } } else { 0.0 }
+    // At the far edges the last two pixels are mixed, all of it the last one. So there's always a pixel to the right and one below.
+    let lx = least(std.f32.floor(cx), mx - 1.0)
+    let ly = least(std.f32.floor(cy), my - 1.0)
+    let a = (floor32(ly).0.to_u64() * s.w + floor32(lx).0.to_u64()) * 4
+    let p = s.px.view_of()
+    let (t, b) = (p[a..a + 8], p[a + s.w * 4..a + s.w * 4 + 8])
+    let k = std.simd.f32x4.splat(cy - ly)
+    let (tl, tr) = (four_at(t, 0), four_at(t, 4))
+    let l = tl + (four_at(b, 0) - tl) * k
+    let r = tr + (four_at(b, 4) - tr) * k
+    l + (r - l) * std.simd.f32x4.splat(cx - lx)
+}
+/// The same on a sheet one pixel wide or high.
+@inline(never)
+fn Sheet.taken_thin(s: Sheet, x: f32, y: f32) -> simd<f32, 4> {
+    let q = spot(s.w, s.h, x, y)
+    let p = s.px.view_of()
+    let c = four_at(p, q.a * 4)
+    c + (four_at(p, (q.a + q.r + q.d) * 4) - c) * std.simd.f32x4.splat(q.fx + q.fy)
+}
+@inline(always)
+@overflow(wrap)
+fn four_at(p: [u8], i: u64) -> simd<f32, 4> { let q = p[i..i + 4]; std.simd.f32x4.from_array([q[0].to_f32(), q[1].to_f32(), q[2].to_f32(), q[3].to_f32()]) }
+@inline(always)
+fn px_from(v: simd<f32, 4>) -> Px { let a = std.simd.f32x4.to_array(v); Px { r: a[0], g: a[1], b: a[2], a: a[3] } }
 /// The same, with nothing outside.
+@inline
 pub fn Sheet.inside(s: Sheet, u: f32, v: f32) -> Px { if u < 0.0 || v < 0.0 || u > 1.0 || v > 1.0 { Px {} } else { s.at(u, v) } }
 
 @inline
