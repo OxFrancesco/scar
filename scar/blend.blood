@@ -33,6 +33,7 @@ fn Frame.blend_layer(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8],
         let from = by * 2 * w + cx0 * 2
         // Nothing here on the layer: nothing changes.
         if al.len > 0 && !in_blocks(al[from..from + r2], al[from + w..from + w + r2], mut k.seen.items.slice_mut(0, m)) { continue }
+        if al.len > 0 { double_row(k.seen.view_of(), mut k.on.items.slice_mut(0, r2)) }
         let c = by * (w / 2) + cx0
         let d = (by + oy / 2) * (f.w / 2) + cx0 + ox / 2
         if ah.len > 0 { to_unit(ah[c..c + m], mut k.half.items.slice_mut(0, m)) }
@@ -51,27 +52,28 @@ fn Frame.blend_layer(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8],
             layer_row(px[i..i + r2], k.su.view_of(), k.sv.view_of(), k.sa.view_of(), mut k.sr.items.slice_mut(0, r2), mut k.sg.items.slice_mut(0, r2), mut k.sb.items.slice_mut(0, r2))
             k.blend_row(look.blend, op, r2)
             light_row(k.or.view_of(), k.og.view_of(), k.ob.view_of(), mut k.l.items.slice_mut(0, r2))
-            put_light(k.l.view_of(), k.seen.view_of(), mut f.px.items.slice_mut(at, at + r2))
+            put_light(k.l.view_of(), k.on.view_of(), mut k.n.items.slice_mut(0, r2 * 4), mut f.px.items.slice_mut(at, at + r2))
             sum_pairs(k.ob.view_of(), k.l.view_of(), mut k.tu.items.slice_mut(0, m))
             sum_pairs(k.or.view_of(), k.l.view_of(), mut k.tv.items.slice_mut(0, m))
-            if glass { put_solid(k.ab.view_of(), k.sa.view_of(), op, k.seen.view_of(), mut f.alpha.items.slice_mut(at, at + r2)) }
+            if glass { put_solid(k.ab.view_of(), k.sa.view_of(), op, k.on.view_of(), mut k.n.items.slice_mut(0, r2 * 4), mut f.alpha.items.slice_mut(at, at + r2)) }
         }
-        put_colour(k.tu.view_of(), 1.8556, k.seen.view_of(), mut f.px.items.slice_mut(u0 + d, u0 + d + m))
-        put_colour(k.tv.view_of(), 1.5748, k.seen.view_of(), mut f.px.items.slice_mut(v0 + d, v0 + d + m))
+        put_colour(k.tu.view_of(), 1.8556, k.seen.view_of(), mut k.n.items.slice_mut(0, r2 * 4), mut f.px.items.slice_mut(u0 + d, u0 + d + m))
+        put_colour(k.tv.view_of(), 1.5748, k.seen.view_of(), mut k.n.items.slice_mut(0, r2 * 4), mut f.px.items.slice_mut(v0 + d, v0 + d + m))
     }
     true
 }
 
 /// Rows to work on: what's behind (`b`), the layer (`s`) and both together (`o`) as red, green and blue, how solid the first two are,
-/// their colour planes, how light the result is, the sums its own colour planes are made from, and which blocks change at all.
-struct Mixed { br: Vec<f32>, bg: Vec<f32>, bb: Vec<f32>, sr: Vec<f32>, sg: Vec<f32>, sb: Vec<f32>, or: Vec<f32>, og: Vec<f32>, ob: Vec<f32>, ab: Vec<f32>, sa: Vec<f32>, l: Vec<f32>, bu: Vec<f32>, bv: Vec<f32>, su: Vec<f32>, sv: Vec<f32>, half: Vec<f32>, tu: Vec<f32>, tv: Vec<f32>, seen: Vec<u8> }
+/// their colour planes, how light the result is, the sums its own colour planes are made from, which blocks (`seen`) and pixels (`on`) change at all, 255 or 0, and room for the numbers on
+/// their way to bytes.
+struct Mixed { br: Vec<f32>, bg: Vec<f32>, bb: Vec<f32>, sr: Vec<f32>, sg: Vec<f32>, sb: Vec<f32>, or: Vec<f32>, og: Vec<f32>, ob: Vec<f32>, ab: Vec<f32>, sa: Vec<f32>, l: Vec<f32>, bu: Vec<f32>, bv: Vec<f32>, su: Vec<f32>, sv: Vec<f32>, half: Vec<f32>, tu: Vec<f32>, tv: Vec<f32>, seen: Vec<u8>, on: Vec<u8>, n: Vec<u8> }
 
 /// For `m` blocks of two by two.
 fn Mixed.new(m: u64) -> Mixed {
     let z: Vec<f32> = Vec.filled<f32>(m * 2, 0.0f32)
     let h: Vec<f32> = Vec.filled<f32>(m, 0.0f32)
     let one: Vec<f32> = Vec.filled<f32>(m * 2, 1.0f32)
-    Mixed { br: z.clone(), bg: z.clone(), bb: z.clone(), sr: z.clone(), sg: z.clone(), sb: z.clone(), or: z.clone(), og: z.clone(), ob: z.clone(), ab: one.clone(), sa: move one, l: move z, bu: h.clone(), bv: h.clone(), su: h.clone(), sv: h.clone(), half: Vec.filled<f32>(m, 1.0f32), tu: h.clone(), tv: move h, seen: Vec.filled<u8>(m, 255u8) }
+    Mixed { br: z.clone(), bg: z.clone(), bb: z.clone(), sr: z.clone(), sg: z.clone(), sb: z.clone(), or: z.clone(), og: z.clone(), ob: z.clone(), ab: one.clone(), sa: move one, l: move z, bu: h.clone(), bv: h.clone(), su: h.clone(), sv: h.clone(), half: Vec.filled<f32>(m, 1.0f32), tu: h.clone(), tv: move h, seen: Vec.filled<u8>(m, 255u8), on: Vec.filled<u8>(m * 2, 255u8), n: Vec.filled<u8>(m * 8, 0u8) }
 }
 
 fn Mixed.blend_row(mut k: Mixed, mode: Blend, op: f32, n: u64) {
@@ -123,10 +125,10 @@ fn blend_as(mode: Blend, b: [f32], s: [f32], ab: [f32], sa: [f32], op: f32, mut 
     }
 }
 
-/// Which blocks of two by two hold anything. False when none does.
+/// Which blocks of two by two hold anything, as 255 or 0. False when none does.
 fn in_blocks(a: [u8], b: [u8], mut o: [u8]) -> bool requires a.len == o.len * 2 && b.len == a.len {
     let any: u8 = 0
-    for i in 0..o.len { let v = a[i * 2] | a[i * 2 + 1] | b[i * 2] | b[i * 2 + 1]; o[i] = v; any = any | v }
+    for i in 0..o.len { let v = a[i * 2] | a[i * 2 + 1] | b[i * 2] | b[i * 2 + 1]; o[i] = if v != 0 { 255 } else { 0 }; any = any | v }
     any != 0
 }
 fn to_unit(s: [u8], mut o: [f32]) requires s.len == o.len { for i in 0..o.len { o[i] = s[i].to_f32() / 255.0 } }
@@ -152,9 +154,43 @@ fn layer_row(y: [u8], u: [f32], v: [f32], a: [f32], mut r: [f32], mut g: [f32], 
     }
 }
 fn light_row(r: [f32], g: [f32], b: [f32], mut l: [f32]) requires r.len == l.len && g.len == l.len && b.len == l.len { for i in 0..l.len { l[i] = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i] } }
-fn put_light(l: [f32], seen: [u8], mut d: [u8]) requires l.len == d.len && seen.len * 2 == d.len { for i in 0..d.len { d[i] = if seen[i / 2] != 0 { byte(16.0 + 219.0 * l[i]) } else { d[i] } } }
-fn sum_pairs(c: [f32], l: [f32], mut t: [f32]) requires c.len == t.len * 2 && l.len == c.len { for i in 0..t.len { t[i] = t[i] + (c[i * 2] - l[i * 2]) + (c[i * 2 + 1] - l[i * 2 + 1]) } }
-fn put_solid(ab: [f32], sa: [f32], op: f32, seen: [u8], mut d: [u8]) requires ab.len == d.len && sa.len == d.len && seen.len * 2 == d.len {
-    for i in 0..d.len { let a = sa[i] * op; d[i] = if seen[i / 2] != 0 { byte((ab[i] * (1.0 - a) + a) * 255.0) } else { d[i] } }
+fn put_light(l: [f32], on: [u8], mut n: [u8], mut d: [u8]) requires l.len == d.len && on.len == d.len && n.len >= d.len * 4 {
+    let (a, b) = (std.simd.f32x8.splat(16.0), std.simd.f32x8.splat(219.0))
+    let i: u64 = 0
+    while d.len - i >= 8 { std.simd.f32x8.store(byte8(a + b * std.simd.f32x8.load_slice(l, i)), mut n, i * 4); i += 8 }
+    while i < d.len { n[i * 4] = byte(16.0 + 219.0 * l[i]); i += 1 }
+    put_bytes(n[0..d.len * 4], on, mut d)
 }
-fn put_colour(t: [f32], k: f32, seen: [u8], mut d: [u8]) requires t.len == d.len && seen.len == d.len { for i in 0..d.len { d[i] = if seen[i] != 0 { byte(128.0 + 224.0 * (t[i] / 4.0) / k) } else { d[i] } } }
+/// `byte` for eight numbers. Each one's result is the lowest of its four bytes: a whole number added to 2^23 stands at the end of a float as it is.
+@inline(always)
+fn byte8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let (none, all, far) = (std.simd.f32x8.splat(0.0), std.simd.f32x8.splat(255.0), std.simd.f32x8.splat(8388608.0))
+    let v = x + std.simd.f32x8.splat(0.5)
+    let w = std.simd.f32x8.select(v > none, std.simd.f32x8.select(v < all, v, all), none)
+    // To the nearest whole number, and back down where that was above.
+    let r = (w + far) - far
+    std.simd.f32x8.select(r > w, r - std.simd.f32x8.splat(1.0), r) + far
+}
+/// Writes every fourth byte of `n` where `on` is 255, and leaves the rest as it is where it's 0.
+fn put_bytes(n: [u8], on: [u8], mut d: [u8]) requires n.len == d.len * 4 && on.len == d.len { for i in 0..d.len { d[i] = d[i] ^ ((d[i] ^ n[i * 4]) & on[i]) } }
+/// The same row of blocks for single pixels.
+fn double_row(s: [u8], mut o: [u8]) requires o.len == s.len * 2 { for i in 0..s.len { o[i * 2] = s[i]; o[i * 2 + 1] = s[i] } }
+fn sum_pairs(c: [f32], l: [f32], mut t: [f32]) requires c.len == t.len * 2 && l.len == c.len { for i in 0..t.len { t[i] = t[i] + (c[i * 2] - l[i * 2]) + (c[i * 2 + 1] - l[i * 2 + 1]) } }
+fn put_solid(ab: [f32], sa: [f32], op: f32, on: [u8], mut n: [u8], mut d: [u8]) requires ab.len == d.len && sa.len == d.len && on.len == d.len && n.len >= d.len * 4 {
+    let (one, all, o) = (std.simd.f32x8.splat(1.0), std.simd.f32x8.splat(255.0), std.simd.f32x8.splat(op))
+    let i: u64 = 0
+    while d.len - i >= 8 {
+        let a = std.simd.f32x8.load_slice(sa, i) * o
+        std.simd.f32x8.store(byte8((std.simd.f32x8.load_slice(ab, i) * (one - a) + a) * all), mut n, i * 4)
+        i += 8
+    }
+    while i < d.len { let a = sa[i] * op; n[i * 4] = byte((ab[i] * (1.0 - a) + a) * 255.0); i += 1 }
+    put_bytes(n[0..d.len * 4], on, mut d)
+}
+fn put_colour(t: [f32], k: f32, seen: [u8], mut n: [u8], mut d: [u8]) requires t.len == d.len && seen.len == d.len && n.len >= d.len * 4 {
+    let (a, b, four, by) = (std.simd.f32x8.splat(128.0), std.simd.f32x8.splat(224.0), std.simd.f32x8.splat(4.0), std.simd.f32x8.splat(k))
+    let i: u64 = 0
+    while d.len - i >= 8 { std.simd.f32x8.store(byte8(a + b * (std.simd.f32x8.load_slice(t, i) / four) / by), mut n, i * 4); i += 8 }
+    while i < d.len { n[i * 4] = byte(128.0 + 224.0 * (t[i] / 4.0) / k); i += 1 }
+    put_bytes(n[0..d.len * 4], seen, mut d)
+}
