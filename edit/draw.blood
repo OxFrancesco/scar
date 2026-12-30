@@ -14,12 +14,26 @@ struct Drawn { layer: u64, line: u64 }
 const DRAWN: u64 = 64
 /// How many bytes of words' outlines it keeps for the next time somebody says them.
 const EDGES: u64 = 48000000
+/// Finds what's on at a frame without looking at an hour of it: for every `STEP` frames, from which to which of the things in a list any is on.
+struct Near { parts: Vec<(u64, u64)> }
+const STEP: u64 = 32
+/// `all` has the first frame of each and the one after its last, in any order. The video has `frames`, whatever a transcript says.
+fn Near.of(all: Vec<(u64, u64)>, frames: u64) -> Near {
+    let o: Vec<(u64, u64)> = Vec.filled<(u64, u64)>((frames + STEP - 1) / STEP, (std.u64.MAX, 0))
+    for i in 0..all.len() {
+        let end = std.num.min(all[i].1, frames)
+        if end > all[i].0 { for k in all[i].0 / STEP..(end - 1) / STEP + 1 { o[k] = (std.num.min(o[k].0, i), i + 1) } }
+    }
+    Near { parts: move o }
+}
+fn Near.at(p: Near, n: u64) -> (u64, u64) { let k = n / STEP; if k < p.parts.len() && p.parts[k].1 > 0 { p.parts[k] } else { (0, 0) } }
+
 /// What a layer needs besides its numbers. `area` is where its text lies.
-struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
+struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, near: Near = Near { parts: [] }, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. Letters are measured and placed,
 /// but only drawn once a frame shows them, by `Stage.letter`.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, drawn: Vec<Drawn> = [], type: Vec<Letters> = [] }
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, near: Near, drawn: Vec<Drawn> = [], type: Vec<Letters> = [] }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -45,7 +59,8 @@ fn Stage.letter(mut s: Stage, mut type: Letters, n: u64, most: u64) needs { scar
             now += 1
         }
         if s.t.layers[i].kind == "captions" {
-            for j in 0..s.arts[i].said.len() {
+            let (lo, hi) = s.arts[i].near.at(n)
+            for j in lo..hi {
                 if n < s.arts[i].said[j].first || n >= s.arts[i].said[j].last { continue }
                 type.draw(mut s.arts[i].said[j].art)?
                 s.seen(Drawn { layer: i, line: j })
@@ -66,7 +81,7 @@ fn Stage.seen(mut s: Stage, x: Drawn) {
 /// A stage with nothing on it yet.
 fn Stage.bare(d: Desk, move t: Timeline, k: f64, art: bool) -> Stage {
     let (w, h) = (even(t.w * k), even(t.h * k))
-    Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: scar.Web.new(), art, named: d.named.clone(), t: move t }
+    Stage { files: d.files.clone(), w, h, kx: w.to_f64() / t.w, ky: h.to_f64() / t.h, arts: [], clip_pics: [], clip_luts: [], sides: [], pics: [], luts: [], web: scar.Web.new(), art, named: d.named.clone(), near: Near.of([(c.first, c.first + c.frames) for c in t.clips], t.frames), t: move t }
 }
 /// Makes what the clips and layers need. Pictures and colour tables that the stage has already are used again.
 fn Stage.fill(mut s: Stage, mut d: Desk, mut type: Letters, v: std.json.Value) needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
@@ -436,6 +451,7 @@ fn Stage.lay_captions(s: Stage, mut d: Desk, type: scar.Setter, mut said: Said, 
         let look = scar.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style }
         a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: scar.captions_later([move p], look) })
     }
+    a.near = Near.of([(q.first, q.last) for q in a.said], s.t.frames)
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
@@ -531,7 +547,8 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
 fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let fps = s.t.fps.to_f64()
     let any = false
-    for i in 0..s.t.clips.len() {
+    let (lo, hi) = s.near.at(n)
+    for i in lo..hi {
         let c = s.t.clips[i]
         if n < c.first || n >= c.first + c.frames { continue }
         if any && c.lap > 0.0 {
@@ -585,7 +602,9 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
         return
     }
     if s.t.layers[i].kind == "captions" {
-        for c in s.arts[i].said {
+        let (lo, hi) = s.arts[i].near.at(n)
+        for j in lo..hi {
+            let c = s.arts[i].said[j]
             if n < c.first || n >= c.last { continue }
             let ms = ((n - c.base).to_f64() + 0.5) * (1000.0 / fps)
             if opacity >= 1.0 && dx == 0.0 && dy == 0.0 { f.captions(c.art, ms) }

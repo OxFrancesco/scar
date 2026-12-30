@@ -26,7 +26,9 @@ fn Core.lay_boxes(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails {
 /// The box around the words of a captions layer that are on.
 fn Stage.said_on(s: Stage, i: u64, n: u64) -> Option<scar.Place> {
     let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
-    for c in s.arts[i].said {
+    let (lo, hi) = s.arts[i].near.at(n)
+    for j in lo..hi {
+        let c = s.arts[i].said[j]
         if n < c.first || n >= c.last { continue }
         let ms = ((n - c.base).to_f64() + 0.5) * (1000.0 / s.t.fps.to_f64())
         let high = c.art.style.font.size * c.art.style.line
