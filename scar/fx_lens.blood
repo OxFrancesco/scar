@@ -6,34 +6,64 @@ pub struct LensBlur { pub radius: f64 = 10.0, pub irisShape: str = "hexagon", pu
 pub fn Sheet.lens_blur(mut s: Sheet, o: LensBlur) {
     if s.noted("lensBlur", "${o.radius} ${o.irisShape} ${o.irisRoundness} ${o.irisRotation} ${o.irisAspectRatio} ${o.highlightGain} ${o.highlightThreshold} ${o.highlightSaturation} ${o.repeatEdgePixels} ${o.samples} ${o.linearLight}") { return }
     if o.radius <= 0.0 { return }
+    if s.w == 0 || s.h == 0 { return }
     let n = std.num.clamp(o.samples, 16.0, 2048.0).to_u64()
     let room = std.f64.ceil(o.radius * std.num.max(1.0, o.irisAspectRatio)).to_u64() + 2
-    let row = (s.w + 2 * room) * 4
-    let wide = s.lens_light(o, room)
-    let spots: Vec<(f64, f64)> = []
-    for i in 0..n { spots.push(iris_spot(o, i, n)) }
+    // Every pixel looks the same way. A look between pixels counts for the four around it, and many looks share pixels, so how much each
+    // pixel counts is added up beforehand.
+    let side = 2 * room + 2
+    let much: Vec<f64> = Vec.filled<f64>(side * side, 0.0)
+    for i in 0..n {
+        let q = iris_spot(o, i, n)
+        let (x, y) = (room.to_f64() - q.0, room.to_f64() - q.1)
+        let (fx, fy) = (std.f64.floor(x), std.f64.floor(y))
+        let at = fy.to_u64() * side + fx.to_u64()
+        let (a, b) = (x - fx, y - fy)
+        much[at] += (1.0 - a) * (1.0 - b)
+        much[at + 1] += a * (1.0 - b)
+        much[at + side] += (1.0 - a) * b
+        much[at + side + 1] += a * b
+    }
+    let looks: Vec<Look3> = []
+    for y in 0..side { for x in 0..side { let k = much[y * side + x]; if k > 0.0 { looks.push(Look3 { x, y, k: (k / n.to_f64()).to_f32() }) } } }
+    while looks.len() % 4 != 0 { looks.push(Look3 { x: 0, y: 0, k: 0.0 }) }
+    // Only the rows within reach are kept, as light. A row is taken before the picture gets its new one.
+    let row = (s.w + side) * 4
     let len = s.w * 4
+    let ring: Vec<f32> = Vec.filled<f32>(row * side, 0.0f32)
+    for y in 0..side - 1 { s.lens_light(o, y.to_i64() - room.to_i64(), room, mut ring.items.slice_mut(y * row, y * row + row)) }
     let sum: Vec<f32> = Vec.filled<f32>(len, 0.0f32)
     for y in 0..s.h {
-        wipe_floats(mut sum.items.slice_mut(0, len))
-        for q in spots {
-            // Every pixel of a row looks the same way, so whole rows add up at once, four for the places between pixels.
-            let fx = std.f64.floor(0.0 - q.0)
-            let fy = std.f64.floor(0.0 - q.1)
-            let a = (0.0 - q.0 - fx).to_f32()
-            let b = (0.0 - q.1 - fy).to_f32()
-            let at = ((y + room).to_i64() + fy.to_i64()).to_u64() * row + (room.to_i64() + fx.to_i64()).to_u64() * 4
-            add_floats(mut sum.items.slice_mut(0, len), wide.view_of()[at..at + len], (1.0 - a) * (1.0 - b))
-            add_floats(mut sum.items.slice_mut(0, len), wide.view_of()[at + 4..at + 4 + len], a * (1.0 - b))
-            add_floats(mut sum.items.slice_mut(0, len), wide.view_of()[at + row..at + row + len], (1.0 - a) * b)
-            add_floats(mut sum.items.slice_mut(0, len), wide.view_of()[at + row + 4..at + row + 4 + len], a * b)
+        let last = (y + side - 1) % side * row
+        s.lens_light(o, (y + side - 1).to_i64() - room.to_i64(), room, mut ring.items.slice_mut(last, last + row))
+        let v = ring.view_of()
+        let a: u64 = 0
+        while a < len {
+            // Few enough numbers at a time to stay in the processor's nearest memory.
+            let m = std.num.min(1024, len - a)
+            wipe_floats(mut sum.items.slice_mut(a, a + m))
+            let i: u64 = 0
+            while i + 4 <= looks.len() {
+                let (p, q, r, t) = (looks[i], looks[i + 1], looks[i + 2], looks[i + 3])
+                let (b, c, d, e) = ((y + p.y) % side * row + p.x * 4 + a, (y + q.y) % side * row + q.x * 4 + a, (y + r.y) % side * row + r.x * 4 + a, (y + t.y) % side * row + t.x * 4 + a)
+                add_four(mut sum.items.slice_mut(a, a + m), v[b..b + m], v[c..c + m], v[d..d + m], v[e..e + m], [p.k, q.k, r.k, t.k])
+                i += 4
+            }
+            a += m
         }
         for x in 0..s.w {
-            let p = Px { r: sum[x * 4], g: sum[x * 4 + 1], b: sum[x * 4 + 2], a: sum[x * 4 + 3] }.scale(1.0 / n.to_f32())
+            let p = Px { r: sum[x * 4], g: sum[x * 4 + 1], b: sum[x * 4 + 2], a: sum[x * 4 + 3] }
             let c = if o.linearLight { let q = p.whole(); Px { r: to_srgb(q.r), g: to_srgb(q.g), b: to_srgb(q.b), a: q.a }.times_alpha() } else { p }
             s.put((y * s.w + x) * 4, c.held())
         }
     }
+}
+/// A pixel that a lens looks at, counted from the top left of its reach, and how much it counts.
+@derive(Copy)
+struct Look3 { x: u64, y: u64, k: f32 }
+fn add_four(mut t: [f32], a: [f32], b: [f32], c: [f32], d: [f32], k: [f32; 4]) requires a.len == t.len && b.len == t.len && c.len == t.len && d.len == t.len {
+    let (p, q, r, s) = (k[0], k[1], k[2], k[3])
+    for i in 0..t.len { t[i] += a[i] * p + b[i] * q + c[i] * r + d[i] * s }
 }
 
 fn iris_sides(s: str) -> f64 { if s == "triangle" { 3.0 } else if s == "square" { 4.0 } else if s == "pentagon" { 5.0 } else if s == "hexagon" { 6.0 } else if s == "heptagon" { 7.0 } else if s == "octagon" { 8.0 } else if s == "nonagon" { 9.0 } else if s == "decagon" { 10.0 } else { 0.0 } }
@@ -59,36 +89,48 @@ fn iris_spot(o: LensBlur, i: u64, n: u64) -> (f64, f64) {
     (x * cs - y * sn, x * sn + y * cs)
 }
 
-/// The picture with `m` pixels of room around it, ready to add up: brighter highlights, and linear light if asked for.
-fn Sheet.lens_light(s: Sheet, o: LensBlur, m: u64) -> Vec<f32> {
-    let w = s.w + 2 * m
-    let h = s.h + 2 * m
-    let v: Vec<f32> = Vec.filled<f32>(w * h * 4, 0.0f32)
+/// Row `sy` of the picture as light, ready to add up, with room around it: brighter highlights, and linear light if asked for.
+fn Sheet.lens_light(s: Sheet, o: LensBlur, sy: i64, m: u64, mut v: [f32]) {
     let gain = o.highlightGain.to_f32() * 4.0
     let t = o.highlightThreshold.to_f32()
     let tint = o.highlightSaturation.to_f32()
-    for y in 0..h {
-        for x in 0..w {
-            let sx = x.to_i64() - m.to_i64()
-            let sy = y.to_i64() - m.to_i64()
-            let p = if o.repeatEdgePixels { s.near(sx.to_f32(), sy.to_f32()) } else { s.get(sx, sy) }
-            if p.a <= 0.0 { continue }
-            let c = p.whole()
-            let l = if gain <= 0.0 { 0.0 } else if c.light() >= t { gain } else { 0.0 }
-            if o.linearLight { c = Px { r: to_linear(c.r), g: to_linear(c.g), b: to_linear(c.b), a: c.a } }
-            if l > 0.0 {
-                // The added light goes from white to the pixel's own colour.
-                let top = std.num.max(c.r, std.num.max(c.g, c.b))
-                c = Px { r: c.r + l * (top + (c.r - top) * tint), g: c.g + l * (top + (c.g - top) * tint), b: c.b + l * (top + (c.b - top) * tint), a: c.a }
-            }
-            let i = (y * w + x) * 4
-            v[i] = c.r * c.a
-            v[i + 1] = c.g * c.a
-            v[i + 2] = c.b * c.a
-            v[i + 3] = c.a
-        }
+    wipe_floats(mut v)
+    if !o.repeatEdgePixels && (sy < 0 || sy >= s.h.to_i64()) { return }
+    let y = std.num.clamp(sy, 0, s.h.to_i64() - 1).to_u64()
+    if gain <= 0.0 && !o.linearLight {
+        plain_light(s.px.view_of()[y * s.w * 4..y * s.w * 4 + s.w * 4], mut v[m * 4..m * 4 + s.w * 4])
+        if o.repeatEdgePixels { for x in 0..m * 4 { v[x] = v[m * 4 + x % 4] }; for x in (m + s.w) * 4..v.len { v[x] = v[(m + s.w) * 4 - 4 + x % 4] } }
+        return
     }
-    v
+    for x in 0..v.len / 4 {
+        let sx = x.to_i64() - m.to_i64()
+        if !o.repeatEdgePixels && (sx < 0 || sx >= s.w.to_i64()) { continue }
+        let p = px_at(s.px.view_of(), (y * s.w + std.num.clamp(sx, 0, s.w.to_i64() - 1).to_u64()) * 4)
+        if p.a <= 0.0 { continue }
+        let c = p.whole()
+        let l = if gain <= 0.0 { 0.0 } else if c.light() >= t { gain } else { 0.0 }
+        if o.linearLight { c = Px { r: to_linear(c.r), g: to_linear(c.g), b: to_linear(c.b), a: c.a } }
+        if l > 0.0 {
+            // The added light goes from white to the pixel's own colour.
+            let top = most(c.r, most(c.g, c.b))
+            c = Px { r: c.r + l * (top + (c.r - top) * tint), g: c.g + l * (top + (c.g - top) * tint), b: c.b + l * (top + (c.b - top) * tint), a: c.a }
+        }
+        v[x * 4] = c.r * c.a
+        v[x * 4 + 1] = c.g * c.a
+        v[x * 4 + 2] = c.b * c.a
+        v[x * 4 + 3] = c.a
+    }
+}
+/// A row as it is. Where it's clear, colour left over from the conversion doesn't count.
+@overflow(wrap)
+fn plain_light(p: [u8], mut o: [f32]) requires p.len == o.len {
+    for i in 0..o.len / 4 {
+        let k = if p[i * 4 + 3] > 0 { 1.0f32 / 255.0 } else { 0.0f32 }
+        o[i * 4] = p[i * 4].to_f32() * k
+        o[i * 4 + 1] = p[i * 4 + 1].to_f32() * k
+        o[i * 4 + 2] = p[i * 4 + 2].to_f32() * k
+        o[i * 4 + 3] = p[i * 4 + 3].to_f32() * k
+    }
 }
 fn to_linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
 fn to_srgb(c: f32) -> f32 { if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 } }
