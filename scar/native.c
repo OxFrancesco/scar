@@ -361,6 +361,21 @@ double scar_video_key(int64_t h, double t) {
   return x ? (x->timestamp - v->start) * v->tb : -1;
 }
 
+// Sixteen rows of sixteen become sixteen columns.
+typedef uint8_t Sixteen __attribute__((vector_size(16)));
+static inline void turn_square(uint8_t *d, ptrdiff_t out, const uint8_t *s, ptrdiff_t stride) {
+  Sixteen a[16], b[16];
+  for (int i = 0; i < 16; i++) memcpy(&a[i], s + i * stride, 16);
+  for (int round = 0; round < 4; round++) {
+    for (int i = 0; i < 8; i++) {
+      b[i * 2] = __builtin_shufflevector(a[i], a[i + 8], 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+      b[i * 2 + 1] = __builtin_shufflevector(a[i], a[i + 8], 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
+    }
+    memcpy(a, b, sizeof a);
+  }
+  for (int i = 0; i < 16; i++) memcpy(d + i * out, &a[i], 16);
+}
+
 // Puts the rows `first` to `last` of a plane in their place, turned. `s` is where row `first` starts.
 static void turn_rows(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn, int first, int last) {
   if (turn == 0) { for (int y = first; y < last; y++) memcpy(d + (size_t)y * w, s + (ptrdiff_t)(y - first) * stride, w); return; }
@@ -368,6 +383,12 @@ static void turn_rows(uint8_t *d, const uint8_t *s, int stride, int w, int h, in
   // Turned pictures are h wide. In small squares, so that few rows of either side are in use at once.
   for (int top = first; top < last; top += 16) for (int left = 0; left < w; left += 16) {
     int end = top + 16 < last ? top + 16 : last, side = left + 16 < w ? left + 16 : w;
+    if (end - top == 16 && side - left == 16) {
+      const uint8_t *at = s + (ptrdiff_t)(top - first) * stride + left;
+      if (turn == 1) turn_square(d + (size_t)left * h + (h - 16 - top), h, at + (ptrdiff_t)15 * stride, -(ptrdiff_t)stride);
+      else turn_square(d + (size_t)(w - 1 - left) * h + top, -(ptrdiff_t)h, at, stride);
+      continue;
+    }
     for (int x = left; x < side; x++) {
       const uint8_t *from = s + (ptrdiff_t)(top - first) * stride + x;
       if (turn == 1) { uint8_t *to = d + (size_t)x * h + (h - 1 - top); for (int y = top; y < end; y++, from += stride) *to-- = *from; }
