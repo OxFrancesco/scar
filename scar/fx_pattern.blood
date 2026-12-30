@@ -450,33 +450,147 @@ fn dice(x: i64, y: i64, seed: u64) -> f32 {
 }
 fn seeded(seed: f64) -> u64 { std.f64.to_bits(seed + 0.0) }
 
+/// The numbers that `dice` or `chance` gives for a stretch of whole places, thrown once. Many pixels lie between the same four places, and
+/// throwing is the slow part. Places outside the stretch are thrown as they are asked for, so a stretch that's too small costs only time.
+struct Grid { seed: u64, third: Option<i64>, x0: f32, y0: f32, w: f32, h: f32, row: u64, v: Vec<f32> }
+/// `x` and `y` are the least and the most that will be asked for. `third` is the last number `chance` takes. Without one it's `dice`.
+fn Grid.of(seed: u64, third: Option<i64>, x: [f32; 2], y: [f32; 2]) -> Grid {
+    let g = Grid { seed, third, x0: std.f32.floor(x[0]) - 1.0, y0: std.f32.floor(y[0]) - 1.0, w: 0.0, h: 0.0, row: 0, v: [] }
+    let (w, h) = (std.f32.floor(x[1]) + 3.0 - g.x0, std.f32.floor(y[1]) + 3.0 - g.y0)
+    // Noise finer than the pixels has more places than are ever asked for.
+    if !(w > 0.0 && h > 0.0 && w * h <= 1000000.0 && std.f32.abs(g.x0) < 1.0e9 && std.f32.abs(g.y0) < 1.0e9) { return g }
+    g.w = w
+    g.h = h
+    g.row = w.to_u64()
+    let (i0, j0) = (g.x0.to_i64(), g.y0.to_i64())
+    for j in 0..h.to_u64() { for i in 0..g.row { g.v.push(g.thrown(i0 + i.to_i64(), j0 + j.to_i64())) } }
+    g
+}
+fn Grid.thrown(g: Grid, i: i64, j: i64) -> f32 { match g.third { .Some(k) => chance(g.seed, i, j, k), .None => dice(i, j, g.seed) } }
+/// The number at a whole place.
+@inline
+@overflow(wrap)
+fn Grid.at(g: Grid, i: f32, j: f32) -> f32 {
+    let (a, b) = (i - g.x0, j - g.y0)
+    if a >= 0.0 && b >= 0.0 && a < g.w && b < g.h { g.v[floor32(b).0.to_u64() * g.row + floor32(a).0.to_u64()] } else { g.thrown(i.to_i64(), j.to_i64()) }
+}
+/// The numbers at a whole place, to its right, below it and across from it.
+@inline
+@overflow(wrap)
+fn Grid.four(g: Grid, i: f32, j: f32) -> [f32; 4] {
+    let (a, b) = (i - g.x0, j - g.y0)
+    if a >= 0.0 && b >= 0.0 && a + 1.0 < g.w && b + 1.0 < g.h {
+        let k = floor32(b).0.to_u64() * g.row + floor32(a).0.to_u64()
+        let (p, q) = (g.v.view_of()[k..k + 2], g.v.view_of()[k + g.row..k + g.row + 2])
+        return [p[0], p[1], q[0], q[1]]
+    }
+    [g.at(i, j), g.at(i + 1.0, j), g.at(i, j + 1.0), g.at(i + 1.0, j + 1.0)]
+}
+/// The numbers at `n` by `n` whole places from (`i`, `j`) on, row by row, four a row at most.
+@inline
+@overflow(wrap)
+fn Grid.block(g: Grid, i: f32, j: f32, n: u64) -> [f32; 16] requires n <= 4 {
+    let o: [f32; 16] = [0.0f32; 16]
+    let (a, b) = (i - g.x0, j - g.y0)
+    let m = side32(n)
+    if a >= 0.0 && b >= 0.0 && a + m <= g.w && b + m <= g.h {
+        let k = floor32(b).0.to_u64() * g.row + floor32(a).0.to_u64()
+        for y in 0..n { let r = g.v.view_of()[k + y * g.row..k + y * g.row + n]; for x in 0..n { o[y * 4 + x] = r[x] } }
+    } else { for y in 0..n { for x in 0..n { o[y * 4 + x] = g.at(i + side32(x), j + side32(y)) } } }
+    o
+}
 /// Smooth bumps from 0 to 1, one a unit.
-fn bumps(x: f32, y: f32, seed: u64) -> f32 {
+@inline
+fn Grid.bumps(g: Grid, x: f32, y: f32) -> f32 {
     let fx = std.f32.floor(x)
     let fy = std.f32.floor(y)
-    let i = fx.to_i64()
-    let j = fy.to_i64()
     let u = smoothstep(0.0, 1.0, x - fx)
     let v = smoothstep(0.0, 1.0, y - fy)
-    let a = dice(i, j, seed)
-    let b = dice(i, j + 1, seed)
-    let c = a + (dice(i + 1, j, seed) - a) * u
-    let d = b + (dice(i + 1, j + 1, seed) - b) * u
+    let q = g.four(fx, fy)
+    let c = q[0] + (q[1] - q[0]) * u
+    let d = q[2] + (q[3] - q[2]) * u
     c + (d - c) * v
 }
+/// A stretch from the least to the most, made `k` times as wide and moved by `by`.
+fn stretch(r: [f32; 2], k: f32, by: f32) -> [f32; 2] { let (a, b) = (r[0] * k + by, r[1] * k + by); [least(a, b), most(a, b)] }
+
+/// Smooth bumps for whole rows. On one row the places above and below stay the same, so those are mixed once and every pixel only mixes
+/// the two beside it, which are the same ones on every row.
+struct Strip { seed: u64, third: Option<i64>, x0: f32, at: Vec<u32>, part: Vec<f32>, xs: Vec<f32>, over: Vec<f32>, under: Vec<f32>, mid: Vec<f32>, y: f32, thrown: bool, join: u64 = 2 }
+/// `xs` is where each pixel of a row looks.
+fn Strip.of(seed: u64, third: Option<i64>, move xs: Vec<f32>) -> Strip { Strip.joined(seed, third, move xs, 2) }
+/// The same with another way to get from one place to the next: 0 is all at once, 1 straight and 2 smooth.
+fn Strip.joined(seed: u64, third: Option<i64>, move xs: Vec<f32>, join: u64) -> Strip {
+    let (lo, hi) = (3.0e30f32, -3.0e30f32)
+    for x in xs { lo = least(lo, x); hi = most(hi, x) }
+    let x0 = std.f32.floor(lo)
+    let wide = std.f32.floor(hi) - x0 + 2.0
+    let s = Strip { seed, third, x0, at: [], part: [], xs: move xs, over: [], under: [], mid: [], y: 0.0, thrown: false, join }
+    // Noise much finer than the pixels has more places on a row than are ever asked for. Those are thrown pixel by pixel.
+    if !(wide > 0.0 && wide <= s.xs.len().to_f32() * 4.0 + 64.0) { return s }
+    for x in s.xs { let f = std.f32.floor(x); s.at.push(floor32(f - x0).0); s.part.push(joint(x - f, join)) }
+    let n = wide.to_u64()
+    s.over = Vec.filled<f32>(n, 0.0f32)
+    s.under = s.over.clone()
+    s.mid = s.over.clone()
+    s
+}
+fn joint(t: f32, join: u64) -> f32 { if join == 0 { 0.0 } else if join == 1 { t } else { smoothstep(0.0, 1.0, t) } }
+fn Strip.throw(s: Strip, y: f32, mut o: [f32]) {
+    let (i, j) = (s.x0.to_i64(), y.to_i64())
+    for q in 0..o.len { o[q] = match s.third { .Some(k) => chance(s.seed, i + q.to_i64(), j, k), .None => dice(i + q.to_i64(), j, s.seed) } }
+}
+/// Adds the row at `y`, `k` times.
+fn Strip.add(mut s: Strip, y: f32, k: f32, mut o: [f32]) {
+    let fy = std.f32.floor(y)
+    if s.at.len() == 0 {
+        let g = Grid.of(s.seed, s.third, [1.0, 0.0], [1.0, 0.0])
+        for x in 0..std.num.min(o.len, s.xs.len()) { o[x] += joined_cells(s.xs[x], y, g, s.join) * k }
+        return
+    }
+    let n = s.mid.len()
+    if !s.thrown || s.y != fy {
+        // Going up or down by one, the row in between is there already.
+        let near = s.thrown && std.f32.abs(fy - s.y) == 1.0
+        if near { std.mem.swap(mut s.over, mut s.under) }
+        if !near || fy < s.y { let v = Vec.filled<f32>(n, 0.0f32); s.throw(fy, mut v.items.slice_mut(0, n)); s.over = move v }
+        if !near || fy > s.y { let v = Vec.filled<f32>(n, 0.0f32); s.throw(fy + 1.0, mut v.items.slice_mut(0, n)); s.under = move v }
+        s.y = fy
+        s.thrown = true
+    }
+    mix_floats(s.over.view_of(), s.under.view_of(), joint(y - fy, s.join), mut s.mid.items.slice_mut(0, n))
+    let w = std.num.min(o.len, s.at.len())
+    add_between(s.mid.view_of(), s.at.view_of()[0..w], s.part.view_of()[0..w], k, mut o[0..w])
+}
+fn mix_floats(a: [f32], b: [f32], k: f32, mut o: [f32]) requires a.len == o.len && b.len == o.len { for i in 0..o.len { o[i] = a[i] + (b[i] - a[i]) * k } }
+@overflow(wrap)
+fn add_between(v: [f32], at: [u32], part: [f32], k: f32, mut o: [f32]) requires at.len == o.len && part.len == o.len {
+    for x in 0..o.len { let i = at[x].to_u64(); let q = v[i..i + 2]; o[x] += (q[0] + (q[1] - q[0]) * part[x]) * k }
+}
+/// Where the middles of `n` pixels look: `(x + 0.5 + from) * k + by`.
+fn looks_of(n: u64, from: f32, k: f32, by: f32) -> Vec<f32> { let o: Vec<f32> = Vec.with_capacity<f32>(n); for x in 0..n { o.push((x.to_u32().to_f32() + 0.5 + from) * k + by) }; o }
+
 /// Layers of bumps, each twice as fine as the last and `keep` as strong. Still from 0 to 1.
-fn layered(x: f32, y: f32, seed: u64, layers: u64, keep: f32) -> f32 {
-    let t: f32 = 0.0
+struct Layers { s: Vec<Strip>, keep: f32 }
+/// `xs` is where each pixel of a row looks on the first layer.
+fn Layers.of(seed: u64, layers: u64, keep: f32, xs: Vec<f32>) -> Layers {
+    let s: Vec<Strip> = []
+    let z: f32 = 1.0
+    for i in 0..layers { let by = 17.3 * i.to_f32(); s.push(Strip.of(seed + i, .None, [x * z + by for x in xs])); z *= 2.0 }
+    Layers { s: move s, keep }
+}
+/// Adds the row at `y`, `much` times.
+fn Layers.add(mut l: Layers, y: f32, much: f32, mut o: [f32]) {
     let all: f32 = 0.0
     let k: f32 = 1.0
+    for _ in 0..l.s.len() { all += k; k *= l.keep }
+    k = 1.0
     let z: f32 = 1.0
-    for i in 0..layers {
-        t += bumps(x * z + 17.3 * i.to_f32(), y * z - 9.1 * i.to_f32(), seed + i) * k
-        all += k
-        k *= keep
+    for i in 0..l.s.len() {
+        l.s[i].add(y * z - 9.1 * i.to_f32(), k / all * much, mut o)
+        k *= l.keep
         z *= 2.0
     }
-    t / all
 }
 
 /// `fractalNoise`: clouds, ridges and strands in grey.
@@ -490,6 +604,43 @@ pub fn Sheet.fractal_noise(mut s: Sheet, o: FractalNoise) {
     let contrast = o.contrast.to_f32()
     let bright = o.brightness.to_f32()
     let k = o.amount.to_f32()
+    if n.join <= 2 && !(n.kind >= 4 && n.kind <= 6) {
+        // Nothing moves the layers, so they come a row at a time.
+        let (now, then): (Vec<Strip>, Vec<Strip>) = ([], [])
+        let z: f32 = 1.0
+        for i in 0..n.layers {
+            let xs = [x * z + 31.7 * i.to_f32() for x in looks_of(s.w, 0.0 - mx, 1.0 / scale, 0.0)]
+            if n.part > 0.0 { then.push(Strip.joined(n.next + i, .None, xs.clone(), n.join)) }
+            now.push(Strip.joined(n.now + i, .None, move xs, n.join))
+            z *= n.finer
+        }
+        let w = s.w
+        let one: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+        s.shade_rows({ y, v => {
+            wipe_floats(mut v)
+            let (all, k, z) = (0.0f32, 1.0f32, 1.0f32)
+            for i in 0..n.layers {
+                let much = if i + 1 == n.layers { k * n.last } else { k }
+                if much <= 0.0 { break }
+                let at = (y - my) / scale * z + 11.9 * i.to_f32()
+                wipe_floats(mut one.items.slice_mut(0, w))
+                now[i].add(at, 1.0 - n.part, mut one.items.slice_mut(0, w))
+                if n.part > 0.0 { then[i].add(at, n.part, mut one.items.slice_mut(0, w)) }
+                n.join_layer(one.view_of()[0..w], much, mut v[0..w])
+                all += much
+                k *= n.keep
+                z *= n.finer
+            }
+            if n.kind != 7 { for x in 0..w { v[x] = v[x] / all } }
+        } }) { _, _, p, m => {
+            let v = sat((m.r - 0.5) * contrast + 0.5 + bright)
+            let g = (if o.invert { 1.0 - v } else { v }) * p.a
+            // Where the picture is clear, nothing is left.
+            p.mix(Px { r: g, g: g, b: g, a: p.a }, k).scale(if p.a > 0.0 { 1.0 } else { 0.0 })
+        } }
+        return
+    }
+    n.throw(stretch([0.0, s.w.to_f32()], 1.0 / scale, 0.0 - mx / scale), stretch([0.0, s.h.to_f32()], 1.0 / scale, 0.0 - my / scale))
     s.shade_own { x, y, p => {
         if p.a <= 0.0 { return Px {} }
         let v = sat((n.at((x - mx) / scale, (y - my) / scale) - 0.5) * contrast + 0.5 + bright)
@@ -499,7 +650,7 @@ pub fn Sheet.fractal_noise(mut s: Sheet, o: FractalNoise) {
 }
 
 /// What a fractal noise needs at every pixel. `kind` and `join` are the places of its options in Remotion's lists.
-struct Clouds { kind: u64, join: u64, layers: u64, last: f32, keep: f32, finer: f32, now: u64, next: u64, part: f32 }
+struct Clouds { kind: u64, join: u64, layers: u64, last: f32, keep: f32, finer: f32, now: u64, next: u64, part: f32, first: Vec<Grid> = [], then: Vec<Grid> = [] }
 fn Clouds.of(o: FractalNoise) -> Clouds {
     let kinds = ["basic", "turbulent-smooth", "turbulent-basic", "turbulent-sharp", "dynamic", "dynamic-twist", "dynamic-progressive", "max", "strings"]
     let joins = ["block", "linear", "soft-linear", "spline"]
@@ -520,6 +671,24 @@ fn Clouds.of(o: FractalNoise) -> Clouds {
     Clouds { kind, join, layers: layers.to_u64(), last: (1.0 - (layers - count)).to_f32(), keep: o.subInfluence.to_f32(), finer: (1.0 / std.f64.max(o.subScaling, 0.1)).to_f32(), now: std.hash.wymix(salt ^ 0x51ED, seeded(a) ^ 0x2545_F491_4F6C_DD1D), next: std.hash.wymix(salt ^ 0x51ED, seeded(b) ^ 0x2545_F491_4F6C_DD1D), part: (t * t * t * (t * (t * 6.0 - 15.0) + 10.0)).to_f32() }
 }
 
+/// Throws the numbers for a stretch beforehand: a grid for each layer, now and at the next turn, and the two that move the others.
+fn Clouds.throw(mut c: Clouds, x: [f32; 2], y: [f32; 2]) {
+    // Styles that move or curve reach a little further.
+    let (wx, wy) = ([x[0] - 1.0, x[1] + 2.0], [y[0] - 1.0, y[1] + 2.0])
+    let z: f32 = 1.0
+    for i in 0..c.layers {
+        let (a, b) = (stretch(wx, z, 31.7 * i.to_f32()), stretch(wy, z, 11.9 * i.to_f32()))
+        c.first.push(Grid.of(c.now + i, .None, a, b))
+        if c.part > 0.0 { c.then.push(Grid.of(c.next + i, .None, a, b)) }
+        z *= c.finer
+    }
+    for i in 0..2u64 {
+        let (a, b) = if i == 0 { (stretch(wx, 1.0, 5.2), stretch(wy, 1.0, 1.3)) } else { (stretch(wx, 1.0, 8.3), stretch(wy, 1.0, 2.8)) }
+        c.first.push(Grid.of(c.now + 90 + i, .None, a, b))
+        if c.part > 0.0 { c.then.push(Grid.of(c.next + 90 + i, .None, a, b)) }
+    }
+}
+
 fn Clouds.at(c: Clouds, x: f32, y: f32) -> f32 {
     let t: f32 = 0.0
     let all: f32 = 0.0
@@ -538,6 +707,16 @@ fn Clouds.at(c: Clouds, x: f32, y: f32) -> f32 {
     }
     if c.kind == 7 { t } else { t / all }
 }
+/// Adds one layer of a row, bent as the style says, or keeps the larger of the two.
+fn Clouds.join_layer(c: Clouds, a: [f32], much: f32, mut o: [f32]) requires a.len == o.len {
+    let kind = c.kind
+    if kind == 7 { for x in 0..o.len { o[x] = most(o[x], a[x] * much) }; return }
+    for x in 0..o.len {
+        let n = a[x]
+        let d = std.f32.abs(2.0 * n - 1.0)
+        o[x] += much * (if kind == 1 { 1.0 - d * d } else if kind == 2 { 1.0 - d } else if kind == 3 { (1.0 - d) * (1.0 - d) } else if kind == 8 { most(1.0 - d * d * 66.7, 0.0) } else { n })
+    }
+}
 /// How each style bends one layer.
 fn Clouds.shaped(c: Clouds, n: f32) -> f32 {
     let d = std.f32.abs(2.0 * n - 1.0)
@@ -545,46 +724,60 @@ fn Clouds.shaped(c: Clouds, n: f32) -> f32 {
 }
 /// Where the moving styles look for layer `i`: pushed about, twisted, or pushed more the finer the layer.
 fn Clouds.moved(c: Clouds, x: f32, y: f32, i: u64) -> (f32, f32) {
-    let a = c.cell(x + 5.2, y + 1.3, 90) - 0.5
-    let b = c.cell(x + 8.3, y + 2.8, 91) - 0.5
+    let a = c.cell(x + 5.2, y + 1.3, c.layers) - 0.5
+    let b = c.cell(x + 8.3, y + 2.8, c.layers + 1) - 0.5
     if c.kind == 5 { let (sn, cs) = std.f32.sin_cos(a * 3.0); return (x * cs - y * sn, x * sn + y * cs) }
     let far: f32 = if c.kind == 6 { 0.25 * i.to_f32() } else { 0.6 }
     (x + a * far, y + b * far)
 }
-/// One layer at this moment.
+/// One layer at this moment. The two after the last are those that move the others.
 fn Clouds.cell(c: Clouds, x: f32, y: f32, i: u64) -> f32 {
-    let a = joined_cells(x, y, c.now + i, c.join)
-    if c.part <= 0.0 { a } else { a + (joined_cells(x, y, c.next + i, c.join) - a) * c.part }
+    let a = joined_cells(x, y, c.first[i], c.join)
+    if c.part <= 0.0 { a } else { a + (joined_cells(x, y, c.then[i], c.join) - a) * c.part }
 }
-fn joined_cells(x: f32, y: f32, seed: u64, join: u64) -> f32 {
-    if join == 2 { return bumps(x, y, seed) }
+fn joined_cells(x: f32, y: f32, g: Grid, join: u64) -> f32 {
+    if join == 2 { return g.bumps(x, y) }
     let fx = std.f32.floor(x)
     let fy = std.f32.floor(y)
-    let i = fx.to_i64()
-    let j = fy.to_i64()
-    if join == 0 { return dice(i, j, seed) }
+    if join == 0 { return g.at(fx, fy) }
     let u = x - fx
     let v = y - fy
     if join == 1 {
-        let a = dice(i, j, seed) * (1.0 - u) + dice(i + 1, j, seed) * u
-        let b = dice(i, j + 1, seed) * (1.0 - u) + dice(i + 1, j + 1, seed) * u
+        let a = g.at(fx, fy) * (1.0 - u) + g.at(fx + 1.0, fy) * u
+        let b = g.at(fx, fy + 1.0) * (1.0 - u) + g.at(fx + 1.0, fy + 1.0) * u
         return a + (b - a) * v
     }
     let r: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
-    for q in 0..4u64 { let w = j + q.to_i64() - 1; r[q] = cubic(dice(i - 1, w, seed), dice(i, w, seed), dice(i + 1, w, seed), dice(i + 2, w, seed), u) }
+    let b = g.block(fx - 1.0, fy - 1.0, 4)
+    for q in 0..4u64 { r[q] = cubic(b[q * 4], b[q * 4 + 1], b[q * 4 + 2], b[q * 4 + 3], u) }
     sat(cubic(r[0], r[1], r[2], r[3], v))
 }
 /// A Catmull-Rom curve from `b` to `c`.
 fn cubic(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))) }
 
-/// A landscape for contours, in pixels of height, as steep on average whatever its `scale`.
-fn land(x: f32, y: f32, scale: f32, detail: f32, smooth: f32, seed: u64) -> f32 {
-    let u = x / scale
-    let v = y / scale
+/// A landscape for contours, in pixels of height, as steep on average whatever its `scale`. A row at a time, with one pixel more on the right.
+struct Land { low: Strip, mid: Strip, fine: Layers, scale: f32, rough: f32 }
+/// For rows of `w` pixels, counted from the middle and moved by `ox`.
+fn Land.of(w: u64, ox: f32, scale: f32, detail: f32, smooth: f32, seed: u64) -> Land {
+    let u = looks_of(w + 1, ox - w.to_f32() / 2.0, 1.0 / scale, 0.0)
     let rough = detail * (1.0 - 0.6 * smooth)
-    let t = bumps(u, v, seed) + bumps(u * 2.0 + 7.7, v * 2.0 - 3.1, seed + 1) * 0.25
-    let fine = if rough <= 0.0 { 0.0 } else { (layered(u * 4.0, v * 4.0, seed + 2, 3, 0.5) - 0.5) * 0.45 * rough }
-    (t + fine) * scale * 1.5
+    Land { low: Strip.of(seed, .None, u.clone()), mid: Strip.of(seed + 1, .None, [x * 2.0 + 7.7 for x in u]), fine: Layers.of(seed + 2, if rough <= 0.0 { 0 } else { 3 }, 0.5, [x * 4.0 for x in u]), scale, rough }
+}
+/// How high it is along the row at `y`.
+fn Land.row(mut l: Land, y: f32, mut o: [f32]) {
+    let v = y / l.scale
+    let k = l.scale * 1.5
+    for x in mut o { x = if l.rough <= 0.0 { 0.0 } else { -0.225 * l.rough * k } }
+    l.low.add(v, k, mut o)
+    l.mid.add(v * 2.0 - 3.1, 0.25 * k, mut o)
+    if l.rough > 0.0 { l.fine.add(v * 4.0, 0.45 * l.rough * k, mut o) }
+}
+/// How high the land is along a row, and how steep: what `shade_rows` asks for. `up` is the row, counted upwards.
+fn Land.slopes(mut l: Land, up: f32, w: u64, mut here: Vec<f32>, mut above: Vec<f32>, mut o: [f32]) requires o.len == w * 4 {
+    l.row(up, mut here.items.slice_mut(0, w + 1))
+    l.row(up + 1.0, mut above.items.slice_mut(0, w + 1))
+    let (h, a) = (here.view_of(), above.view_of())
+    for x in 0..w { o[x] = h[x]; o[w + x] = most(hypot32(h[x + 1] - h[x], a[x] - h[x]), 0.02) }
 }
 
 /// `contourLines`: the height lines of a map.
@@ -599,13 +792,14 @@ pub fn Sheet.contour_lines(mut s: Sheet, o: ContourLines) {
     let smooth = o.smoothness.to_f32()
     let ox = o.offsetX.to_f32()
     let oy = o.offsetY.to_f32()
-    let salt = seeded(o.seed)
-    s.lay_marks(0.0, o.maskToSourceAlpha) { x, y => {
-        let h = land(x + ox, y + oy, scale, detail, smooth, salt)
-        let gx = land(x + ox + 1.0, y + oy, scale, detail, smooth, salt) - h
-        let gy = land(x + ox, y + oy + 1.0, scale, detail, smooth, salt) - h
-        let d = off_line(h, gap) / most(hypot32(gx, gy), 0.02)
-        c.scale(1.0 - smoothstep(most(half - 0.5, 0.0), half + 0.75, d))
+    let hills = Land.of(s.w, ox, scale, detail, smooth, seeded(o.seed))
+    let mask = o.maskToSourceAlpha
+    let (w, my) = (s.w, s.h.to_f32() / 2.0)
+    let here: Vec<f32> = Vec.filled<f32>(w + 1, 0.0f32)
+    let above = here.clone()
+    s.shade_rows({ y, v => hills.slopes(my - y + oy, w, mut here, mut above, mut v) }) { _, _, p, l => {
+        let q = c.scale(1.0 - smoothstep(most(half - 0.5, 0.0), half + 0.75, off_line(l.r, gap) / l.g))
+        p.under(if mask { q.scale(p.a) } else { q })
     } }
 }
 
@@ -622,14 +816,14 @@ pub fn Sheet.liquid_contours(mut s: Sheet, o: LiquidContours) {
     let ox = o.offsetX.to_f32()
     let oy = o.offsetY.to_f32()
     let phase = o.phase.to_f32()
-    let salt = seeded(o.seed)
-    s.lay_marks(0.0, false) { x, y => {
-        let h = land(x + ox, y + oy, scale, detail, 0.0, salt)
-        let gx = land(x + ox + 1.0, y + oy, scale, detail, 0.0, salt) - h
-        let gy = land(x + ox, y + oy + 1.0, scale, detail, 0.0, salt) - h
+    let hills = Land.of(s.w, ox, scale, detail, 0.0, seeded(o.seed))
+    let (w, my) = (s.w, s.h.to_f32() / 2.0)
+    let here: Vec<f32> = Vec.filled<f32>(w + 1, 0.0f32)
+    let above = here.clone()
+    s.shade_rows({ y, v => hills.slopes(my - y + oy, w, mut here, mut above, mut v) }) { _, _, p, l => {
         // How far into the first colour's band this is, in pixels.
-        let d = (0.25 - std.f32.abs(fract(h / gap + phase) - 0.5)) * gap / most(hypot32(gx, gy), 0.02)
-        b.mix(a, smoothstep(0.0 - soft, soft, d))
+        let d = (0.25 - std.f32.abs(fract(l.r / gap + phase) - 0.5)) * gap / l.g
+        p.under(b.mix(a, smoothstep(0.0 - soft, soft, d)))
     } }
 }
 
@@ -669,18 +863,29 @@ pub fn Sheet.burlap(mut s: Sheet, o: Burlap) {
     let c = css(o.color).whole()
     let salt = seeded(o.seed)
     let h = s.h.to_f32()
-    s.shade_own { px, py, p => {
+    let (wide, high) = (stretch([0.0, s.w.to_f32()], 1.0 / size, 0.0), stretch([0.0, h], 1.0 / size, 0.0))
+    let xs = looks_of(s.w, 0.0, 1.0 / size, 0.0)
+    let patches = Layers.of(salt, 3, 0.6, [x / 7.0 for x in xs])
+    let small = Strip.of(salt + 9, .None, [x * 1.7 for x in xs])
+    let w = s.w
+    let (warp, weft) = (Grid.of(salt + 20, .None, wide, high), Grid.of(salt + 21, .None, wide, high))
+    s.shade_rows({ py, v => {
+        wipe_floats(mut v)
+        let y = (h - py) / size
+        patches.add(y / 7.0, 1.0, mut v[0..w])
+        small.add(y * 1.7, 1.0, mut v[w..w * 2])
+    } }) { px, py, p, m => {
         if p.a <= 0.0 { return Px {} }
         let x = px / size
         let y = (h - py) / size
         // Broken fibres shift the strands a little, and patches of the cloth are more open than others.
-        let patch = layered(x / 7.0, y / 7.0, salt, 3, 0.6) - 0.5
-        let near = bumps(x * 1.7, y * 1.7, salt + 9) - 0.5
+        let patch = m.r - 0.5
+        let near = m.g - 0.5
         let dx = off_line(x, 1.0)
         let dy = off_line(y, 1.0)
         let gx = 1.0 - smoothstep(0.0, 0.26, dx)
         let gy = 1.0 - smoothstep(0.0, 0.22, dy)
-        let faint = most(gx * dice(std.f32.floor(x + 0.5).to_i64(), std.f32.floor(y).to_i64(), salt + 20), gy * dice(std.f32.floor(x).to_i64(), std.f32.floor(y + 0.5).to_i64(), salt + 21))
+        let faint = most(gx * warp.at(std.f32.floor(x + 0.5), std.f32.floor(y)), gy * weft.at(std.f32.floor(x), std.f32.floor(y + 0.5)))
         let hole = sat(gx * gy * 0.96 + faint * (0.12 + 0.75 * rough * sat(patch * 3.0 + near)))
         let light = 1.03 + rough * near * 0.1
         let q = p.whole()
@@ -708,15 +913,22 @@ pub fn Sheet.light_leak(mut s: Sheet, o: LightLeak) {
     let (hs, hc) = std.f64.sin_cos(o.hueShift * PI / 180.0)
     let hs = hs.to_f32()
     let hc = hc.to_f32()
-    s.shade_own { x, y, p => {
+    let bend = Layers.of(salt, 2, 0.4, looks_of(s.w, 0.0, 1.6 / w, 0.0))
+    let tint = Strip.of(salt + 5, .None, looks_of(s.w, 0.0, 1.3 / w, 4.0))
+    let row = s.w
+    s.shade_rows({ y, v => {
+        wipe_floats(mut v)
+        bend.add(y / h * 1.1, 1.0, mut v[0..row])
+        tint.add(y / h * 1.3, 1.0, mut v[row..row * 2])
+    } }) { x, y, p, m => {
         let u = x / w
         let v = y / h
         let far = (if left { u } else { 1.0 - u }) * 0.75 + (if low { 1.0 - v } else { v }) * 0.35
-        let warp = (layered(u * 1.6, v * 1.1, salt, 2, 0.4) - 0.5) * 0.9
+        let warp = (m.r - 0.5) * 0.9
         let there = 1.0 - smoothstep(first * 2.1 - 1.05, first * 2.1 - 0.6, far + warp)
         let still = smoothstep(then * 2.1 - 1.05, then * 2.1 - 0.6, far + warp + 0.15)
         let a = there * still
-        let n = bumps(u * 1.3 + 4.0, v * 1.3, salt + 5)
+        let n = m.g
         // From olive through orange to a clear yellow.
         let c = Px { r: 0.70 + 0.3 * sat(n * 1.6), g: 0.59 + 0.4 * smoothstep(0.85, 1.0, n), b: 0.14 - 0.05 * n, a: 1.0 }
         p.under(c.spun(hs, hc).scale(a))
@@ -753,18 +965,34 @@ pub fn Sheet.paper(mut s: Sheet, o: Paper) {
     let sink = 0.14 * std.f32.pow(contrast, 0.45)
     let mx = s.w.to_f32() / 2.0
     let my = s.h.to_f32() / 2.0
-    s.shade_own { px, py, p => {
-        if p.a <= 0.0 { return Px {} }
-        let x = px - mx
+    let w = s.w
+    let xs = looks_of(w, 0.0 - mx, 1.0, 0.0)
+    let (grit, pit) = (Strip.of(salt + 1, .None, looks_of(w, 0.0, 1.0 / 1.5, 0.0)), Strip.of(salt + 1, .None, looks_of(w, 0.0, 1.0 / 1.5, 0.7)))
+    let threads = Strip.of(salt + 2, .None, [x / strand for x in xs])
+    let worn = Layers.of(salt + 5, 2, 0.5, [x / unit for x in xs])
+    let (cx, cy) = (stretch([0.0 - mx, mx], 1.0 / crease, 0.0), stretch([0.0 - my, my], 1.0 / crease, 0.0))
+    let (cells, others) = (Grid.of(salt + 3, .None, cx, cy), Grid.of(salt + 4, .None, cx, cy))
+    let one: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    // How light every pixel of a row is.
+    s.shade_rows({ py, v => {
         let y = my - py
-        let lit: f32 = 0.0
-        if rough > 0.0 { lit += (bumps(px / 1.5, py / 1.5, salt + 1) - bumps(px / 1.5 + 0.7, py / 1.5 + 0.7, salt + 1)) * 0.13 * rough }
-        if fiber > 0.0 { lit += (std.f32.abs(bumps(x / strand, y / strand, salt + 2) - 0.5) * 2.0 - 0.38) * 0.3 * fiber }
-        if crumples > 0.0 { lit += crumpled(x / crease, y / crease, salt + 3) * 0.11 * crumples }
-        if folds > 0.0 { lit += folded(lines, x / unit, y / unit) * 0.17 * folds }
-        if drops > 0.0 { lit += speck(x / 9.0, y / 9.0, salt + 4) * 0.2 * drops }
-        if fade > 0.0 { lit *= 1.0 - fade * smoothstep(0.3, 0.7, layered(x / unit, y / unit, salt + 5, 2, 0.5)) }
-        lit *= strong
+        wipe_floats(mut v)
+        if rough > 0.0 { grit.add(py / 1.5, 0.13 * rough, mut v[0..w]); pit.add(py / 1.5 + 0.7, -0.13 * rough, mut v[0..w]) }
+        if fiber > 0.0 {
+            wipe_floats(mut one.items.slice_mut(0, w))
+            threads.add(y / strand, 1.0, mut one.items.slice_mut(0, w))
+            for x in 0..w { v[x] += (std.f32.abs(one[x] - 0.5) * 2.0 - 0.38) * 0.3 * fiber }
+        }
+        if crumples > 0.0 { for x in 0..w { v[x] += crumpled(xs[x] / crease, y / crease, cells, others) * 0.11 * crumples } }
+        if folds > 0.0 { add_folds(lines, xs.view_of()[0..w], y / unit, unit, 0.17 * folds, mut one.items.slice_mut(0, w), mut v[0..w]) }
+        if drops > 0.0 { for x in 0..w { v[x] += speck(xs[x] / 9.0, y / 9.0, salt + 4) * 0.2 * drops } }
+        if fade > 0.0 {
+            wipe_floats(mut one.items.slice_mut(0, w))
+            worn.add(y / unit, 1.0, mut one.items.slice_mut(0, w))
+            for x in 0..w { v[x] *= 1.0 - fade * smoothstep(0.3, 0.7, one[x]) }
+        }
+    } }) { _, _, p, m => {
+        let lit = m.r * strong
         let q = p.whole()
         // Light places take the front colour and dark ones the back colour, and all of it gets a little darker.
         let up = most(lit, 0.0)
@@ -788,31 +1016,41 @@ fn fold_lines(count: f64, seed: u64) -> Vec<[f32; 4]> {
     }
     o
 }
-/// Each fold is bright right beside its line and fades away on one side.
-fn folded(lines: Vec<[f32; 4]>, x: f32, y: f32) -> f32 {
-    let t: f32 = 0.0
+/// Each fold is bright right beside its line and fades away on one side. Only the nearest one shows, so it's enough to know how far that is.
+fn add_folds(lines: Vec<[f32; 4]>, xs: [f32], y: f32, unit: f32, k: f32, mut near: [f32], mut o: [f32]) requires xs.len == o.len && near.len == o.len {
+    for x in mut near { x = 1000.0 }
     for l in lines {
-        let d = (x - l[0]) * l[2] + (y - l[1]) * l[3]
-        if d > 0.0 { t = most(t, std.f32.exp(-d * 1.8)) }
+        let (px, nx, off) = (l[0], l[2], (y - l[1]) * l[3])
+        for x in 0..o.len { let d = (xs[x] / unit - px) * nx + off; near[x] = if d > 0.0 && d < near[x] { d } else { near[x] } }
     }
-    t
+    // 1.8 for a base of e is this much for a base of 2. Past 40 nothing is left.
+    for x in 0..o.len { o[x] += exp32(0.0 - least(near[x], 40.0) * 2.5968511) * k }
 }
 /// Light and shade along the edges between cells of random shapes.
-fn crumpled(x: f32, y: f32, seed: u64) -> f32 {
-    let i = std.f32.floor(x).to_i64()
-    let j = std.f32.floor(y).to_i64()
-    let a: f32 = 9.0
-    let b: f32 = 9.0
+fn crumpled(x: f32, y: f32, across: Grid, down: Grid) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    // Squares compare the same, and only the two nearest need a root.
+    let a: f32 = 81.0
+    let b: f32 = 81.0
     let side: f32 = 0.0
-    for q in 0..9u64 {
-        let n = i + (q % 3).to_i64() - 1
-        let m = j + (q / 3).to_i64() - 1
-        let dx = n.to_f32() + dice(n, m, seed) - x
-        let dy = m.to_f32() + dice(n, m, seed + 1) - y
-        let d = hypot32(dx, dy)
-        if d < a { b = a; a = d; side = if dx + dy > 0.0 { 1.0 } else { -1.0 } } else if d < b { b = d }
+    // The nine cells around this one. Both grids are the same size.
+    let (gx, gy) = (i - 1.0 - across.x0, j - 1.0 - across.y0)
+    let ready = gx >= 0.0 && gy >= 0.0 && gx + 3.0 <= across.w && gy + 3.0 <= across.h
+    let at = if ready { floor32(gy).0.to_u64() * across.row + floor32(gx).0.to_u64() } else { 0u64 }
+    for m in 0..3u64 {
+        let k = at + m * across.row
+        let cy = j + side32(m) - 1.0
+        for n in 0..3u64 {
+            let cx = i + side32(n) - 1.0
+            let (p, q) = if ready { (across.v[k + n], down.v[k + n]) } else { (across.at(cx, cy), down.at(cx, cy)) }
+            let dx = cx + p - x
+            let dy = cy + q - y
+            let d = dx * dx + dy * dy
+            if d < a { b = a; a = d; side = if dx + dy > 0.0 { 1.0 } else { -1.0 } } else if d < b { b = d }
+        }
     }
-    std.f32.exp((a - b) * 14.0) * side
+    exp32(most((std.f32.sqrt(a) - std.f32.sqrt(b)) * 20.197730, -120.0)) * side
 }
 /// Small specks, a few in every hundred places.
 fn speck(x: f32, y: f32, seed: u64) -> f32 {
@@ -838,30 +1076,65 @@ pub fn Sheet.shrinkwrap(mut s: Sheet, o: Shrinkwrap) {
     let salt = seeded(o.seed)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
-    s.shade { from, x, y, p => {
-        let a = wrinkle(x, y, tight, phase, salt)
-        let gx = wrinkle(x + 2.0, y, tight, phase, salt) - a
-        let gy = wrinkle(x, y + 2.0, tight, phase, salt) - a
+    let n = s.w
+    let folds = Wrinkles.of(w, h, tight, phase, salt)
+    let ways = Layers.of(salt, 3, 0.5, looks_of(n + 2, 0.0, tight * 0.5, 0.0))
+    let patches = Strip.of(salt + 7, .None, looks_of(n, 0.0, tight * 0.8, 0.0))
+    // The ridges on three rows, since a slope takes two rows further down. `done` is how many rows there are so far.
+    let ridge: Vec<f32> = Vec.filled<f32>((n + 2) * 3, 0.0f32)
+    let done: u64 = 0
+    let from = s.copy_of()
+    s.shade_rows({ y, v => {
+        let at = y.to_u64()
+        while done < at + 3 {
+            let q = done % 3 * (n + 2)
+            folds.row(mut ways, done.to_u32().to_f32() + 0.5, mut ridge.items.slice_mut(q, q + n + 2))
+            done += 1
+        }
+        let (a, b) = (at % 3 * (n + 2), (at + 2) % 3 * (n + 2))
+        wipe_floats(mut v)
+        for x in 0..n {
+            let here = ridge[a + x]
+            v[x] = here
+            v[n * 2 + x] = ridge[a + x + 2] - here
+            v[n * 3 + x] = ridge[b + x] - here
+        }
+        patches.add(y * tight * 0.8, 1.0, mut v[n..n * 2])
+    } }) { x, y, p, m => {
+        // How high the ridge is, and its slope.
+        let (a, gx, gy) = (m.r, m.b, m.a)
         let q = from.at((x + gx * push * 4.0) / w, (y + gy * push * 4.0) / h)
         // Ridges glint in patches.
-        let patch = smoothstep(0.3, 0.8, bumps(x * tight * 0.8, y * tight * 0.8, salt + 7))
+        let patch = smoothstep(0.3, 0.8, m.g)
         let rim = 1.0 + edge * 0.4 * smoothstep(0.7, 1.0, most(std.f32.abs(x / w * 2.0 - 1.0), std.f32.abs(y / h * 2.0 - 1.0)))
-        let glint = sat(std.f32.pow(a, 3.0) * patch * rim * shine * 0.72)
+        let glint = sat(a * a * a * patch * rim * shine * 0.72)
         let shade = 1.0 - 0.03 * (1.0 - a)
         let c = Px { r: q.r * shade, g: q.g * shade, b: q.b * shade, a: q.a }
         p.mix(Px { r: c.r + (c.a - c.r) * glint, g: c.g + (c.a - c.g) * glint, b: c.b + (c.a - c.b) * glint, a: c.a }, k)
     } }
 }
 /// Two sets of thin ridges from 0 to 1 that cross and wander.
-fn wrinkle(x: f32, y: f32, tight: f32, phase: f32, seed: u64) -> f32 {
-    let u = x * tight
-    let v = y * tight
-    let bend = (layered(u * 0.5, v * 0.5 + phase * 0.2, seed, 3, 0.5) - 0.5) * 9.0
-    let a = 0.5 + 0.5 * std.f32.sin((u * 0.7 + v * 1.5) * 3.0 + bend + phase)
-    let b = 0.5 + 0.5 * std.f32.sin((u * 2.2 - v * 0.8) * 3.0 + bend * 1.3)
-    // Fine streaks along the ridges.
-    let fine = bumps(u * 1.2 + bend * 0.3, v * 7.0 + bend, seed + 3)
-    sat((a * 0.55 + b * 0.55) * (0.6 + 0.6 * fine))
+struct Wrinkles { tight: f32, phase: f32, streaks: Grid }
+fn Wrinkles.of(w: f32, h: f32, tight: f32, phase: f32, seed: u64) -> Wrinkles {
+    let (u, v) = ((w + 2.0) * tight, (h + 2.0) * tight)
+    // The ridges wander by up to 4.5, and the streaks go with them.
+    Wrinkles { tight, phase, streaks: Grid.of(seed + 3, .None, [-1.35, u * 1.2 + 1.35], [-4.5, v * 7.0 + 4.5]) }
+}
+/// The ridges along a row.
+fn Wrinkles.row(w: Wrinkles, mut ways: Layers, y: f32, mut o: [f32]) {
+    wipe_floats(mut o)
+    // The noise the ridges follow.
+    ways.add(y * w.tight * 0.5 + w.phase * 0.2, 1.0, mut o)
+    let v = y * w.tight
+    for i in 0..o.len {
+        let u = (i.to_u32().to_f32() + 0.5) * w.tight
+        let bend = (o[i] - 0.5) * 9.0
+        let a = 0.5 + 0.5 * sin32((u * 0.7 + v * 1.5) * 3.0 + bend + w.phase)
+        let b = 0.5 + 0.5 * sin32((u * 2.2 - v * 0.8) * 3.0 + bend * 1.3)
+        // Fine streaks along the ridges.
+        let fine = w.streaks.bumps(u * 1.2 + bend * 0.3, v * 7.0 + bend)
+        o[i] = sat((a * 0.55 + b * 0.55) * (0.6 + 0.6 * fine))
+    }
 }
 
 fn Sheet.pattern_effect(mut s: Sheet, name: str, o: Options) -> bool {

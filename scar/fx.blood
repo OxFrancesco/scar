@@ -115,6 +115,18 @@ fn exp32(x: f32) -> f32 {
 @inline(always)
 fn pow32(x: f32, y: f32) -> f32 { exp32(y * log32(x)) }
 
+/// The sine of an angle up to a few thousand turns, to about six digits.
+@inline(always)
+fn sin32(x: f32) -> f32 {
+    let q = x * 0.15915494
+    let a = q - std.f32.floor(q + 0.5)
+    // Beyond a quarter turn it comes back the way it went.
+    let b = if a > 0.25 { 0.5 - a } else if a < -0.25 { -0.5 - a } else { a }
+    let t = b * 6.2831853
+    let z = t * t
+    t * (1.0 + z * (-0.16666667 + z * (0.0083333333 + z * (-0.00019841270 + z * (0.0000027557319 - z * 0.000000025052108)))))
+}
+
 // ---- between frames and sheets
 
 /// Takes the picture off the frame as RGBA. On the dry run it stays empty and only takes notes.
@@ -320,6 +332,32 @@ pub fn Sheet.shade_own(mut s: Sheet, how: (f32, f32, Px) -> Px) {
         let fy = y.to_u32().to_f32() + 0.5
         for x in 0..w {
             let q = how(x.to_u32().to_f32() + 0.5, fy, Px { r: r[x], g: g[x], b: b[x], a: a[x] })
+            r[x] = q.r
+            g[x] = q.g
+            b[x] = q.b
+            a[x] = q.a
+        }
+        join_row(r, g, b, a, mut line)
+    }
+}
+/// The same with up to four numbers more for every pixel, worked out a row at a time: `row` gets the middle of the row and fills them in, all
+/// of the first ones, then all of the second, and so on. `how` gets them last, as the parts of a `Px`.
+@inline(always)
+fn Sheet.shade_rows(mut s: Sheet, row: (f32, mut [f32]) -> (), how: (f32, f32, Px, Px) -> Px) {
+    let w = s.w
+    let vr: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let (vg, vb, va) = (vr.clone(), vr.clone(), vr.clone())
+    let more: Vec<f32> = Vec.filled<f32>(w * 4, 0.0f32)
+    for y in 0..s.h {
+        let fy = y.to_u32().to_f32() + 0.5
+        let four = more.items.slice_mut(0, w * 4)
+        row(fy, mut four)
+        let (m0, m1, m2, m3) = (four[0..w], four[w..w * 2], four[w * 2..w * 3], four[w * 3..w * 4])
+        let line = s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4)
+        let (r, g, b, a) = (vr.items.slice_mut(0, w), vg.items.slice_mut(0, w), vb.items.slice_mut(0, w), va.items.slice_mut(0, w))
+        part_row(line, mut r, mut g, mut b, mut a)
+        for x in 0..w {
+            let q = how(x.to_u32().to_f32() + 0.5, fy, Px { r: r[x], g: g[x], b: b[x], a: a[x] }, Px { r: m0[x], g: m1[x], b: m2[x], a: m3[x] })
             r[x] = q.r
             g[x] = q.g
             b[x] = q.b

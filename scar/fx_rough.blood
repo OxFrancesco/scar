@@ -14,50 +14,89 @@ fn chance(seed: u64, a: i64, b: i64, c: i64) -> f32 {
 fn bits_of(x: i64) -> u64 { if x < 0 { (0 - x).to_u64() * 2 + 1 } else { x.to_u64() * 2 } }
 
 /// Smooth noise from -1 to 1, with a new value at every whole place.
-fn soft_noise(seed: u64, x: f32, y: f32) -> f32 {
+@inline
+fn Grid.soft(g: Grid, x: f32, y: f32) -> f32 {
     let ix = std.f32.floor(x)
     let iy = std.f32.floor(y)
     let a = smoothstep(0.0, 1.0, x - ix)
     let b = smoothstep(0.0, 1.0, y - iy)
-    let i = ix.to_i64()
-    let j = iy.to_i64()
-    let t = chance(seed, i, j, 0) * (1.0 - a) + chance(seed, i + 1, j, 0) * a
-    let u = chance(seed, i, j + 1, 0) * (1.0 - a) + chance(seed, i + 1, j + 1, 0) * a
+    let q = g.four(ix, iy)
+    let t = q[0] * (1.0 - a) + q[1] * a
+    let u = q[2] * (1.0 - a) + q[3] * a
     (t * (1.0 - b) + u * b) * 2.0 - 1.0
 }
+/// A grid for each layer of `layered_noise`, for places from 0 to `x` and `y`.
+fn soft_layers(seed: u64, x: f32, y: f32, layers: u64) -> Vec<Grid> {
+    let o: Vec<Grid> = []
+    let f = 1.0f32
+    for i in 0..layers { o.push(Grid.of(seed + i, .Some(0), [0.0, x * f], [0.0, y * f])); f *= 2.0 }
+    o
+}
 /// Layers of it, each half the size and half as strong.
-fn layered_noise(seed: u64, x: f32, y: f32, layers: u64) -> f32 {
+fn layered_noise(g: Vec<Grid>, x: f32, y: f32) -> f32 {
     let sum = 0.0f32
     let all = 0.0f32
     let k = 1.0f32
     let f = 1.0f32
-    for i in 0..layers { sum += soft_noise(seed + i, x * f, y * f) * k; all += k; k /= 2.0; f *= 2.0 }
+    for q in g { sum += q.soft(x * f, y * f) * k; all += k; k /= 2.0; f *= 2.0 }
     sum / all
 }
 
-/// Slopes at whole places, blended: Ken Perlin's noise. `turns` is how many steps of `z` come round again, or 0 for never.
-fn slope_noise(seed: u64, x: f32, y: f32, z: f32, turns: i64) -> f32 {
-    let fx = std.f32.floor(x)
-    let fy = std.f32.floor(y)
-    let fz = std.f32.floor(z)
-    let (px, py, pz) = (x - fx, y - fy, z - fz)
-    let (a, b, c) = (fade5(px), fade5(py), fade5(pz))
-    let sum = 0.0f32
-    for i in 0..8u64 {
-        let ox = (i % 2).to_f32()
-        let oy = (i / 2 % 2).to_f32()
-        let oz = (i / 4).to_f32()
-        let k = (if ox > 0.0 { a } else { 1.0 - a }) * (if oy > 0.0 { b } else { 1.0 - b }) * (if oz > 0.0 { c } else { 1.0 - c })
-        if k <= 0.0 { continue }
-        let layer = fz.to_i64() + oz.to_i64()
-        if turns > 0 { layer = ((layer % turns) + turns) % turns }
-        let r = (chance(seed, fx.to_i64() + ox.to_i64(), fy.to_i64() + oy.to_i64(), layer) * 12.0).to_u64()
-        let s = if r % 2 == 0 { 1.0f32 } else { -1.0f32 }
-        let t = if r / 2 % 2 == 0 { 1.0f32 } else { -1.0f32 }
-        let (dx, dy, dz) = (px - ox, py - oy, pz - oz)
-        sum += k * (if r < 4 { dx * s + dy * t } else if r < 8 { dx * s + dz * t } else { dy * s + dz * t })
+/// Slopes at whole places, blended: Ken Perlin's noise, for whole rows. `near` and `next` are the layers on either side of the moment, and `pz`
+/// how far it is from the first. `part` is how far each pixel is past the place on its left, and `ease` how much of the place on its right it takes.
+struct Slopes { near: Grid, next: Grid, pz: f32, cols: Vec<f32>, at: Vec<u32>, part: Vec<f32>, ease: Vec<f32>, flat: Vec<f32>, lean: Vec<f32> }
+fn Slopes.of(seed: u64, first: i64, second: i64, pz: f32, xs: Vec<f32>, y: [f32; 2]) -> Slopes {
+    let (lo, hi) = (3.0e30f32, -3.0e30f32)
+    for x in xs { lo = least(lo, x); hi = most(hi, x) }
+    let s = Slopes { near: Grid.of(seed, .Some(first), [lo, hi], y), next: Grid.of(seed, .Some(second), [lo, hi], y), pz, cols: [], at: [], part: [], ease: [], flat: [], lean: [] }
+    let x0 = std.f32.floor(lo)
+    let wide = std.f32.floor(hi) - x0 + 2.0
+    // With more places on a row than pixels ask for, every pixel gets two of its own.
+    let own = !(wide <= xs.len().to_f32() * 2.0 + 64.0)
+    if !own { for i in 0..wide.to_u64() { s.cols.push(x0 + side32(i)) } }
+    for x in xs {
+        let f = std.f32.floor(x)
+        if own { s.at.push(s.cols.len().to_u32()); s.cols.push(f); s.cols.push(f + 1.0) } else { s.at.push(floor32(f - x0).0) }
+        s.part.push(x - f)
+        s.ease.push(fade5(x - f))
     }
-    sum
+    s.flat = Vec.filled<f32>(s.cols.len(), 0.0f32)
+    s.lean = s.flat.clone()
+    s
+}
+/// Adds the row at `y`, `k` times.
+fn Slopes.add(mut s: Slopes, y: f32, k: f32, mut o: [f32]) {
+    let fy = std.f32.floor(y)
+    let py = y - fy
+    let (b, c) = (fade5(py), fade5(s.pz))
+    // On one row every place adds up to a height and a slope sideways.
+    for i in 0..s.flat.len() {
+        let (h, d) = (0.0f32, 0.0f32)
+        for q in 0..4u64 {
+            let (oy, oz) = ((q & 1).to_u32().to_f32(), (q >> 1).to_u32().to_f32())
+            let much = (if q & 1 == 1 { b } else { 1.0 - b }) * (if q >> 1 == 1 { c } else { 1.0 - c })
+            if much <= 0.0 { continue }
+            let v = if q >> 1 == 1 { s.next.at(s.cols[i], fy + oy) } else { s.near.at(s.cols[i], fy + oy) }
+            let r = floor32(v * 12.0).0
+            let m = if r & 1 == 0 { much } else { 0.0 - much }
+            let n = if r & 2 == 0 { much } else { 0.0 - much }
+            let (dy, dz) = (py - oy, s.pz - oz)
+            if r < 4 { d += m; h += dy * n } else if r < 8 { d += m; h += dz * n } else { h += dy * m + dz * n }
+        }
+        s.flat[i] = h
+        s.lean[i] = d
+    }
+    let w = std.num.min(o.len, s.at.len())
+    lean_row(s.flat.view_of(), s.lean.view_of(), s.at.view_of()[0..w], s.part.view_of()[0..w], s.ease.view_of()[0..w], k, mut o[0..w])
+}
+@overflow(wrap)
+fn lean_row(h: [f32], d: [f32], at: [u32], part: [f32], ease: [f32], k: f32, mut o: [f32]) requires at.len == o.len && part.len == o.len && ease.len == o.len {
+    for x in 0..o.len {
+        let i = at[x].to_u64()
+        let (p, q) = (h[i..i + 2], d[i..i + 2])
+        let l = p[0] + q[0] * part[x]
+        o[x] += (l + (p[1] + q[1] * (part[x] - 1.0) - l) * ease[x]) * k
+    }
 }
 fn fade5(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
 
@@ -81,12 +120,14 @@ pub fn Sheet.noise_displacement(mut s: Sheet, o: NoiseDisplacement) {
     let blurs = o.blur > 0.0
     let soft = if blurs { s.copy_of() } else { Sheet { w: s.w, h: s.h, px: [], plan: false, mark: 0 } }
     if blurs { soft.smear(o.blur, true, true) }
+    let (gx, gy) = ([0.0f32, w / grain], [0.0f32, h / grain])
+    let (sideways, down) = (Grid.of(seed, .Some(0), gx, gy), Grid.of(seed + 77, .Some(0), gx, gy))
     s.shade { from, x, y, p => {
         let d = hypot32(x - cx, y - cy)
         if d >= r { p } else {
             let m = if f > 0.0 { smoothstep(0.0, f, r - d) } else { 1.0 }
-            let dx = (soft_noise(seed, x / grain, y / grain) * far + cs * bias) * m
-            let dy = (soft_noise(seed + 77, x / grain, y / grain) * far + sn * bias) * m
+            let dx = (sideways.soft(x / grain, y / grain) * far + cs * bias) * m
+            let dy = (down.soft(x / grain, y / grain) * far + sn * bias) * m
             let sum = Px {}
             let all = 0.0f32
             for i in 0..n {
@@ -125,7 +166,29 @@ pub fn Sheet.turbulent_displace(mut s: Sheet, o: TurbulentDisplace) {
     let top = pin == "all" || pin == "horizontal" || pin == "top"
     let bottom = pin == "all" || pin == "horizontal" || pin == "bottom"
     let sloped = kind == "bulge" || kind == "twist"
-    s.shade { from, x, y, _ => {
+    // Along the slope of the noise, or across it, takes how high it is a little to each side.
+    let e = if sloped { r.size * 0.02 } else { 0.0f32 }
+    let n = s.w
+    let here = r.layers_at(n, h, 0.0, 0)
+    let (left_of, right_of) = (r.layers_at(if sloped { n } else { 0 }, h, 0.0 - e, 0), r.layers_at(if sloped { n } else { 0 }, h, e, 0))
+    let two = !sloped && kind != "horizontal" && kind != "cross"
+    let other = r.layers_at(if two { n } else { 0 }, h, 0.0, 5000)
+    let bulge = kind == "bulge"
+    let from = s.copy_of()
+    s.shade_rows({ y, v => {
+        wipe_floats(mut v)
+        if sloped {
+            let k = 0.15f32 / 0.04
+            r.row(mut right_of, y, k, mut v[0..n])
+            r.row(mut left_of, y, 0.0 - k, mut v[0..n])
+            r.row(mut here, y + e, k, mut v[n..n * 2])
+            r.row(mut here, y - e, 0.0 - k, mut v[n..n * 2])
+            if !bulge { for x in 0..n { let (a, b) = (v[x], v[n + x]); v[x] = 0.0 - b; v[n + x] = a } }
+        } else {
+            if kind != "vertical" { r.row(mut here, y, 1.0, mut v[0..n]) }
+            if two { r.row(mut other, y, 1.0, mut v[n..n * 2]) } else if kind == "cross" { for x in 0..n { v[n + x] = v[x] } }
+        }
+    } }) { x, y, _, d => {
         // Pinned edges hold the picture still, and let go a little further in.
         let near = edge
         if left { near = std.num.min(near, x) }
@@ -133,39 +196,38 @@ pub fn Sheet.turbulent_displace(mut s: Sheet, o: TurbulentDisplace) {
         if top { near = std.num.min(near, y) }
         if bottom { near = std.num.min(near, h - y) }
         let m = k * near / edge
-        let (dx, dy) = if sloped {
-            // Along the slope of the noise, or across it.
-            let e = r.size * 0.02
-            let gx = (r.at(x + e, y, 0) - r.at(x - e, y, 0)) / 0.04 * 0.15
-            let gy = (r.at(x, y + e, 0) - r.at(x, y - e, 0)) / 0.04 * 0.15
-            if kind == "bulge" { (gx, gy) } else { (0.0 - gy, gx) }
-        } else {
-            let a = if kind == "vertical" { 0.0f32 } else { r.at(x, y, 0) }
-            (a, if kind == "horizontal" { 0.0f32 } else if kind == "cross" { a } else { r.at(x, y, 5000) })
-        }
-        let u = (x + dx * m) / w
-        let v = (y + dy * m) / h
+        let u = (x + d.r * m) / w
+        let v = (y + d.g * m) / h
         if locked { from.at(u, v) } else { from.inside(u, v) }
     } }
 }
-fn Rolling.at(r: Rolling, x: f32, y: f32, other: u64) -> f32 {
-    let sum = 0.0f32
-    let all = 0.0f32
-    let k = 1.0f32
+/// The layer of the noise that comes at step `l` of its evolution.
+fn Rolling.turned(r: Rolling, l: i64) -> i64 { if r.turns > 0 { ((l % r.turns) + r.turns) % r.turns } else { l } }
+/// Its layers for rows of `n` pixels that look `off` to the side. `other` is added to the seed.
+fn Rolling.layers_at(r: Rolling, n: u64, h: f32, off: f32, other: u64) -> Vec<Slopes> {
+    let o: Vec<Slopes> = []
+    if n == 0 { return o }
     let f = 1.0f32 / r.size
-    let left = r.layers
-    let i: u64 = 0
-    while left > 0.0 {
-        // A part of a layer comes in gently.
-        let part = k * std.num.min(left, 1.0)
-        sum += slope_noise(r.seed * 131 + other + i, (x - r.ox) * f, (y - r.oy) * f, r.z, r.turns) * part
-        all += part
-        k *= r.less
+    let fz = std.f32.floor(r.z).to_i64()
+    for i in 0..std.f32.ceil(r.layers).to_u64() {
+        o.push(Slopes.of(r.seed * 131 + other + i, r.turned(fz), r.turned(fz + 1), r.z - std.f32.floor(r.z), looks_of(n, off - r.ox, f, 0.0), stretch([-2.0 - r.size * 0.02, h + 2.0 + r.size * 0.02], f, 0.0 - r.oy * f)))
         f *= 2.0
-        left -= 1.0
-        i += 1
     }
-    sum / all
+    o
+}
+/// Adds the row at `y`, `k` times.
+fn Rolling.row(r: Rolling, mut v: Vec<Slopes>, y: f32, k: f32, mut o: [f32]) {
+    let all = 0.0f32
+    let much = 1.0f32
+    // A part of a layer comes in gently.
+    for i in 0..v.len() { all += much * least(r.layers - side32(i), 1.0); much *= r.less }
+    much = 1.0
+    let f = 1.0f32 / r.size
+    for i in 0..v.len() {
+        v[i].add((y - r.oy) * f, much * least(r.layers - side32(i), 1.0) / all * k, mut o)
+        much *= r.less
+        f *= 2.0
+    }
 }
 
 /// `roughenEdges`: frays the outline of what's on a see-through picture.
@@ -182,11 +244,12 @@ pub fn Sheet.roughen_edges(mut s: Sheet, o: RoughenEdges) {
     let seed = std.hash.wyhash(std.bytes.of_str("${o.seed}").view_of(), 23)
     let w = s.w.to_f32()
     let h = s.h.to_f32()
+    let (sideways, down) = (soft_layers(seed, w / cell, h / cell, 3), soft_layers(seed + 901, w / cell, h / cell, 3))
     s.shade { from, x, y, p => {
         let c = close[y.to_u32().to_u64() * wide + x.to_u32().to_u64()].to_f32() / 255.0
         if c <= 0.004 || c >= 0.996 { p } else {
-            let dx = layered_noise(seed, x / cell, y / cell, 3) * far
-            let dy = layered_noise(seed + 901, x / cell, y / cell, 3) * far
+            let dx = layered_noise(sideways, x / cell, y / cell) * far
+            let dy = layered_noise(down, x / cell, y / cell) * far
             from.inside((x + dx) / w, (y + dy) / h)
         }
     } }
@@ -206,9 +269,10 @@ pub fn Sheet.film_burn(mut s: Sheet, o: FilmBurnEffect) {
     let far = hypot32(std.num.max(cx, w - cx), std.num.max(cy, h - cy))
     let cell = std.num.min(w, h) * 0.17
     let seed = std.num.max(o.seed, 0.0).to_u64() * 977 + 5
+    let holes = soft_layers(seed, w / cell, h / cell, 4)
     s.shade_own { x, y, c => {
         // How much longer this place has. The middle goes first.
-        let left = 0.345 + 0.155 * hypot32(x - cx, y - cy) / far + 0.28 * layered_noise(seed, x / cell, y / cell, 4) - p
+        let left = 0.345 + 0.155 * hypot32(x - cx, y - cy) / far + 0.28 * layered_noise(holes, x / cell, y / cell) - p
         if left <= 0.0 { Px {} } else {
             let char_ = 0.145 + 0.855 * smoothstep(0.1, 0.3, left)
             let there = smoothstep(0.02, 0.105, left)
