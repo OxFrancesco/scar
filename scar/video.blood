@@ -47,8 +47,9 @@ fn Frame.add_feed(mut f: Frame, path: str) -> u64 needs { Native } fails { Refus
     f.feeds.len() - 1
 }
 
-/// One reader feeds every core, and two threads hold 4K footage back. More than six only cost memory.
-fn most_eyes() -> u64 needs { Native } { std.num.clamp(Native.cores().to_u64() * 3 / 8, 2, 6) }
+/// One reader feeds every core, and two threads hold 4K footage back. More than six only cost memory. This is for H.265, and `scar_video_open` takes
+/// fewer for what's quicker to decode.
+fn most_eyes() -> u64 needs { Native } { std.num.clamp(Native.cores().to_u64() * 5 / 8, 2, 6) }
 fn open_video(path: str, eyes: u64) -> i64 needs { Native } fails { Refused } {
     let p = std.bytes.of_str(path)
     let h = Native.video_open(p.view_of(), (if eyes > 0 { eyes } else { most_eyes() }).to_i32())

@@ -212,6 +212,7 @@ static void video_free(Video *v) {
 }
 
 static int only_reader(void), lined_up(void);
+uint32_t scar_cores(void);
 // `threads` is the most it may use, for large footage that one reader decodes for everybody.
 int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads) {
   char *p = checked_text(path, n, 0); if (!p) return -1;
@@ -246,6 +247,9 @@ int64_t scar_video_open(const uint8_t *path, size_t n, int32_t threads) {
   avcodec_parameters_to_context(v->c, s->codecpar);
   // Each thread costs about three pictures of memory. Up to Full HD two keep up with the encoders.
   if (threads > 2 && (!only_reader() || (int64_t)s->codecpar->width * s->codecpar->height <= 1920 * 1088)) threads = 2;
+  // Only H.265 takes so long that the encoder waits for it.
+  int fewer = (int)scar_cores() * 3 / 8 > 2 ? (int)scar_cores() * 3 / 8 : 2;
+  if (threads > fewer && s->codecpar->codec_id != AV_CODEC_ID_HEVC) threads = fewer;
   v->c->thread_count = threads > 0 ? threads : 1;
   v->c->pkt_timebase = s->time_base;
   if ((e = avcodec_open2(v->c, dec, NULL)) < 0) {
