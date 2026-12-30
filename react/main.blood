@@ -151,6 +151,7 @@ fn run() needs { Js, scar.Native, std.sys.Host } fails { scar.Refused, std.json.
     let db = std.bytes.of_str("$dir/cache")
     if Js.store_open(db.view_of(), hands.to_u32(), last + 2 + hands * 2) < 0 { fail scar.Refused { why: "cannot make the store in $dir/cache" } }
     let shared = scar.Native.shared()
+    let _ = ask(mut p, "ready", "")?
     if hands < 2 { draw_up(mut p, want, want.len(), shared, 0, last, "$open}")? }
     else {
         let size = std.num.max(want.len() / (hands * 4), 2)

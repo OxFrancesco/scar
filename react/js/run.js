@@ -5,7 +5,7 @@ import * as DOM from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {Gather, Stage, state} from '../shim/remotion.js';
 import {N} from './native.js';
-import {due, fontLine, fonts, now, place, setClock, settle, sheetFor, systemFonts, tick, wrapped} from './web-api.js';
+import {due, fontLine, fonts, now, place, readyFonts, setClock, settle, sheetFor, systemFonts, tick, wrapped} from './web-api.js';
 
 const h = React.createElement;
 const page = document.createElement('div'); document.body.appendChild(page);
@@ -59,6 +59,8 @@ globalThis.__scar = {
   page, worker: 0, quiet: false,
   // The compositions, or only the one asked for: working one out may mean fetching things.
   list: (json) => { const {props: input, comp: only} = JSON.parse(json); state.input = input ?? {}; const l = all(); const some = only ? l.filter((c) => c.id === only) : l; if (!some.length) throw new Error(`there is no composition called ${only}, only ${l.map((c) => c.id).join(', ')}`); return JSON.stringify(some.map((c) => { const r = resolve(c); found.set(c.id, {c, r}); return {id: r.id, w: r.width, h: r.height, fps: r.fps, frames: r.durationInFrames}; })); },
+  // What all workers need, once and before there are any.
+  ready: () => { readyFonts(); return ''; },
   // Puts one up. `w`, `h`, `fps` and `frames` may differ from what the project says.
   open: (json) => {
     const o = JSON.parse(json), {c, r} = found.get(o.id); globalThis.__scar.worker = o.worker ?? 0; globalThis.__scar.still = !!o.still; props = r.props;

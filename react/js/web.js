@@ -336,6 +336,9 @@ export const systemFont = (name, weight, italic) => {
   asked.set(k, p);
   return p;
 };
+const KINDS = [[400, false], [700, false], [400, true], [700, true], [500, false], [600, false], [300, false], [800, false], [900, false]], ONE = [[400, false]];
+// Looks up the fonts that every page ends with, before the workers split off, so that they don't each do it again. They aren't brought in yet: their order counts.
+export const readyFonts = () => { for (const n of ['serif', 'emoji']) for (const [w, i] of n === 'emoji' ? ONE : KINDS) if (systemFont(n, w, i)?.variable) break; };
 const seen = new Set();
 // Brings in this computer's own fonts for the families nobody has loaded.
 export const systemFonts = (more = families) => {
@@ -345,7 +348,7 @@ export const systemFonts = (more = families) => {
     const list = /^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/.test(v) ? v.replace(/^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/, '') : v;
     for (const n of [...list.split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')), 'serif', 'emoji']) {
       if (!n || seen.has(`=${n}`) || fonts.some((f) => f.family === n)) continue; seen.add(`=${n}`);
-      for (const [w, i] of n === 'emoji' ? [[400, false]] : [[400, false], [700, false], [400, true], [700, true], [500, false], [600, false], [300, false], [800, false], [900, false]]) { const s = systemFont(n, w, i); if (s) { useFont(n, s.file, s.variable ? 0 : w, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
+      for (const [w, i] of n === 'emoji' ? ONE : KINDS) { const s = systemFont(n, w, i); if (s) { useFont(n, s.file, s.variable ? 0 : w, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
     }
   }
 };
@@ -425,4 +428,4 @@ SVGElement.paths = {
 };
 
 export const colours = (list) => { for (const [n, v] of Object.entries(list)) named[n] = [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, 1]; };
-g.__web = {fileOf, probe, pictureSize, fonts, useFont, textWidth, fontBox, faceFor, place, now, tick, style, toRgba, rgbaText, toBase64, later, due, fontSize, setClock, settle, sheetFor, systemFonts, rebuild, colours, families, fontLine, wrapped, pixelsOf};
+g.__web = {fileOf, probe, pictureSize, fonts, useFont, textWidth, fontBox, faceFor, place, now, tick, style, toRgba, rgbaText, toBase64, later, due, fontSize, setClock, settle, sheetFor, systemFonts, readyFonts, rebuild, colours, families, fontLine, wrapped, pixelsOf};

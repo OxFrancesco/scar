@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
@@ -228,6 +229,26 @@ FN(js_fetch) {
   JS_FreeCString(ctx, u); JS_FreeCString(ctx, p);
   return threw ? JS_EXCEPTION : JS_NewBool(ctx, ok);
 }
+// What `fc-match -f FORMAT PATTERN` prints, asked of the library behind it: starting the program takes 5 ms, and a page asks for nine kinds of every
+// font. Without the library the program is asked.
+static char *match(const char *pattern, size_t *size) {
+  static const char FORMAT[] = "%{file}\n%{family}\n%{variable}";
+  static void *lib; static int up;
+  static int (*init)(void), (*fill)(void *, void *, int); static void *(*parse)(const char *), *(*best)(void *, void *, int *); static void (*rest)(void *), (*drop)(void *); static char *(*print)(void *, const char *);
+  if (!up) {
+    up = -1; lib = dlopen("libfontconfig.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (lib && (init = dlsym(lib, "FcInit")) && (parse = dlsym(lib, "FcNameParse")) && (fill = dlsym(lib, "FcConfigSubstitute")) && (rest = dlsym(lib, "FcDefaultSubstitute"))
+        && (best = dlsym(lib, "FcFontMatch")) && (print = dlsym(lib, "FcPatternFormat")) && (drop = dlsym(lib, "FcPatternDestroy")) && init()) up = 1;
+  }
+  if (up < 0) { char *a[] = {"fc-match", "-f", (char *)FORMAT, "--", (char *)pattern, NULL}; return run(a, size); }
+  void *p = parse(pattern), *m = NULL; int how; char *b = NULL;
+  if (!p) return NULL;
+  fill(NULL, p, 0); rest(p);
+  if ((m = best(NULL, p, &how))) { b = print(m, FORMAT); drop(m); }
+  drop(p);
+  if (b) *size = strlen(b);
+  return b;
+}
 // fontMatch(family, weight as fontconfig counts, slanted): the file of a font on this computer, its family, and whether it holds a range of weights.
 FN(js_font_match) {
   ARG_STR(s, 0); int32_t w = 80; JS_ToInt32(ctx, &w, argv[1]); int slant = JS_ToBool(ctx, argv[2]);
@@ -235,7 +256,7 @@ FN(js_font_match) {
   for (const char *c = s; *c && k < 500; c++) { if (strchr("-:,\\=", *c)) q[k++] = '\\'; q[k++] = *c; }
   snprintf(q + k, sizeof q - k, ":weight=%d%s", w, slant ? ":slant=100" : "");
   JS_FreeCString(ctx, s);
-  char *a[] = {"fc-match", "-f", "%{file}\n%{family}\n%{variable}", "--", q, NULL}; size_t n; char *b = run(a, &n);
+  size_t n; char *b = match(q, &n);
   if (!b) return JS_NULL;
   char *e = strchr(b, '\n'); if (e) { *e = 0; add_read(b); *e = '\n'; }
   JSValue v = JS_NewStringLen(ctx, b, n); free(b);
