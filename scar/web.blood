@@ -1172,7 +1172,7 @@ fn Web.lay_inset(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sha
 
 /// Pictures have even sides. A gradient of an odd number of pixels gets one more row or column, which is cut off when it's drawn.
 fn even_side(v: f64) -> f64 { if v == std.f64.floor(v) { std.num.max(4.0, std.f64.ceil(v / 2.0) * 2.0) } else { v } }
-fn Web.gradient_key(w: Web, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) -> u64 { let _ = w; std.hash.wymix(std.hash.wyhash(args, kind.len()), key_of(4, [tw, th, k.em, if args.contains("urrent") { px_rgb(now).to_f64() + now.a.to_f64() } else { 0.0 }])) }
+fn Web.gradient_key(w: Web, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) -> u64 { let _ = w; std.hash.wymix(std.hash.wyhash(args, std.hash.wyhash(kind, 4)), key_of(4, [tw, th, k.em, k.rem, k.vw, k.vh, if args.contains("urrent") { px_rgb(now).to_f64() + now.a.to_f64() } else { 0.0 }])) }
 /// Paints a gradient once and says what it's kept under. `small` is for one that may be shown at less than half its size, which takes smaller copies.
 fn Web.make_gradient(mut w: Web, key: u64, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px, small: bool) -> u64 {
     let own = if small { std.hash.wymix(key, 0x51ED_270B_7A3C_9B1D) } else { key }
