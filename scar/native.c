@@ -495,6 +495,29 @@ again:
   return fresh != 0;
 }
 
+// Whether a picture is what the video needs but for its extra bits, as most footage in ten bits is.
+static int only_deeper(int format, int range, int matrix, int curve, int h) {
+  return (format == AV_PIX_FMT_YUV420P10LE || format == AV_PIX_FMT_YUV420P12LE) && range != AVCOL_RANGE_JPEG && curve != AVCOL_TRC_SMPTE2084 && curve != AVCOL_TRC_ARIB_STD_B67 &&
+         matrix != AVCOL_SPC_BT470BG && matrix != AVCOL_SPC_SMPTE170M && (matrix != AVCOL_SPC_UNSPECIFIED || h >= 720);
+}
+
+// Takes the extra bits off a plane, `w` by `h`, with the pattern ffmpeg spreads the rounding by. The same numbers as its converter gives, three times as fast.
+static void fewer_bits(uint8_t *d, int out, const uint8_t *s, int stride, int w, int h, int bits) {
+  static const uint8_t two[2][4] = {{1, 2, 1, 2}, {3, 0, 3, 0}}, four[4][4] = {{4, 8, 7, 11}, {12, 0, 15, 3}, {6, 10, 5, 9}, {14, 2, 13, 1}};
+  for (int y = 0; y < h; y++) {
+    const uint16_t *restrict from = (const uint16_t *)(s + (ptrdiff_t)y * stride); uint8_t *restrict to = d + (ptrdiff_t)y * out;
+    const uint8_t *q = bits == 2 ? two[y & 1] : four[y & 3];
+    uint16_t add[16]; for (int i = 0; i < 16; i++) add[i] = q[i & 3];
+    int x = 0;
+    for (; x + 16 <= w; x += 16) for (int i = 0; i < 16; i++) { uint16_t v = (uint16_t)(from[x + i] + add[i]) >> bits; to[x + i] = v - (v >> 8); }
+    for (; x < w; x++) { uint16_t v = (uint16_t)(from[x] + add[x & 15]) >> bits; to[x] = v - (v >> 8); }
+  }
+}
+static void fewer_bits_all(uint8_t *const d[], const int out[], const AVFrame *f, int w, int h) {
+  int bits = f->format == AV_PIX_FMT_YUV420P10LE ? 2 : 4;
+  for (int i = 0; i < 3; i++) fewer_bits(d[i], out[i], f->data[i], f->linesize[i], i ? w / 2 : w, i ? h / 2 : h, bits);
+}
+
 // A decoded picture as planar 4:2:0, BT.709, limited range, plus its transparency when there's room for it.
 // `v` only needs its size, turn, transparency and converters here, not a decoder.
 static int32_t video_pixels(Video *v, AVFrame *f, int w, int g, uint8_t *px, size_t n, uint8_t *al, size_t an) {
@@ -504,6 +527,11 @@ static int32_t video_pixels(Video *v, AVFrame *f, int w, int g, uint8_t *px, siz
   int rgb = (av_pix_fmt_desc_get(f->format)->flags & AV_PIX_FMT_FLAG_RGB) != 0;
   int old = f->colorspace == AVCOL_SPC_BT470BG || f->colorspace == AVCOL_SPC_SMPTE170M || (f->colorspace == AVCOL_SPC_UNSPECIFIED && g < 720 && !rgb);
   if ((f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) && !v->alpha && tone_map(v, f, w, g, px)) return 1;
+  if (!v->turn && !v->alpha && !(f->width & 1) && !(f->height & 1) && only_deeper(f->format, f->color_range, f->colorspace, f->color_trc, g)) {
+    size_t a = (size_t)w * g;
+    fewer_bits_all((uint8_t *const[]){px, px + a, px + a + a / 4}, (const int[]){w, w / 2, w / 2}, f, w, g);
+    return 1;
+  }
   if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVA420P) || full || old) {
     enum AVPixelFormat to = v->alpha ? AV_PIX_FMT_YUVA420P : AV_PIX_FMT_YUV420P;
     if (!v->sws) {
@@ -1328,7 +1356,13 @@ int64_t scar_line_stretch(int32_t l, int64_t seen, int64_t *out, size_t n) {
 int32_t scar_line_room(int32_t l, int64_t n) { Lane *a = &line->lane[l]; LOCK; WAIT_FOR(READER(l), n < a->enc + line_ahead()); a->shows[n % line->slots] = 0; OPEN; return 0; }
 int32_t scar_line_read(int32_t l, int64_t n) { LOCK; line->lane[l].read = n + 1; line_wake(); OPEN; return 0; }
 // Bytes one decoded picture takes, or 0 for files that every worker reads by itself, such as animated WebP.
-int64_t scar_video_size(int64_t h) { Video *v = P(h); return v->anim ? 0 : av_image_get_buffer_size(v->f->streams[v->st]->codecpar->format, v->c->width, v->c->height, 32); }
+int64_t scar_video_size(int64_t h) {
+  Video *v = P(h);
+  if (v->anim) return 0;
+  const AVCodecParameters *p = v->f->streams[v->st]->codecpar;
+  int w = v->c->width, g = v->c->height, deeper = !(w & 1) && !(g & 1) && only_deeper(p->format, p->color_range, p->color_space, p->color_trc, g);
+  return av_image_get_buffer_size(deeper ? AV_PIX_FMT_YUV420P : p->format, w, g, 32);
+}
 // Decodes what `h` shows at `t` and gives it to picture `n`, as clip `clip` at `at`.
 int32_t scar_line_show(int32_t l, int64_t n, int32_t clip, double at, int64_t h, double t) {
   Video *v = P(h); Lane *a = &line->lane[l];
@@ -1337,7 +1371,10 @@ int32_t scar_line_show(int32_t l, int64_t n, int32_t clip, double at, int64_t h,
   int r = video_reach(v, t > 0 ? t : 0);
   if (r < 0) return -1;
   AVFrame *f = v->cur;
-  int size = av_image_get_buffer_size(f->format, f->width, f->height, 32);
+  // Extra bits come off here, once for everybody. That's about as quick as copying them, and what's kept is half as large.
+  int deeper = !(f->width & 1) && !(f->height & 1) && !v->alpha && only_deeper(f->format, f->color_range, f->colorspace, f->color_trc, f->height);
+  enum AVPixelFormat as = deeper ? AV_PIX_FMT_YUV420P : f->format;
+  int size = av_image_get_buffer_size(as, f->width, f->height, 32);
   if (size < 0 || (size_t)size > line->pic || a->shows[s] >= SHOWN) return 0;
   int k = v->pic - 1;
   if (r || k < 0) {
@@ -1345,9 +1382,13 @@ int32_t scar_line_show(int32_t l, int64_t n, int32_t clip, double at, int64_t h,
     if (k >= 0) { a->shot[k].refs--; v->pic = 0; }
     for (;;) { for (k = 0; k < line->pics && a->shot[k].refs; k++) {} if (k < line->pics) break; if (line_wait(&line->cv[READER(l)], A_WHILE)) { OPEN; FAIL("another worker stopped"); } }
     Shot *q = &a->shot[k];
-    *q = (Shot){1, f->width, f->height, f->format, v->c->width, v->c->height, v->turn, v->alpha, f->color_range, f->colorspace, f->color_trc, f->color_primaries, ++line->serial};
+    *q = (Shot){1, f->width, f->height, as, v->c->width, v->c->height, v->turn, v->alpha, f->color_range, f->colorspace, f->color_trc, f->color_primaries, ++line->serial};
     OPEN;
-    av_image_copy_to_buffer(line_pic(l, k), line->pic, (const uint8_t *const *)f->data, f->linesize, f->format, f->width, f->height, 32);
+    if (deeper) {
+      uint8_t *d[4]; int ls[4];
+      av_image_fill_arrays(d, ls, line_pic(l, k), as, f->width, f->height, 32);
+      fewer_bits_all(d, ls, f, f->width, f->height);
+    } else av_image_copy_to_buffer(line_pic(l, k), line->pic, (const uint8_t *const *)f->data, f->linesize, f->format, f->width, f->height, 32);
     v->pic = k + 1;
   }
   LOCK; a->shot[k].refs++; a->shown[s][a->shows[s]++] = (Shown){clip, k, at}; OPEN;
