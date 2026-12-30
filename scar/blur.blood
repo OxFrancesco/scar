@@ -91,11 +91,19 @@ fn quarter_row(a: [u8], b: [u8], mut d: [u8]) requires a.len == d.len * 2 && b.l
     for x in 0..d.len { d[x] = ((a[x * 2].to_u32() + a[x * 2 + 1].to_u32() + b[x * 2].to_u32() + b[x * 2 + 1].to_u32() + 2) >> 2).to_u8() }
 }
 
+/// How many times a plane is halved for a blur this wide.
+fn halvings(w: u64, h: u64, sigma: f64) -> u64 {
+    let n: u64 = 0
+    let (x, y, r) = (w, h, sigma)
+    while r >= 8.0 && x >= 64 && y >= 64 && x % 2 == 0 && y % 2 == 0 { x /= 2; y /= 2; r /= 2.0; n += 1 }
+    n
+}
 /// Blurs a plane by any amount: wide blurs work on a smaller copy and come back up smoothly.
-fn soften_any(mut p: [u8], w: u64, h: u64, sigma: f64, past: Rim, mut s: Scratch) {
-    if sigma < 8.0 || w < 64 || h < 64 || w % 2 != 0 || h % 2 != 0 { soften(mut p, w, h, sigma, past); return }
+fn soften_any(mut p: [u8], w: u64, h: u64, sigma: f64, past: Rim, mut s: Scratch) { soften_by(mut p, w, h, sigma, past, halvings(w, h, sigma), mut s) }
+fn soften_by(mut p: [u8], w: u64, h: u64, sigma: f64, past: Rim, times: u64, mut s: Scratch) {
+    if times == 0 { soften(mut p, w, h, sigma, past); return }
     let small = quarter(p[0..w * h], w, h)
-    soften_any(mut small.items.slice_mut(0, (w / 2) * (h / 2)), w / 2, h / 2, sigma / 2.0, past, mut s)
+    soften_by(mut small.items.slice_mut(0, (w / 2) * (h / 2)), w / 2, h / 2, sigma / 2.0, past, times - 1, mut s)
     let all = edge_of(place(0, 0, w, h), 0.0)
     lay(small.view_of(), small.view_of()[0..0], w / 2, h / 2, mut p, w, h, all, map_of(place(0, 0, w, h), w / 2, h / 2), Paint { flat: false, c: 0, base: 0, a: 255 }, mut s)
 }
@@ -105,11 +113,40 @@ fn soften_any(mut p: [u8], w: u64, h: u64, sigma: f64, past: Rim, mut s: Scratch
 pub fn Frame.blur(mut f: Frame, sigma: f64) {
     if f.noted(10, [sigma]) || sigma < 0.3 { return }
     let (u, v, n, w, h) = (f.at_u(), f.at_v(), f.px.len(), f.w, f.h)
-    let glass = f.alpha.len() > 0
-    soften_any(mut f.px.items.slice_mut(0, u), w, h, sigma, if glass { .Nothing(16) } else { .Same }, mut f.s)
-    soften_any(mut f.px.items.slice_mut(u, v), w / 2, h / 2, sigma / 2.0, if glass { .Nothing(128) } else { .Same }, mut f.s)
-    soften_any(mut f.px.items.slice_mut(v, n), w / 2, h / 2, sigma / 2.0, if glass { .Nothing(128) } else { .Same }, mut f.s)
-    if glass { soften_any(mut f.alpha.items.slice_mut(0, u), w, h, sigma, .Nothing(0), mut f.s) }
+    if f.alpha.len() > 0 { f.blur_drawn(sigma); return }
+    soften_any(mut f.px.items.slice_mut(0, u), w, h, sigma, .Same, mut f.s)
+    soften_any(mut f.px.items.slice_mut(u, v), w / 2, h / 2, sigma / 2.0, .Same, mut f.s)
+    soften_any(mut f.px.items.slice_mut(v, n), w / 2, h / 2, sigma / 2.0, .Same, mut f.s)
+}
+/// Nothing stays nothing, so on a see-through frame only the box around what's drawn is blurred, with room for it to spread.
+fn Frame.blur_drawn(mut f: Frame, sigma: f64) {
+    let .Some(b) = f.drawn() else { return }
+    let (w, h) = (f.w, f.h)
+    let (times, half) = (halvings(w, h, sigma), halvings(w / 2, h / 2, sigma / 2.0))
+    // The box starts and ends where the halved planes have a whole pixel too, so it comes out as the whole frame would.
+    let step = 4u64 << std.num.max(times, half)
+    let m = std.f64.ceil(sigma * 3.0).to_u64() + step * 4
+    let x0 = (if b.x.to_u64() > m { b.x.to_u64() - m } else { 0 }) / step * step
+    let y0 = (if b.y.to_u64() > m { b.y.to_u64() - m } else { 0 }) / step * step
+    let x1 = std.num.min(((b.x + b.w).to_u64() + m + step - 1) / step * step, w)
+    let y1 = std.num.min(((b.y + b.h).to_u64() + m + step - 1) / step * step, h)
+    let part: Vec<u8> = Vec.filled<u8>((x1 - x0) * (y1 - y0), 0u8)
+    for q in 0..4u64 {
+        let k: u64 = if q == 0 || q == 3 { 1 } else { 2 }
+        let (row, left, top, pw, ph) = (w / k, x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k)
+        let from = if q == 1 { f.at_u() } else if q == 2 { f.at_v() } else { 0 }
+        let none: u8 = if q == 0 { 16 } else if q == 3 { 0 } else { 128 }
+        for y in 0..ph {
+            let at = from + (top + y) * row + left
+            copy(mut part.items.slice_mut(y * pw, y * pw + pw), if q == 3 { f.alpha.view_of()[at..at + pw] } else { f.px.view_of()[at..at + pw] })
+        }
+        soften_by(mut part.items.slice_mut(0, pw * ph), pw, ph, sigma / k.to_f64(), .Nothing(none), if k == 1 { times } else { half }, mut f.s)
+        for y in 0..ph {
+            let at = from + (top + y) * row + left
+            if q == 3 { copy(mut f.alpha.items.slice_mut(at, at + pw), part.view_of()[y * pw..y * pw + pw]) }
+            else { copy(mut f.px.items.slice_mut(at, at + pw), part.view_of()[y * pw..y * pw + pw]) }
+        }
+    }
 }
 
 /// Blurs only what's behind a box, for frosted glass. CSS `backdrop-filter: blur`.
