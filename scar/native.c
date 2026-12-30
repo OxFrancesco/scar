@@ -1402,18 +1402,33 @@ int32_t scar_line_show(int32_t l, int64_t n, int32_t clip, double at, int64_t h,
 void scar_line_drop(int32_t l, int64_t h) { Video *v = P(h); if (v->pic) { LOCK; line->lane[l].shot[v->pic - 1].refs--; v->pic = 0; OPEN; } }
 void scar_line_shut(int32_t l, int64_t h) { scar_line_drop(l, h); video_free(P(h)); }
 
+// What turns decoded pictures of one kind into the video's. Clips of the same kind share it, because one for HDR footage keeps about 40 MB.
+static Video *converts(const Shot *q) {
+  static struct { Shot like; Video *v; } own[4]; static int oldest;
+  Shot k = *q; k.refs = k.turn = 0; k.serial = 0;
+  int i = 0;
+  while (i < 4 && !(own[i].v && !memcmp(&own[i].like, &k, sizeof k))) i++;
+  if (i == 4) {
+    i = oldest; oldest = (oldest + 1) % 4;
+    video_free(own[i].v);
+    if ((own[i].v = calloc(1, sizeof(Video)))) own[i].v->conv = av_frame_alloc();
+    own[i].like = k;
+  }
+  return own[i].v;
+}
 // The decoded picture of clip `clip` at `at` for the picture being drawn. 1 new, 0 the same as last time, -2 nobody read it.
-int32_t scar_line_clip(int32_t clip, double at, uint8_t *px, size_t n, uint8_t *al, size_t an) {
-  static Video *own[CLIPS]; static int64_t had[CLIPS];
+// `empty` says that `px` doesn't hold the last one any more.
+int32_t scar_line_clip(int32_t clip, double at, int32_t empty, uint8_t *px, size_t n, uint8_t *al, size_t an) {
+  static int64_t had[CLIPS];
   if (!line || !line->reads || lane_now < 0 || clip < 0 || clip >= CLIPS) return -2;
   Lane *a = &line->lane[lane_now];
   int s = n_now % line->slots;
   // Nobody changes this entry until the picture is handed over.
   for (int i = 0; i < a->shows[s]; i++) if (a->shown[s][i].clip == clip && a->shown[s][i].at == at) {
     int k = a->shown[s][i].pic; Shot q = a->shot[k];
-    if (had[clip] == q.serial) return 0;
-    if (!own[clip]) { own[clip] = calloc(1, sizeof(Video)); own[clip]->conv = av_frame_alloc(); }
-    Video *v = own[clip];
+    if (had[clip] == q.serial && !empty) return 0;
+    Video *v = converts(&q);
+    if (!v) FAIL("out of memory");
     v->turn = q.turn; v->alpha = q.alpha;
     AVFrame *f = av_frame_alloc();
     f->width = q.w; f->height = q.h; f->format = q.format; f->color_range = q.range; f->colorspace = q.space; f->color_trc = q.trc; f->color_primaries = q.prim;

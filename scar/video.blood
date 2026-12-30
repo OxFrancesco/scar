@@ -71,6 +71,8 @@ pub fn Frame.video(mut f: Frame, path: str, at: f64, to: Place, look: Look) need
         f.cues.push(Cue { feed: i, at })
         return
     }
+    f.feeds[i].turn = f.turn
+    f.let_go()
     if to.w <= 0.0 || to.h <= 0.0 { return }
     let d = Feed { path: "", h: 0, w: 0, hh: 0, clear: false, sound: false, seconds: 0.0, fps: 0.0, px: [], al: [], soft: [], small: [], small_ok: false, at: -1.0, turn: 0 }
     std.mem.swap(mut d, mut f.feeds[i])
@@ -88,8 +90,23 @@ pub fn Frame.video(mut f: Frame, path: str, at: f64, to: Place, look: Look) need
     if !ok { fail refused() }
 }
 
+/// Clips that left the screen give their pictures back, and their decoder a little later. An edit can be made of any number of files, and every worker
+/// would end up with a picture of each.
+fn Frame.let_go(mut f: Frame) needs { Native } {
+    for i in 0..f.feeds.len() {
+        let open = f.feeds[i].h != 0
+        if !open && f.feeds[i].px.len() == 0 || f.feeds[i].turn + (if open { 20 } else { 2 }) >= f.turn { continue }
+        if open { Native.video_close(f.feeds[i].h); f.feeds[i].h = 0; f.feeds[i].at = -1.0 }
+        f.feeds[i].px = []
+        f.feeds[i].al = []
+        f.feeds[i].soft = []
+        f.feeds[i].small = []
+        f.feeds[i].small_ok = false
+    }
+}
+
 fn Feed.step(mut d: Feed, at: f64) -> bool needs { Native } {
-    d.make_room()
+    let _ = d.make_room()
     let r = Native.video_frame(d.h, if at > 0.0 { at } else { 0.0 }, mut d.px.items.slice_mut(0, d.px.len()), mut d.al.items.slice_mut(0, d.al.len()))
     if r == 1 { d.renewed() }
     r >= 0
@@ -97,16 +114,20 @@ fn Feed.step(mut d: Feed, at: f64) -> bool needs { Native } {
 
 /// Takes the picture from the reader, which decodes for every worker. False when it didn't read this one.
 fn Feed.take(mut d: Feed, i: u64, at: f64) -> bool needs { Native } fails { Refused } {
-    d.make_room()
-    let r = Native.line_clip(i.to_i32(), at, mut d.px.items.slice_mut(0, d.px.len()), mut d.al.items.slice_mut(0, d.al.len()))
+    let empty = d.make_room()
+    let r = Native.line_clip(i.to_i32(), at, if empty { 1 } else { 0 }, mut d.px.items.slice_mut(0, d.px.len()), mut d.al.items.slice_mut(0, d.al.len()))
     if r == -1 { fail refused() }
     if r == 1 { d.renewed() }
     r >= 0
 }
 
-fn Feed.make_room(mut d: Feed) {
+/// True when there was no room yet, so nothing is in it.
+fn Feed.make_room(mut d: Feed) -> bool {
     let n = bytes_of(d.w, d.hh)
-    if d.px.len() != n { d.px = std.Vec.filled<u8>(n, 0u8); d.al = std.Vec.filled<u8>(if d.clear { d.w * d.hh } else { 0 }, 255u8) }
+    if d.px.len() == n { return false }
+    d.px = std.Vec.filled<u8>(n, 0u8)
+    d.al = std.Vec.filled<u8>(if d.clear { d.w * d.hh } else { 0 }, 255u8)
+    true
 }
 
 fn Feed.renewed(mut d: Feed) {

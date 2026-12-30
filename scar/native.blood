@@ -72,7 +72,7 @@ pub extern service Native {
     fn line_show(lane: i32, n: i64, clip: i32, at: f64, h: i64, t: f64) -> i32 = "scar_line_show"
     fn line_drop(lane: i32, h: i64) = "scar_line_drop"
     fn line_shut(lane: i32, h: i64) = "scar_line_shut"
-    fn line_clip(clip: i32, at: f64, mut px: [u8], mut al: [u8]) -> i32 = "scar_line_clip"
+    fn line_clip(clip: i32, at: f64, empty: i32, mut px: [u8], mut al: [u8]) -> i32 = "scar_line_clip"
     fn video_size(h: i64) -> i64 = "scar_video_size"
     fn add(h: i64, slot: u32, by: i64) -> i64 = "scar_add"
     fn fork() -> i64 = "scar_fork"
