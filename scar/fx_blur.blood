@@ -284,7 +284,12 @@ pub fn Sheet.glow(mut s: Sheet, o: Glow) {
     let light: Vec<u8> = Vec.filled<u8>(w * s.h, 0u8)
     for y in 0..s.h { shine_row(s.px.view_of()[y * w * 4..y * w * 4 + w * 4], t, mut light.items.slice_mut(y * w, y * w + w)) }
     smear_plane(mut light.items.slice_mut(0, w * s.h), w, s.h, 1, o.radius, true, true)
-    for y in 0..s.h { lit_row(mut s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4), light.view_of()[y * w..y * w + w], ink, k) }
+    let lit: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    for y in 0..s.h {
+        wipe_floats(mut lit.items.slice_mut(0, w))
+        add_solids(mut lit.items.slice_mut(0, w), light.view_of()[y * w..y * w + w], 1.0)
+        glow_row(mut s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4), lit.view_of()[0..w], ink, k)
+    }
 }
 @overflow(wrap)
 fn shine_row(p: [u8], t: f32, mut o: [u8]) requires p.len == o.len * 4 {
@@ -293,16 +298,16 @@ fn shine_row(p: [u8], t: f32, mut o: [u8]) requires p.len == o.len * 4 {
         o[x] = floor32(sat(q.a * (if t >= 1.0 { 0.0 } else { sat((q.whole().luma() - t) / (1.0 - t)) })) * 255.0 + 0.5).0.to_u8()
     }
 }
-/// Adds light of one colour to a row, as strong as `m` says.
+/// Adds light of one colour to a row, `k` times as strong as `m` says.
 @overflow(wrap)
-fn lit_row(mut p: [u8], m: [u8], ink: Px, k: f32) requires p.len == m.len * 4 {
+fn glow_row(mut p: [u8], m: [f32], ink: Px, k: f32) requires p.len == m.len * 4 {
     for x in 0..m.len {
-        let l = sat(m[x].to_f32() / 255.0 * k)
+        let l = sat(m[x] * k)
         let q = Px { r: p[x * 4].to_f32() / 255.0 + ink.r * l, g: p[x * 4 + 1].to_f32() / 255.0 + ink.g * l, b: p[x * 4 + 2].to_f32() / 255.0 + ink.b * l, a: p[x * 4 + 3].to_f32() / 255.0 + ink.a * l }.held()
-        p[x * 4] = floor32(sat(q.r) * 255.0 + 0.5).0.to_u8()
-        p[x * 4 + 1] = floor32(sat(q.g) * 255.0 + 0.5).0.to_u8()
-        p[x * 4 + 2] = floor32(sat(q.b) * 255.0 + 0.5).0.to_u8()
-        p[x * 4 + 3] = floor32(sat(q.a) * 255.0 + 0.5).0.to_u8()
+        p[x * 4] = floor32(q.r * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 1] = floor32(q.g * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 2] = floor32(q.b * 255.0 + 0.5).0.to_u8()
+        p[x * 4 + 3] = floor32(q.a * 255.0 + 0.5).0.to_u8()
     }
 }
 
@@ -422,18 +427,52 @@ pub fn Sheet.zoom_blur(mut s: Sheet, o: ZoomBlurEffect) {
     if s.noted("zoomBlur", "${o.amount} ${o.center[0]} ${o.center[1]} ${o.samples}") { return }
     let n = std.num.clamp(o.samples, 1.0, 64.0).to_u64()
     if n < 2 || o.amount == 0.0 { return }
-    let cx = o.center[0].to_f32() * s.w.to_f32()
-    let cy = (1.0 - o.center[1].to_f32()) * s.h.to_f32()
-    let step = o.amount.to_f32() / std.num.min(s.w, s.h).to_f32() / (n - 1).to_f32()
-    let part = std.simd.f32x4.splat(1.0 / (n.to_f32() * 255.0))
-    s.shade { from, x, y, _ => {
-        // From this place towards the point, evenly.
-        let (dx, dy) = ((cx - x) * step, (cy - y) * step)
-        let t = std.simd.f32x4.splat(0.0)
-        for i in 0..n { let k = i.to_u32().to_f32(); t = t + from.taken(x + dx * k - 0.5, y + dy * k - 0.5) }
-        px_from(t * part)
-    } }
+    if s.w < 2 || s.h < 2 { return }
+    let (w, h) = (s.w, s.h)
+    let cx = o.center[0].to_f32() * side32(w)
+    let cy = (1.0 - o.center[1].to_f32()) * side32(h)
+    let step = o.amount.to_f32() / std.num.min(w, h).to_f32() / (n - 1).to_f32()
+    // Each look is the whole picture drawn nearer to the point. A row of it mixes two rows, and which columns it takes is the same on every row.
+    let at: Vec<u32> = Vec.with_capacity<u32>(n * w)
+    let part: Vec<f32> = Vec.with_capacity<f32>(n * w)
+    for i in 0..n { for x in 0..w { let (a, f) = nearer(x, w, cx, i.to_u32().to_f32() * step); at.push(a.to_u32()); part.push(f) } }
+    let from = s.px.clone()
+    let row = w * 4
+    let mixed: Vec<f32> = Vec.filled<f32>(row, 0.0f32)
+    let sum: Vec<f32> = Vec.filled<f32>(row, 0.0f32)
+    for y in 0..h {
+        wipe_floats(mut sum.items.slice_mut(0, row))
+        for i in 0..n {
+            let (a, f) = nearer(y, h, cy, i.to_u32().to_f32() * step)
+            mix_rows(from.view_of()[a * row..a * row + row], from.view_of()[a * row + row..a * row + row * 2], f, mut mixed.items.slice_mut(0, row))
+            add_columns(mixed.view_of()[0..row], at.view_of()[i * w..i * w + w], part.view_of()[i * w..i * w + w], mut sum.items.slice_mut(0, row))
+        }
+        give_floats(sum.view_of()[0..row], 1.0 / n.to_f32(), mut s.px.items.slice_mut(y * row, y * row + row))
+    }
 }
+/// Where pixel `x` of `n` looks when it goes the part `k` of the way to `c`: the pixel before that place, and how much of the next one it takes.
+fn nearer(x: u64, n: u64, c: f32, k: f32) -> (u64, f32) {
+    let m = x.to_u32().to_f32() + 0.5
+    let q = m + (c - m) * k - 0.5
+    let last = side32(n) - 1.0
+    let p = if q > 0.0 { if q < last { q } else { last } } else { 0.0 }
+    let a = least(std.f32.floor(p), last - 1.0)
+    (floor32(a).0.to_u64(), p - a)
+}
+@overflow(wrap)
+fn mix_rows(a: [u8], b: [u8], k: f32, mut o: [f32]) requires a.len == o.len && b.len == o.len { for i in 0..o.len { let v = a[i].to_f32(); o[i] = v + (b[i].to_f32() - v) * k } }
+@overflow(wrap)
+fn add_columns(v: [f32], at: [u32], part: [f32], mut o: [f32]) requires o.len == at.len * 4 && part.len == at.len {
+    for x in 0..at.len {
+        let a = at[x].to_u64() * 4
+        let q = v[a..a + 8]
+        let l = std.simd.f32x4.load_slice(q, 0)
+        let t = l + (std.simd.f32x4.load_slice(q, 4) - l) * std.simd.f32x4.splat(part[x])
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(o, x * 4) + t, mut o, x * 4)
+    }
+}
+/// Sums of numbers from 0 to 255, times `k`, as bytes.
+fn give_floats(t: [f32], k: f32, mut o: [u8]) requires o.len == t.len { for i in 0..t.len { o[i] = byte(t[i] * k) } }
 
 /// `lightTrail`: streaks of light from the bright or solid parts.
 pub struct LightTrail { pub direction: f64 = 180.0, pub distance: f64 = 80.0, pub intensity: f64 = 1.0, pub decay: f64 = 0.9, pub threshold: f64 = 0.0, pub samples: f64 = 32.0, pub color: str = "#ffffff" }
@@ -446,19 +485,52 @@ pub fn Sheet.light_trail(mut s: Sheet, o: LightTrail) {
     let t = o.threshold.to_f32()
     let k = o.intensity.to_f32() / n.to_f32()
     let decay = o.decay.to_f32()
-    let w = s.w.to_f32()
-    let h = s.h.to_f32()
-    s.shade { from, x, y, p => {
-        let sum = 0.0f32
+    let (w, h) = (s.w, s.h)
+    if w == 0 || h == 0 { return }
+    // A pixel of room on either side, for what lies half across the edge.
+    let row = (w + 2) * 4
+    let from: Vec<u8> = Vec.filled<u8>(row * h, 0u8)
+    for y in 0..h { roomy_row(s.px.view_of()[y * w * 4..y * w * 4 + w * 4], 1, mut from.items.slice_mut(y * row, y * row + row)) }
+    let sum: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    // Every pixel looks the same way, so each look is a whole row that lies somewhere else. Outside the picture there's nothing.
+    for y in 0..h {
+        wipe_floats(mut sum.items.slice_mut(0, w))
         let fall = 1.0f32
         for i in 1..=n {
             let d = i.to_f32() * step
-            let q = from.inside((x - cs * d) / w, (y + sn * d) / h)
-            if q.a > 0.0 && t < 1.0 { sum += q.a * sat((std.num.max(q.whole().luma(), q.a) - t) / (1.0 - t)) * fall }
+            let (dx, v) = (0.0 - cs * d, y.to_u32().to_f32() + sn * d)
+            if t < 1.0 && v >= -0.5 && v <= side32(h) - 0.5 && std.f32.abs(dx) <= side32(w) {
+                let (left, up) = (std.f32.floor(dx), std.f32.floor(v))
+                let (fx, fy) = (dx - left, v - up)
+                let x0 = std.num.clamp(0 - left.to_i64() - (if fx >= 0.5 { 1i64 } else { 0i64 }), 0, w.to_i64())
+                let x1 = std.num.clamp(w.to_i64() - left.to_i64() - (if fx > 0.5 { 1i64 } else { 0i64 }), x0, w.to_i64())
+                let m = (x1 - x0).to_u64() * 4
+                let p = (x0 + left.to_i64() + 1).to_u64() * 4
+                let a = std.num.clamp(up.to_i64(), 0, h.to_i64() - 1).to_u64() * row + p
+                let b = std.num.clamp(up.to_i64() + 1, 0, h.to_i64() - 1).to_u64() * row + p
+                if m > 0 { trail_row(from.view_of()[a..a + m + 4], from.view_of()[b..b + m + 4], fx, fy, t, fall, mut sum.items.slice_mut(x0.to_u64(), x1.to_u64())) }
+            }
             fall *= decay
         }
-        p.add(ink.scale(sat(sum * k))).held()
-    } }
+        glow_row(mut s.px.items.slice_mut(y * w * 4, y * w * 4 + w * 4), sum.view_of()[0..w], ink, k)
+    }
+}
+/// Adds the light that a row gives off, mixed from two rows: `fx` of the pixel to the right and `fy` of the row below.
+@overflow(wrap)
+fn trail_row(p: [u8], q: [u8], fx: f32, fy: f32, t: f32, fall: f32, mut o: [f32]) requires p.len == o.len * 4 + 4 && q.len == p.len {
+    for i in 0..o.len {
+        let r = between_four(p[i * 4], p[i * 4 + 4], q[i * 4], q[i * 4 + 4], fx, fy)
+        let g = between_four(p[i * 4 + 1], p[i * 4 + 5], q[i * 4 + 1], q[i * 4 + 5], fx, fy)
+        let b = between_four(p[i * 4 + 2], p[i * 4 + 6], q[i * 4 + 2], q[i * 4 + 6], fx, fy)
+        let a = between_four(p[i * 4 + 3], p[i * 4 + 7], q[i * 4 + 3], q[i * 4 + 7], fx, fy)
+        o[i] += a * sat((most(Px { r, g, b, a }.whole().luma(), a) - t) / (1.0 - t)) * fall
+    }
+}
+@inline(always)
+fn between_four(a: u8, b: u8, c: u8, d: u8, fx: f32, fy: f32) -> f32 {
+    let (p, q) = (a.to_f32(), c.to_f32())
+    let (t, u) = (p + (b.to_f32() - p) * fx, q + (d.to_f32() - q) * fx)
+    (t + (u - t) * fy) * (1.0 / 255.0)
 }
 
 fn Sheet.blur_effect(mut s: Sheet, name: str, o: Options) -> bool {
