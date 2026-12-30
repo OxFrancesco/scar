@@ -20,6 +20,8 @@ SCENES = {"titles": 360, "page": 300, "footage": 600, "mix": 600, "credits": 600
 VIDEO = ("footage", "mix")
 scenes = [s for s in os.environ.get("SCENES", ",".join(SCENES)).split(",") if s in SCENES]
 CG = "/sys/fs/cgroup/duel"
+# Temporary files go to the disk. On many machines /tmp is held in memory, and what a program puts there would count as its own.
+tmp = os.path.join(out, "tmp")
 
 def put(p, v):
     with open(p, "w") as f: f.write(v)
@@ -31,13 +33,15 @@ def steal(): f = list(map(int, read("/proc/stat").split("\n")[0].split()[1:])); 
 def ready():
     if os.geteuid(): sys.exit("control groups need root: sudo python3 duel.py ...")
     put("/sys/fs/cgroup/cgroup.subtree_control", "+cpu +memory +pids"); os.makedirs(CG, exist_ok=True); put(CG + "/cgroup.subtree_control", "+cpu +memory +pids")
-    os.makedirs(out + "/videos", exist_ok=True); subprocess.run(["chown", "-R", user, out])
+    os.makedirs(out + "/videos", exist_ok=True); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+    if subprocess.run(["stat", "-f", "-c", "%T", tmp], capture_output=True, text=True).stdout.strip() in ("tmpfs", "ramfs"): sys.exit(f"{tmp} is held in memory: set OUT to a folder on a disk")
+    subprocess.run(["chown", "-R", user, out])
 
 def measure(cmd, cwd, limit=None, most=900):
     """Runs a command alone and says what it took. `limit` is the memory it may use, in bytes, with no swap."""
     g = f"{CG}/run{os.getpid()}"; os.makedirs(g)
     if limit: put(g + "/memory.max", str(limit)); put(g + "/memory.swap.max", "0")
-    env = {"HOME": home, "USER": user, "PATH": f"{home}/.blood/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "LANG": "C.UTF-8"}
+    env = {"HOME": home, "USER": user, "PATH": f"{home}/.blood/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "TMPDIR": tmp, "LANG": "C.UTF-8"}
     def enter(): put(g + "/cgroup.procs", "0"); os.setsid(); os.initgroups(user, who.pw_gid); os.setgid(who.pw_gid); os.setuid(who.pw_uid)
     top = {"held": 0, "all": 0, "procs": 0}; stop = threading.Event()
     def watch():
