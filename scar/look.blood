@@ -12,6 +12,8 @@ fn Lut.sealed(move l: Lut) -> Lut {
     for x in l.line { key = std.hash.wymix(key ^ 0xE703_7ED1_A0B4_28DB, x.to_bits().to_u64() + 0x9E37_79B9) }
     for i in 0..3u64 { key = std.hash.wymix(key ^ l.low[i].to_bits().to_u64(), l.high[i].to_bits().to_u64() ^ 0x1D64_78BD_642F_A076) }
     l.key = key
+    // One number to spare, for reading four at a time.
+    if l.size > 0 { l.rgb.push(0.0) }
     l
 }
 
@@ -73,61 +75,127 @@ fn Lut.at(l: Lut, c: Rgb) -> Rgb {
         if l.size == 0 { return Rgb { r: v[0], g: v[1], b: v[2] } }
         for i in 0..3u64 { v[i] = clip1(v[i]) }
     }
-    let m = (l.size - 1).to_f32()
-    let r = v[0] * m
-    let g = v[1] * m
-    let b = v[2] * m
-    let ir = std.num.min(r.to_u64(), l.size - 2)
-    let ig = std.num.min(g.to_u64(), l.size - 2)
-    let ib = std.num.min(b.to_u64(), l.size - 2)
-    let fr = r - ir.to_f32()
-    let fg = g - ig.to_f32()
-    let fb = b - ib.to_f32()
-    let o: [f32; 3] = [0.0, 0.0, 0.0]
-    for q in 0..8u64 {
-        let w = (if q & 1 == 1 { fr } else { 1.0 - fr }) * (if q & 2 == 2 { fg } else { 1.0 - fg }) * (if q & 4 == 4 { fb } else { 1.0 - fb })
-        let i = (((ib + (q >> 2)) * l.size + ig + ((q >> 1) & 1)) * l.size + ir + (q & 1)) * 3
-        for k in 0..3u64 { o[k] += l.rgb[i + k] * w }
-    }
+    l.cube(v[0], v[1], v[2])
+}
+/// Whether it's only a cube, with corners that stand for black and white.
+fn Lut.is_plain(l: Lut) -> bool { l.line.len() == 0 && l.low[0] == 0.0 && l.low[1] == 0.0 && l.low[2] == 0.0 && l.high[0] == 1.0 && l.high[1] == 1.0 && l.high[2] == 1.0 }
+/// The cube's colour, mixed from the eight around it. Everything from 0 to 1.
+@inline(always)
+@overflow(wrap)
+fn Lut.cube(l: Lut, r: f32, g: f32, b: f32) -> Rgb {
+    let n = l.size
+    let m = side32(n) - 1.0
+    let (x, y, z) = (r * m, g * m, b * m)
+    let (fx, fy, fz) = (least(std.f32.floor(x), m - 1.0), least(std.f32.floor(y), m - 1.0), least(std.f32.floor(z), m - 1.0))
+    let i = ((floor32(fz).0.to_u64() * n + floor32(fy).0.to_u64()) * n + floor32(fx).0.to_u64()) * 3
+    let (a, b, c) = (x - fx, y - fy, z - fz)
+    let (p, q, r) = (1.0 - a, 1.0 - b, 1.0 - c)
+    let (down, deep) = (n * 3, n * n * 3)
+    // In this order on purpose. Tables often give a result half way between two steps, where the last digit decides which one it is.
+    let t = l.eighth(i, p * q * r) + l.eighth(i + 3, a * q * r) + l.eighth(i + down, p * b * r) + l.eighth(i + down + 3, a * b * r)
+    let o = std.simd.f32x4.to_array(t + l.eighth(i + deep, p * q * c) + l.eighth(i + deep + 3, a * q * c) + l.eighth(i + deep + down, p * b * c) + l.eighth(i + deep + down + 3, a * b * c))
     Rgb { r: o[0], g: o[1], b: o[2] }
 }
+/// One of the eight colours, as much as it counts. Four numbers are read for the three it has, so the cube ends with one to spare.
+@inline(always)
+@overflow(wrap)
+fn Lut.eighth(l: Lut, i: u64, k: f32) -> simd<f32, 4> { std.simd.f32x4.load_slice(l.rgb.view_of()[i..i + 4], 0) * std.simd.f32x4.splat(k) }
 
 /// Grades the frame with a table, `amount` of the way: 0 changes nothing and 1 is the whole look.
 pub fn Frame.lut(mut f: Frame, l: Lut, amount: f64) {
     if f.noted(l.key, [30.0, amount]) || amount <= 0.0 { return }
     let k = unit(amount).to_f32()
-    let (w, h) = (f.w, f.h)
+    let plain = l.is_plain()
+    // Colour is kept at half the size of light. It's mixed between samples, so edges stay clean.
+    f.by_rows(true, { _, r, g, b => {
+        for x in 0..r.len {
+            let s = Rgb { r: r[x], g: g[x], b: b[x] }
+            let o = between(s, if plain { l.cube(s.r, s.g, s.b) } else { l.at(s) }, k)
+            r[x] = o.r
+            g[x] = o.g
+            b[x] = o.b
+        }
+    } })
+}
+
+/// Changes the frame's red, green and blue a row at a time: `how` gets the number of the row and its three colours from 0 to 1, without the
+/// transparency in them. With `soft`, colour between two samples is mixed from both.
+@inline(always)
+fn Frame.by_rows(mut f: Frame, soft: bool, how: (u64, mut [f32], mut [f32], mut [f32]) -> ()) {
+    let (w, h, hw) = (f.w, f.h, f.w / 2)
     let n = w * h
-    // Colour is kept at half the size of light. It's read from a copy and mixed between samples, so edges stay clean.
-    let color = f.px.view_of()[n..n * 3 / 2].to_vec()
     let q = n / 4
-    let hw = w / 2
     let glass = f.alpha.len() > 0
-    for row in 0..h / 2 {
-        for col in 0..hw {
-            let (tu, tv) = (0.0f32, 0.0f32)
-            let next: u64 = if col + 1 < hw { 1 } else { 0 }
-            for p in 0..4u64 {
-                let x = col * 2 + (p & 1)
-                let y = row * 2 + (p >> 1)
-                let i = y * w + x
-                let a: f32 = if glass { f.alpha[i].to_f32() / 255.0 } else { 1.0 }
-                if a <= 0.0 { tu += 128.0; tv += 128.0; continue }
-                let far = if p < 2 { if row > 0 { row - 1 } else { row } } else if row + 1 < h / 2 { row + 1 } else { row }
-                let (near, away, side) = (row * hw + col, far * hw + col, if p & 1 == 1 { next } else { 0u64 })
-                let u = (3.0 * (color[near].to_f32() + color[near + side].to_f32()) + color[away].to_f32() + color[away + side].to_f32()) / 8.0
-                let v = (3.0 * (color[q + near].to_f32() + color[q + near + side].to_f32()) + color[q + away].to_f32() + color[q + away + side].to_f32()) / 8.0
-                let s = rgb_of(16.0 + (f.px[i].to_f32() - 16.0) / a, 128.0 + (u - 128.0) / a, 128.0 + (v - 128.0) / a)
-                let o = between(s, l.at(s), k)
-                f.px[i] = byte(16.0 + (o.y() - 16.0) * a)
-                tu += 128.0 + (o.u() - 128.0) * a
-                tv += 128.0 + (o.v() - 128.0) * a
-            }
-            f.px[n + row * hw + col] = byte(tu / 4.0)
-            f.px[n + q + row * hw + col] = byte(tv / 4.0)
+    let color = if soft { f.px.view_of()[n..n + q * 2].to_vec() } else { [] }
+    let vr: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let (vg, vb) = (vr.clone(), vr.clone())
+    let va: Vec<f32> = Vec.filled<f32>(w, 1.0f32)
+    let us: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let vs = us.clone()
+    let tu: Vec<f32> = Vec.filled<f32>(hw, 0.0f32)
+    let tv = tu.clone()
+    for y in 0..h {
+        let row = y / 2
+        let c = row * hw
+        if y % 2 == 0 { wipe_floats(mut tu.items.slice_mut(0, hw)); wipe_floats(mut tv.items.slice_mut(0, hw)) }
+        if soft {
+            let far = (if y % 2 == 0 { if row > 0 { row - 1 } else { row } } else if row + 1 < h / 2 { row + 1 } else { row }) * hw
+            let v = color.view_of()
+            soft_colour(v[c..c + hw], v[far..far + hw], mut us.items.slice_mut(0, w))
+            soft_colour(v[q + c..q + c + hw], v[q + far..q + far + hw], mut vs.items.slice_mut(0, w))
+        } else if y % 2 == 0 {
+            twice_colour(f.px.view_of()[n + c..n + c + hw], mut us.items.slice_mut(0, w))
+            twice_colour(f.px.view_of()[n + q + c..n + q + c + hw], mut vs.items.slice_mut(0, w))
+        }
+        if glass { over_whole(f.alpha.view_of()[y * w..y * w + w], mut va.items.slice_mut(0, w)) }
+        let (r, g, b) = (vr.items.slice_mut(0, w), vg.items.slice_mut(0, w), vb.items.slice_mut(0, w))
+        out_of_video(f.px.view_of()[y * w..y * w + w], us.view_of()[0..w], vs.view_of()[0..w], va.view_of()[0..w], mut r, mut g, mut b)
+        how(y, mut r, mut g, mut b)
+        into_video(r, g, b, va.view_of()[0..w], mut f.px.items.slice_mut(y * w, y * w + w), mut tu.items.slice_mut(0, hw), mut tv.items.slice_mut(0, hw))
+        if y % 2 == 1 {
+            give_quarters(tu.view_of()[0..hw], mut f.px.items.slice_mut(n + c, n + c + hw))
+            give_quarters(tv.view_of()[0..hw], mut f.px.items.slice_mut(n + q + c, n + q + c + hw))
         }
     }
 }
+/// A row of colour at full width, three parts of the near row and one of the far one.
+@overflow(wrap)
+fn soft_colour(a: [u8], b: [u8], mut o: [f32]) requires b.len == a.len && o.len == a.len * 2 && a.len > 0 {
+    let last = a.len - 1
+    for c in 0..last {
+        let here = 3.0 * a[c].to_f32() + b[c].to_f32()
+        o[c * 2] = here / 4.0
+        o[c * 2 + 1] = (here + 3.0 * a[c + 1].to_f32() + b[c + 1].to_f32()) / 8.0
+    }
+    let here = (3.0 * a[last].to_f32() + b[last].to_f32()) / 4.0
+    o[last * 2] = here
+    o[last * 2 + 1] = here
+}
+@overflow(wrap)
+fn twice_colour(a: [u8], mut o: [f32]) requires o.len == a.len * 2 { for c in 0..a.len { o[c * 2] = a[c].to_f32(); o[c * 2 + 1] = a[c].to_f32() } }
+fn over_whole(a: [u8], mut o: [f32]) requires a.len == o.len { for i in 0..o.len { o[i] = a[i].to_f32() / 255.0 } }
+@overflow(wrap)
+fn out_of_video(y: [u8], u: [f32], v: [f32], a: [f32], mut r: [f32], mut g: [f32], mut b: [f32]) requires u.len == y.len && v.len == y.len && a.len == y.len && r.len == y.len && g.len == y.len && b.len == y.len {
+    for x in 0..y.len {
+        let k = if a[x] > 0.0 { a[x] } else { 1.0 }
+        let c = rgb_of(16.0 + (y[x].to_f32() - 16.0) / k, 128.0 + (u[x] - 128.0) / k, 128.0 + (v[x] - 128.0) / k)
+        r[x] = c.r
+        g[x] = c.g
+        b[x] = c.b
+    }
+}
+/// Light goes back where it was. Colour adds up in `tu` and `tv`, two pixels at a time. What's clear stays as it was.
+@overflow(wrap)
+fn into_video(r: [f32], g: [f32], b: [f32], a: [f32], mut y: [u8], mut tu: [f32], mut tv: [f32]) requires r.len == y.len && g.len == y.len && b.len == y.len && a.len == y.len && tu.len * 2 == y.len && tv.len == tu.len {
+    for x in 0..y.len { let c = Rgb { r: r[x], g: g[x], b: b[x] }; let v = byte(16.0 + (c.y() - 16.0) * a[x]); y[x] = if a[x] > 0.0 { v } else { y[x] } }
+    for i in 0..tu.len {
+        let (p, q) = (Rgb { r: r[i * 2], g: g[i * 2], b: b[i * 2] }, Rgb { r: r[i * 2 + 1], g: g[i * 2 + 1], b: b[i * 2 + 1] })
+        let (k, m) = (a[i * 2], a[i * 2 + 1])
+        tu[i] += 256.0 + (p.u() - 128.0) * k + (q.u() - 128.0) * m
+        tv[i] += 256.0 + (p.v() - 128.0) * k + (q.v() - 128.0) * m
+    }
+}
+fn give_quarters(t: [f32], mut o: [u8]) requires o.len == t.len { for i in 0..o.len { o[i] = byte(t[i] / 4.0) } }
 
 /// `curves` and `posterize`: a table made from a function of each channel, from 0 to 1.
 pub fn curve(how: f64 -> f64) -> Lut {

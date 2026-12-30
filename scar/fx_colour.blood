@@ -275,7 +275,8 @@ pub fn Sheet.lut(mut s: Sheet, o: LutTable) fails { Refused } {
 pub fn Sheet.graded(mut s: Sheet, l: Lut, strength: f64) {
     if s.noted("graded", "${l.key} $strength") || strength <= 0.0 { return }
     let k = unit(strength).to_f32()
-    s.regrade { p => { let c = Rgb { r: p.r, g: p.g, b: p.b }; let q = between(c, l.at(c), k); Px { r: q.r, g: q.g, b: q.b, a: p.a } } }
+    let plain = l.is_plain()
+    s.regrade { p => { let c = Rgb { r: sat(p.r), g: sat(p.g), b: sat(p.b) }; let q = between(c, if plain { l.cube(c.r, c.g, c.b) } else { l.at(c) }, k); Px { r: q.r, g: q.g, b: q.b, a: p.a } } }
 }
 
 /// How much the tones at the dark end count: 1 at black, down to 0 at `reach`.

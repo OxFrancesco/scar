@@ -72,33 +72,19 @@ fn blocks(mut p: [u8], w: u64, h: u64, s: u64) {
     }
 }
 
-/// Changes every pixel's red, green and blue, two by two. `how` gets the colour and the place, from 0 to 1.
+/// Changes every pixel's red, green and blue. `how` gets the colour and the place, from 0 to 1.
+@inline(always)
 fn Frame.recolour(mut f: Frame, how: (Rgb, f64, f64) -> Rgb) {
-    let w = f.w
-    let n = w * f.h
-    for row in 0..f.h / 2 {
-        for col in 0..w / 2 {
-            let c = n + row * w / 2 + col
-            let u = f.px[c].to_f32()
-            let v = f.px[c + n / 4].to_f32()
-            let tu: f32 = 0.0
-            let tv: f32 = 0.0
-            for q in 0..4u64 {
-                let x = col * 2 + (q & 1)
-                let y = row * 2 + (q >> 1)
-                let i = y * w + x
-                let a: f32 = if f.alpha.len() > 0 { f.alpha[i].to_f32() / 255.0 } else { 1.0 }
-                if a <= 0.0 { tu += 128.0; tv += 128.0; continue }
-                let s = rgb_of(16.0 + (f.px[i].to_f32() - 16.0) / a, 128.0 + (u - 128.0) / a, 128.0 + (v - 128.0) / a)
-                let o = how(s, (x.to_f64() + 0.5) / w.to_f64(), (y.to_f64() + 0.5) / f.h.to_f64())
-                f.px[i] = byte(16.0 + (o.y() - 16.0) * a)
-                tu += 128.0 + (o.u() - 128.0) * a
-                tv += 128.0 + (o.v() - 128.0) * a
-            }
-            f.px[c] = byte(tu / 4.0)
-            f.px[c + n / 4] = byte(tv / 4.0)
+    let (w, h) = (f.w.to_f64(), f.h.to_f64())
+    f.by_rows(false, { y, r, g, b => {
+        let v = (y.to_f64() + 0.5) / h
+        for x in 0..r.len {
+            let o = how(Rgb { r: r[x], g: g[x], b: b[x] }, (x.to_u32().to_f64() + 0.5) / w, v)
+            r[x] = o.r
+            g[x] = o.g
+            b[x] = o.b
         }
-    }
+    } })
 }
 
 fn parts(rgb: u32) -> Rgb { Rgb { r: ((rgb >> 16) & 255).to_f32() / 255.0, g: ((rgb >> 8) & 255).to_f32() / 255.0, b: (rgb & 255).to_f32() / 255.0 } }
@@ -188,18 +174,56 @@ pub fn Frame.halftone(mut f: Frame, size: f64, dark: u32, light: u32) requires s
 pub fn Frame.aberration(mut f: Frame, far: f64) {
     if f.noted(27, [far]) { return }
     let from = f.px.clone()
-    let w = f.w
-    let h = f.h
+    let (w, h) = (f.w, f.h)
     let n = w * h
-    f.recolour { c, u, v => {
-        let x = u * w.to_f64() - 0.5
-        let y = (v * h.to_f64() - 0.5).to_f32()
-        let l = pixel(from.view_of(), n, w, h, (x - far).to_f32(), y)
-        let r = pixel(from.view_of(), n, w, h, (x + far).to_f32(), y)
-        Rgb { r: l.r, g: c.g, b: r.b }
-    } }
+    // Which samples each side looks at is the same on every row: first those of light, then those of colour, at half the size.
+    let sides = [Sideways.of(w, 0.0 - far.to_f32()), Sideways.of(w, far.to_f32())]
+    let mixed: Vec<f32> = Vec.filled<f32>(w, 0.0f32)
+    let (l, u, v) = (mixed.clone(), mixed.clone(), mixed.clone())
+    f.by_rows(false, { y, r, g, b => {
+        let _ = g.len
+        for side in 0..2u64 {
+            let s = sides[side]
+            for x in 0..w { mixed[x] = from[y * w + x].to_f32() }
+            pick_row(mixed.view_of(), s.at.view_of()[0..w], s.part.view_of()[0..w], mut l.items.slice_mut(0, w))
+            // Colour lies between two rows on every other one.
+            let (a, d) = (y / 2, std.num.min(y / 2 + y % 2, h / 2 - 1))
+            for p in 0..2u64 {
+                let o = n + p * n / 4
+                let (q, t) = (from.view_of()[o + a * w / 2..o + a * w / 2 + w / 2], from.view_of()[o + d * w / 2..o + d * w / 2 + w / 2])
+                for x in 0..w / 2 { mixed[x] = (q[x].to_f32() + t[x].to_f32()) * 0.5 }
+                if p == 0 { pick_row(mixed.view_of(), s.half.view_of()[0..w], s.half_part.view_of()[0..w], mut u.items.slice_mut(0, w)) }
+                else { pick_row(mixed.view_of(), s.half.view_of()[0..w], s.half_part.view_of()[0..w], mut v.items.slice_mut(0, w)) }
+            }
+            if side == 0 { for x in 0..w { r[x] = rgb_of(l[x], u[x], v[x]).r } } else { for x in 0..w { b[x] = rgb_of(l[x], u[x], v[x]).b } }
+        }
+    } })
 }
-fn pixel(p: [u8], n: u64, w: u64, h: u64, x: f32, y: f32) -> Rgb { rgb_of(peek(p[0..n], w, h, x, y), peek(p[n..n * 5 / 4], w / 2, h / 2, x / 2.0, y / 2.0), peek(p[n * 5 / 4..n * 3 / 2], w / 2, h / 2, x / 2.0, y / 2.0)) }
+/// Where the pixels of a row look when all of them look `off` pixels to the side: the sample before that place, and how much of the next one.
+struct Sideways { at: Vec<u32>, part: Vec<f32>, half: Vec<u32>, half_part: Vec<f32> }
+fn Sideways.of(w: u64, off: f32) -> Sideways {
+    let s = Sideways { at: [], part: [], half: [], half_part: [] }
+    for x in 0..w {
+        let p = side32(x) + off
+        let (a, k) = held_at(p, w)
+        let (b, m) = held_at(p / 2.0, w / 2)
+        s.at.push(a)
+        s.part.push(k)
+        s.half.push(b)
+        s.half_part.push(m)
+    }
+    s
+}
+fn held_at(p: f32, n: u64) -> (u32, f32) {
+    let last = side32(n) - 1.0
+    let q = if p > 0.0 { if p < last { p } else { last } } else { 0.0 }
+    let a = most(least(std.f32.floor(q), last - 1.0), 0.0)
+    (floor32(a).0, q - a)
+}
+@overflow(wrap)
+fn pick_row(v: [f32], at: [u32], part: [f32], mut o: [f32]) requires at.len == o.len && part.len == o.len {
+    for x in 0..o.len { let i = at[x].to_u64(); let q = v[i..i + 2]; o[x] = q[0] + (q[1] - q[0]) * part[x] }
+}
 
 /// `glow`: light parts bleed over their surroundings.
 pub fn Frame.glow(mut f: Frame, sigma: f64, amount: f64) {
