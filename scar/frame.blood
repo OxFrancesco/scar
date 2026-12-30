@@ -276,16 +276,22 @@ fn run_fade(mut d: [u8], s: [u8], a: u32) requires s.len == d.len {
 /// Pixels already multiplied by their transparency, over pixels. `base` is what the plane calls nothing.
 @overflow(wrap)
 fn run_over(mut d: [u8], s: [u8], m: [u8], base: i32, a: i32) requires s.len == d.len && m.len == d.len {
-    for i in 0..d.len {
-        let k = 65025 - m[i].to_i32() * a
-        let v = (d[i].to_i32() - base) * k + (s[i].to_i32() - base) * a * 255 + base * 65025 + 32512
-        d[i] = clamp8(v / 65025)
-    }
+    for i in 0..d.len { d[i] = over(d[i], s[i], m[i], base, a) }
+}
+@inline(always)
+@overflow(wrap)
+fn over(d: u8, s: u8, m: u8, base: i32, a: i32) -> u8 {
+    let v = (d.to_i32() - base) * (65025 - m.to_i32() * a) + (s.to_i32() - base) * a * 255 + base * 65025 + 32512
+    clamp8(v / 65025)
 }
 
 /// A mask made fainter.
 @overflow(wrap)
 fn run_dim(mut m: [u8], a: u32) { if a < 255 { let k = a.to_u16(); for x in mut m { x = part255(x.to_u16() * k + 127) } } }
+
+/// The same, rounded down.
+@overflow(wrap)
+fn run_dim_down(mut m: [u8], a: u32) { if a < 255 { let k = a.to_u16(); for x in mut m { x = part255(x.to_u16() * k) } } }
 
 /// Which source samples each output column mixes: the left one, and how much of its neighbour in 128ths.
 /// The rest is the same thing arranged for shuffles, 16 columns from `loads` loads of 16 bytes: two, or four when a picture shrinks
@@ -402,15 +408,15 @@ struct Rows { a: u64, b: u64 }
 
 fn Rows.new() -> Rows { Rows { a: std.u64.MAX, b: std.u64.MAX } }
 
-fn Rows.get(mut r: Rows, src: [u8], sw: u64, row: u64, g: u32, c: Cols, mut a: Vec<i16>, mut b: Vec<i16>, mut out: [u8]) {
-    let w = out.len
+/// Row `row` of `w` columns, of which `out` gets those from `from` on.
+fn Rows.get(mut r: Rows, src: [u8], sw: u64, row: u64, g: u32, c: Cols, mut a: Vec<i16>, mut b: Vec<i16>, w: u64, from: u64, mut out: [u8]) {
     let n = (w + 15) / 16 * 16
     if r.a != row {
         if r.b == row { std.mem.swap(mut a, mut b); r.a = row; r.b = std.u64.MAX }
         else { across(src[row * sw..(row + 1) * sw], c, mut a.items.slice_mut(0, n)); r.a = row }
     }
     if r.b != row + 1 { across(src[(row + 1) * sw..(row + 2) * sw], c, mut b.items.slice_mut(0, n)); r.b = row + 1 }
-    down(a.view_of()[0..w], b.view_of()[0..w], g, mut out)
+    down(a.view_of()[from..from + out.len], b.view_of()[from..from + out.len], g, mut out)
 }
 
 /// Where output sample `i` reads its source: `i * k + at`, across and down.
@@ -452,66 +458,48 @@ fn lay(src: [u8], sa: [u8], sw: u64, sh: u64, mut dst: [u8], dw: u64, dh: u64, e
         if sa.len > 0 { room16(mut s.ca, b.w); room16(mut s.cb, b.w) }
     }
     room8(mut s.row, b.w); room8(mut s.cov, b.w); room8(mut s.keep, b.w)
-    let mid = b.x + b.w / 2
     let rows = Rows.new()
     let covs = Rows.new()
     for j in 0..b.h {
         let y = b.y + j
-        let at = y * dw + b.x
-        let full = e.at(mid, y)
-        if full == 0 && !e.cut { continue }
-        let rim = e.rim_at(b, y)
+        let r = e.reach(b, y)
+        if r.r0 <= r.l0 || r.full == 0 && !e.cut { continue }
+        // From here on, a row is only the part of it that the box touches.
+        let n = r.r0 - r.l0
+        let at = y * dw + b.x + r.l0
         let (row, g) = if unit { ((y.to_f64() + m.y).to_u64(), 0u32) } else { split(y.to_f64() * m.ky + m.y, sh) }
-        let from = if unit { row * sw + (b.x.to_f64() + m.x).to_u64() } else { 0 }
+        let from = if unit { row * sw + (b.x.to_f64() + m.x).to_u64() + r.l0 } else { 0 }
+        let (l, q) = (r.l1 - r.l0, r.r1 - r.l0)
+        let a = r.full * p.a / 255
         if sa.len == 0 {
             // Opaque samples go straight to the frame. Only the rim, or all of it when faint, needs what was there.
-            let a = full * p.a / 255
-            let edge = if a < 255 { b.w } else { rim }
-            if a < 255 { copy(mut s.keep.items.slice_mut(0, b.w), dst[at..at + b.w]) }
-            else if edge > 0 {
-                copy(mut s.keep.items.slice_mut(0, edge), dst[at..at + edge])
-                copy(mut s.keep.items.slice_mut(b.w - edge, b.w), dst[at + b.w - edge..at + b.w])
-            }
-            if unit { copy(mut dst[at..at + b.w], src[from..from + b.w]) }
-            else { rows.get(src, sw, row, g, s.cols, mut s.a, mut s.b, mut dst[at..at + b.w]) }
-            if a < 255 {
-                if b.w > 2 * rim { run_fade(mut dst[at + rim..at + b.w - rim], s.keep.view_of()[rim..b.w - rim], 255 - a) }
-            }
-            for i in 0..rim {
-                let l = e.at(b.x + i, y) * p.a / 255
-                dst[at + i] = mix(s.keep[i], dst[at + i], l)
-                let q = b.w - 1 - i
-                if q > i { dst[at + q] = mix(s.keep[q], dst[at + q], e.at(b.x + q, y) * p.a / 255) }
-            }
+            if a < 255 { copy(mut s.keep.items.slice_mut(0, n), dst[at..at + n]) }
+            else { copy(mut s.keep.items.slice_mut(0, l), dst[at..at + l]); copy(mut s.keep.items.slice_mut(q, n), dst[at + q..at + n]) }
+            if unit { copy(mut dst[at..at + n], src[from..from + n]) }
+            else { rows.get(src, sw, row, g, s.cols, mut s.a, mut s.b, b.w, r.l0, mut dst[at..at + n]) }
+            if a < 255 { run_fade(mut dst[at + l..at + q], s.keep.view_of()[l..q], 255 - a) }
+            for i in 0..l { dst[at + i] = mix(s.keep[i], dst[at + i], e.at(b.x + r.l0 + i, y) * p.a / 255) }
+            for i in q..n { dst[at + i] = mix(s.keep[i], dst[at + i], e.at(b.x + r.l0 + i, y) * p.a / 255) }
             continue
         }
-        if unit { copy(mut s.cov.items.slice_mut(0, b.w), sa[from..from + b.w]) }
-        else { covs.get(sa, sw, row, g, s.cols, mut s.ca, mut s.cb, mut s.cov.items.slice_mut(0, b.w)) }
+        if unit { copy(mut s.cov.items.slice_mut(0, n), sa[from..from + n]) }
+        else { covs.get(sa, sw, row, g, s.cols, mut s.ca, mut s.cb, b.w, r.l0, mut s.cov.items.slice_mut(0, n)) }
         if p.flat {
-            shade(mut s.cov, e, b, y, full * p.a / 255, p.a)
-            run_mask(mut dst[at..at + b.w], p.c, s.cov.view_of()[0..b.w])
+            // Between the corners a faint mask is rounded to the nearest, beside them down.
+            let (u, v) = (std.num.min(std.num.max(r.rim, r.l1), r.r1), std.num.min(std.num.max(b.w - r.rim, r.l1), r.r1))
+            if v > u { run_dim(mut s.cov.items.slice_mut(u - r.l0, v - r.l0), a) } else { v = u }
+            run_dim_down(mut s.cov.items.slice_mut(l, u - r.l0), a)
+            run_dim_down(mut s.cov.items.slice_mut(v - r.l0, q), a)
+            for i in 0..l { s.cov[i] = (s.cov[i].to_u32() * (e.at(b.x + r.l0 + i, y) * p.a / 255) / 255).to_u8() }
+            for i in q..n { s.cov[i] = (s.cov[i].to_u32() * (e.at(b.x + r.l0 + i, y) * p.a / 255) / 255).to_u8() }
+            run_mask(mut dst[at..at + n], p.c, s.cov.view_of()[0..n])
             continue
         }
-        if unit { copy(mut s.row.items.slice_mut(0, b.w), src[from..from + b.w]) }
-        else { rows.get(src, sw, row, g, s.cols, mut s.a, mut s.b, mut s.row.items.slice_mut(0, b.w)) }
-        if b.w > 2 * rim { run_over(mut dst[at + rim..at + b.w - rim], s.row.view_of()[rim..b.w - rim], s.cov.view_of()[rim..b.w - rim], p.base, (full * p.a / 255).to_i32()) }
-        for i in 0..rim {
-            let l = (e.at(b.x + i, y) * p.a / 255).to_i32()
-            run_over(mut dst[at + i..at + i + 1], s.row.view_of()[i..i + 1], s.cov.view_of()[i..i + 1], p.base, l)
-            let q = b.w - 1 - i
-            if q > i { run_over(mut dst[at + q..at + q + 1], s.row.view_of()[q..q + 1], s.cov.view_of()[q..q + 1], p.base, (e.at(b.x + q, y) * p.a / 255).to_i32()) }
-        }
-    }
-}
-
-/// Cuts a row of a mask to the box and makes it as faint as asked.
-fn shade(mut m: Vec<u8>, e: Edge, b: Span, y: u64, mid: u32, a: u32) {
-    let rim = e.rim_at(b, y)
-    if b.w > 2 * rim { run_dim(mut m.items.slice_mut(rim, b.w - rim), mid) }
-    for i in 0..rim {
-        m[i] = (m[i].to_u32() * (e.at(b.x + i, y) * a / 255) / 255).to_u8()
-        let q = b.w - 1 - i
-        if q > i { m[q] = (m[q].to_u32() * (e.at(b.x + q, y) * a / 255) / 255).to_u8() }
+        if unit { copy(mut s.row.items.slice_mut(0, n), src[from..from + n]) }
+        else { rows.get(src, sw, row, g, s.cols, mut s.a, mut s.b, b.w, r.l0, mut s.row.items.slice_mut(0, n)) }
+        if q > l { run_over(mut dst[at + l..at + q], s.row.view_of()[l..q], s.cov.view_of()[l..q], p.base, a.to_i32()) }
+        for i in 0..l { dst[at + i] = over(dst[at + i], s.row[i], s.cov[i], p.base, (e.at(b.x + r.l0 + i, y) * p.a / 255).to_i32()) }
+        for i in q..n { dst[at + i] = over(dst[at + i], s.row[i], s.cov[i], p.base, (e.at(b.x + r.l0 + i, y) * p.a / 255).to_i32()) }
     }
 }
 
@@ -537,22 +525,53 @@ fn Frame.lay_picture(mut f: Frame, w: u64, h: u64, px: [u8], al: [u8], ah: [u8],
     }
 }
 
-/// One colour inside a box.
 /// How many columns at each side can be less than whole on row `y`: the corners reach in only near the top and bottom.
 fn Edge.rim_at(e: Edge, b: Span, y: u64) -> u64 { let v = y.to_f64(); let (_, y0, _, y1) = e.round_box(); if v > y0 + e.r + 1.0 && v + 2.0 < y1 - e.r { std.num.min(b.rim, 2) } else { b.rim } }
 
+/// What a row of a box is made of, in columns of its span: nothing up to `l0`, a rim up to `l1` whose pixels each have their own share, `full` up to
+/// `r1`, a rim again up to `r0`, and nothing from there on. `rim` is how far in from each side the corners reach.
+@derive(Copy)
+struct Parts { l0: u64, l1: u64, r1: u64, r0: u64, full: u32, rim: u64 }
+
+/// Where the outline crosses row `y`. Only a few pixels around it are rim, however large the corners are.
+fn Edge.reach(e: Edge, b: Span, y: u64) -> Parts {
+    let full = e.at(b.x + b.w / 2, y)
+    let rim = std.num.min(e.rim_at(b, y), b.w)
+    let o = Parts { l0: 0, l1: rim, r1: std.num.max(rim, b.w - rim), r0: b.w, full, rim }
+    if rim <= 4 || e.r <= 2.0 { return o }
+    let (x0, y0, x1, y1) = e.round_box()
+    let cy = y.to_f64() + 0.5
+    let dy = high(0.0, high(y0 + e.r - cy, cy - y1 + e.r))
+    // How far from the straight part of the box the row leaves the corner's circle, half a pixel further out and half a pixel further in. A pixel to
+    // spare on each side makes up for rounding.
+    let out = std.f64.sqrt(high(0.0, (e.r + 0.5) * (e.r + 0.5) - dy * dy))
+    let (from, to) = (x0 + e.r - 0.5, x1 - e.r - 0.5)
+    o.l0 = b.column(std.f64.floor(from - out))
+    o.r0 = std.num.max(o.l0, b.column(std.f64.ceil(to + out) + 1.0))
+    let within = (e.r - 0.5) * (e.r - 0.5) - dy * dy
+    let py = y.to_f64()
+    if full == 255 && within > 0.0 && py >= e.y0 && py + 1.0 <= e.y1 {
+        let inner = std.f64.sqrt(within)
+        o.l1 = b.column(high(std.f64.ceil(from - inner) + 1.0, std.f64.ceil(e.x0)))
+        o.r1 = b.column(low(std.f64.floor(to + inner), std.f64.floor(e.x1)))
+    }
+    o.l1 = std.num.min(std.num.max(o.l1, o.l0), o.r0)
+    o.r1 = std.num.min(std.num.max(o.r1, o.l1), o.r0)
+    o
+}
+/// A column of the frame as one of the span, which it stays inside of.
+fn Span.column(b: Span, x: f64) -> u64 { let v = x - b.x.to_f64(); if v <= 0.0 { 0 } else if v >= b.w.to_f64() { b.w } else { v.to_u64() } }
+
+/// One colour inside a box.
 fn slab(mut d: [u8], dw: u64, dh: u64, e: Edge, c: u8, a: u32) {
     let b = e.span(dw, dh)
     for j in 0..b.h {
         let y = b.y + j
         let at = y * dw + b.x
-        let rim = e.rim_at(b, y)
-        if b.w > 2 * rim { run_flat(mut d[at + rim..at + b.w - rim], c, e.at(b.x + b.w / 2, y) * a / 255) }
-        for i in 0..rim {
-            d[at + i] = mix(d[at + i], c, e.at(b.x + i, y) * a / 255)
-            let q = b.w - 1 - i
-            if q > i { d[at + q] = mix(d[at + q], c, e.at(b.x + q, y) * a / 255) }
-        }
+        let r = e.reach(b, y)
+        if r.r1 > r.l1 { run_flat(mut d[at + r.l1..at + r.r1], c, r.full * a / 255) }
+        for i in r.l0..r.l1 { d[at + i] = mix(d[at + i], c, e.at(b.x + i, y) * a / 255) }
+        for i in r.r1..r.r0 { d[at + i] = mix(d[at + i], c, e.at(b.x + i, y) * a / 255) }
     }
 }
 
