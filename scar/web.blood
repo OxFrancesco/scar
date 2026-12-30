@@ -640,9 +640,12 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     // What a blur reaches past the frame has to be there, or the picture would fade out along its edge.
     let pad = t.blur_reach(i, x, y, b, f.w.to_f64(), f.h.to_f64())
     let (fw, fh) = (f.w, f.h)
-    let g = if pad > 0 { f.open_sized(fw + 2 * pad, fh + 2 * pad, true) } else { f.open() }
     let own = b.bare()
     if pad > 0 { own.m = .Some((b.m ?? Matrix {}).move_by(pad.to_f64(), pad.to_f64())) }
+    let (gx, gy, gw, gh) = t.blur_room(mut w, i, x, y, b, own, f, pad)?
+    own.ox += gx.to_f64()
+    own.oy += gy.to_f64()
+    let g = if gw != fw || gh != fh { f.open_sized(gw, gh, true) } else { f.open() }
     t.run(mut w, mut g, ops.0, ops.1, own)?
     // Filters come first, then clips and masks, then how solid it is.
     let op = b.opacity * s.opacity
@@ -660,10 +663,62 @@ fn Tree.paint_plane(t: Tree, mut w: Web, mut f: Frame, i: u64, x: f64, y: f64, b
     if s.mask_image != "" { t.apply_mask(mut w, mut g, i, x, y, own)? }
     let look = Look { opacity: op, inside: b.clip, radius: b.round, blend: s.blend }
     look = b.look_on(look)
-    if pad == 0 { f.close(move g, look); return }
+    if gw == fw && gh == fh { f.close(move g, look); return }
     f.take_back(mut g)
-    f.lay_frame(g, Place { x: 0.0 - pad.to_f64(), y: 0.0 - pad.to_f64(), w: g.w.to_f64(), h: g.h.to_f64() }, look)
+    f.lay_frame(g, Place { x: gx.to_f64() - pad.to_f64(), y: gy.to_f64() - pad.to_f64(), w: g.w.to_f64(), h: g.h.to_f64() }, look)
     if !f.plan { f.keep(move g) }
+}
+
+/// How often a blur halves a plane before it works on it, as `soften_any` does.
+fn halvings(w: u64, h: u64, sigma: f64) -> u64 {
+    let (a, b, s, n) = (w, h, sigma, 0u64)
+    while s >= 8.0 && a >= 64 && b >= 64 && a % 2 == 0 && b % 2 == 0 { a = a / 2; b = b / 2; s = s / 2.0; n += 1 }
+    n
+}
+/// The part of a layer that a blurred element needs: its corner and size. `pad` is what the layer has around the frame. Everything the element paints is in
+/// it with all that the blur makes of it, and it's halved as often and in the same places as the whole layer, so every pixel comes out the same.
+fn Tree.blur_room(t: Tree, mut w: Web, i: u64, x: f64, y: f64, b: Brush, own: Brush, f: Frame, pad: u64) -> (u64, u64, u64, u64) needs { Native } fails { Refused } {
+    let (fw, fh) = (f.w + 2 * pad, f.h + 2 * pad)
+    let all = (0u64, 0u64, fw, fh)
+    let s = t.nodes[i].style
+    if f.plan || !s.filter.contains("blur(") || s.clip != "" || s.mask_image != "" || !(s.blend is .Normal) || s.depth > 0.0 || s.solid || b.ox != 0.0 || b.oy != 0.0 || f.alpha.len() > 0 && b.round > 0.25 { return all }
+    let n = t.nodes[i]
+    if t.special || n.is_media() && n.tag != "img" && n.tag != "Img" && n.tag != "#picture" { return all }
+    for c in n.kids { if !t.is_simple(c) { return all } }
+    let sigmas: Vec<f64> = []
+    for one in css_split(s.filter.replace(")", ") "), ' ') {
+        let (n, a) = css_call(one)
+        if n == "blur" { sigmas.push(css_len(a, t.scale_of(i)).px * b.zoom()) } else if n == "url" || n == "drop-shadow" { return all }
+    }
+    let far: f64 = 8.0
+    let step: u64 = 2
+    for q in sigmas {
+        let n = std.num.max(halvings(fw, fh, q), halvings(fw / 2, fh / 2, q / 2.0) + 1)
+        let one = 1u64 << n
+        step = std.num.max(step, one)
+        far += 3.0 * std.num.max(q, 0.0) + 8.0 * one.to_f64()
+    }
+    let o: [f64; 4] = [1.0e9, 1.0e9, -1.0e9, -1.0e9]
+    if !t.reach(mut w, i, x, y, own, mut o)? { return all }
+    if !(o[0] > -1.0e8 && o[1] > -1.0e8 && o[2] < 1.0e8 && o[3] < 1.0e8 && o[2] >= o[0] && o[3] >= o[1]) { return all }
+    let (x0, w0) = blur_side(o[0] - far, o[2] + far, step, fw)
+    let (y0, h0) = blur_side(o[1] - far, o[3] + far, step, fh)
+    // One step more or less of either side can make it as odd as the whole layer is.
+    for more in [(0u64, 0u64), (0u64, step), (step, 0u64), (step, step)] {
+        let (gw, gh) = (w0 + more.0, h0 + more.1)
+        if x0 + gw > fw || y0 + gh > fh || gw % 2 != 0 || gh % 2 != 0 || gw * gh * 10 > fw * fh * 7 { continue }
+        let same = true
+        for q in sigmas { same = same && halvings(gw, gh, q) == halvings(fw, fh, q) && halvings(gw / 2, gh / 2, q / 2.0) == halvings(fw / 2, fh / 2, q / 2.0) }
+        if same { return (x0, y0, gw, gh) }
+    }
+    all
+}
+/// Where a piece of a side starts and how long it is, in steps, from `a` to `e` as far as there is room.
+fn blur_side(a: f64, e: f64, step: u64, room: u64) -> (u64, u64) {
+    let from = std.num.max(0.0, a).to_u64() / step * step
+    let to = std.num.min((std.num.max(0.0, e).to_u64() / step + 1) * step, room)
+    if from >= room || to <= from { return (0, room) }
+    (from, std.num.max(to - from, std.num.min(64, room - from)))
 }
 
 /// How many pixels around the frame a blurred element needs: none when it isn't blurred or stays clear of the edges.
