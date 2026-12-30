@@ -13,15 +13,16 @@ fn bell_at(n: u64, i: u64) -> f64 { let t = i.to_f64() / n.to_f64() * 3.0; std.f
 struct Pair { off: u64, k: u16 = 0, half: u16 = 0, fine: u16 = 0 }
 
 /// Every pixel a blur looks at, and the pixel itself, in groups of four that share `fine`. A place between two pixels counts for both.
-fn bell(r: f64) -> Vec<Pair> {
+/// Places further than `end` are taken for it: past the longer side of the picture there's only its edge, however far a blur reaches.
+fn bell(r: f64, end: f64) -> Vec<Pair> {
     let n = taps_of(r)
     let sum = 1.0f64
     for i in 1..=n { sum += 2.0 * bell_at(n, i) }
     // The pixel itself counts in two halves, or it might not fit.
-    let k: Vec<f64> = Vec.filled<f64>(std.f64.ceil(r).to_u64() + 2, 0.0)
+    let k: Vec<f64> = Vec.filled<f64>(std.f64.ceil(std.num.min(r, end)).to_u64() + 2, 0.0)
     k[0] = 1.0 / sum
     for i in 1..=n {
-        let at = i.to_f64() * r / n.to_f64()
+        let at = std.num.min(i.to_f64() * r / n.to_f64(), end)
         let whole = std.f64.floor(at)
         let d = whole.to_u64()
         k[d] += 2.0 * bell_at(n, i) / sum * (1.0 - at + whole)
@@ -95,13 +96,14 @@ fn smear_rows_by(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], across
     for r in radii { far = most(far, r) }
     if far <= 0.0 || row == 0 || h == 0 { return }
     let sum: Vec<u32> = Vec.filled<u32>(SPELL, 0u32)
-    let room = std.f32.ceil(far).to_u64() + 1
-    if across { smear_across(mut px, row, h, each, radii, room * each, mut sum) }
-    if down { smear_down(mut px, row, h, radii, room, mut sum) }
+    let end = most_of(row / each, h)
+    let room = std.f32.ceil(least(far, end.to_f32())).to_u64() + 1
+    if across { smear_across(mut px, row, h, each, radii, room * each, end.to_f64(), mut sum) }
+    if down { smear_down(mut px, row, h, radii, room, end.to_f64(), mut sum) }
 }
 /// The pairs of a blur, ready to add up. `up` is what rounds the sum.
 struct Bell { r: f32, taps: Vec<Pair>, parts: Vec<u16>, up: u32 }
-fn Bell.of(r: f32) -> Bell { let taps = if r > 0.0 { bell(r.to_f64()) } else { [] }; let parts = parts_of(taps); let up = rounding(taps); Bell { r, taps: move taps, parts: move parts, up } }
+fn Bell.of(r: f32, end: f64) -> Bell { let taps = if r > 0.0 { bell(r.to_f64(), end) } else { [] }; let parts = parts_of(taps); let up = rounding(taps); Bell { r, taps: move taps, parts: move parts, up } }
 /// Half a step, and what the pairs lose on average. `half` is a whole number, so for a large part it comes to less than half of one.
 fn rounding(taps: Vec<Pair>) -> u32 {
     let lost = 0.0f64
@@ -111,14 +113,14 @@ fn rounding(taps: Vec<Pair>) -> u32 {
 /// How many numbers of a row add up at a time: few enough to stay in the processor's nearest memory.
 const SPELL: u64 = 512
 
-/// `m` is the room a row needs on either side.
-fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64, mut sum: Vec<u32>) requires radii.len > 0 {
+/// `m` is the room a row needs on either side, and `end` the furthest place that counts.
+fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64, end: f64, mut sum: Vec<u32>) requires radii.len > 0 {
     let line: Vec<u8> = Vec.filled<u8>(row + 2 * m, 0u8)
-    let b = Bell.of(radii[0])
+    let b = Bell.of(radii[0], end)
     let four: Vec<u16> = Vec.filled<u16>(SPELL, 0u16)
     for y in 0..h {
         let r = radii[std.num.min(y, radii.len - 1)]
-        if r != b.r { b = Bell.of(r) }
+        if r != b.r { b = Bell.of(r, end) }
         if r <= 0.0 { continue }
         copy(mut line.items.slice_mut(m, m + row), px[y * row..y * row + row])
         for x in 0..m { line[x] = px[y * row + x % each]; line[m + row + x] = px[y * row + row - each + x % each] }
@@ -140,16 +142,16 @@ fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64,
     }
 }
 /// The rows a blur of the row at hand needs are kept as they were in `ring`: `2 m + 1` of them, or all when there are fewer.
-fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, mut sum: Vec<u32>) requires radii.len > 0 {
+fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, end: f64, mut sum: Vec<u32>) requires radii.len > 0 {
     let many = std.num.min(2 * m + 1, h)
-    let b = Bell.of(radii[0])
+    let b = Bell.of(radii[0], end)
     let four: Vec<u16> = Vec.filled<u16>(SPELL, 0u16)
     let ring: Vec<u8> = Vec.filled<u8>(row * many, 0u8)
     for y in 0..std.num.min(m, h) { copy(mut ring.items.slice_mut(y * row, y * row + row), px[y * row..y * row + row]) }
     for y in 0..h {
         if y + m < h { let to = (y + m) % many * row; copy(mut ring.items.slice_mut(to, to + row), px[(y + m) * row..(y + m) * row + row]) }
         let r = radii[std.num.min(y, radii.len - 1)]
-        if r != b.r { b = Bell.of(r) }
+        if r != b.r { b = Bell.of(r, end) }
         if r <= 0.0 { continue }
         let l = ring.view_of()
         let a: u64 = 0
@@ -209,7 +211,9 @@ fn Sheet.smear_by(mut s: Sheet, radii: Vec<f32>) {
     let far = 0.0f32
     for r in radii { far = most(far, r) }
     if far <= 0.0 { return }
-    let m = std.f32.ceil(far).to_u64() + 2
+    // Past the longer side there's only the edge, however far a blur reaches.
+    let end = std.f32.ceil(least(far, most_of(s.w, s.h).to_f32()))
+    let m = end.to_u64() + 2
     // The bell curve for every number of places.
     let bells: Vec<f32> = Vec.with_capacity<f32>(33 * 33)
     let sums: Vec<f32> = []
@@ -223,13 +227,13 @@ fn Sheet.smear_by(mut s: Sheet, radii: Vec<f32>) {
     for y in 0..h {
         copy(mut line.items.slice_mut(m * 4, (m + w) * 4), s.px.view_of()[y * w * 4..y * w * 4 + w * 4])
         go_on(mut line, m, w)
-        for x in 0..w { let r = radii[y * w + x]; if r > 0.0 { let i = (y * w + x) * 4; bell_here(line.view_of(), m + x, r, bells.view_of(), sums.view_of(), mut s.px.items.slice_mut(i, i + 4)) } }
+        for x in 0..w { let r = radii[y * w + x]; if r > 0.0 { let i = (y * w + x) * 4; bell_here(line.view_of(), m + x, r, end, bells.view_of(), sums.view_of(), mut s.px.items.slice_mut(i, i + 4)) } }
     }
     // Down the columns, a few at a time, each laid out as a row first.
     for x in 0..w {
         for y in 0..h { let i = (y * w + x) * 4; let o = (m + y) * 4; copy(mut line.items.slice_mut(o, o + 4), s.px.view_of()[i..i + 4]) }
         go_on(mut line, m, h)
-        for y in 0..h { let r = radii[y * w + x]; if r > 0.0 { let i = (y * w + x) * 4; bell_here(line.view_of(), m + y, r, bells.view_of(), sums.view_of(), mut s.px.items.slice_mut(i, i + 4)) } }
+        for y in 0..h { let r = radii[y * w + x]; if r > 0.0 { let i = (y * w + x) * 4; bell_here(line.view_of(), m + y, r, end, bells.view_of(), sums.view_of(), mut s.px.items.slice_mut(i, i + 4)) } }
     }
 }
 fn most_of(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
@@ -245,14 +249,14 @@ fn two_bytes(p: [u8], a: u64, b: u64) -> simd<f32, 4> {
 }
 /// The pixel at `x` of a row, out of focus by `r`.
 @overflow(wrap)
-fn bell_here(p: [u8], x: u64, r: f32, bells: [f32], sums: [f32], mut o: [u8]) requires o.len == 4 {
+fn bell_here(p: [u8], x: u64, r: f32, end: f32, bells: [f32], sums: [f32], mut o: [u8]) requires o.len == 4 {
     let n = taps_of(r.to_f64())
     let step = 1.0 / n.to_u32().to_f32()
     let k = bells[n * 33..n * 33 + 33]
     let c = x * 4
     let sum = two_bytes(p, c, c) * std.simd.f32x4.splat(0.5)
     for i in 1..=n {
-        let at = i.to_u32().to_f32() * step * r
+        let at = least(i.to_u32().to_f32() * step * r, end)
         let (whole, below) = floor32(at)
         let part = at - below
         let d = whole.to_u64() * 4

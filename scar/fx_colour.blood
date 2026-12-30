@@ -287,7 +287,7 @@ fn dark_end(reach: f32, l: f32) -> f32 { let k = 1.0 - smoothstep(0.0, reach, l)
 @inline(always)
 fn Px.shadows_highlights(p: Px, shadows: f32, highlights: f32) -> Px {
     let l = p.each { v => from_light32(v) }.light()
-    let k = exp32(shadows * dark_end(0.6, l) + highlights * dark_end(0.6, 1.0 - l))
+    let k = exp32(least(most(shadows * dark_end(0.6, l) + highlights * dark_end(0.6, 1.0 - l), -126.0), 126.0))
     Px { r: p.r * k, g: p.g * k, b: p.b * k, a: p.a }
 }
 
