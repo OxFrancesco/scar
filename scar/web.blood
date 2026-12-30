@@ -1485,6 +1485,43 @@ fn tile_run(room: f64, tile: f64, at: f64, way: u8) -> (f64, f64, bool) {
     (at, tile, true)
 }
 
+fn whole_even(v: f64) -> bool { v >= 4.0 && v == even_at(v) }
+/// The middle one of nine tiles, `w` by `h`, without its transparency at half size.
+fn Pic.middle(p: Pic, w: u64, h: u64) -> Pic requires p.w == w * 3 && p.h == h * 3 && p.px.len() == p.w * p.h * 3 / 2 && p.al.len() == p.w * p.h && w % 2 == 0 && h % 2 == 0 {
+    let n = w * h
+    let o = Pic { w, h, px: Vec.filled<u8>(n * 3 / 2, 0u8), al: Vec.filled<u8>(n, 0u8), soft: [], key: p.key, smaller: [] }
+    for y in 0..h {
+        let a = (h + y) * p.w + w
+        copy(mut o.px.items.slice_mut(y * w, y * w + w), p.px.view_of()[a..a + w])
+        copy(mut o.al.items.slice_mut(y * w, y * w + w), p.al.view_of()[a..a + w])
+    }
+    for c in 0..2u64 {
+        let (to, from) = (n + c * n / 4, p.w * p.h + c * p.w * p.h / 4)
+        for y in 0..h / 2 { let a = from + (h / 2 + y) * p.w / 2 + w / 2; copy(mut o.px.items.slice_mut(to + y * w / 2, to + y * w / 2 + w / 2), p.px.view_of()[a..a + w / 2]) }
+    }
+    o
+}
+/// A picture of `w` by `h` filled with this one again and again, one of them starting at (`x`, `y`), which are even.
+fn Pic.repeated(p: Pic, w: u64, h: u64, x: f64, y: f64) -> Pic requires p.w > 0 && p.h > 0 && p.px.len() == p.w * p.h * 3 / 2 && p.al.len() == p.w * p.h {
+    let n = w * h
+    let o = Pic { w, h, px: Vec.filled<u8>(n * 3 / 2, 0u8), al: Vec.filled<u8>(n, 0u8), soft: [], key: p.key, smaller: [] }
+    let (dx, dy) = (start_in(x, p.w), start_in(y, p.h))
+    let m = p.w * p.h
+    fill_again(p.px.view_of()[0..m], p.w, p.h, dx, dy, mut o.px.items.slice_mut(0, n), w)
+    fill_again(p.al.view_of(), p.w, p.h, dx, dy, mut o.al.items.slice_mut(0, n), w)
+    for c in 0..2u64 { fill_again(p.px.view_of()[m + c * m / 4..m + (c + 1) * m / 4], p.w / 2, p.h / 2, dx / 2, dy / 2, mut o.px.items.slice_mut(n + c * n / 4, n + (c + 1) * n / 4), w / 2) }
+    o
+}
+/// Which column of a tile lies at 0 when one starts at `x`.
+fn start_in(x: f64, w: u64) -> u64 { let k = w.to_f64(); let r = 0.0 - x; (r - std.f64.floor(r / k) * k).to_u64() % w }
+fn fill_again(s: [u8], sw: u64, sh: u64, dx: u64, dy: u64, mut d: [u8], w: u64) requires sw > 0 && sh > 0 && w > 0 && s.len == sw * sh {
+    for y in 0..d.len / w {
+        let from = (y + dy) % sh * sw
+        let (x, at) = (0u64, dx % sw)
+        while x < w { let n = std.num.min(sw - at, w - x); copy(mut d[y * w + x..y * w + x + n], s[from + at..from + at + n]); x += n; at = 0 }
+    }
+}
+
 /// One layer of a background or a mask.
 fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, y: f64, b: Brush, line: Option<Piece>) needs { Native, std.sys.Fs } fails { Refused } {
     let s = t.nodes[i].style
@@ -1544,11 +1581,24 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
         w.touch(full)
         if w.paints.get_view(full) is .None {
             let (fw, fh) = (std.num.max(4u64, std.f64.ceil(at.w / 2.0).to_u64() * 2), std.num.max(4u64, std.f64.ceil(at.h / 2.0).to_u64() * 2))
-            let g = Frame.glass(fw, fh)
-            let q = if picture { w.pic(name) } else { w.paints.get_view(key) }
-            if q is .Some(v) { let yy = sy; while yy < at.h { let xx = sx; while xx < at.w { if picture { g.picture(v, Place { x: xx, y: yy, w: tw, h: th }, Look {}) } else { g.picture(v, Place { x: xx, y: yy, w: even_side(tw), h: even_side(th) }, Look { inside: .Some(Place { x: xx, y: yy, w: tw, h: th }) }) }; xx += step_x; if one_x { break } }; yy += step_y; if one_y { break } } }
-            let soft = halve_side(g.alpha.view_of(), fw, fh)
-            w.paints.insert(full, Pic { w: fw, h: fh, px: g.px.clone(), al: g.alpha.clone(), soft: move soft, key: full, smaller: [] })
+            // On whole pixels it's the same few pixels over and over, so one round of them is enough, however the tiles move.
+            let round = whole_even(step_x) && whole_even(step_y) && whole_even(at.w) && whole_even(at.h) && sx == std.f64.floor(sx) && sy == std.f64.floor(sy) && !one_x && !one_y
+            let (ox, oy) = (sx - even_at(sx), sy - even_at(sy))
+            let cell = std.hash.wymix(if picture { if w.pic(name) is .Some(p) { p.key } else { 0 } } else { key }, key_of(24, [step_x, step_y, tw, th, ox, oy]))
+            let (gw, gh) = if round { (step_x.to_u64() * 3, step_y.to_u64() * 3) } else { (fw, fh) }
+            if round { w.touch(cell) }
+            let made: Option<Pic> = .None
+            if !round || w.paints.get_view(cell) is .None {
+                let g = Frame.glass(gw, gh)
+                let q = if picture { w.pic(name) } else { w.paints.get_view(key) }
+                let (from_x, from_y) = if round { (ox - step_x, oy - step_y) } else { (sx, sy) }
+                let (to_x, to_y) = if round { (gw.to_f64(), gh.to_f64()) } else { (at.w, at.h) }
+                if q is .Some(v) { let yy = from_y; while yy < to_y { let xx = from_x; while xx < to_x { if picture { g.picture(v, Place { x: xx, y: yy, w: tw, h: th }, Look {}) } else { g.picture(v, Place { x: xx, y: yy, w: even_side(tw), h: even_side(th) }, Look { inside: .Some(Place { x: xx, y: yy, w: tw, h: th }) }) }; xx += step_x; if one_x { break } }; yy += step_y; if one_y { break } } }
+                let p = Pic { w: gw, h: gh, px: std.mem.take(mut g.px), al: std.mem.take(mut g.alpha), soft: [], key: full, smaller: [] }
+                if round { w.paints.insert(cell, p.middle(step_x.to_u64(), step_y.to_u64())) } else { made = .Some(move p) }
+            }
+            if round && w.paints.get_view(cell) is .Some(c) { made = .Some(c.repeated(fw, fh, even_at(sx), even_at(sy))) }
+            if made is .Some(p) { let soft = halve_side(p.al.view_of(), p.w, p.h); p.soft = move soft; p.key = full; w.paints.insert(full, move p) }
         }
         if w.paints.get_view(full) is .Some(v) { px = 0.0; py = 0.0; pw = v.w.to_f64(); ph = v.h.to_f64() }
         key = full
@@ -2278,6 +2328,7 @@ fn Web.lay_emoji(mut w: Web, mut f: Frame, text: str, fo: Font, x: f64, y: f64, 
     let l = w.type.shape(text, fo)?
     for i in 0..l.count {
         let k = "emoji ${fo.slot} ${l.glyphs[i * 4]}"
+        w.touch_pic(k)
         if w.pics.get_view(k) is .None { let (p, left, top, size) = w.type.color_glyph(l.glyphs[i * 4].to_u32(), fo.slot)?; w.pics.insert(k.clone(), p); w.spots.insert(k.clone(), (left, top, size)) }
         let s = w.spots.lookup(k) ?? (0.0, 0.0, 1.0)
         let z = fo.size / s.2
