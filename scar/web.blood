@@ -705,12 +705,6 @@ fn Tree.is_one_back(t: Tree, i: u64) -> bool {
     l.len() == 1 && l[0].clip < 3 && (l[0].blend is .Normal)
 }
 
-/// How often a blur halves a plane before it works on it, as `soften_any` does.
-fn halvings(w: u64, h: u64, sigma: f64) -> u64 {
-    let (a, b, s, n) = (w, h, sigma, 0u64)
-    while s >= 8.0 && a >= 64 && b >= 64 && a % 2 == 0 && b % 2 == 0 { a = a / 2; b = b / 2; s = s / 2.0; n += 1 }
-    n
-}
 /// The part of a layer that a blurred element needs: its corner and size. `pad` is what the layer has around the frame. Everything the element paints is in
 /// it with all that the blur makes of it, and it's halved as often and in the same places as the whole layer, so every pixel comes out the same.
 fn Tree.blur_room(t: Tree, mut w: Web, i: u64, x: f64, y: f64, b: Brush, own: Brush, f: Frame, pad: u64) -> (u64, u64, u64, u64) needs { Native } fails { Refused } {
