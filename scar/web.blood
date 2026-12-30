@@ -126,7 +126,7 @@ fn Tree.is_simple(t: Tree, i: u64) -> bool {
     true
 }
 /// Adds a box to the bounds in `o`: left, top, right and bottom.
-fn stretch(mut o: [f64; 4], p: Place) { o[0] = std.num.min(o[0], p.x); o[1] = std.num.min(o[1], p.y); o[2] = std.num.max(o[2], p.x + p.w); o[3] = std.num.max(o[3], p.y + p.h) }
+fn widen(mut o: [f64; 4], p: Place) { o[0] = std.num.min(o[0], p.x); o[1] = std.num.min(o[1], p.y); o[2] = std.num.max(o[2], p.x + p.w); o[3] = std.num.max(o[3], p.y + p.h) }
 /// Adds all that a branch paints on to the bounds. False when that's hard to say.
 fn Tree.reach(t: Tree, mut w: Web, i: u64, x: f64, y: f64, b: Brush, mut o: [f64; 4]) -> bool needs { Native } fails { Refused } {
     let n = t.nodes[i]
@@ -135,7 +135,7 @@ fn Tree.reach(t: Tree, mut w: Web, i: u64, x: f64, y: f64, b: Brush, mut o: [f64
     let far = 4.0 + s.outline + std.f64.abs(s.outline_gap)
     for q in s.shadows { if !q.inset { far = std.num.max(far, std.num.max(std.f64.abs(q.x), std.f64.abs(q.y)) + q.blur * 1.5 + std.f64.abs(q.spread) + 6.0) } }
     let .Some(p) = b.around(Place { x, y, w: n.w, h: n.h }.inset(0.0 - far)) else { return false }
-    stretch(mut o, p)
+    widen(mut o, p)
     for r in n.rows {
         for q in r.bits {
             if q.atom || q.text == "" { continue }
@@ -2327,7 +2327,7 @@ fn Web.word_reach(mut w: Web, s: Style, text: str, x0: f64, y: f64, b: Brush, ba
         if w.stamps.get_view(k) is .Some(q) {
             let at: Option<Place> = if b.is_flat() { .Some(Place { x: gx + q.x, y: gy + q.y, w: q.w.to_f64(), h: q.h.to_f64() }) } else { b.around(Place { x: x + q.x / z, y: y + q.y / z, w: q.w.to_f64() / z, h: q.h.to_f64() / z }) }
             let .Some(p) = at else { return false }
-            stretch(mut o, p)
+            widen(mut o, p)
         }
         x += w.type.width(r.0, r.1)?
     }
