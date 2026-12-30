@@ -276,7 +276,31 @@ fn run_fade(mut d: [u8], s: [u8], a: u32) requires s.len == d.len {
 /// Pixels already multiplied by their transparency, over pixels. `base` is what the plane calls nothing.
 @overflow(wrap)
 fn run_over(mut d: [u8], s: [u8], m: [u8], base: i32, a: i32) requires s.len == d.len && m.len == d.len {
-    for i in 0..d.len { d[i] = over(d[i], s[i], m[i], base, a) }
+    let i: u64 = 0
+    if a == 255 && base >= 0 && base < 256 {
+        // At full strength the sum fits in 16 bits. Every second pixel goes first, then the others, so none has to be moved.
+        let (low, eight) = (std.simd.u16x16.splat(255), std.simd.u16x16.splat(8))
+        let z = std.simd.u16x16.splat(base.to_u16())
+        while d.len - i >= 32 {
+            let (p, q, o) = (std.simd.u16x16.load(d, i), std.simd.u16x16.load(s, i), std.simd.u16x16.load(m, i))
+            std.simd.u16x16.store(over16(p & low, q & low, o & low, z) | (over16(p >> eight, q >> eight, o >> eight, z) << eight), mut d, i)
+            i += 32
+        }
+    }
+    while i < d.len { d[i] = over(d[i], s[i], m[i], base, a); i += 1 }
+}
+/// `over` for 16 pixels, with an `a` of 255.
+@inline(always)
+@overflow(wrap)
+fn over16(d: simd<u16, 16>, s: simd<u16, 16>, m: simd<u16, 16>, base: simd<u16, 16>) -> simd<u16, 16> {
+    let (all, one, eight) = (std.simd.u16x16.splat(255), std.simd.u16x16.splat(1), std.simd.u16x16.splat(8))
+    let k = all - m
+    // What was there counts from `base`, up or down. One of the two is nothing. Both stop at the ends, where the result would too.
+    let up = std.simd.u16x16.sat_sub(d, base) * k
+    let down = std.simd.u16x16.sat_sub(base, d) * k
+    let v = std.simd.u16x16.sat_sub(std.simd.u16x16.sat_add(s * all + std.simd.u16x16.splat(127), up), down)
+    let x = v - std.simd.u16x16.sat_sub(v, std.simd.u16x16.splat(65279))
+    (x + one + (x >> eight)) >> eight
 }
 @inline(always)
 @overflow(wrap)
