@@ -406,29 +406,34 @@ pub fn Sheet.vignette(mut s: Sheet, o: Vignette) {
     let w = s.w.to_f32()
     let h = s.h.to_f32()
     let fades = o.mode == "alpha"
-    // How strong it is for every number of a row, and the colour it adds.
     let row = s.w * 4
-    let far: Vec<f32> = Vec.filled<f32>(row, 0.0f32)
-    let ink: Vec<f32> = Vec.with_capacity<f32>(row)
-    for _ in 0..s.w { for v in [c.r, c.g, c.b, c.a] { ink.push(v) } }
+    let far: Vec<f32> = Vec.filled<f32>(s.w, 0.0f32)
     for y in 0..s.h {
-        let dy = std.f32.abs((y.to_f32() + 0.5) / h - cy) * 2.0
-        for x in 0..s.w {
-            let dx = std.f32.abs((x.to_u32().to_f32() + 0.5) / w - cx) * 2.0
-            let box = most(dx, dy)
-            let (ex, ey) = (dx.to_f64(), dy.to_f64())
-            let d = box + (std.f64.sqrt(ex * ex + ey * ey).to_f32() - box) * round
-            let t = smoothstep(from, to, d) * k
-            for q in x * 4..x * 4 + 4 { far[q] = t }
-        }
+        far_row(std.f32.abs((y.to_u32().to_f32() + 0.5) / h - cy) * 2.0, cx, w, round, mut far.items.slice_mut(0, s.w))
         let line = s.px.items.slice_mut(y * row, y * row + row)
-        if fades { fade_bytes(mut line, far.view_of()) } else { shroud_bytes(mut line, far.view_of(), ink.view_of(), c.a) }
+        if fades { shroud_row(mut line, far.view_of()[0..s.w], from, to, k, Px { a: 1.0 }, 0.0) } else { shroud_row(mut line, far.view_of()[0..s.w], from, to, k * c.a, c.whole(), 1.0) }
     }
 }
-fn fade_bytes(mut d: [u8], t: [f32]) requires t.len == d.len { for i in 0..d.len { d[i] = floor32(sat(d[i].to_f32() / 255.0 * (1.0 - t[i])) * 255.0 + 0.5).0.to_u8() } }
-/// Lays a colour of transparency `a` over a row, as strongly as `t` says.
-fn shroud_bytes(mut d: [u8], t: [f32], ink: [f32], a: f32) requires t.len == d.len && ink.len == d.len {
-    for i in 0..d.len { d[i] = floor32(sat(d[i].to_f32() / 255.0 * (1.0 - a * t[i]) + ink[i] * t[i]) * 255.0 + 0.5).0.to_u8() }
+/// How far from the middle each pixel of a row is: along the larger side, straight there, or in between as `round` says.
+@overflow(wrap)
+fn far_row(dy: f32, cx: f32, w: f32, round: f32, mut o: [f32]) {
+    for x in 0..o.len {
+        let dx = std.f32.abs((x.to_u32().to_f32() + 0.5) / w - cx) * 2.0
+        let box = most(dx, dy)
+        o[x] = box + (std.f32.sqrt(dx * dx + dy * dy) - box) * round
+    }
+}
+/// Lays a colour over a row, `k` strong where `far` is past `to` and not at all before `from`. With `solid` at 0 the row gets clearer instead.
+@overflow(wrap)
+fn shroud_row(mut p: [u8], far: [f32], from: f32, to: f32, k: f32, c: Px, solid: f32) requires p.len == far.len * 4 {
+    let (r, g, b, a) = (c.r * 255.0 * solid, c.g * 255.0 * solid, c.b * 255.0 * solid, 255.0 * solid)
+    for x in 0..far.len {
+        let t = smoothstep(from, to, far[x]) * k
+        p[x * 4] = byte(p[x * 4].to_f32() * (1.0 - t) + r * t)
+        p[x * 4 + 1] = byte(p[x * 4 + 1].to_f32() * (1.0 - t) + g * t)
+        p[x * 4 + 2] = byte(p[x * 4 + 2].to_f32() * (1.0 - t) + b * t)
+        p[x * 4 + 3] = byte(p[x * 4 + 3].to_f32() * (1.0 - t) + a * t)
+    }
 }
 
 /// `whiteNoise`: grey static in place of the picture.
