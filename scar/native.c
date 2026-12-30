@@ -409,7 +409,7 @@ static int tone_map(Video *v, AVFrame *f, int w, int g, uint8_t *px) {
   if (rows > f->height) rows = f->height;
   if (!v->tone) {
     char a[1200];
-    snprintf(a, sizeof a, "buffer@in=video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,buffersink@light;"
+    snprintf(a, sizeof a, "buffer@in=video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d,zscale=t=linear:npl=100:p=bt709,format=gbrpf32le,buffersink@light;"
              "buffer@lit=video_size=%dx%d:pix_fmt=gbrpf32le:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,buffersink@out",
              f->width, rows, f->format, f->colorspace, f->color_range, f->width, rows, AVCOL_SPC_RGB, AVCOL_RANGE_JPEG);
     v->tone = avfilter_graph_alloc();
