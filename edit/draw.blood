@@ -7,12 +7,19 @@ struct LineArt { ink: scar.Stamp, edge: Option<scar.Stamp>, shade: Option<scar.S
 /// One group of words as it's shown: from frame `first` to `last`, with times that count from frame `base`. That's the first frame of the clip it's
 /// said in, so a group looks the same to a cache wherever its clip goes.
 struct Line { first: u64, last: u64, base: u64, art: scar.Captions }
+/// Letters that are drawn: line `line` of layer `layer`. Only the latest stay, because masks of an hour of words take hundreds of megabytes.
+@derive(Copy)
+struct Drawn { layer: u64, line: u64 }
+/// How many of those a render keeps. All of a short video's stay, so its workers find them drawn.
+const DRAWN: u64 = 64
+/// How many bytes of words' outlines it keeps for the next time somebody says them.
+const EDGES: u64 = 48000000
 /// What a layer needs besides its numbers. `area` is where its text lies.
 struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, quiet: Vec<(f64, f64)>, lut: Option<u64> }
 
-/// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. With `late`, letters are
-/// measured and placed but not drawn yet.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, late: bool = false }
+/// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. Letters are measured and placed,
+/// but only drawn once a frame shows them, by `Stage.letter`.
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, drawn: Vec<Drawn> = [], type: Vec<Letters> = [] }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -22,9 +29,39 @@ fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.nu
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
 fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
     let s = Stage.bare(d, move t, k, art)
-    let type = Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }
+    let type = Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] }, room: EDGES }
     s.fill(mut d, mut type, v)?
+    s.type.push(move type)
     s
+}
+/// Draws the letters that show on frame `n`, and forgets those that were on screen longest ago when there are more than `most`.
+fn Stage.letter(mut s: Stage, mut type: Letters, n: u64, most: u64) needs { scar.Native } fails { scar.Refused } {
+    let now: u64 = 0
+    for i in 0..s.t.layers.len() {
+        if n < s.t.layers[i].first || n >= s.t.layers[i].last { continue }
+        if s.t.layers[i].kind == "text" && s.t.layers[i].type.font != "" {
+            if s.arts[i].lines.len() == 0 { let l = s.t.layers[i].clone(); let slot = type.slot(l.type.font)?; s.arts[i].lines = s.draw_text(type.type, l, slot)? }
+            s.seen(Drawn { layer: i, line: 0 })
+            now += 1
+        }
+        if s.t.layers[i].kind == "captions" {
+            for j in 0..s.arts[i].said.len() {
+                if n < s.arts[i].said[j].first || n >= s.arts[i].said[j].last { continue }
+                type.draw(mut s.arts[i].said[j].art)?
+                s.seen(Drawn { layer: i, line: j })
+                now += 1
+            }
+        }
+    }
+    // Never one that this frame shows, however many those are.
+    while s.drawn.len() > std.num.max(most, now) {
+        let o = s.drawn.remove(0) catch { _ => return }
+        if s.t.layers[o.layer].kind == "text" { s.arts[o.layer].lines.clear() } else { s.arts[o.layer].said[o.line].art.pages.clear() }
+    }
+}
+fn Stage.seen(mut s: Stage, x: Drawn) {
+    for i in 0..s.drawn.len() { if s.drawn[i].layer == x.layer && s.drawn[i].line == x.line { let _ = s.drawn.remove(i) catch { _ => x }; break } }
+    s.drawn.push(x)
 }
 /// A stage with nothing on it yet.
 fn Stage.bare(d: Desk, move t: Timeline, k: f64, art: bool) -> Stage {
@@ -55,8 +92,38 @@ fn Stage.fill(mut s: Stage, mut d: Desk, mut type: Letters, v: std.json.Value) n
     }
     if pages { s.dress(d.dir, v)? }
 }
-/// The fonts opened so far, and the transcripts read.
-struct Letters { type: scar.Setter, slots: Vec<str>, library: Library }
+/// The fonts opened so far, and the transcripts read. `edges` has the outlines and shadows of words in captions, which take far longer to draw than their
+/// letters, and people say the same words again and again. They hold up to `room` bytes, and `held` now.
+struct Letters { type: scar.Setter, slots: Vec<str>, library: Library, edges: Map<str, Rim> = Map.new(), room: u64 = 0, held: u64 = 0 }
+struct Rim { edge: Option<scar.Stamp>, shade: Option<scar.Stamp> }
+/// Draws a group of words, as `scar.Captions.draw` does.
+fn Letters.draw(mut l: Letters, mut c: scar.Captions) needs { scar.Native } fails { scar.Refused } {
+    if c.pages.len() > 0 { return }
+    let s = c.style
+    if l.room == 0 || s.outline <= 0.0 { c.draw(l.type)?; return }
+    // Where the words go doesn't depend on their outlines.
+    let made = l.type.captions(c.asked, scar.CaptionStyle { outline: 0.0, shadow: 0.0, ..s })?
+    let line = s.font.size * s.line
+    for p in 0..made.pages.len() {
+        let w: u64 = 0
+        for k in c.asked[p].tokens {
+            let text = "${k.text.trim()}"
+            if text == "" { continue }
+            let key = "${s.font.slot} ${s.font.size} ${s.font.tracking} ${s.font.weight} $line ${s.outline} ${s.shadow} $text"
+            if !l.edges.contains(key) {
+                let e = l.type.letters(text, s.font, line)?.stroke(scar.Pen { width: s.outline * 2.0 })
+                let d: Option<scar.Stamp> = if s.shadow > 0.0 { .Some(e.blur(s.shadow)) } else { .None }
+                let size = e.mask.len() * 5 / 4 + (if d is .Some(q) { q.mask.len() * 5 / 4 } else { 0 })
+                if l.held + size > l.room { l.edges = Map.new(); l.held = 0 }
+                l.held += size
+                l.edges.insert(key.clone(), Rim { edge: .Some(move e), shade: move d })
+            }
+            if l.edges.get_view(key) is .Some(r) { made.pages[p].words[w].edge = r.edge.clone(); made.pages[p].words[w].shade = r.shade.clone() }
+            w += 1
+        }
+    }
+    std.mem.swap(mut c.pages, mut made.pages)
+}
 fn Letters.slot(mut l: Letters, font: str) -> u64 needs { scar.Native } fails { scar.Refused } {
     for q in 0..l.slots.len() { if l.slots[q] == font { return q } }
     let slot = l.type.font(font)?
@@ -99,30 +166,41 @@ fn Stage.lut_of(mut s: Stage, g: Option<Grade>) -> Option<u64> needs { std.sys.F
 
 fn Type.font_at(t: Type, slot: u64, k: f64) -> scar.Font { scar.Font { slot, size: t.size * k, tracking: t.tracking * k, weight: t.weight } }
 
-fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native } fails { scar.Refused } {
-    // Lines break at full size, so a draft breaks them in the same places.
+/// The rows of a text layer, how wide each is, and the corner and the size of what they take up. Lines break at full size, so a draft breaks them in the same places.
+struct Rows { text: Vec<str>, widths: Vec<f64>, wide: f64, step: f64, x: f64, y: f64, w: f64, h: f64 }
+fn Stage.rows(s: Stage, type: scar.Setter, l: Layer, slot: u64) -> Rows needs { scar.Native } fails { scar.Refused } {
     let whole = l.type.font_at(slot, 1.0)
-    let rows = type.wrap(l.words, whole, l.width)?
+    let text = type.wrap(l.words, whole, l.width)?
     let wide: f64 = 0.0
     let widths: Vec<f64> = []
-    for r in rows { let w = type.width(r, whole)?; widths.push(w); wide = std.num.max(wide, w) }
+    for r in text { let w = type.width(r, whole)?; widths.push(w); wide = std.num.max(wide, w) }
     let step = l.type.size * l.type.line
-    let (bw, bh) = (wide + 2.0 * l.pad, step * rows.len().to_f64() + 2.0 * l.pad)
-    let (x, y) = l.spot.corner(s.t.w, s.t.h, bw, bh)
-    let k = s.ky
-    let f = l.type.font_at(slot, k)
-    for i in 0..rows.len() {
-        if rows[i].trim() == "" || !s.art || s.late { continue }
-        let ink = type.set(rows[i], f, step * k, 0.0)?
-        let edge: Option<scar.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(rows[i], f, step * k)?.stroke(scar.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
-        let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
-        a.lines.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((x + l.pad + (wide - widths[i]) * l.align) * s.kx + 0.5), y: std.f64.floor((y + l.pad + step * i.to_f64()) * k + 0.5) })
-    }
+    let (w, h) = (wide + 2.0 * l.pad, step * text.len().to_f64() + 2.0 * l.pad)
+    let (x, y) = l.spot.corner(s.t.w, s.t.h, w, h)
+    Rows { text: move text, widths: move widths, wide, step, x, y, w, h }
+}
+fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64, path: str, mut a: Art) needs { scar.Native } fails { scar.Refused } {
+    let r = s.rows(type, l, slot)?
+    let (x, y, bw, bh) = (r.x, r.y, r.w, r.h)
     a.area = .Some(scar.Place { x, y, w: bw, h: bh })
     if l.plate is .Some(_) { a.plate = .Some(scar.Place { x, y, w: bw, h: bh }) }
     let z = zone(s.t.w, s.t.h, y + bh)
-    if wide > l.width + 1.0 { d.warn(path, "$path has a word wider than its width of ${shown(l.width)}. Make size smaller than ${shown(l.type.size * l.width / wide)}") }
+    if r.wide > l.width + 1.0 { d.warn(path, "$path has a word wider than its width of ${shown(l.width)}. Make size smaller than ${shown(l.type.size * l.width / r.wide)}") }
     else if x < z.x - 1.0 || y < z.y - 1.0 || x + bw > z.x + z.w + 1.0 || y + bh > z.y + z.h + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
+}
+fn Stage.draw_text(s: Stage, type: scar.Setter, l: Layer, slot: u64) -> Vec<LineArt> needs { scar.Native } fails { scar.Refused } {
+    let r = s.rows(type, l, slot)?
+    let k = s.ky
+    let f = l.type.font_at(slot, k)
+    let o: Vec<LineArt> = []
+    for i in 0..r.text.len() {
+        if r.text[i].trim() == "" { continue }
+        let ink = type.set(r.text[i], f, r.step * k, 0.0)?
+        let edge: Option<scar.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(r.text[i], f, r.step * k)?.stroke(scar.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
+        let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
+        o.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((r.x + l.pad + (r.wide - r.widths[i]) * l.align) * s.kx + 0.5), y: std.f64.floor((r.y + l.pad + r.step * i.to_f64()) * k + 0.5) })
+    }
+    o
 }
 
 /// What fits into a group of words. Widths are at full size, times in milliseconds of the video.
@@ -356,7 +434,7 @@ fn Stage.lay_captions(s: Stage, mut d: Desk, type: scar.Setter, mut said: Said, 
         let first = std.f64.floor(p.start / tick).to_u64()
         let last = std.f64.ceil((p.start + p.len) / tick).to_u64() + 1
         let look = scar.CaptionStyle { width: m.snug(wide.view_of(), lines[i].0, lines[i].1) * k * 1.01, ..style }
-        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: if s.late { scar.captions_later([move p], look) } else { type.captions([move p], look)? } })
+        a.said.push(Line { first: head.base + (if first > 0 { first - 1 } else { 0 }), last: head.base + last, base: head.base, art: scar.captions_later([move p], look) })
     }
     let z = zone(s.t.w, s.t.h, y + high)
     if y < z.y - 1.0 || y + high > z.y + z.h + 1.0 || x < z.x - 1.0 || x + l.width > z.x + z.w + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }

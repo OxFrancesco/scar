@@ -13,7 +13,7 @@ pub fn core_boxes(h: u64, n: u32) -> u32 {
     k
 }
 fn Core.lay_boxes(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
-    c.letter(n)?
+    c.stage[0].letter(mut c.type, n, FEW)?
     for i in 0..c.stage[0].t.layers.len() {
         let l = c.stage[0].t.layers[i]
         if n < l.first || n >= l.last { continue }

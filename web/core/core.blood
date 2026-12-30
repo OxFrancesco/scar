@@ -41,19 +41,17 @@ layer Named: std.sys.Process needs { std.sys.Process, Shelf } {
     ..
 }
 
-/// Letters that are drawn: line `line` of layer `layer`. Only the latest stay, because a mask of every word doesn't fit in a phone.
-@derive(Copy)
-struct Drawn { layer: u64, line: u64 }
-const DRAWN: u64 = 24
+/// How much of the letters that were drawn stays, because a mask of every word doesn't fit in a phone.
+const FEW: u64 = 24
 
 /// A timeline and everything made from it. `stage` is empty until a timeline without mistakes came in.
-struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, past: Past, made: Vec<str>, drawn: Vec<Drawn>, list: Vec<f64>, head: u64, reply: str }
+struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, past: Past, made: Vec<str>, list: Vec<f64>, head: u64, reply: str }
 
 fn Core.new(scale: f64) -> Core {
     let f = scar.Frame.new(2, 2)
     f.plan = true
     f.telling = true
-    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }, frame: move f, names: [], past: Past { changes: [], base: .Null, log: [], next: 1 }, made: [], drawn: [], list: [], head: 0, reply: "" }
+    Core { schema: std.json.Value.parse(SCHEMA) catch { _ => .Null }, v: .Null, scale, stage: [], type: Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] } }, frame: move f, names: [], past: Past { changes: [], base: .Null, log: [], next: 1 }, made: [], list: [], head: 0, reply: "" }
 }
 
 /// The answer to a page, with the words and the members that `scar check --json` has.
@@ -70,7 +68,6 @@ fn Core.take(mut c: Core, v: std.json.Value, doubts: Vec<str>) -> bool needs { s
     if d.problems.len() > 0 { c.say(d.problems, d.warnings, ""); return false }
     for x in doubts { d.warnings.push(Problem { path: "", message: x.clone() }) }
     c.names = [std.hash.wyhash(f.path, 6).to_f64() for f in s.files]
-    c.drawn.clear()
     let files = std.text.join([quote(f.name) for f in s.files], ",")
     c.say([], d.warnings, ",${facts(s.t)},\"files\":[$files],\"made\":[${std.text.join([quote(x) for x in c.made], ",")}]")
     c.stage.clear()
@@ -79,50 +76,14 @@ fn Core.take(mut c: Core, v: std.json.Value, doubts: Vec<str>) -> bool needs { s
     true
 }
 
-/// What `Stage.new` does, but letters wait until they're on screen, and drawings, colour tables and fonts come from the stage before.
+/// What `Stage.new` does, but drawings, colour tables and fonts come from the stage before.
 fn Core.staged(mut c: Core, mut d: Desk, move t: Timeline, v: std.json.Value) -> Stage needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { scar.Refused } {
     // Photographs go to the graphics card as the browser read them, so they're laid like footage with one picture.
     for f in mut d.files { if f.codec != "svg" { f.picture = false } }
     let s = Stage.bare(d, move t, c.scale, true)
-    s.late = true
     if c.stage.len() > 0 { std.mem.swap(mut s.pics, mut c.stage[0].pics); std.mem.swap(mut s.luts, mut c.stage[0].luts) }
     s.fill(mut d, mut c.type, v)?
     s
-}
-
-/// Draws the letters that show on frame `n`, and forgets those that were on screen longest ago.
-fn Core.letter(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
-    for i in 0..c.stage[0].t.layers.len() {
-        if n < c.stage[0].t.layers[i].first || n >= c.stage[0].t.layers[i].last { continue }
-        if c.stage[0].t.layers[i].kind == "text" {
-            if c.stage[0].arts[i].lines.len() == 0 {
-                let l = c.stage[0].t.layers[i].clone()
-                if l.type.font == "" { continue }
-                let slot = c.type.slot(l.type.font)?
-                let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: .None }
-                let d = Desk.new("")
-                c.stage[0].late = false
-                defer c.stage[0].late = true
-                c.stage[0].set_text(mut d, c.type.type, l, slot, "", mut a)?
-                std.mem.swap(mut c.stage[0].arts[i].lines, mut a.lines)
-            }
-            c.seen(Drawn { layer: i, line: 0 })
-        }
-        if c.stage[0].t.layers[i].kind == "captions" {
-            for j in 0..c.stage[0].arts[i].said.len() {
-                if n < c.stage[0].arts[i].said[j].first || n >= c.stage[0].arts[i].said[j].last { continue }
-                c.stage[0].arts[i].said[j].art.draw(c.type.type)?
-                c.seen(Drawn { layer: i, line: j })
-            }
-        }
-    }
-}
-fn Core.seen(mut c: Core, x: Drawn) {
-    for i in 0..c.drawn.len() { if c.drawn[i].layer == x.layer && c.drawn[i].line == x.line { let _ = c.drawn.remove(i) catch { _ => x }; break } }
-    c.drawn.push(x)
-    if c.drawn.len() <= DRAWN { return }
-    let o = c.drawn.remove(0) catch { _ => return }
-    if c.stage[0].t.layers[o.layer].kind == "text" { c.stage[0].arts[o.layer].lines.clear() } else { c.stage[0].arts[o.layer].said[o.line].art.pages.clear() }
 }
 
 // ---- the list for the page. Every entry is its kind, how many numbers it has, and those. A look is 20 numbers, as in `look_notes`.
@@ -458,7 +419,7 @@ pub fn core_frame(h: u64, n: u32) -> u32 {
 }
 fn Core.draw(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     if n >= c.stage[0].t.frames { return }
-    c.letter(n)?
+    c.stage[0].letter(mut c.type, n, FEW)?
     c.frame.w = c.stage[0].w
     c.frame.h = c.stage[0].h
     c.frame.lean = 0.5 / c.stage[0].t.fps.to_f64() - 0.0002

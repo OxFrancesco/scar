@@ -123,8 +123,11 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Ori
     f.lean = 0.5 / fps - 0.0002
     let count = if progress { scar.Native.shared() } else { 0 }
     let all = std.num.max(j.wanted().len(), 1)
+    let type = std.mem.take(mut s.type)
     while j.next(mut f)? is .Some(n) {
-        s.draw(mut f, if picked { at[n] } else { n })?
+        let k = if picked { at[n] } else { n }
+        s.letter(mut type[0], k, DRAWN)?
+        s.draw(mut f, k)?
         play_all(mut f, plays, n, fps)
         if progress && !f.plan {
             let k = scar.Native.add(count, 0, 1).to_u64() + 1
