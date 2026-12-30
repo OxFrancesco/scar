@@ -805,12 +805,13 @@ fn Tree.paint_under_cells(t: Tree, mut w: Web, mut f: Frame, i: u64, from: u64, 
 fn Tree.paint_skin(t: Tree, mut w: Web, mut f: Frame, i: u64, at: Place, c: [(f64, f64); 4], x: f64, y: f64, b: Brush, line: Option<Piece>) needs { Native, std.sys.Fs } fails { Refused } {
     let s = t.nodes[i].style
     let bd = if line is .Some(l) { l.border } else { s.border }
-    let q = s.shadows.len()
-    while q > 0 { q -= 1; if !s.shadows[q].inset { w.lay_shadow(mut f, at, c, s.shadows[q].clone(), b, s.back.a < 1.0 && s.back_image == "") } }
     let layers = s.back_layers()
     let blends = false
     for l in layers { if !(l.blend is .Normal) { blends = true } }
     let clip = s.color_clip()
+    let covered = s.back.a >= 1.0 && clip == 0 && !blends && b.opacity >= 1.0
+    let q = s.shadows.len()
+    while q > 0 { q -= 1; if !s.shadows[q].inset { w.lay_shadow(mut f, at, c, s.shadows[q].clone(), b, s.back.a < 1.0 && s.back_image == "", covered) } }
     if blends {
         // Layers blend with those under them, and with nothing behind the element.
         let g = f.open()
@@ -1062,8 +1063,44 @@ fn Web.lay_border(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], bd: [
     let _ = none
 }
 
-/// `box-shadow`. Under a see-through box the shadow stops at its edge.
-fn Web.lay_shadow(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Shade, b: Brush, hollow: bool) needs { Native } {
+/// The part of a box, on even pixels of the frame, that lies `clear` pixels or more inside its corners and rim and the clip's. None when that isn't worth it.
+fn Brush.core(b: Brush, at: Place, c: [(f64, f64); 4], clear: f64) -> Option<Place> {
+    if !b.is_flat() || b.round > 0.0 { return .None }
+    let (p, _) = b.lay(at, 1.0)
+    let r: f64 = 0.0
+    for q in c { r = std.num.max(r, std.num.max(q.0, q.1)) }
+    r = r * b.zoom()
+    // Free of corners from left to right or from top to bottom, whichever is more.
+    let side = (p.w - 2.0 * r) * p.h >= (p.h - 2.0 * r) * p.w
+    let (x0, y0, x1, y1) = if side { (p.x + r, p.y, p.x + p.w - r, p.y + p.h) } else { (p.x, p.y + r, p.x + p.w, p.y + p.h - r) }
+    if b.clip is .Some(k) { x0 = std.num.max(x0, k.x); y0 = std.num.max(y0, k.y); x1 = std.num.min(x1, k.x + k.w); y1 = std.num.min(y1, k.y + k.h) }
+    x0 = std.f64.ceil(x0 / 2.0) * 2.0 + clear
+    y0 = std.f64.ceil(y0 / 2.0) * 2.0 + clear
+    x1 = std.f64.floor(x1 / 2.0) * 2.0 - clear
+    y1 = std.f64.floor(y1 / 2.0) * 2.0 - clear
+    if x1 - x0 < 16.0 || y1 - y0 < 16.0 { .None } else { .Some(Place { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }) }
+}
+/// Stamps a shadow everywhere but on `core`, where it doesn't show.
+fn Frame.stamp_around(mut f: Frame, s: Stamp, to: Place, c: Ink, look: Look, core: Option<Place>) {
+    let .Some(k) = core else { f.stamp_in(s, to, c, look); return }
+    if f.plan { f.stamp_in(s, to, c, look); return }
+    // The outer columns of a plane round their own way when either side of the box lies between pixels of that plane. The pieces beside the core end as
+    // the side they leave out does, a little inside of it, so each column still rounds as it would in one go.
+    let (x0, x1) = (std.f64.floor(to.x), std.f64.ceil(to.x + to.w))
+    if look.inside is .Some(p) { x0 = std.num.max(x0, p.x); x1 = std.num.min(x1, p.x + p.w) }
+    let (l, r) = (x0 - std.f64.floor(x0 / 2.0) * 2.0, x1 - std.f64.floor(x1 / 2.0) * 2.0)
+    let end = k.x + r
+    let start = k.x + k.w - if l > 0.0 { 2.0 - l } else { 0.0 }
+    let far = 1.0e6
+    for part in [Place { x: 0.0 - far, y: 0.0 - far, w: 2.0 * far, h: far + k.y }, Place { x: 0.0 - far, y: k.y, w: far + end, h: k.h }, Place { x: start, y: k.y, w: far - start, h: k.h }, Place { x: 0.0 - far, y: k.y + k.h, w: 2.0 * far, h: far }] {
+        let one = look
+        one.inside = meet(look.inside, 0.0, part, 0.0).0
+        f.stamp_in(s, to, c, one)
+    }
+}
+
+/// `box-shadow`. Under a see-through box the shadow stops at its edge. `covered` says that the box hides everything under it.
+fn Web.lay_shadow(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Shade, b: Brush, hollow: bool, covered: bool) needs { Native } {
     if s.color.a <= 0.0 { return }
     let z = b.zoom()
     let n = [at.w, at.h, c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1, c[3].0, c[3].1, s.x, s.y, s.blur, s.spread, z, if hollow { 1.0 } else { 0.0 }]
@@ -1090,7 +1127,8 @@ fn Web.lay_shadow(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sh
         let dx = if hollow { 0.0 } else { s.x }
         let dy = if hollow { 0.0 } else { s.y }
         let (to, look) = b.lay(Place { x: at.x + dx + o.x / z, y: at.y + dy + o.y / z, w: o.w.to_f64() / z, h: o.h.to_f64() / z }, s.color.a.to_f64())
-        f.stamp_in(o, to, px_ink(s.color), look)
+        // The hole of a hollow one starts a little further in, because the colour planes are half as large and spread its edge.
+        f.stamp_around(o, to, px_ink(s.color), look, if covered { b.core(at, c, 2.0) } else if hollow { b.core(at, c, 8.0) } else { .None })
     }
 }
 
