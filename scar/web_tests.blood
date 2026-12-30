@@ -425,3 +425,20 @@ test "drawings are found in capitals and behind spaces" {
         assert w.stirs("<div style=\"background:url( data:image/svg+xml;base64,$code )\"></div>") && w.stirs("<div style=\"background:url(data:image/svg+xml;base64,$code)\"></div>")
     }
 }
+
+test "gradients come out the same, painted row by row" {
+    let stops: [Stop; 3] = [Stop { at: 0.0, rgb: 0xff5f6d }, Stop { at: 0.4, rgb: 0x20c371, alpha: 0.5 }, Stop { at: 1.0, rgb: 0x4facfe }]
+    let clear: [Stop; 2] = [Stop { at: 0.0, rgb: 0x123456 }, Stop { at: 1.0, rgb: 0xfedcba }]
+    let (w, h): (u64, u64) = (118, 66)
+    for i in 0..24u64 {
+        let q = i.to_f64()
+        let (s, c) = std.f64.sin_cos(q * 0.7)
+        let wide = if i % 3 == 0 { 118.0 } else { 117.3 }
+        for kind in 0..3u8 {
+            let g = Sweep { kind, kx: wide / 118.0, ky: 1.0, w: wide, h: 66.0, s: if i % 4 == 0 { 0.0 } else { s }, c, l: 90.0 + q, x0: 59.0 + (if i % 2 == 0 { 0.5 } else { q }), y0: 33.0 - q / 2.0, rx: 40.0 + q, ry: 50.0, from: q * 31.0, a: if i % 5 == 0 { 0.1 } else { 0.0 }, z: if i % 6 == 5 { 0.0 } else { 0.3 + q / 24.0 }, again: i % 2 == 1 }
+            let all: [Stop] = if i % 2 == 0 { stops } else { clear }
+            let (one, two) = (g.paint(w, h, all), gradient(w, h, all) { x, y => g.at(x, y) })
+            assert one.px == two.px && one.al == two.al && one.soft == two.soft
+        }
+    }
+}
