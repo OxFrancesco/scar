@@ -53,7 +53,11 @@ behind() {
     if IFS= read -r w 2>/dev/null < "/sys/fs/cgroup$g/cpu.weight" && [ "$w" -le 20 ]; then return 1; fi
     g=${g%/*}
   done
-  systemd-run --user --scope -q -p CPUWeight=1 -- true 2>/dev/null
+  # Whether that works is tried once for as long as this systemd runs, because asking takes as long as the group itself.
+  g=$XDG_RUNTIME_DIR/scar-behind
+  [ ! -L "$g" ] && [ "$g" -nt "$XDG_RUNTIME_DIR/systemd/private" ] && return 0
+  systemd-run --user --scope -q -p CPUWeight=1 -- true 2>/dev/null || return 1
+  { : > "$g"; } 2>/dev/null || true
 }
 run=("$bin"); if behind "$@" 2>/dev/null; then run=(systemd-run --user --scope -q -p CPUWeight=1 -- "$bin"); fi
 [ -n "$json" ] || exec "${run[@]}" "$@"
