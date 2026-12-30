@@ -226,31 +226,37 @@ fn clamp8(x: i32) -> u8 { if x < 0 { 0 } else if x > 255 { 255 } else { x.to_u8(
 @overflow(wrap)
 fn mix(d: u8, c: u8, a: u32) -> u8 { ((d.to_u32() * (255 - a) + c.to_u32() * a + 127) / 255).to_u8() }
 
+/// `x / 255` for anything two bytes multiplied can add up to, in 16 bits, so that twice as many pixels fit in one step.
+@inline(always)
+@overflow(wrap)
+fn part255(x: u16) -> u8 { ((x + 1 + (x >> 8)) >> 8).to_u8() }
+
 /// One colour over a run of pixels.
 @overflow(wrap)
 fn run_flat(mut d: [u8], c: u8, a: u32) {
     if a >= 255 { fill(mut d, c); return }
     if a == 0 { return }
-    let k = 255 - a
-    let add = c.to_u32() * a + 127
-    for x in mut d { x = ((x.to_u32() * k + add) / 255).to_u8() }
+    let k = (255 - a).to_u16()
+    let add = c.to_u16() * a.to_u16() + 127
+    for x in mut d { x = part255(x.to_u16() * k + add) }
 }
 
 /// One colour over a run, through a mask.
 @overflow(wrap)
 fn run_mask(mut d: [u8], c: u8, m: [u8]) requires m.len == d.len {
-    let k = c.to_u32()
+    let k = c.to_u16()
     for i in 0..d.len {
-        let a = m[i].to_u32()
-        d[i] = ((d[i].to_u32() * (255 - a) + k * a + 127) / 255).to_u8()
+        let a = m[i].to_u16()
+        d[i] = part255(d[i].to_u16() * (255 - a) + k * a + 127)
     }
 }
 
 /// Pixels over pixels, all as see-through as each other.
 @overflow(wrap)
 fn run_fade(mut d: [u8], s: [u8], a: u32) requires s.len == d.len {
-    let k = 255 - a
-    for i in 0..d.len { d[i] = ((d[i].to_u32() * k + s[i].to_u32() * a + 127) / 255).to_u8() }
+    let q = a.to_u16()
+    let k = 255 - q
+    for i in 0..d.len { d[i] = part255(d[i].to_u16() * k + s[i].to_u16() * q + 127) }
 }
 
 /// Pixels already multiplied by their transparency, over pixels. `base` is what the plane calls nothing.
@@ -265,7 +271,7 @@ fn run_over(mut d: [u8], s: [u8], m: [u8], base: i32, a: i32) requires s.len == 
 
 /// A mask made fainter.
 @overflow(wrap)
-fn run_dim(mut m: [u8], a: u32) { if a < 255 { for x in mut m { x = ((x.to_u32() * a + 127) / 255).to_u8() } } }
+fn run_dim(mut m: [u8], a: u32) { if a < 255 { let k = a.to_u16(); for x in mut m { x = part255(x.to_u16() * k + 127) } } }
 
 /// Which source samples each output column mixes: the left one, and how much of its neighbour in 128ths.
 /// The rest is the same thing arranged for shuffles, 16 columns from `loads` loads of 16 bytes: two, or four when a picture shrinks
