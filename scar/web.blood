@@ -1393,11 +1393,88 @@ fn Web.lay_inset(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sha
 /// Pictures have even sides. A gradient of an odd number of pixels gets one more row or column, which is cut off when it's drawn.
 fn even_side(v: f64) -> f64 { if v == std.f64.floor(v) { std.num.max(4.0, std.f64.ceil(v / 2.0) * 2.0) } else { v } }
 fn Web.gradient_key(w: Web, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) -> u64 { let _ = w; std.hash.wymix(std.hash.wyhash(args, std.hash.wyhash(kind, 4)), key_of(4, [tw, th, k.em, k.rem, k.vw, k.vh, if args.contains("urrent") { px_rgb(now).to_f64() + now.a.to_f64() } else { 0.0 }])) }
+/// Which part of a see-through gradient holds anything: from where to where on every row, the box around all of it, and a box around the middle where
+/// nothing does, as left, top, right and bottom.
+struct Sight { from: Vec<u32>, to: Vec<u32>, all: [u64; 4], gap: [u64; 4] }
+fn Sight.of(p: Pic) -> Sight requires p.al.len() == p.w * p.h {
+    let (w, h) = (p.w, p.h)
+    let o = Sight { from: [], to: [], all: [w, h, 0, 0], gap: [0, 0, 0, 0] }
+    // How far the middle of every row is empty, to the left and to the right.
+    let (left, right): (Vec<u64>, Vec<u64>) = ([], [])
+    for y in 0..h {
+        let r = p.al.view_of()[y * w..y * w + w]
+        let (a, e) = (0u64, w)
+        while a < w && r[a] == 0 { a += 1 }
+        while e > a && r[e - 1] == 0 { e -= 1 }
+        o.from.push(a.to_u32())
+        o.to.push(e.to_u32())
+        if e > a { o.all = [std.num.min(o.all[0], a), std.num.min(o.all[1], y), std.num.max(o.all[2], e), y + 1] }
+        let (l, g) = (w / 2, w / 2)
+        if a >= e { l = 0; g = w } else { while l > 0 && r[l - 1] == 0 { l -= 1 }; while g < w && r[g] == 0 { g += 1 } }
+        left.push(l)
+        right.push(g)
+    }
+    // From the middle row up and down for as long as that makes the box larger.
+    let (t, b) = (h / 2, h / 2)
+    let (l, g) = (0u64, w)
+    let most: u64 = 0
+    while t > 0 || b < h {
+        let up = t > 0 && (b >= h || h / 2 - t <= b - h / 2)
+        let y = if up { t - 1 } else { b }
+        l = std.num.max(l, left[y])
+        g = std.num.min(g, right[y])
+        if g <= l { break }
+        if up { t -= 1 } else { b += 1 }
+        if (g - l) * (b - t) > most { most = (g - l) * (b - t); o.gap = [l, t, g, b] }
+    }
+    o
+}
+/// The looks that draw a gradient where it holds something, when it's drawn at its own size: without corners that only cut off empty parts, and around its
+/// empty middle. They come to the same pixels as `k` alone.
+fn Sight.looks(q: Sight, v: Pic, at: Place, k: Look) -> Vec<Look> {
+    if k.matrix is .Some(_) || !(k.blend is .Normal) || std.f64.abs(at.w - v.w.to_f64()) > 0.01 || std.f64.abs(at.h - v.h.to_f64()) > 0.01 { return [k] }
+    if q.all[2] <= q.all[0] { return [] }
+    let look = k
+    // Colours are kept at half size, so they reach a little further than what's solid.
+    let all = Place { x: even_at(at.x + q.all[0].to_f64()) - 4.0, y: even_at(at.y + q.all[1].to_f64()) - 4.0, w: 0.0, h: 0.0 }
+    all.w = even_at(at.x + q.all[2].to_f64()) + 6.0 - all.x
+    all.h = even_at(at.y + q.all[3].to_f64()) + 6.0 - all.y
+    if k.radius > 0.25 { if !q.inside_corners(at, k.inside ?? at, k.radius) { return [k] }; look.radius = 0.0; if k.inside is .None { look.inside = .Some(at) } }
+    look.inside = meet(look.inside, 0.0, all, 0.0).0
+    let g = Place { x: even_at(at.x + q.gap[0].to_f64()) + 8.0, y: even_at(at.y + q.gap[1].to_f64()) + 8.0, w: 0.0, h: 0.0 }
+    g.w = even_at(at.x + q.gap[2].to_f64()) - 8.0 - g.x
+    g.h = even_at(at.y + q.gap[3].to_f64()) - 8.0 - g.y
+    if g.w < 32.0 || g.h < 32.0 { return [look] }
+    let far = 1.0e6
+    let o: Vec<Look> = []
+    for part in [Place { x: 0.0 - far, y: 0.0 - far, w: 2.0 * far, h: far + g.y }, Place { x: 0.0 - far, y: g.y, w: far + g.x, h: g.h }, Place { x: g.x + g.w, y: g.y, w: far, h: g.h }, Place { x: 0.0 - far, y: g.y + g.h, w: 2.0 * far, h: far }] {
+        let one = look
+        one.inside = meet(look.inside, 0.0, part, 0.0).0
+        if one.inside is .Some(p) { if p.w > 0.0 && p.h > 0.0 { o.push(one) } }
+    }
+    o
+}
+fn even_at(v: f64) -> f64 { std.f64.floor(v / 2.0) * 2.0 }
+/// Whether all it holds lies clear of the round corners of a box.
+fn Sight.inside_corners(q: Sight, at: Place, box: Place, radius: f64) -> bool {
+    let r = std.num.min(radius, std.num.min(box.w, box.h) / 2.0)
+    let (x0, y0, x1, y1) = (box.x + r, box.y + r, box.x + box.w - r, box.y + box.h - r)
+    for i in 0..q.from.len() {
+        if q.to[i] <= q.from[i] { continue }
+        let y = at.y + i.to_f64()
+        let dy = std.num.max(0.0, std.num.max(y0 - (y - 4.0), y + 5.0 - y1))
+        if dy <= 0.0 { continue }
+        let dx = std.num.max(0.0, std.num.max(x0 - (at.x + q.from[i].to_f64() - 4.0), at.x + q.to[i].to_f64() + 4.0 - x1))
+        if dx > 0.0 && dx * dx + dy * dy > (r - 1.0) * (r - 1.0) { return false }
+    }
+    true
+}
+
 /// Paints a gradient once and says what it's kept under. `small` is for one that may be shown at less than half its size, which takes smaller copies.
 fn Web.make_gradient(mut w: Web, key: u64, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px, small: bool) -> u64 {
     let own = if small { std.hash.wymix(key, 0x51ED_270B_7A3C_9B1D) } else { key }
     w.touch(own)
-    if w.paints.get_view(own) is .None { let g = css_gradient(kind, args, tw, th, k, now); g.key = key; w.paints.insert(own, if small { g.steps() } else { move g }) }
+    if w.paints.get_view(own) is .None { let g = css_gradient(kind, args, tw, th, k, now); g.key = key; if g.al.len() > 0 { w.sights.insert(own, Sight.of(g)) }; w.paints.insert(own, if small { g.steps() } else { move g }) }
     own
 }
 
@@ -1507,7 +1584,12 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
             }
             if !odd && !b.is_flat() { look.radius = r }
             let q = if picture && !sheet { w.pic(name) } else { w.paints.get_view(key) }
-            if q is .Some(v) { let (at, k) = part.put(to, look); if odd { g.picture(v, at, k) } else { f.picture(v, at, k) } }
+            if q is .Some(v) {
+                // On a see-through layer, only what's as solid as it comes rounds the same in pieces.
+                let whole = if odd { false } else { !f.plan && (f.alpha.len() == 0 || look.opacity >= 1.0) }
+                if !picture && !sheet && whole && w.sights.get_view(key) is .Some(e) { for one in e.looks(v, to, look) { let (at, k) = part.put(to, one); f.picture(v, at, k) } }
+                else { let (at, k) = part.put(to, look); if odd { g.picture(v, at, k) } else { f.picture(v, at, k) } }
+            }
             xx += step_x
             if one_x { break }
         }
