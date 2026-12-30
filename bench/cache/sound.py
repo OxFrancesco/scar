@@ -37,6 +37,8 @@ for name, k in (("volume", {"volume": 0.5}), ("volume, a little", {"volume": 0.9
     c = [{**base[0], **k}, base[1]]; step(name, "new", c); step(name + ", again", "kept", c)
 step("the other way round", "new", base[::-1]); step("one frame less", "new", [clip(frames=59, **{"from": 1.0}), base[1]]); step("the second one silent", "new", [base[0], {**base[1], "volume": 0.0}])
 for o in (["--audio-bitrate", "96k"], ["--sample-rate", "44100"], ["--audio-codec", "libmp3lame"], ["--every-nth-frame", "2"], ["--frames", "0-89"], ["--audio", "track.wav"]): step(" ".join(o), "new", base, *o); step(" ".join(o) + ", again", "kept", base, *o)
+for o in (["--metadata", "sample-rate=22050"], ["--sample-rate", "44100", "--sample-rate", "22050"]): step(" ".join(o), "right", base, *o)
+step("without them", "right", base); step("only the last of two rates", "kept", base, "--sample-rate", "22050")
 step("as a mov", "new", base, out="o.mov"); step("back to the first", "kept", base)
 def swap(old, new):
     s = os.stat(old); shutil.copyfile(new, "x"); shutil.copyfile("x", old); os.utime(old, ns=(s.st_atime_ns, s.st_mtime_ns))

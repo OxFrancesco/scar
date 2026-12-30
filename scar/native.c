@@ -584,23 +584,29 @@ static int32_t video_pixels(Video *v, AVFrame *f, int w, int g, uint8_t *px, siz
   int full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
   int rgb = (av_pix_fmt_desc_get(f->format)->flags & AV_PIX_FMT_FLAG_RGB) != 0;
   int old = f->colorspace == AVCOL_SPC_BT470BG || f->colorspace == AVCOL_SPC_SMPTE170M || (f->colorspace == AVCOL_SPC_UNSPECIFIED && g < 720 && !rgb);
-  if ((f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) && !v->alpha && tone_map(v, f, w, g, px)) return 1;
-  if (!v->turn && !v->alpha && !(f->width & 1) && !(f->height & 1) && only_deeper(f->format, f->color_range, f->colorspace, f->color_trc, g)) {
+  // Footage can change its size on the way, and the last pictures of the old one come out after the decoder has the new one. Such a picture
+  // isn't as large as what's asked for, so it gets a converter of its own.
+  int odd = (f->width & ~1) != w || (f->height & ~1) != g;
+  if (v->sws && (odd || v->conv->width != w || v->conv->height != g)) { sws_freeContext(v->sws); v->sws = NULL; }
+  if (!odd && (f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67) && !v->alpha && tone_map(v, f, w, g, px)) return 1;
+  if (!odd && !v->turn && !v->alpha && !(f->width & 1) && !(f->height & 1) && only_deeper(f->format, f->color_range, f->colorspace, f->color_trc, g)) {
     size_t a = (size_t)w * g;
     fewer_bits_all((uint8_t *const[]){px, px + a, px + a + a / 4}, (const int[]){w, w / 2, w / 2}, f, w, g);
     return 1;
   }
-  if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVA420P) || full || old) {
+  if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVA420P) || full || old || odd) {
     enum AVPixelFormat to = v->alpha ? AV_PIX_FMT_YUVA420P : AV_PIX_FMT_YUV420P;
     if (!v->sws) {
       v->sws = sws_getContext(f->width, f->height, f->format, w, g, to, SWS_BICUBIC | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INP, NULL, NULL, NULL);
       if (!v->sws) FAIL("cannot convert this pixel format");
       sws_setColorspaceDetails(v->sws, sws_getCoefficients(old ? SWS_CS_ITU601 : SWS_CS_ITU709), full || rgb, sws_getCoefficients(SWS_CS_ITU709), 0, 0, 1 << 16, 1 << 16);
+      av_frame_unref(v->conv);
       v->conv->format = to; v->conv->width = w; v->conv->height = g;
-      av_frame_get_buffer(v->conv, 0);
+      if (av_frame_get_buffer(v->conv, 0) < 0) FAIL("out of memory");
     }
     sws_scale(v->sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, v->conv->data, v->conv->linesize);
     f = v->conv;
+    if (odd) { sws_freeContext(v->sws); v->sws = NULL; }
   }
   size_t a = (size_t)w * g;
   turn_plane(px, f->data[0], f->linesize[0], w, g, v->turn);
@@ -884,7 +890,9 @@ int64_t scar_sound(const uint8_t *part, size_t tn, const uint8_t *out, size_t on
   if (an < samples * 2) FAIL("the sound is shorter than it says");
   char *path = text_of(out, on), *ac = text_of(acodec, kn), *note = text_of(comment, mn), *at_path = text_of(part, tn);
   float *made = NULL;
-  const char *hz = strstr(note, "-rate=");
+  // The last line that sets it, as the cache reads it for the sound's name. Other lines may hold the same word.
+  const char *hz = NULL;
+  for (const char *q = note; (q = strstr(q, "\n-rate=")); q++) hz = q + 1;
   if (hz && samples && atoi(hz + 6) > 0 && atoi(hz + 6) != rate) {
     // Another sample rate than the one sounds are mixed at.
     int to = atoi(hz + 6);
@@ -1249,7 +1257,8 @@ void scar_leave(int32_t code) { fflush(NULL); _exit(code); }
 
 enum { LANES = 8, SLOTS = 64, SHOWN = 16, PICS = 512, CLIPS = 512, WORKERS = 512 };
 typedef struct { int32_t clip, pic; double at; } Shown;
-typedef struct { int32_t refs, w, h, format, cw, ch, turn, alpha, range, space, trc, prim; int64_t serial; } Shot;
+// `nits` is the brightest light the file speaks of. There's no gap between the parts, because kinds are compared byte by byte.
+typedef struct { int32_t refs, w, h, format, cw, ch, turn, alpha, range, space, trc, prim, nits, spare; int64_t serial; } Shot;
 typedef struct {
   int64_t from, to, draw, enc, read, seg; int32_t closed;
   int64_t hungry; uint64_t used; uint8_t at[SLOTS]; // since when the encoder waits, and which places hold pictures: the lowest free one is taken next
@@ -1450,7 +1459,7 @@ int32_t scar_line_show(int32_t l, int64_t n, int32_t clip, double at, int64_t h,
     if (k >= 0) { a->shot[k].refs--; v->pic = 0; }
     for (;;) { for (k = 0; k < line->pics && a->shot[k].refs; k++) {} if (k < line->pics) break; if (line_wait(&line->cv[READER(l)], A_WHILE)) { OPEN; FAIL("another worker stopped"); } }
     Shot *q = &a->shot[k];
-    *q = (Shot){1, f->width, f->height, as, v->c->width, v->c->height, v->turn, v->alpha, f->color_range, f->colorspace, f->color_trc, f->color_primaries, ++line->serial};
+    *q = (Shot){1, f->width, f->height, as, v->c->width, v->c->height, v->turn, v->alpha, f->color_range, f->colorspace, f->color_trc, f->color_primaries, (int32_t)(brightest(f) * 100 + 0.5f), 0, ++line->serial};
     OPEN;
     if (deeper) {
       uint8_t *d[4]; int ls[4];
@@ -1496,6 +1505,8 @@ int32_t scar_line_clip(int32_t clip, double at, int32_t empty, uint8_t *px, size
     v->turn = q.turn; v->alpha = q.alpha;
     AVFrame *f = av_frame_alloc();
     f->width = q.w; f->height = q.h; f->format = q.format; f->color_range = q.range; f->colorspace = q.space; f->color_trc = q.trc; f->color_primaries = q.prim;
+    AVFrameSideData *lit = av_frame_new_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL, sizeof(AVContentLightMetadata));
+    if (lit) { memset(lit->data, 0, sizeof(AVContentLightMetadata)); ((AVContentLightMetadata *)lit->data)->MaxCLL = (unsigned)q.nits; }
     av_image_fill_arrays(f->data, f->linesize, line_pic(lane_now, k), q.format, q.w, q.h, 32);
     f->buf[0] = av_buffer_create(f->data[0], line->pic, put_nothing, NULL, AV_BUFFER_FLAG_READONLY);
     int r = video_pixels(v, f, q.cw, q.ch, px, n, al, an);

@@ -166,7 +166,8 @@ fn levels_kept(path: str, from: f64, seconds: f64, keep: str) -> Vec<f64> needs 
     let n = Probe.heard(dir.view_of(), file.view_of(), from, seconds, mut b.items.slice_mut(0, most))
     if n >= 0 { b.truncate(n.to_u64()); return b }
     let o = levels(path, from, seconds)?
-    Probe.hear(dir.view_of(), file.view_of(), from, seconds, o.view_of())
+    // What a failing disk left out is silence here, and that mustn't stay.
+    if scar.Native.sound_whole() != 0 { Probe.hear(dir.view_of(), file.view_of(), from, seconds, o.view_of()) }
     o
 }
 fn hear(mut all: Vec<f64>, l: Vec<f64>, at: f64, rate: f64, gains: Vec<f64>, fps: f64) {
