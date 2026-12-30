@@ -80,6 +80,8 @@ fn Web.thin(mut w: Web) {
 }
 /// Notes that this page shows a picture. One from the dry run stays marked as that, with turn 0.
 fn Web.touch_pic(mut w: Web, k: str) { let early = if w.shown.lookup(k) is .Some(p) { p.0 == 0 } else { false }; w.shown.insert(k.clone(), (if early { 0 } else { w.turn }, w.pages)) }
+/// A picture made just now belongs to this worker alone, also when the dry run had one by its name.
+fn Web.made_pic(mut w: Web, k: str) { w.shown.insert(k.clone(), (w.turn, w.pages)) }
 /// Pictures are kept by their size too. The dry run loads what a video shows once for all workers, up to 48 bytes for every pixel of the page. A worker
 /// keeps 8 more of what it has loaded itself and doesn't show at the moment. What came from the dry run stays, since every worker has the same memory of it.
 fn Web.thin_pics(mut w: Web) {
@@ -264,6 +266,7 @@ fn Web.load(mut w: Web, src: str) -> (f64, f64) needs { Native, std.sys.Fs } fai
             let i = image.decode(bytes.view_of(), image.Caps.default()) catch { _ => fail Refused { why: "a picture written into the page as data: can't be read" } }
             w.pics.insert(name.clone(), Pic.of_rgba(i.w.to_u64(), i.h.to_u64(), i.pixels.view_of()))
         } else { let at = allowed(w.path_of(src))?; let p = Pic.load(at) catch { _ => Pic.open(at)? }; w.pics.insert(name.clone(), p); if name.contains("/px-") { w.fleeting = true } }
+        w.made_pic(key)
     } else if w.nested.lookup(key) is .Some(c) { w.cut = std.num.min(w.cut, c) }
     if w.spots.lookup("size $name") is .Some(s) { return (s.0, s.1) }
     if w.pics.get_view(key) is .Some(p) { (p.w.to_f64(), p.h.to_f64()) } else { (0.0, 0.0) }
@@ -375,7 +378,7 @@ fn Web.shown_at(mut w: Web, src: str, wide: f64, high: f64) -> (str, f64, f64) n
     let key = at_size(name, size)
     w.touch_pic(key)
     let stale = if w.alive.lookup(key) is .Some(t) { t != (w.time ?? w.now) } else { false }
-    if stale || w.pics.get_view(key) is .None { w.load_svg(name, w.drawing(name)?, size)? }
+    if stale || w.pics.get_view(key) is .None { w.load_svg(name, w.drawing(name)?, size)?; w.made_pic(key) }
     let (pw, ph) = if w.pics.get_view(key) is .Some(p) { (p.w, p.h) } else { size }
     (key, size.0.to_f64() / pw.to_f64(), size.1.to_f64() / ph.to_f64())
 }

@@ -142,9 +142,12 @@ fn Frame.warp(mut f: Frame, t: Tex, to: Place, look: Look) {
     let .Some(k) = m.back() else { return }
     let op = unit(look.opacity).to_f32()
     if op <= 0.0 || to.w <= 0.0 || to.h <= 0.0 { return }
-    let e = edge_of(to, look.radius)
+    // For pictures and words, round corners are the clip's when there is one, as in `lay_part` and `stamp_in`. A plain box keeps them for itself, as in
+    // `rect`, and so does everything under a matrix, because only that turns with it.
     let shown = look.inside
-    let cut = edge_of(shown ?? to, 0.0)
+    let clipped = shown is .Some(_) && look.matrix is .None && !(t.flat && t.al.len == 0)
+    let e = edge_of(to, if clipped { 0.0 } else { look.radius })
+    let cut = edge_of(shown ?? to, if clipped { look.radius } else { 0.0 })
     // The corners say which rows and columns can change.
     let far = f.w.to_f64() + 1.0
     let sx = t.w.to_f64() / to.w

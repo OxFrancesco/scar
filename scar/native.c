@@ -1478,7 +1478,8 @@ void scar_line_shut(int32_t l, int64_t h) { scar_line_drop(l, h); video_free(P(h
 // What turns decoded pictures of one kind into the video's. Clips of the same kind share it, because one for HDR footage keeps about 40 MB.
 static Video *converts(const Shot *q) {
   static struct { Shot like; Video *v; } own[4]; static int oldest;
-  Shot k = *q; k.refs = k.turn = 0; k.serial = 0;
+  // How bright a clip is doesn't matter here, since that's looked up for every picture.
+  Shot k = *q; k.refs = k.turn = k.nits = 0; k.serial = 0;
   int i = 0;
   while (i < 4 && !(own[i].v && !memcmp(&own[i].like, &k, sizeof k))) i++;
   if (i == 4) {
