@@ -101,6 +101,7 @@ pub fn Frame.html(mut f: Frame, mut w: Web, src: str) needs { Native, std.sys.Fs
 
 /// The same in a box of the frame. Percentages, `vw` and `vh` count from the box.
 pub fn Frame.html_in(mut f: Frame, mut w: Web, src: str, to: Place) needs { Native, std.sys.Fs } fails { Refused } {
+    w.turn = std.num.max(w.turn, f.turn)
     w.tidy()
     w.vouch(mut f, src)
     // A page with footage is laid out in full, and what's drawn is noted. What moves by itself in it is noted by the time.
@@ -710,6 +711,7 @@ fn Web.lay_path(mut w: Web, mut f: Frame, p: Path, x: f64, y: f64, even_odd: boo
     if c.a <= 0.0 { return }
     let z = b.zoom()
     let k = std.hash.wymix(p.key(if even_odd { 3 } else { 5 }) ^ z.to_bits(), sigma.to_bits() ^ 0x1D64_78BD_642F_A076)
+    w.touch(k)
     if w.stamps.get_view(k) is .None {
         let q = if z == 1.0 { Path { d: svg.PathBuf { cmds: p.d.cmds.clone() } } } else { p.each { a, d => (a * z, d * z) } }
         let s = if even_odd { q.fill_even_odd() } else { q.fill() }
@@ -1067,6 +1069,7 @@ fn Web.lay_shadow(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sh
     let n = [at.w, at.h, c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1, c[3].0, c[3].1, s.x, s.y, s.blur, s.spread, z, if hollow { 1.0 } else { 0.0 }]
     if !hollow { n[10] = 0.0; n[11] = 0.0 }
     let k = key_of(2, n)
+    w.touch(k)
     if w.stamps.get_view(k) is .None {
         let g = s.spread
         let r = grow_all(c, g, z)
@@ -1107,6 +1110,7 @@ fn Web.lay_inset(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sha
     if s.color.a <= 0.0 || at.w <= 0.0 || at.h <= 0.0 { return }
     let z = b.zoom()
     let k = key_of(3, [at.w, at.h, c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1, c[3].0, c[3].1, s.x, s.y, s.blur, s.spread, z])
+    w.touch(k)
     if w.stamps.get_view(k) is .None {
         let far = s.blur * 2.0 + std.f64.abs(s.x) + std.f64.abs(s.y) + 4.0
         let g = 0.0 - s.spread
@@ -1129,7 +1133,7 @@ fn Web.lay_inset(mut w: Web, mut f: Frame, at: Place, c: [(f64, f64); 4], s: Sha
 /// Pictures have even sides. A gradient of an odd number of pixels gets one more row or column, which is cut off when it's drawn.
 fn even_side(v: f64) -> f64 { if v == std.f64.floor(v) { std.num.max(4.0, std.f64.ceil(v / 2.0) * 2.0) } else { v } }
 fn Web.gradient_key(w: Web, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) -> u64 { let _ = w; std.hash.wymix(std.hash.wyhash(args, kind.len()), key_of(4, [tw, th, k.em, if args.contains("urrent") { px_rgb(now).to_f64() + now.a.to_f64() } else { 0.0 }])) }
-fn Web.make_gradient(mut w: Web, key: u64, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) { if w.paints.get_view(key) is .None { let g = css_gradient(kind, args, tw, th, k, now); w.paints.insert(key, move g) } }
+fn Web.make_gradient(mut w: Web, key: u64, kind: str, args: str, tw: f64, th: f64, k: Units, now: Px) { w.touch(key); if w.paints.get_view(key) is .None { let g = css_gradient(kind, args, tw, th, k, now); w.paints.insert(key, move g) } }
 
 /// Where a tile starts and how far apart tiles are, along one side. `way` is how it repeats.
 fn tile_run(room: f64, tile: f64, at: f64, way: u8) -> (f64, f64, bool) {
@@ -1194,6 +1198,7 @@ fn Tree.paint_back(t: Tree, mut w: Web, mut f: Frame, l: Layer, i: u64, x: f64, 
     if sheet {
         // Many small tiles are put together once.
         let full = std.hash.wymix(if picture { if w.pic(name) is .Some(p) { p.key } else { 0 } } else { key }, key_of(22, [at.w, at.h, sx, sy, step_x, step_y, tw, th]))
+        w.touch(full)
         if w.paints.get_view(full) is .None {
             let (fw, fh) = (std.num.max(4u64, std.f64.ceil(at.w / 2.0).to_u64() * 2), std.num.max(4u64, std.f64.ceil(at.h / 2.0).to_u64() * 2))
             let g = Frame.glass(fw, fh)
@@ -1751,6 +1756,7 @@ fn Web.lay_glyphs(mut w: Web, mut f: Frame, s: Style, text: str, x0: f64, y: f64
         let part: f64 = 0.0
         if flat { gy = std.f64.floor(gy + 0.5); let q = std.f64.floor(gx * 4.0 + 0.5) / 4.0; part = q - std.f64.floor(q); gx = std.f64.floor(q) }
         let k = text_key(r.0, fo, 7 + (part * 4.0).to_u64()) ^ key_of(5, [sigma * z, pen * z])
+        w.touch(k)
         if w.stamps.get_view(k) is .None {
             let up = w.type.reach(fo)
             let base = std.f64.floor(up.up + 0.5)

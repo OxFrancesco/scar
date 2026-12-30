@@ -13,14 +13,20 @@ pub struct Web { type: Setter, fonts: Vec<Family>, widths: Map<u64, f64>, stamps
     now: f64, beside: str, inside: Vec<str>, cut: u64, rings: Map<str, bool>, nested: Map<str, u64>, alive: Map<str, f64>, stirring: Map<str, bool>
     /// Seconds spent laying pages out and painting them, counted when `clocked` is on.
     pub clocked: bool, pub took: [f64; 2]
+    /// The frame being drawn, the one the shapes and gradients kept were last looked through at, and the pixels of the largest page.
+    turn: u64, thinned: u64, area: u64
+    /// For every shape and gradient kept: the frame that drew it last, and how many did.
+    used: Map<u64, (u64, u64)>
 }
 struct Family { name: str, slot: u64, weight: f64, slant: bool, color: bool, path: str }
 
-pub fn Web.new() -> Web { Web { type: Setter.new(), fonts: [], widths: Map.new(), stamps: Map.new(), pics: Map.new(), paints: Map.new(), spots: Map.new(), kinds: [], root: "", time: .None, picks: Map.new(), sizes: Map.new(), ascii: [], css: "", base: Rules.new(), sheet: Rules.new(), faces: [], lotties: Map.new(), fleeting: false, now: 0.0, beside: "", inside: [], cut: WHOLE, rings: Map.new(), nested: Map.new(), alive: Map.new(), stirring: Map.new(), clocked: false, took: [0.0, 0.0] } }
+pub fn Web.new() -> Web { Web { type: Setter.new(), fonts: [], widths: Map.new(), stamps: Map.new(), pics: Map.new(), paints: Map.new(), spots: Map.new(), kinds: [], root: "", time: .None, picks: Map.new(), sizes: Map.new(), ascii: [], css: "", base: Rules.new(), sheet: Rules.new(), faces: [], lotties: Map.new(), fleeting: false, now: 0.0, beside: "", inside: [], cut: WHOLE, rings: Map.new(), nested: Map.new(), alive: Map.new(), stirring: Map.new(), clocked: false, took: [0.0, 0.0], turn: 0, thinned: 0, area: 0, used: Map.new() } }
 
 /// The widths, words and shapes kept so far go once there are too many, as when a size changes on every frame.
 fn Web.tidy(mut w: Web) {
-    if w.stamps.len() > 3000 { w.stamps.clear() }
+    if w.turn != w.thinned { w.thinned = w.turn; w.thin() }
+    if w.stamps.len() > 3000 { w.stamps.clear(); w.used.clear() }
+    if w.used.len() > 10000 { w.used.clear() }
     if w.widths.len() > 60000 { w.widths.clear() }
     if w.paints.len() > 200 { w.paints.clear() }
     if w.sizes.len() > 20000 { w.sizes.clear() }
@@ -28,6 +34,39 @@ fn Web.tidy(mut w: Web) {
     // Pictures a script made for one frame (`px-…`) aren't needed again.
     if w.fleeting { let old: Vec<str> = [k.clone() for k in w.pics.keys_view() if k.contains("/px-")]; for k in old { let _ = w.pics.remove(k) }; w.fleeting = false }
 }
+
+/// Notes that this frame draws a shape or gradient, so it stays.
+fn Web.touch(mut w: Web, k: u64) {
+    let (last, n) = w.used.lookup(k) ?? (0, 0)
+    if n == 0 || last != w.turn { w.used.insert(k, (w.turn, n + 1)) }
+}
+/// A line that draws itself or a number that counts leaves a shape behind on every frame that no other frame needs. Once the shapes and gradients
+/// that neither this frame nor the last one drew take more than half a byte for every pixel of the page, they go: first what only one frame drew, the
+/// oldest before the others.
+fn Web.thin(mut w: Web) {
+    // Small shapes, such as dots and most words, only have to stay below the number that `tidy` allows.
+    let all: Vec<(u64, u64)> = []
+    for k in w.stamps.keys_view() { if w.stamps.get_view(k) is .Some(s) { let n = s.mask.len() + s.half.len(); if n >= 4096 { all.push((k, n)) } } }
+    for k in w.paints.keys_view() { if w.paints.get_view(k) is .Some(p) { all.push((k, p.bytes())) } }
+    let idle: u64 = 0
+    let go: Vec<(u64, u64, u64)> = []
+    for q in all {
+        // Drawings don't say what they use, so for them this counts from when they were first seen here.
+        let (last, n) = w.used.lookup(q.0) ?? (0, 0)
+        if n == 0 { w.used.insert(q.0, (w.turn, 1)) } else if last + 1 < w.turn { idle += q.1; go.push((last | if n > 1 { 1u64 << 62 } else { 0 }, q.0, q.1)) }
+    }
+    let most = std.num.max(w.area / 2, 1 << 19)
+    if idle <= most { return }
+    go.sort_by { a, b => a.0.cmp(b.0) }
+    for q in go {
+        if idle <= most / 2 { break }
+        let _ = w.stamps.remove(q.1)
+        let _ = w.paints.remove(q.1)
+        let _ = w.used.remove(q.1)
+        idle -= q.2
+    }
+}
+fn Pic.bytes(p: Pic) -> u64 { let n = p.px.len() + p.al.len() + p.soft.len(); for q in p.smaller { n += q.bytes() }; n }
 
 /// Names a font file. `weight` of 0 means the file holds a range of weights.
 pub fn Web.font(mut w: Web, family: str, path: str, weight: f64) needs { Native } fails { Refused } { w.add_font(family, path, weight, path.contains("Italic") || path.contains("Oblique"))? }
@@ -47,6 +86,8 @@ pub fn Web.style(mut w: Web, css: str) { w.css = "${w.css}$css\n" }
 /// Reads markup into boxes with their styles. The sheet is only read again when it changes.
 fn Web.grow(mut w: Web, f: Frame, src: str, wide: f64, high: f64) -> Tree needs { Native } {
     w.now = f.now
+    w.turn = std.num.max(w.turn, f.turn)
+    w.area = std.num.max(w.area, f.w * f.h)
     let css = w.css.clone()
     let d = Dom.read(src, mut css)
     let k = Units { em: 16.0, rem: 16.0, vw: wide, vh: high }
