@@ -129,7 +129,7 @@ pub fn Sheet.waves(mut s: Sheet, o: Waves) {
     let tall = o.direction == "vertical"
     s.lay_marks(o.angle, o.maskToSourceAlpha) { x, y => {
         let (a, b) = if tall { (x, y) } else { (y, x) }
-        striped(c, a + std.f32.sin(b * k + phase) * far + off, thick, gap)
+        striped(c, a + sin32(b * k + phase) * far + off, thick, gap)
     } }
 }
 
@@ -174,7 +174,7 @@ pub fn Sheet.starburst(mut s: Sheet, o: Starburst) {
     let cx = o.origin[0].to_f32() * s.w.to_f32()
     let cy = o.origin[1].to_f32() * s.h.to_f32()
     s.shade_own { x, y, _ => {
-        let t = fract(std.f32.atan2(cy - y, x - cx) * 0.15915494 + 0.5 + turn) * n
+        let t = fract(atan32(cy - y, x - cx) * 0.15915494 + 0.5 + turn) * n
         let i = std.f32.floor(t)
         let f = t - i
         let last = c[cycle(i - 1.0, c.len())]

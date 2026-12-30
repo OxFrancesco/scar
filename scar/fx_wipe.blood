@@ -4,9 +4,11 @@ namespace scar
 
 fn Sheet.clear(mut s: Sheet) { for i in 0..s.px.len() { s.px[i] = 0 } }
 /// 1 where `d` is 0 or more. With a soft edge `f` wide, a straight ramp around that.
+@inline(always)
 fn ramp(d: f32, f: f32) -> f32 { if f > 0.0 { sat(0.5 + d / f) } else if d >= 0.0 { 1.0 } else { 0.0 } }
 /// Degrees from straight up, clockwise.
-fn clock_angle(dx: f32, dy: f32) -> f32 { std.f32.atan2(dx, 0.0 - dy) * 180.0 / PI.to_f32() }
+@inline(always)
+fn clock_angle(dx: f32, dy: f32) -> f32 { atan32(dx, 0.0 - dy) * 180.0 / PI.to_f32() }
 
 /// `evolve`: wipes the picture in from one side or at an angle.
 pub struct Evolve { pub progress: f64 = 0.5, pub direction: str = "left", pub angle: f64 = 90.0, pub featherUnit: str = "relative", pub feather: f64 = 0.1, pub featherPixels: f64 = 0.0 }
@@ -54,7 +56,7 @@ pub fn Sheet.iris_wipe(mut s: Sheet, o: IrisWipe) {
         let a = if odd { close } else { far }
         let b = if odd { far } else { close }
         // How far out the side is, looking this way.
-        let under = a * std.f32.sin(part) + b * std.f32.sin(q * rad - part)
+        let under = a * sin32(part) + b * sin32(q * rad - part)
         c.scale(ramp(hypot32(x - cx, y - cy) - (if under > 0.0 { a * b * whole / under } else { 0.0 }), f))
     } }
 }
@@ -128,30 +130,51 @@ pub fn Sheet.tear(mut s: Sheet, o: Tear) {
     let half = (std.f32.abs(cs) * w + std.f32.abs(sn) * h) / 2.0
     let turn = (o.rotation * PI / 180.0).to_f32() * std.num.min(p, 1.0)
     let r = Rip { cx: w / 2.0, cy: h / 2.0, sn, cs, half, long, tip: long * std.num.min(p, 1.0), turn, bend: 3.0 * half * turn, apart: half * std.num.max(p - 1.0, 0.0), amp: std.num.min(o.jaggedness.to_f32(), half * 0.9), wave: long / 6.0 }
-    s.shade { from, x, y, c => {
+    let (n, wide) = (s.w, s.w * 4)
+    let from = s.copy_of()
+    let (a, d): (Vec<f32>, Vec<f32>) = (Vec.filled<f32>(n, 0.0f32), Vec.filled<f32>(n, 0.0f32))
+    let (lo, hi) = (a.clone(), a.clone())
+    for y in 0..s.h {
         // `d` runs along the rip and `a` across it.
-        let d = (x - r.cx) * sn + (y - r.cy) * cs + long / 2.0
-        let a = (x - r.cx) * cs - (y - r.cy) * sn
-        if d >= r.tip && p < 1.0 { c } else {
-            let q = r.piece(from, a, d, -1.0)
-            if q.a > 0.0 { q } else { r.piece(from, a, d, 1.0) }
+        let fy = side32(y) + 0.5
+        for x in 0..n {
+            let fx = x.to_u32().to_f32() + 0.5
+            d[x] = (fx - r.cx) * sn + (fy - r.cy) * cs + long / 2.0
+            a[x] = (fx - r.cx) * cs - (fy - r.cy) * sn
         }
-    } }
+        // The first half, and the second where the first shows nothing.
+        for half in 0..2u64 {
+            let side: f32 = if half == 0 { -1.0 } else { 1.0 }
+            r.settle(a.view_of(), d.view_of(), side, mut lo.items.slice_mut(0, n), mut hi.items.slice_mut(0, n))
+            for x in 0..n {
+                if d[x] >= r.tip && p < 1.0 { continue }
+                let i = y * wide + x * 4
+                if half == 0 || s.px[i + 3] == 0 { s.put(i, r.piece(from, a[x], d[x], side, lo[x])) }
+            }
+        }
+    }
 }
-/// What one half shows at a place, or nothing. `side` is -1 for the half where `a` is less than 0.
-fn Rip.piece(r: Rip, from: Sheet, a: f32, d: f32, side: f32) -> Px {
+/// How far before the tip each place of a row came from. The turn grows with that distance, so look for the one that ends up here, half
+/// the way closer each time. All of a row at once.
+fn Rip.settle(r: Rip, a: [f32], d: [f32], side: f32, mut lo: [f32], mut hi: [f32]) requires a.len == lo.len && d.len == lo.len && hi.len == lo.len {
+    for x in 0..lo.len { lo[x] = 0.0; hi[x] = r.long * 2.0 + r.half }
+    let (turn, bend, apart, tip) = (r.turn, r.bend, side * r.apart, r.tip)
+    for _ in 0..24u64 {
+        for x in 0..lo.len {
+            let m = (lo[x] + hi[x]) / 2.0
+            let t = if bend <= 0.0 { turn } else { turn * smoothstep(0.0, bend, m) }
+            let past = (tip - d[x]) * cos32(t) + side * (a[x] - apart) * sin32(t) < m
+            hi[x] = if past { m } else { hi[x] }
+            lo[x] = if past { lo[x] } else { m }
+        }
+    }
+}
+/// What one half shows at a place, or nothing. `side` is -1 for the half where `a` is less than 0, and `lo` is what `settle` found.
+fn Rip.piece(r: Rip, from: Sheet, a: f32, d: f32, side: f32, lo: f32) -> Px {
     let x = a - side * r.apart
     let up = r.tip - d
-    // How far before the tip this came from. The turn grows with that distance, so look for the one that ends up here.
-    let lo = 0.0f32
-    let hi = r.long * 2.0 + r.half
-    for _ in 0..24u64 {
-        let m = (lo + hi) / 2.0
-        let t = r.turn_at(m)
-        if up * std.f32.cos(t) + side * x * std.f32.sin(t) < m { hi = m } else { lo = m }
-    }
     let t = r.turn_at(lo)
-    let sx = x * std.f32.cos(t) - side * up * std.f32.sin(t)
+    let sx = x * cos32(t) - side * up * sin32(t)
     let sd = r.tip - lo
     if (sx - r.zigzag(sd)) * side < 0.0 { return Px {} }
     let y = sd - r.long / 2.0

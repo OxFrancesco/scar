@@ -35,6 +35,7 @@ fn Sheet.near(s: Sheet, x: f32, y: f32) -> Px {
 
 fn sin_cos32(degrees: f64) -> (f32, f32) { let (s, c) = std.f64.sin_cos(degrees * PI / 180.0); (s.to_f32(), c.to_f32()) }
 fn tan_of(degrees: f64) -> f32 { let (s, c) = std.f64.sin_cos(degrees * PI / 180.0); (s / c).to_f32() }
+@inline(always)
 fn modulo(x: f32, n: f32) -> f32 { x - std.f32.floor(x / n) * n }
 /// A repeatable number from 0 to 1 for a place. The usual one-line shader hash.
 fn hash21(x: f32, y: f32) -> f32 { let v = std.f64.sin(x.to_f64() * 12.9898 + y.to_f64() * 78.233) * 43758.5453; (v - std.f64.floor(v)).to_f32() }
@@ -336,8 +337,53 @@ pub fn Sheet.wave(mut s: Sheet, o: Wave) {
     let a = o.amplitude.to_f32()
     let p = o.phase.to_f32()
     let h = s.h.to_f32()
-    if o.direction == "vertical" { s.pull { x, y => (x - a * std.f32.sin((h - y) * k + p), y) } } else { s.pull { x, y => (x, y + a * std.f32.sin(x * k + p)) } }
+    if s.w == 0 || s.h == 0 { return }
+    let (n, row) = (s.w, s.w * 4)
+    let from = s.px.clone()
+    let last = side32(s.h) - 1.0
+    if o.direction == "vertical" {
+        // Every row slides as a whole.
+        let line: Vec<u8> = Vec.filled<u8>(row + 8, 0u8)
+        for y in 0..s.h {
+            roomy_row(from.view_of()[y * row..y * row + row], 1, mut line.items.slice_mut(0, row + 8))
+            slid_row(line.view_of(), 0.0 - a * sin32((h - side32(y) - 0.5) * k + p), mut s.px.items.slice_mut(y * row, y * row + row))
+        }
+        return
+    }
+    // Every column slides as a whole.
+    let by: Vec<f32> = Vec.with_capacity<f32>(n)
+    for x in 0..n { by.push(a * sin32((side32(x) + 0.5) * k + p)) }
+    for y in 0..s.h {
+        for x in 0..n {
+            let v = side32(y) + by[x]
+            let i = (y * n + x) * 4
+            if v < -0.5 || v > last + 0.5 { for q in 0..4u64 { s.px[i + q] = 0 }; continue }
+            let c = if v > 0.0 { if v < last { v } else { last } } else { 0.0 }
+            let (up, f) = floor32(c)
+            let at = (up.to_u64() * n + x) * 4
+            let below = if c < last { at + row } else { at }
+            let t = four_at(from.view_of(), at)
+            let o = std.simd.f32x4.to_array(t + (four_at(from.view_of(), below) - t) * std.simd.f32x4.splat(c - f) + std.simd.f32x4.splat(0.5))
+            for q in 0..4u64 { s.px[i + q] = floor32(o[q]).0.to_u8() }
+        }
+    }
 }
+/// A row moved so that every pixel looks `off` to the side, with nothing beyond its ends. `p` has a pixel of room on either side.
+@overflow(wrap)
+fn slid_row(p: [u8], off: f32, mut o: [u8]) requires p.len == o.len + 8 {
+    let n = (o.len / 4).to_i64()
+    fill(mut o, 0)
+    if !(std.f32.abs(off) <= side32(o.len / 4)) { return }
+    let left = std.f32.floor(off)
+    let f = off - left
+    let x0 = std.num.clamp(0 - left.to_i64() - (if f >= 0.5 { 1i64 } else { 0i64 }), 0, n)
+    let x1 = std.num.clamp(n - left.to_i64() - (if f > 0.5 { 1i64 } else { 0i64 }), x0, n)
+    let at = (x0 + left.to_i64() + 1).to_u64() * 4
+    let m = (x1 - x0).to_u64() * 4
+    if m > 0 { mix_bytes(p[at..at + m], p[at + 4..at + 4 + m], f, mut o[x0.to_u64() * 4..x1.to_u64() * 4]) }
+}
+@overflow(wrap)
+fn mix_bytes(a: [u8], b: [u8], k: f32, mut o: [u8]) requires a.len == o.len && b.len == o.len { for i in 0..o.len { let v = a[i].to_f32(); o[i] = floor32(v + (b[i].to_f32() - v) * k + 0.5).0.to_u8() } }
 
 fn Sheet.shape_effect(mut s: Sheet, name: str, o: Options) -> bool {
     if name == "barrel-distortion" { let d = BarrelDistortion {}; s.barrel_distortion(BarrelDistortion { amount: o.num("amount", d.amount) }) }
