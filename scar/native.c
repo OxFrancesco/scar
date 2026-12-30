@@ -29,6 +29,7 @@
 #include <libavutil/channel_layout.h>
 #include <libavutil/display.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mastering_display_metadata.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
@@ -142,7 +143,7 @@ typedef struct {
   int64_t landed, last;
   int jumped;
   AVFilterGraph *tone;  // HDR footage goes through here
-  AVFilterContext *in, *out;
+  AVFilterContext *in, *light, *lit, *out;  // light comes out in between and goes back in
   struct Anim *anim;    // an animated WebP, which ffmpeg doesn't read
 } Video;
 
@@ -373,6 +374,33 @@ static void turn_rows(uint8_t *d, const uint8_t *s, int stride, int w, int h, in
 
 static void turn_plane(uint8_t *d, const uint8_t *s, int stride, int w, int h, int turn) { turn_rows(d, s, stride, w, h, turn, 0, h); }
 
+// The brightest light in a picture, in hundreds of candelas, as the file says it.
+static float brightest(const AVFrame *f) {
+  float most = 0;
+  const AVFrameSideData *s = av_frame_get_side_data(f, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+  if (s) most = ((const AVContentLightMetadata *)s->data)->MaxCLL / 100.0f;
+  if (!most && (s = av_frame_get_side_data(f, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA)) && ((const AVMasteringDisplayMetadata *)s->data)->has_luminance) most = av_q2d(((const AVMasteringDisplayMetadata *)s->data)->max_luminance) / 100.0f;
+  return most ? most : 10;
+}
+// Hable's curve over the brightest of red, green and blue: ffmpeg's `tonemap=hable:desat=0`, which takes one pixel at a time, on many at once.
+// A multiplication and an addition in one step round differently, so they stay apart.
+static inline float hable(float x) {
+#pragma STDC FP_CONTRACT OFF
+  return (x * (x * 0.15f + 0.50f * 0.10f) + 0.20f * 0.02f) / (x * (x * 0.15f + 0.50f) + 0.20f * 0.30f) - 0.02f / 0.30f;
+}
+#ifdef __x86_64__
+__attribute__((target("avx2")))
+#endif
+static void squeeze(float *restrict r, float *restrict g, float *restrict b, int n, float most) {
+  float top = hable(most);
+  for (int i = 0; i < n; i++) {
+    float x = r[i] > g[i] ? r[i] : g[i];
+    x = x > b[i] ? x : b[i]; x = x > 1e-6f ? x : 1e-6f;
+    float k = hable(x) / top / x;
+    r[i] *= k; g[i] *= k; b[i] *= k;
+  }
+}
+
 // HDR colours squeezed into what BT.709 can show, written to `px`. The steps on the way hold floats, 300 MB of them for a whole picture in 4K, so
 // it's done in strips. Colours are spread over neighbouring rows, so each strip is worked out with a few more on both sides. 1 when it worked.
 enum { STRIP = 144, BESIDE = 8 };
@@ -380,16 +408,19 @@ static int tone_map(Video *v, AVFrame *f, int w, int g, uint8_t *px) {
   int rows = STRIP + 2 * BESIDE + (f->height & 1);
   if (rows > f->height) rows = f->height;
   if (!v->tone) {
-    char a[400];
-    snprintf(a, sizeof a, "video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d", f->width, rows, f->format, f->colorspace, f->color_range);
+    char a[1200];
+    snprintf(a, sizeof a, "buffer@in=video_size=%dx%d:pix_fmt=%d:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,buffersink@light;"
+             "buffer@lit=video_size=%dx%d:pix_fmt=gbrpf32le:time_base=1/1000:pixel_aspect=1/1:colorspace=%d:range=%d,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,buffersink@out",
+             f->width, rows, f->format, f->colorspace, f->color_range, f->width, rows, AVCOL_SPC_RGB, AVCOL_RANGE_JPEG);
     v->tone = avfilter_graph_alloc();
     v->tone->nb_threads = 1;  // with more, the filters cut each strip up again and their seams show, by a shade or two
-    AVFilterInOut *in = avfilter_inout_alloc(), *out = avfilter_inout_alloc();
-    if (avfilter_graph_create_filter(&v->in, avfilter_get_by_name("buffer"), "in", a, NULL, v->tone) < 0 || avfilter_graph_create_filter(&v->out, avfilter_get_by_name("buffersink"), "out", NULL, NULL, v->tone) < 0) goto bad;
-    out->name = av_strdup("in"); out->filter_ctx = v->in; in->name = av_strdup("out"); in->filter_ctx = v->out;
-    if (avfilter_graph_parse_ptr(v->tone, "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p", &in, &out, NULL) < 0 || avfilter_graph_config(v->tone, NULL) < 0) goto bad;
-    avfilter_inout_free(&in); avfilter_inout_free(&out);
+    if (avfilter_graph_parse_ptr(v->tone, a, NULL, NULL, NULL) < 0 || avfilter_graph_config(v->tone, NULL) < 0 || !(v->in = avfilter_graph_get_filter(v->tone, "buffer@in")) || !(v->light = avfilter_graph_get_filter(v->tone, "buffersink@light")) ||
+        !(v->lit = avfilter_graph_get_filter(v->tone, "buffer@lit")) || !(v->out = avfilter_graph_get_filter(v->tone, "buffersink@out"))) {
+      avfilter_graph_free(&v->tone);
+      return 0;
+    }
   }
+  float most = brightest(f);
   int down = av_pix_fmt_desc_get(f->format)->log2_chroma_h, ok = 1;
   size_t a = (size_t)w * g;
   AVFrame *o = av_frame_alloc();
@@ -400,7 +431,9 @@ static int tone_map(Video *v, AVFrame *f, int w, int g, uint8_t *px) {
     if (!s) { ok = 0; break; }
     s->height = rows;
     for (int i = 0; i < 4 && s->data[i]; i++) s->data[i] += (ptrdiff_t)(i == 1 || i == 2 ? top >> down : top) * s->linesize[i];
-    ok = av_buffersrc_add_frame_flags(v->in, s, 0) >= 0 && av_buffersink_get_frame(v->out, o) >= 0;
+    ok = av_buffersrc_add_frame_flags(v->in, s, 0) >= 0 && av_buffersink_get_frame(v->light, s) >= 0 && av_frame_make_writable(s) >= 0;
+    for (int y = 0; ok && y < rows; y++) squeeze((float *)(s->data[2] + (ptrdiff_t)y * s->linesize[2]), (float *)(s->data[0] + (ptrdiff_t)y * s->linesize[0]), (float *)(s->data[1] + (ptrdiff_t)y * s->linesize[1]), f->width, most);
+    ok = ok && av_buffersrc_add_frame_flags(v->lit, s, 0) >= 0 && av_buffersink_get_frame(v->out, o) >= 0;
     av_frame_free(&s);
     if (!ok) break;
     int skip = from - top;
@@ -410,9 +443,6 @@ static int tone_map(Video *v, AVFrame *f, int w, int g, uint8_t *px) {
   }
   av_frame_free(&o);
   return ok;
-bad:
-  avfilter_graph_free(&v->tone);
-  return 0;
 }
 
 static int32_t anim_frame(Video *v, double t, uint8_t *px, size_t n, uint8_t *al, size_t an) {
