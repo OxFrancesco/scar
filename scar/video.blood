@@ -84,7 +84,7 @@ pub fn Frame.video(mut f: Frame, path: str, at: f64, to: Place, look: Look) need
     let ok = read || d.step(at + f.lean)
     if ok {
         // Far smaller than it was filmed: average it down once, so fine detail doesn't shimmer.
-        if to.w * 2.2 < d.w.to_f64() && look.matrix is .None {
+        if to.w * 2.2 < d.w.to_f64() && (look.matrix is .None || look.turns) {
             d.shrink()
             let s = d.small[0]
             let soft: Vec<u8> = if s.alpha.len() > 0 { halve_side(s.alpha.view_of(), s.w, s.h) } else { [] }

@@ -50,6 +50,8 @@ pub struct Look {
     /// Turns, tilts or skews it, in frame pixels.
     pub matrix: Option<Matrix> = .None
     pub blend: Blend = .Normal
+    /// The matrix only turns and moves: the box says how much smaller than filmed something is, as it does without a matrix.
+    pub turns: bool = false
 }
 
 /// Working memory, kept between frames so drawing allocates nothing.
@@ -127,7 +129,7 @@ pub fn Frame.custom(mut f: Frame, depends: [f64]) -> bool { f.unseen(); f.noted(
 fn look_notes(k: Look) -> [f64; 20] {
     let m = k.matrix ?? Matrix {}
     let p = k.inside ?? Place { x: 0.0, y: 0.0, w: -1.0, h: -1.0 }
-    [k.opacity, k.radius, p.x, p.y, p.w, p.h, m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i, k.blend.tag(), if k.matrix is .Some(_) { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]
+    [k.opacity, k.radius, p.x, p.y, p.w, p.h, m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i, k.blend.tag(), if k.matrix is .Some(_) { 1.0 } else { 0.0 }, if k.turns { 1.0 } else { 0.0 }, 0.0, 0.0]
 }
 
 fn copy(mut d: [u8], s: [u8]) { let _ = std.slice.copy_bytes(mut d, s) }

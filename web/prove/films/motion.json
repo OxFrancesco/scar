@@ -1,0 +1,13 @@
+{"size": [1920, 1080], "fps": 30,
+ "clips": [
+  {"id": "bars", "src": "a.mp4", "in": 0, "out": 4, "color": "#203040", "move": {"scale": [{"t": 0, "v": 1}, {"t": 2, "v": 0.6, "ease": "out"}], "rotation": [{"t": 0, "v": 0}, {"t": 2, "v": 20, "ease": "linear"}], "x": 100}},
+  {"id": "fractal", "src": "b.mp4", "in": 1, "out": 6, "transition": "fade", "move": {"scale": 0.8, "cropLeft": 200, "cropTop": 100, "cropSoft": -120}, "flip": "across"},
+  {"id": "life", "src": "c.mp4", "in": 0, "out": 4, "fit": "contain", "move": {"scale": 1.4, "y": -80}, "mask": {"shape": "ellipse", "width": 0.6, "height": 0.7, "soft": 80}},
+  {"id": "photo", "src": "photo.png", "duration": 3, "move": {"scaleX": 0.7, "rotation": -12, "anchorX": 0, "anchorY": 1, "opacity": 0.8}},
+  {"id": "card", "duration": 1, "color": "#c04030", "box": [400, 200, 800, 500], "radius": 60, "move": {"rotation": 30}}],
+ "layers": [
+  {"id": "inset", "type": "video", "src": "c.mp4", "start": 1, "end": 5, "box": [1300, 90, 520, 292], "radius": 24, "enter": "pop", "exit": "fade", "move": {"rotation": [{"t": 0, "v": -15}, {"t": 3, "v": 15}], "x": -200, "y": [{"t": 0, "v": 0}, {"t": 3, "v": 300, "ease": [0.3, 1.6, 0.6, 1]}]}},
+  {"id": "title", "type": "text", "text": "A film that moves", "start": 0.5, "end": 4, "at": "top", "enter": "rise", "background": "#101010c0", "outline": 4, "shadow": 12, "move": {"scale": [{"t": 0, "v": 0.5}, {"t": 2.5, "v": 1.8}], "rotation": -6, "y": 180}},
+  {"id": "glow", "type": "image", "src": "photo.png", "start": 5, "end": 9, "box": [300, 200, 900, 600], "blend": "screen", "move": {"rotation": 10}, "mask": {"shape": "polygon", "points": [[0.1, 0.1], [0.9, 0.3], [0.6, 0.95], [0.3, 0.7]], "soft": 30}},
+  {"id": "mult", "type": "text", "text": "Multiply", "start": 5, "end": 12, "at": "bottom", "size": 200, "color": "#ff8030", "blend": "multiply"},
+  {"id": "page", "type": "html", "html": "<div style='background:linear-gradient(90deg,#f40,#04f);width:100%;height:100%;border-radius:40px'></div>", "start": 10, "end": 14, "box": [200, 200, 600, 300], "move": {"rotation": 25, "scaleY": 1.5}, "blend": "difference", "mask": {"shape": "rectangle", "width": 0.7, "height": 0.7, "radius": 40, "rotation": 20, "invert": true}}]}
