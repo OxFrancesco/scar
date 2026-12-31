@@ -112,13 +112,14 @@ fn Keyed.numbers(c: Keyed, k: f64) -> Vec<f64> {
 /// A number from 0 to 1 that's always the same for the same seed.
 fn chance(seed: f64, i: u64) -> f64 { let h = std.hash.wymix(seed.to_bits() ^ 0x9E37_79B9_7F4A_7C15, std.hash.wymix(i + 1, 0xD6E8_FEB8_6659_FD93)); (h >> 40).to_f64() / 16777216.0 }
 
+/// Grain finer than a pixel is the average of several, and so it's weaker. A small preview shows about as much of it as the finished video, looked at from further away.
 fn Fx.numbers(x: Fx, k: f64, t: f64, n: u64) -> Vec<f64> {
     let a = x.a
     if x.kind == FX_BLUR { return [a[0] / 2.0 * k] }
     if x.kind == FX_SHARPEN { return [a[0], a[1] * k] }
     if x.kind == FX_GLOW { return [a[0], a[1] / 2.0 * k, std.num.min(a[2], 0.99)] }
     if x.kind == FX_VIGNETTE { return [a[0], a[1], a[1] + std.num.max(a[2], 0.001), a[3], a[4], a[5], a[6], a[7], a[8]] }
-    if x.kind == FX_GRAIN { return [a[0], std.num.max(a[1] * k, 0.25), n.to_f64(), a[2]] }
+    if x.kind == FX_GRAIN { let s = a[1] * k; return [a[0] * std.num.min(s, 1.0), std.num.max(s, 1.0), n.to_f64(), a[2]] }
     if x.kind == FX_FRINGE { let (s, c) = std.f64.sin_cos(a[1] * std.f64.PI / 180.0); return [a[0] * k * c, 0.0 - a[0] * k * s, a[0] * k, a[1]] }
     if x.kind == FX_BLOCKS { return [std.num.max(std.f64.floor(a[0] * k * 64.0 + 0.5) / 64.0, 1.0)] }
     if x.kind == FX_STEPS { return [std.f64.floor(a[0] + 0.5) - 1.0] }
