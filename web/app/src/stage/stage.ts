@@ -11,7 +11,7 @@ import { open, type Playing, type Source } from "../../../media/src/source.ts"
 import { answer, type Known, type StageCalls } from "./protocol.ts"
 import { mix, openSound, type Sound } from "./sounds.ts"
 
-interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", Reader>> }
+interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", ReturnType<Source["single"]>>>; /** A smaller copy with the same pictures. */ light: Source | undefined }
 interface Photo { readonly kind: "picture"; readonly file: Footage; readonly image: ImageBitmap }
 type Held = Video | Photo | { readonly kind: "sound"; readonly file: Footage }
 
@@ -33,12 +33,20 @@ const coreAt = async (scale: number) => {
 interface Need { readonly file: number; readonly t: number }
 const keyOf = (s: Need) => `${s.file} ${s.t}`
 const nameOf = (c: Core, file: number) => c.answer?.files[file] ?? ""
-const pictureOf = (v: Video, f: VideoFrame | ImageBitmap): Picture => ({ image: f, width: v.source.facts.width, height: v.source.facts.height, ...(f instanceof VideoFrame ? { turn: v.source.facts.rotation, key: String(f.timestamp) } : { key: `small ${Math.random()}` }) })
+/** What a video is shown from: its smaller copy as soon as there is one. */
+const eye = (v: Video) => v.light ?? v.source
+/** A small copy stands upright already. Its pictures have the same times as the video's, so their names say which they are. */
+const pictureOf = (v: Video, f: VideoFrame | ImageBitmap, from = eye(v)): Picture => ({ image: f, width: from.facts.width, height: from.facts.height, ...(f instanceof VideoFrame ? { turn: from.facts.rotation, key: `${from === v.source ? "" : "light "}${f.timestamp}` } : { key: `small ${Math.random()}` }) })
 const photoOf = (p: Photo): Picture => ({ image: p.image, width: p.image.width, height: p.image.height, key: "photo" })
 
 // ---- at a standstill, and under a finger
 
-const held = new Map<string, VideoFrame>()
+/** The pictures of the moment that's shown, and what each was read from. */
+interface Shot { readonly frame: VideoFrame; readonly from: Source }
+const held = new Map<string, Shot>()
+/** How long it has to rest before the video itself takes the place of its smaller copy. */
+const REST = 350
+let stir = () => {}
 let want: { t: number; moving: boolean } | undefined, busy = false, playing: Player | undefined, last = 0
 const frameAt = (c: Core, t: number) => Math.min(Math.max(0, Math.floor(t * (c.answer?.fps ?? 30) + 1e-4)), Math.max(0, (c.answer?.frames ?? 1) - 1))
 
@@ -47,8 +55,8 @@ const put = (c: Core, d: Draw, n: number, quick?: Map<string, ImageBitmap>) => {
     const h = files.get(nameOf(c, file)), k = `${file} ${t}`
     if (h?.kind === "picture") return photoOf(h)
     if (h?.kind !== "video") return undefined
-    const f = held.get(k) ?? quick?.get(k)
-    return f && pictureOf(h, f)
+    const s = held.get(k), q = quick?.get(k)
+    return s ? pictureOf(h, s.frame, s.from) : q && pictureOf(h, q)
   })
 }
 const run = async () => {
@@ -60,7 +68,8 @@ const run = async () => {
       if (!c.answer?.ok) break
       const need = Draw.sources(c.frame(n)), gone = need.map((s) => nameOf(c, s.file)).filter((x) => !files.has(x)), missing = need.filter((s) => !held.has(keyOf(s)) && files.get(nameOf(c, s.file))?.kind === "video")
       if (gone.length) tell({ missing: [...new Set(gone)] })
-      if (w.moving && missing.length) {
+      // A small copy is there as soon as its preview would be.
+      if (w.moving && missing.some((s) => !(files.get(nameOf(c, s.file)) as Video).light)) {
         const quick = new Map<string, ImageBitmap>()
         for (const s of missing) { const v = files.get(nameOf(c, s.file)) as Video, p = await near(v, s.t); if (p) quick.set(keyOf(s), p.picture) }
         if (c === core) put(c, d, n, quick)
@@ -69,16 +78,39 @@ const run = async () => {
       if (w.moving && want) continue
       // The exact ones. A finger that has gone far away in the meantime stops them.
       const stop = new AbortController(), watch = setInterval(() => { if (want && Math.abs(want.t - w.t) > 1) stop.abort() }, 20)
-      try { for (const s of missing) { const v = files.get(nameOf(c, s.file)); if (v?.kind === "video") held.set(keyOf(s), await Effect.runPromise(v.source.picture(s.t), { signal: stop.signal })) } }
+      const read = async (s: Need) => {
+        const v = files.get(nameOf(c, s.file)); if (v?.kind !== "video") return
+        const from = eye(v), frame = await Effect.runPromise(from.picture(s.t), { signal: stop.signal }), old = held.get(keyOf(s)); if (old) drop(old.frame); held.set(keyOf(s), { frame, from })
+      }
+      // Videos have a decoder each, so they're read side by side. All have to be over before the next moment, also when one fails.
+      try { for (const r of await Promise.allSettled(missing.map(read))) if (r.status === "rejected") throw r.reason }
       catch (e) { if (!stop.signal.aborted) tell({ trouble: e instanceof Error ? e.message : String(e) }) } finally { clearInterval(watch) }
       if (c === core && !playing) put(c, d, n)
-      const keep = new Set(need.map(keyOf)); for (const [k, f] of held) if (!keep.has(k)) { drop(f); held.delete(k) }
+      const keep = new Set(need.map(keyOf)); for (const [k, s] of held) if (!keep.has(k)) { drop(s.frame); held.delete(k) }
+      if (!w.moving) await sharpen(c, d, n, need)
     }
   } finally { busy = false }
 }
-const show = (t: number, moving: boolean) => { want = { t, moving }; void run() }
+/** Once it rests, the video's own pictures come in for those of its smaller copy, so what stands still is what an export has. */
+const sharpen = async (c: Core, d: Draw, n: number, need: ReadonlyArray<Need>) => {
+  const small = need.filter((s) => { const v = files.get(nameOf(c, s.file)), h = held.get(keyOf(s)); return v?.kind === "video" && v.source.facts.playable && h && h.from !== v.source })
+  if (!small.length) return
+  const stop = new AbortController(), off = () => want !== undefined || !!playing || c !== core
+  await new Promise<void>((done) => { const t = setTimeout(done, REST); stir = () => { clearTimeout(t); stop.abort(); done() } })
+  try {
+    for (const s of small) {
+      if (off()) return
+      const v = files.get(nameOf(c, s.file)); if (v?.kind !== "video") return
+      const frame = await Effect.runPromise(v.source.picture(s.t), { signal: stop.signal }), k = keyOf(s), old = held.get(k)
+      if (!old) { drop(frame); return }
+      drop(old.frame); held.set(k, { frame, from: v.source })
+    }
+    if (!off()) put(c, d, n)
+  } catch { /* It moved on, or the video itself can't be read here. The copy stays. */ } finally { stir = () => {} }
+}
+const show = (t: number, moving: boolean) => { want = { t, moving }; stir(); void run() }
 /** After the timeline or the files changed, the same moment may look different. */
-const again = () => { for (const f of held.values()) drop(f); held.clear(); if (!playing) show(want?.t ?? last, false) }
+const again = () => { for (const s of held.values()) drop(s.frame); held.clear(); if (!playing) show(want?.t ?? last, false) }
 
 const near = async (v: Video, t: number) => {
   const p = v.previews; if (!p) return undefined
@@ -92,8 +124,8 @@ const near = async (v: Video, t: number) => {
 // ---- playing
 
 /** One stretch of one file: a piece of a clip, or a video that lies over it. */
-interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; readonly playing: Playing; shown: VideoFrame | undefined; next: VideoFrame | undefined; failed: boolean }
-type Stretch = Omit<Lane, "playing" | "shown" | "next" | "failed">
+interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; readonly playing: Playing; /** What it reads. */ readonly eye: Source; shown: VideoFrame | undefined; next: VideoFrame | undefined; /** The last picture that went to the graphics chip ahead of time. */ sent: number; failed: boolean }
+type Stretch = Omit<Lane, "playing" | "eye" | "shown" | "next" | "sent" | "failed">
 /** Seconds before it's needed that the next decoder starts. A jump to the last picture of a long group takes the longest. */
 const READY = 3
 
@@ -114,7 +146,7 @@ class Player {
   constructor(private readonly core: Core, private readonly draw: Draw, private readonly from: number) { this.all = stretches(core) }
   private lane(s: Stretch, t: number) {
     const v = files.get(s.file); if (v?.kind !== "video") return undefined
-    const l: Lane = { ...s, playing: v.source.play(Math.max(0, t)), shown: undefined, next: undefined, failed: false }; this.lanes.set(s.id, l)
+    const e = eye(v), l: Lane = { ...s, playing: e.play(Math.max(0, t)), eye: e, shown: undefined, next: undefined, sent: -1, failed: false }; this.lanes.set(s.id, l)
     return l
   }
   private async start(l: Lane) { try { const f = await l.playing.first(); if (this.lanes.get(l.id) === l) l.shown = f; else drop(f) } catch (e) { l.failed = true; if (!this.stopped) tell({ trouble: e instanceof Error ? e.message : String(e) }) } }
@@ -129,7 +161,8 @@ class Player {
     const c = this.core, now = this.now(), fps = c.answer!.fps, n = Math.floor(now * fps + 1e-4)
     for (const l of [...this.lanes.values()]) if (now > l.end + 1) this.end(l)
     for (const s of this.all) { if (s.start > now + READY) break; if (s.end > now && !this.lanes.has(s.id)) { const l = this.lane(s, s.from + Math.max(0, now - s.start) * s.rate); if (l) void this.start(l) } }
-    if (n === this.n || n >= c.answer!.frames ) return
+    if (n === this.n) return this.ahead(now)
+    if (n >= c.answer!.frames) return
     this.n = n
     const list = Float64Array.from(c.frame(n)); let late = false
     for (const s of Draw.sources(list)) {
@@ -141,8 +174,20 @@ class Player {
     if (late) this.late++
     // The graphics chip is still at an earlier frame. The decoders went on, so the next one is on time.
     if (this.draw.behind) return void this.late++
-    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown) : undefined })
-    this.shown++
+    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown, l.eye) : undefined })
+    this.shown++; this.ahead(now)
+  }
+  /** Sends the pictures that come next to the graphics chip, while there's nothing to draw. Then a picture is there when its moment comes, and a slow one
+   *  has the time of the one before too. */
+  private ahead(now: number) {
+    if (this.draw.behind) return
+    for (const l of this.lanes.values()) {
+      if (!l.shown) continue
+      // A clip that starts soon shows its first picture.
+      const f = now < l.start ? l.shown : l.next ??= l.playing.take(l.shown.timestamp / 1e6), h = files.get(l.file), i = this.core.answer!.files.indexOf(l.file)
+      if (!f || l.sent === f.timestamp || h?.kind !== "video" || i < 0) continue
+      l.sent = f.timestamp; this.draw.ahead(i, pictureOf(h, f, l.eye)); return
+    }
   }
   stop() { this.stopped = true; last = Math.min(this.now(), core?.answer?.seconds ?? 0); for (const l of [...this.lanes.values()]) this.end(l); return { shown: this.shown, late: this.late } }
 }
@@ -243,11 +288,20 @@ const { tell } = answer<StageCalls>({
       return { facts: s.facts, playable: s.playable, codec: s.codec }
     }
     const s = source.value, x = s.facts, f: Facts = { kind: "video", width: x.width, height: x.height, rotation: x.rotation, codec: x.codec, hdr: x.hdr, seconds: x.length, fps: x.fps, sound: x.sound && { codec: x.sound.codec, channels: x.sound.channels, rate: x.sound.rate, seconds: x.length } }
-    const v: Video = { kind: "video", file, source: s, scope, previews: undefined, pair: {} }; files.set(name, v); facts.set(name, f); core?.facts(name, f)
+    const v: Video = { kind: "video", file, source: s, scope, previews: undefined, pair: {}, light: undefined }; files.set(name, v); facts.set(name, f); core?.facts(name, f)
     if (x.playable) v.previews = await Previews.open(s, file).then((p) => { void p.make().catch(() => {}); return p }, () => undefined)
     return { facts: f, playable: x.playable, codec: x.codec }
   },
   drop: ({ name }) => letGo(name),
+  light: async ({ name, file }) => {
+    const v = files.get(name); if (v?.kind !== "video" || v.light) return false
+    const got = await Effect.runPromise(Effect.exit(Effect.provideService(open(file, true), Scope.Scope, v.scope)))
+    // It has to be of the same video, and one this browser can show.
+    if (Exit.isFailure(got) || files.get(name) !== v || !got.value.facts.playable || Math.abs(got.value.facts.length - v.source.facts.length) > 0.25) return false
+    v.light = got.value; v.pair.a?.close(); v.pair.b?.close(); v.pair = {}
+    if (!playing) again()
+    return true
+  },
   give: ({ name, bytes }) => { whole.set(name, bytes); core?.file(name, bytes) },
   facts: ({ name, facts: f }) => { facts.set(name, f); core?.facts(name, f) },
   timeline: (a) => inTurn(async () => {
@@ -261,7 +315,7 @@ const { tell } = answer<StageCalls>({
   sides: async ({ a, b, width }, signal) => {
     const one = async (s: { file: string; t: number } | null, side: "a" | "b") => {
       const v = s && files.get(s.file); if (!s || v?.kind !== "video") return null
-      const f = await (v.pair[side] ??= v.source.reader(1)).at(Math.max(0, s.t), signal), { rotation: r, width: w, height: h } = v.source.facts, k = Math.min(1, width / w), c = new OffscreenCanvas(Math.round(w * k), Math.round(h * k)), g = c.getContext("2d")!
+      const f = await (v.pair[side] ??= eye(v).single()).at(Math.max(0, s.t), signal), { rotation: r, width: w, height: h } = eye(v).facts, k = Math.min(1, width / w), c = new OffscreenCanvas(Math.round(w * k), Math.round(h * k)), g = c.getContext("2d")!
       g.translate(c.width / 2, c.height / 2); g.rotate(r * Math.PI / 180); const [x, y] = r % 180 ? [c.height, c.width] : [c.width, c.height]; g.drawImage(f, -x / 2, -y / 2, x, y); drop(f)
       return c.transferToImageBitmap()
     }
@@ -272,7 +326,7 @@ const { tell } = answer<StageCalls>({
   rest: ({ on }) => { for (const v of files.values()) if (v.kind === "video") { if (on) { v.previews?.pause(); v.pair.a?.close(); v.pair.b?.close(); v.pair = {} } else v.previews?.go() } },
   poster: async ({ width }) => { if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
   play: async ({ from }) => {
-    playing?.stop(); playing = undefined; if (!core?.answer || !draw) return
+    playing?.stop(); playing = undefined; stir(); if (!core?.answer || !draw) return
     for (const v of files.values()) if (v.kind === "video") v.previews?.pause()
     const p = playing = new Player(core, draw, from); await p.ready()
   },
@@ -284,7 +338,7 @@ const { tell } = answer<StageCalls>({
 
 async function letGo(name: string) {
   const h = files.get(name); files.delete(name); if (!h) return
-  for (const [k, f] of held) { drop(f); held.delete(k) }
+  for (const [k, s] of held) { drop(s.frame); held.delete(k) }
   if (h.kind === "picture") h.image.close()
   if (h.kind === "video") { h.pair.a?.close(); h.pair.b?.close(); h.previews?.close(); await Effect.runPromise(Scope.close(h.scope, Exit.void)) }
 }

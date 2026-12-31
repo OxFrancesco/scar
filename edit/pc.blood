@@ -24,7 +24,7 @@ extern service Door {
 struct Request { id: i64, method: str, target: str, host: str, origin: str, key: str, range: str, match_: str, site: str, type: str, long: u64 }
 /// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it.
 struct Allowed { real: str, src: str }
-/// Something that runs beside: `kind` is export, words or choose. `ask` waits for its end, and `done` is the answer once it's over.
+/// Something that runs beside: `kind` is export, words, light or choose. `ask` waits for its end, and `done` is the answer once it's over.
 struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str }
 /// A page that wants to know when a timeline changes.
 struct Wait { ask: Request, path: str, mark: u64, until: f64 }
@@ -192,6 +192,7 @@ fn Pc.serve(mut p: Pc, a: Request) needs { scar.Native, Probe, Door, std.sys.Hos
     if w[0] == "choose" && post { p.choose(a, read_ask(a)?)?; return }
     if w[0] == "bytes" && w.len() == 2 && get { p.bytes_of(a, w[1])?; return }
     if w[0] == "export" && post { p.export(a, read_ask(a)?)?; return }
+    if w[0] == "light" && post { p.light(a, read_ask(a)?)?; return }
     if w[0] == "words" && get { p.models(a); return }
     if w[0] == "words" && post { p.write_down(a, read_ask(a)?)?; return }
     if w[0] == "jobs" && w.len() == 2 {
@@ -443,6 +444,25 @@ fn Pc.write_down(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys
     p.tasks.push(Task { job: j, kind: "words", out, src: f.src.clone(), model, ask: .None, done: "" })
     give_json(a, "{\"job\":${p.tasks.len() - 1}}")
 }
+/// A smaller copy of a large video, for looking at while editing. It's called by the video's content, so every timeline with that video shares it, and it's
+/// made the first time somebody asks. One at a time: `busy` says to ask again later.
+fn Pc.light(mut p: Pc, a: Request, v: std.json.Value) needs { Door, Probe, std.sys.Host } fails { Stop } {
+    let i = (num(v, "id") ?? -1.0)
+    if i < 0.0 || i >= p.files.len().to_f64() { fail stop("there's no such file") }
+    let f = p.files[i.to_u64()].clone()
+    let (sum, _) = sum_of(f.real) catch { _ => fail stop("${leaf(f.real)} can't be read") }
+    let home = std.sys.Env.var("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache"
+    let out = "$home/scar/light/$sum-1.mp4"
+    // One that lies there already goes through the same program the first time, which notes that it was used.
+    let asked = false
+    for t in p.tasks { if t.kind == "light" && t.out == out && t.done != "" { asked = true } }
+    if asked && (std.sys.Fs.exists(out) catch { _ => false }) { if p.allow(out, out) is .Some(k) { give_json(a, "{\"file\":${p.told(k, false)}}"); return } }
+    for k in 0..p.tasks.len() { if p.tasks[k].kind == "light" && p.tasks[k].done == "" { give_json(a, if p.tasks[k].out == out { "{\"job\":$k}" } else { "{\"busy\":true}" }); return } }
+    let j = start(["bash", "${p.root}/tools/light.sh", f.real.clone(), out.clone()], true)
+    if j < 0 { fail stop("a smaller copy can't be made") }
+    p.tasks.push(Task { job: j, kind: "light", out, src: f.src.clone(), model: "", ask: .None, done: "" })
+    give_json(a, "{\"job\":${p.tasks.len() - 1}}")
+}
 /// What came of a program that ended.
 fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { Door, Probe, std.sys.Fs } {
     if s[0] == 3 { return "{\"state\":\"stopped\"}" }
@@ -464,6 +484,7 @@ fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { Door, Probe, std.sys.
         return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(if tail == "" { "the export ended with code ${s[2]}" } else { "$tail" })}}]}"
     }
     if s[2] != 0 { let l = tail.split("\n"); return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(l[l.len() - 1].replace("scar: ", ""))}}]}" }
+    if t.kind == "light" { return if p.allow(t.out, t.out) is .Some(i) { "{\"state\":\"done\",\"file\":${p.told(i, false)}}" } else { "{\"state\":\"failed\",\"errors\":[]}" } }
     // Who made it goes along with the words.
     try {
         let words = words_in(std.sys.Fs.read_text(t.out)?)?

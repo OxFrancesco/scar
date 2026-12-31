@@ -23,6 +23,9 @@ export type Job =
 /** The same for a transcript: `of` is the recording's `src`. */
 export type WordsJob = Exclude<Job, { state: "done" }> | { readonly state: "done"; readonly of: string; readonly words: number; readonly file: PcFile }
 
+/** The same for a smaller copy of a video. */
+export type LightJob = Exclude<Job, { state: "done" }> | { readonly state: "done"; readonly file: PcFile }
+
 /** Something that `scar edit` refused, in words for the person. */
 export class PcError extends Error { constructor(readonly status: number, readonly errors: ReadonlyArray<Problem>) { super(errors.map((e) => e.message).join(" ") || `the computer answered ${status}`) } }
 
@@ -85,6 +88,17 @@ export class Pc {
   /** Which whisper models are here already, and which can be fetched. Fetching one is the only thing here that needs the internet. */
   models() { return this.json<{ ready: boolean; can: boolean; here: ReadonlyArray<string>; models: ReadonlyArray<string> }>("GET", "words") }
   async writeDown(file: number, how: { readonly model?: string; readonly language?: string } = {}) { return (await this.json<{ job: number }>("POST", "words", { id: file, ...how })).job }
-  job<J extends Job | WordsJob = Job>(n: number) { return this.json<J>("GET", `jobs/${n}`) }
+  /** A smaller copy of a large video, for looking at while editing. Nothing when there can't be one. The first time it has to be made, which takes a while. */
+  async light(file: number, signal?: AbortSignal): Promise<PcFile | undefined> {
+    const rest = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    for (;;) {
+      if (signal?.aborted) return undefined
+      const a = await this.json<{ file: PcFile } | { busy: true } | { job: number }>("POST", "light", { id: file }, signal)
+      if ("file" in a) return a.file
+      if ("busy" in a) { await rest(1500); continue }
+      for (let ms = 100;; ms = 500) { await rest(ms); if (signal?.aborted) return undefined; const s = await this.job<LightJob>(a.job); if (s.state === "done") return s.file; if (s.state !== "running") return undefined }
+    }
+  }
+  job<J extends Job | WordsJob | LightJob = Job>(n: number) { return this.json<J>("GET", `jobs/${n}`) }
   stop(n: number) { return this.json<unknown>("DELETE", `jobs/${n}`) }
 }

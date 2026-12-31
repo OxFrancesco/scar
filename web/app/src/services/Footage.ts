@@ -33,6 +33,8 @@ interface Shape {
   readonly srcOf?: (ref: Ref) => string | undefined
   /** Fetches a small file or font the core asked for, when served by `scar edit`. */
   readonly want?: (project: string, name: string) => Effect.Effect<Wanted | undefined, Problem>
+  /** A smaller copy of a large video, for looking at while editing, when there is or can be one. It may take minutes. */
+  readonly light?: (ref: Ref) => Effect.Effect<MediaFile | undefined>
   /** Reads a chosen text file's bytes, whether from the browser or from the computer. */
   readonly readBytes?: (c: Chosen) => Effect.Effect<Uint8Array, Problem>
 }

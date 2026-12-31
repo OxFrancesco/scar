@@ -156,6 +156,8 @@ export class Draw {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, p.image)
     return this.keep(key, { kind: 2, bytes: p.width * p.height * 4, textures: [texture] })
   }
+  /** Sends a picture to the graphics chip before it's needed, so drawing it later costs next to nothing. It has room for a few of each file. */
+  ahead(file: number, p: Picture) { if (!this.gl.isContextLost()) this.picture(file, p).used = this.turn + 1 }
   private forget() {
     let waiting = 0
     for (const p of this.paints.values()) if (p.used < this.turn) waiting += p.bytes

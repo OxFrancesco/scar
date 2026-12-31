@@ -7,6 +7,7 @@ import { colours } from "./colour.ts"
 import { attempt, fail, MediaError } from "./errors.ts"
 import { type SoundInfo, type Heard, soundOf } from "./heard.ts"
 import { Original, settings } from "./copy.ts"
+import { Jumper } from "./jumper.ts"
 import { drop, Reader } from "./reader.ts"
 
 export interface Facts {
@@ -43,6 +44,8 @@ export interface Source {
   readonly sound: (from: number, count: number, rate: number, speed?: number) => Promise<[Float32Array, Float32Array]>
   /** A decoder of its own on the same file. */
   readonly reader: (ahead: number) => Reader
+  /** The same for single pictures, wherever they are. */
+  readonly single: () => Reader | Jumper
   /** The last keyframe at or before `t`, with its time counted like all others. "marked" is what the file calls one, "time" the same without
    *  its data, and "real" one this browser's decoder can start at. */
   readonly key: (t: number, which: "marked" | "time" | "real") => Promise<EncodedPacket | null>
@@ -99,8 +102,8 @@ const facts = async (file: Footage, input: Input, v: InputVideoTrack, h: Heard |
   }
 }
 
-/** Reads the index and nothing else. The scope closes the file and its decoder. */
-export const open = (file: Footage): Effect.Effect<Source, MediaError, Scope.Scope> => Effect.gen(function* () {
+/** Reads the index and nothing else. The scope closes the file and its decoder. `small` is for a small copy, whose pictures can be had one by one. */
+export const open = (file: Footage, small = false): Effect.Effect<Source, MediaError, Scope.Scope> => Effect.gen(function* () {
   let bytes = 0
   const blob = stream(file)
   blob.on("read", ({ start, end }) => { bytes += end - start })
@@ -116,14 +119,15 @@ export const open = (file: Footage): Effect.Effect<Source, MediaError, Scope.Sco
   const codec = yield* attempt("unreadable", () => v.getCodec())
   const { origin } = known, reader = (ahead: number) => new Reader(v, codec, known.config, origin, ahead)
   const packets = new EncodedPacketSink(v)
-  const still = yield* Effect.acquireRelease(Effect.sync(() => reader(1)), (r) => Effect.sync(() => r.close()))
+  const single = () => small ? new Jumper(v, known.config, origin) : reader(1)
+  const still = yield* Effect.acquireRelease(Effect.sync(single), (r) => Effect.sync(() => r.close()))
   const { facts: f, config } = known, d = config.description, avcc = d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))
   const sets = codec === "avc" && avcc && f.rotation === 0 && !f.hdr ? settings(avcc) : undefined, c = config.colorSpace
   // High profile at most, so 8 bits and colours at half size. A file with several settings changes them on the way.
   const usual = sets?.sets.length === 1 && [66, 77, 88, 100].includes(sets.profile) && !c?.fullRange && c?.matrix === "bt709" && (!c.primaries || c.primaries === "bt709") && (!c.transfer || c.transfer === "bt709")
   const original = usual && avcc ? new Original(packets, origin, sets, avcc, f.width, f.height) : undefined
   return {
-    original, read: () => bytes, trouble: () => ({ jumps: still.jumps, refused: still.refused, lost: still.lost }), facts: known.facts, config: known.config, codec, reader,
+    original, read: () => bytes, trouble: () => still instanceof Reader ? { jumps: still.jumps, refused: still.refused, lost: still.lost } : { jumps: 0, refused: 0, lost: 0 }, facts: known.facts, config: known.config, codec, reader, single,
     key: async (t, which) => {
       const p = await packets.getKeyPacket(t + origin + 1e-4, which === "time" ? { metadataOnly: true } : { verifyKeyPackets: which === "real" })
       return p && p.clone({ timestamp: p.timestamp - origin })

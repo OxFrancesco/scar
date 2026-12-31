@@ -126,9 +126,16 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       // Cuts go into the quiet beside a word, so the worker has to know where that is too.
       stage.pictures.tell("give", { name: `${name} levels`, bytes: new Uint8Array(levels.buffer.slice(0), levels.byteOffset, levels.byteLength) }); o.desk.reload(); o.desk.again(); o.desk.tell("files")
     }).pipe(Effect.ignore)
+    /** Brings the smaller copy of a large video, so moving around in it and playing it stay light. Until it's there, and where there's none, the video
+     *  itself is shown. */
+    const lighten = (o: Open, name: string, ref: Ref, f: FileFacts) => Effect.gen(function* () {
+      if (f.kind !== "video" || Math.min(f.width ?? 0, f.height ?? 0) <= 1088 || !footage.light) return
+      const small = yield* footage.light(ref); if (!small || open !== o || !o.project.files[name]) return
+      yield* stage.pictures.ask("light", { name, file: small })
+    }).pipe(Effect.ignore)
     const applyExternal = Effect.fnUntraced(function* (o: Open, next: Project) {
       if (open !== o) return
-      clearTimeout(timer)
+      clearTimeout(timer); const fresh: Array<[string, Ref, FileFacts]> = []
       for (const [n, u] of Object.entries(next.files)) {
         if (!here.has(n)) {
           const f = yield* footage.find(u.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const })))
@@ -136,6 +143,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
             const facts = yield* bring(n, f.file).pipe(Effect.orElseSucceed(() => u.facts))
             o.desk.facts.set(n, facts); o.desk.core.facts(n, facts); o.desk.missing.delete(n)
             if (facts.kind === "sound" || facts.sound) yield* Effect.forkDetach(listen(o, n, u.ref))
+            fresh.push([n, u.ref, facts])
           } else {
             o.desk.facts.set(n, u.facts); o.desk.core.facts(n, u.facts); o.desk.missing.add(n)
           }
@@ -145,6 +153,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       if (!a.ok) return
       o.project = { ...o.project, timeline: o.desk.core.text(), files: { ...o.project.files, ...next.files }, seconds: a.seconds }
       o.desk.refresh(); o.desk.count(); o.desk.again(); stage.pictures.tell("timeline", { text: o.desk.core.text() }); o.desk.tell("open")
+      for (const [n, ref, f] of fresh) yield* Effect.forkDetach(lighten(o, n, ref, f))
       const all = o.desk.core.log(), delta = o.desk.core.log(kept)
       yield* projects.keepPast(o.project.id, delta, all).pipe(Effect.ignore)
       kept = all.at(-1)?.n ?? kept; saved = true; tell()
@@ -158,6 +167,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       let watcher: Fiber.Fiber<void, never> | undefined
       seen.desk = desk; open = { ...o, release: () => { if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
+      for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n)) yield* Effect.forkDetach(lighten(mine, n, u.ref, u.facts))
       if (projects.watch) watcher = yield* Effect.forkDetach(projects.watch(project.id).pipe(Stream.runForEach((next) => applyExternal(mine, next)), Effect.ignore))
       const give = giver(project.id, core, facts, project.texts); desk.letters = () => fonts(core, give); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
     })
@@ -264,7 +274,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const a = yield* load(core, p.timeline, giver(id, core, facts, p.texts), { past: yield* projects.past(id).pipe(Effect.orElseSucceed(() => [])) }); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
       return yield* begin({ ...p, seconds: a.seconds }, core, facts, missing, asks, !projects.watch)
     })
-    const back = Effect.fnUntraced(function* (o: Open, name: string, file: MediaFile) { const f = yield* bring(name, file); o.desk.facts.set(name, f); o.desk.missing.delete(name); o.smalls.forget(name); if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, o.project.files[name]!.ref)) })
+    const back = Effect.fnUntraced(function* (o: Open, name: string, file: MediaFile) { const f = yield* bring(name, file); o.desk.facts.set(name, f); o.desk.missing.delete(name); o.smalls.forget(name); if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, o.project.files[name]!.ref)); yield* Effect.forkDetach(lighten(o, name, o.project.files[name]!.ref, f)) })
     const after = (o: Open) => { o.asks = o.asks.filter((r) => [...o.desk.missing].some((n) => o.project.files[n]?.ref.sum === r.sum)); o.desk.again(); o.desk.tell("files") }
 
     const add: Shape["add"] = Effect.fn("Studio.add")(function* (files) {
@@ -290,6 +300,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         if (!ok) return yield* problem(`${cname} can't be added`, d.refused)
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
         if (!same && (f.kind === "sound" || f.sound)) yield* Effect.forkDetach(listen(o, name, ref))
+        if (!same) yield* Effect.forkDetach(lighten(o, name, ref, f))
       }
       later(true)
     })

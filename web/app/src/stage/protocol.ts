@@ -19,6 +19,8 @@ export interface StageCalls {
   size: { args: { height: number }; done: void }
   add: { args: { name: string; file: Footage }; done: Known }
   drop: { args: { name: string }; done: void }
+  /** A smaller copy of a video that was added, with the same pictures at the same moments. It takes the video's place everywhere but in exports. */
+  light: { args: { name: string; file: Footage }; done: boolean }
   /** A whole small file for the core: a transcript, a font. */
   give: { args: { name: string; bytes: Uint8Array }; done: void }
   /** What the page's core was told about a file that isn't here now. */
