@@ -59,7 +59,7 @@ export const source: Fill = (room, node) => {
   const quiet = () => { if (!speed) return; speed = 0; d()?.let(0) }
   const play = () => { const x = d(); if (!x) return; if (speed) { quiet(); x.tell("sel"); return } x.play() }
   /** Faster with every press, up to 32 times. At normal speed it plays with its sound. Everything else shows pictures alone. */
-  const shuttle = (way: 1 | -1) => { const x = d(); if (!x) return; const now = x.player.on ? 1 : speed, next = Math.sign(now) === way ? Math.sign(now) * Math.min(32, Math.abs(now) * 2) : way; if (next === 1) { quiet(); x.play(); return } if (!speed) x.grab(); speed = next; x.tell("sel") }
+  const shuttle = (way: 1 | -1) => { const x = d(); if (!x) return; const now = x.player.on ? 1 : speed, next = Math.sign(now) === way ? Math.sign(now) * Math.min(32, Math.abs(now) * 2) : way; if (next === 1) { quiet(); x.play(); return } if (!speed) { x.grab(); clocked = performance.now() } speed = next; x.tell("sel") }
   const stop = () => { const x = d(); if (!x) return; if (speed) quiet(); else if (x.player.on) x.play(); x.tell("sel") }
   const at = () => { const x = d()!; return frameAt(x.time, x.view.fps, x.view.seconds) }
   const marked = (which: "in" | "out" | "none in" | "none out" | "none") => {
@@ -83,10 +83,12 @@ export const source: Fill = (room, node) => {
     const i = itemOf(film, shown.src), on = !!x && (x.player.on || speed !== 0), l = long(); name.lastElementChild!.textContent = i?.name ?? shown.src; name.title = i?.name ?? ""; playing.replaceChildren(icon(on ? "pause" : "play"))
     const [m] = jog.children as unknown as [HTMLElement]; m.style.display = l && (i?.in !== undefined || i?.out !== undefined) ? "block" : "none"; if (l) { const a = i?.in ?? 0, b = i?.out ?? l; m.style.left = `${100 * a / l}%`; m.style.width = `${100 * Math.max(0, b - a) / l}%` } wake()
   }
-  let was = "", told = 0
-  const off = loop((dt) => {
+  let was = "", told = 0, clocked = 0
+  const off = loop(() => {
+    // By the clock: on a busy computer pictures are left out, and the speed stays.
+    const now_ = performance.now(), gone = (now_ - clocked) / 1000; clocked = now_
     const x = d(); if (!x) return false
-    if (speed) { const t = x.now + speed * dt; x.drag(Math.min(Math.max(0, t), end()), 1); if (t <= 0 || t >= end()) { quiet(); x.tell("sel") } }
+    if (speed) { const t = x.now + speed * gone; x.drag(Math.min(Math.max(0, t), end()), 1); if (t <= 0 || t >= end()) { quiet(); x.tell("sel") } }
     if (until !== undefined && (!x.player.on || x.time >= until)) { const u = until; until = undefined; if (x.player.on) { x.play(); x.seek(u - 1 / x.view.fps) } }
     const now = x.time, k = `${now.toFixed(3)} ${jog.clientWidth} ${face.clientWidth}`
     if (k !== was) { was = k; time.textContent = clock(now); (jog.children[1] as HTMLElement).style.transform = `translateX(${(end() ? now / end() : 0) * jog.clientWidth}px)`; stock(film).at = now }
