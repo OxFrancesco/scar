@@ -5,7 +5,7 @@ import type { Grader, Target } from "./grader.ts"
 
 export const strip = (g: Grader, node: HTMLElement) => {
   const row = el("div", "strip"); node.append(row); row.role = "listbox"; row.ariaLabel = "Clips"; row.ariaMultiSelectable = "true"
-  const tiles = new Map<string, { el: HTMLButtonElement; sheet: HTMLCanvasElement; key: string }>(); let busy = false, gone = false, timer = 0
+  const tiles = new Map<string, { el: HTMLButtonElement; sheet: HTMLCanvasElement; key: string }>(); let busy = false, gone = false, timer = 0, was: number | undefined
   const keyOf = (t: Target) => JSON.stringify({ ...t.json, id: 0 })
   const go = (t: Target, e: MouseEvent) => {
     const all = g.items, last = all.findIndex((x) => x.who === g.target?.who)
@@ -25,6 +25,8 @@ export const strip = (g: Grader, node: HTMLElement) => {
     } } finally { busy = false }
   }
   const show = () => {
+    // While a wheel is held nothing here changes, and looking where the tiles are would cost time.
+    if (g.desk.busy && row.childElementCount) return
     const all = g.items, now = g.target?.who, names = new Set(all.map((t) => t.id)); for (const k of tiles.keys()) if (!names.has(k)) tiles.delete(k)
     const order = all.map((t) => {
       let s = tiles.get(t.id); if (!s) { const sheet = el("canvas"), b = el("button", "shot", sheet, el("span", "", "")); sheet.width = 160; sheet.height = 90; b.type = "button"; b.role = "option"; tiles.set(t.id, s = { el: b, sheet, key: "" }) }
@@ -32,7 +34,7 @@ export const strip = (g: Grader, node: HTMLElement) => {
       s.el.ariaCurrent = t.who === now ? "true" : null; s.el.ariaSelected = String(g.chosen.has(t.id)); return s.el
     })
     if (order.length !== row.childElementCount || order.some((e, i) => row.children[i] !== e)) row.replaceChildren(...order)
-    row.querySelector<HTMLElement>("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); clearTimeout(timer); timer = window.setTimeout(() => void draw(), 250)
+    if (now !== was) { was = now; row.querySelector<HTMLElement>("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" }) } clearTimeout(timer); timer = window.setTimeout(() => void draw(), 250)
   }
   const off = g.on(show); return () => { gone = true; clearTimeout(timer); off() }
 }

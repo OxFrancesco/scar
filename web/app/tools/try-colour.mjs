@@ -1,6 +1,6 @@
 // node try-colour.mjs FOOTAGE SHOTS [PART...]: grades a film on the Colour page as a person would, with the mouse and with Resolve's keys. After each step the
 // page's picture is compared with `scar still` of the file it saved. FOOTAGE is what web/prove/films/scene.py made. Without a PART all run at once, each with
-// a film of its own. Needs web/app/dist from `bun build.ts --dev`.
+// a film of its own, and the one that measures speed after them. Needs web/app/dist from `bun build.ts --dev`.
 import { execFileSync, spawn } from "node:child_process"
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { studio } from "./pages.mjs"
@@ -131,5 +131,7 @@ if (asked.length === 1) {
   let s; try { s = await PARTS[asked[0]](); const wrong = s.wrong.filter((x) => !/501/.test(x)); ok("nothing went wrong in the console", !wrong.length, wrong.join(" | ").slice(0, 400)) } catch (e) { ok(`${asked[0]} went through`, false, String(e.stack ?? e).slice(0, 600)) }
   await s?.end().catch(() => {}); process.exit(bad ? 1 : 0)
 }
-const all = await Promise.all((asked.length ? asked : Object.keys(PARTS)).map((p) => new Promise((done) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, footage, shots, p], { stdio: ["ignore", "pipe", "inherit"], timeout: 150000 }); let out = ""; c.stdout.on("data", (d) => { out += d }); c.on("exit", (code) => { console.log(`-- ${p}\n${out.trimEnd()}`); done(code) }) })))
+const go = (p) => new Promise((done) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, footage, shots, p], { stdio: ["ignore", "pipe", "inherit"], timeout: 150000 }); let out = ""; c.stdout.on("data", (d) => { out += d }); c.on("exit", (code) => { console.log(`-- ${p}\n${out.trimEnd()}`); done(code) }) })
+// Speed is measured by itself, once the others are done.
+const names = asked.length ? asked : Object.keys(PARTS), all = await Promise.all(names.filter((p) => p !== "speed").map(go)); if (names.includes("speed")) all.push(await go("speed"))
 process.exit(all.some((c) => c) ? 1 : 0)
