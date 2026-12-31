@@ -6,9 +6,9 @@ const play = (v) => { load(v); v.play().catch(() => {}); };
 // A browser may lose its decoder halfway, as when the graphics card starts again. The video gets a second try, and after that its still picture stays.
 for (const v of $$("video")) v.addEventListener("error", () => {
   if (!v.src) return;
-  const at = v.currentTime, ran = !v.paused, last = v.dataset.tried; v.dataset.tried = "1";
+  const at = v.currentTime, last = v.dataset.tried; v.dataset.tried = "1";
   if (last) { v.removeAttribute("src"); if (v.dataset.poster) v.poster = v.dataset.poster; v.load(); v.dispatchEvent(new Event("lost")); return; }
-  setTimeout(() => { if (!v.src || !v.error) return; v.load(); v.currentTime = at; if (ran) play(v); }, 900);
+  setTimeout(() => { if (!v.src || !v.error) return; const ran = !v.paused; v.load(); v.currentTime = at; if (ran) play(v); }, 900);
 });
 
 /* Players: videos load when they are near, play while they are on screen, and stay still for people who asked for less motion. */
@@ -34,7 +34,7 @@ for (const box of $$("[data-player]")) {
     const on = !video.paused; box.classList.toggle("playing", on); button.setAttribute("aria-label", on ? "Pause" : "Play");
     cancelAnimationFrame(frame); on ? tick() : show();
   };
-  for (const v of $$("video", box)) for (const what of ["play", "pause", "seeked", "loadeddata"]) v.addEventListener(what, () => { if (v === video) state(); });
+  for (const v of $$("video", box)) for (const what of ["play", "pause", "seeked", "loadeddata", "lost"]) v.addEventListener(what, () => { if (v === video) state(); });
   const toggle = () => { held = !video.paused; held ? video.pause() : play(video); };
   button.addEventListener("click", toggle);
   if (!box.hasAttribute("data-same")) $(".film", box).addEventListener("click", toggle);
@@ -247,7 +247,7 @@ function same(e, stage) {
   canvas.addEventListener("pointerup", (ev) => { if (!down || ev.pointerId !== finger) return; if (!going) move(ev); down = false; });
   for (const what of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(what, (ev) => { if (ev.pointerId === finger) down = false; });
   where.addEventListener("input", () => { to = where.value / 100; wake(); });
-  box.addEventListener("shown", wake); new ResizeObserver(() => { me.fit(); paint(); }).observe(canvas);
+  box.addEventListener("shown", wake); canvas.addEventListener("contextrestored", wake); new ResizeObserver(() => { me.fit(); paint(); }).observe(canvas);
   new IntersectionObserver(([v], all) => { if (v.isIntersecting) { image.onload = wake; image.src = video.dataset.poster; all.disconnect(); } }, { rootMargin: "400px" }).observe(box);
 }
 
@@ -255,6 +255,6 @@ function same(e, stage) {
 start().catch((why) => {
   console.warn(why); root.classList.add("flat");
   const v = $(".films video"), button = $("[data-pause]"), label = () => { button.textContent = v.paused ? "Play" : "Pause"; };
-  v.addEventListener("play", label); v.addEventListener("pause", label); button.addEventListener("click", () => { v.paused ? play(v) : v.pause(); }); label();
+  v.addEventListener("play", label); v.addEventListener("pause", label); v.addEventListener("lost", label); button.addEventListener("click", () => { v.paused ? play(v) : v.pause(); }); label();
   if (!still.matches) play(v);
 });
