@@ -141,8 +141,9 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
      *  itself is shown. */
     const lighten = (o: Open, name: string, ref: Ref, f: FileFacts) => Effect.gen(function* () {
       const alone = stand.get(name)
-      if (f.kind !== "video" || !alone && Math.min(f.width ?? 0, f.height ?? 0) <= 1088 || !footage.light) return
-      const small = yield* footage.light(ref, o.over.signal)
+      const file = here.get(name); if (f.kind !== "video" || !footage.light || !file) return
+      if (!alone && Math.min(f.width ?? 0, f.height ?? 0) <= 1088 && !(footage.heavy && (yield* footage.heavy(f)))) return
+      const small = yield* footage.light(ref, o.over.signal, file)
       // Meanwhile another file may have come under the same name.
       if (open !== o || o.project.files[name]?.ref.sum !== ref.sum || stand.get(name) !== alone) return
       if (small) lights.set(name, small); if (!alone) { if (small) yield* stage.pictures.ask("light", { name, file: small }); return }
@@ -187,7 +188,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), queue: makeQueue(rendering, (r) => void Effect.runPromise(exporter.save(r)), (r) => void Effect.runPromise(exporter.forget(r))), heard: new Set(), lit: new Set(), release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) }
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
-      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
+      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); footage.rest?.(desk.player.on); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       let watcher: Fiber.Fiber<void, never> | undefined
       seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close(); o.queue.close() } }
       const mine = open; tend(mine)
@@ -391,7 +392,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const turns = yield* Semaphore.make(1)
     const rendering = (name: string, how: How, on: (part: number) => void, signal: AbortSignal) => Effect.runPromise(turns.withPermits(1)(Effect.gen(function* () {
       const o = order(Infinity); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find")
-      yield* save; const seconds = Math.max(0, Math.min(o.seconds, how.to ?? o.seconds) - (how.from ?? 0)); return yield* exporter.run({ ...o, name: `${name}.${how.kind}`, height: how.height, width: how.width, fps: how.fps, seconds, print: `${o.print} ${JSON.stringify(how)}`, how }, (p) => on(p.part))
+      yield* save; footage.rest?.(true); const seconds = Math.max(0, Math.min(o.seconds, how.to ?? o.seconds) - (how.from ?? 0)); return yield* exporter.run({ ...o, name: `${name}.${how.kind}`, height: how.height, width: how.width, fps: how.fps, seconds, print: `${o.print} ${JSON.stringify(how)}`, how }, (p) => on(p.part)).pipe(Effect.ensuring(Effect.sync(() => footage.rest?.(false))))
     })).pipe(Effect.scoped), { signal })
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({

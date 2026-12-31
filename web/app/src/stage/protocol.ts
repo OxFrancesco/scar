@@ -65,6 +65,11 @@ export interface ScribeCalls {
   /** Goes on after the last of `parts`. */
   write: { args: { file: Blob; model: ModelId; parts: ReadonlyArray<Part> }; done: { length: number }; say: { readonly loading: { readonly bytes: number; readonly of: number } } | { readonly part: Part; readonly length: number } }
 }
+/** The worker that makes smaller copies. It says how far it is, from 0 to 1. */
+export interface CopierCalls {
+  copy: { args: { file: Footage; name: string }; done: { bytes: number }; say: number }
+  rest: { args: { on: boolean }; done: void }
+}
 /** Said without being asked. `clock` is the moment that's heard at `now`, on the clock both sides share. */
 export type Aside = { readonly clock: { readonly audible: number; readonly now: number } } | { readonly cancel: number }
 export type Event = { readonly missing: ReadonlyArray<string> } | { readonly trouble: string }

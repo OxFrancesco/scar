@@ -4,6 +4,7 @@ import { type Facts, type Known, sumOf } from "../../../core/core.ts"
 import type { PcFile } from "../../../core/pc.ts"
 import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import { type Problem, problem } from "./Problem.ts"
+import { forget, heavy, lighter, rest } from "./Lighter.ts"
 import * as Store from "./Store.ts"
 
 export type { MediaFile }
@@ -36,7 +37,11 @@ interface Shape {
   /** Fetches a small file or font the core asked for, when served by `scar edit`. */
   readonly want?: (project: string, name: string) => Effect.Effect<Wanted | undefined, Problem>
   /** A smaller copy of a large video, for looking at while editing, when there is or can be one. It may take minutes. */
-  readonly light?: (ref: Ref, signal: AbortSignal) => Effect.Effect<MediaFile | undefined>
+  readonly light?: (ref: Ref, signal: AbortSignal, file: MediaFile) => Effect.Effect<MediaFile | undefined>
+  /** Whether a video that isn't large needs one too, because this browser plays it badly. */
+  readonly heavy?: (f: Facts) => Effect.Effect<boolean>
+  /** No copies are made while something plays. */
+  readonly rest?: (on: boolean) => void
   /** Reads a chosen text file's bytes, whether from the browser or from the computer. */
   readonly readBytes?: (c: Chosen) => Effect.Effect<Uint8Array, Problem>
 }
@@ -86,6 +91,7 @@ const broken = () => problem("The file can't be read", "It may have moved, or it
 const local = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: broken })
 
 export const FootageHere = Layer.succeed(Footage, Footage.of({
+  light: (ref, signal, file) => ref.sum && typeof VideoEncoder !== "undefined" ? Effect.promise(() => lighter(ref.sum, file, signal)) : Effect.succeed(undefined), heavy: (f) => Effect.promise(() => heavy(f)), rest,
   choose: (kind, several) => local(() => picked(kind, several)),
   add: Effect.fn("Footage.add")(function* (c: Chosen) {
     if ("pc" in c) return { sum: c.pc.sum, size: c.pc.size, name: c.pc.name }
@@ -105,5 +111,5 @@ export const FootageHere = Layer.succeed(Footage, Footage.of({
   allow: Effect.fn("Footage.allow")(function* (refs: ReadonlyArray<Ref>) {
     for (const ref of refs) { const row = yield* Store.get<Row>("footage", ref.sum), h = row?.handle as (FileSystemFileHandle & Permitted) | undefined; if (h?.requestPermission) yield* local(() => h.requestPermission!({ mode: "read" })).pipe(Effect.ignore) }
   }),
-  remove: Effect.fn("Footage.remove")(function* (ref: Ref) { yield* Store.remove("footage", ref.sum); yield* Store.remove("levels", ref.sum); yield* local(async () => (await folder()).removeEntry(ref.sum)).pipe(Effect.ignore) }),
+  remove: Effect.fn("Footage.remove")(function* (ref: Ref) { yield* Store.remove("footage", ref.sum); yield* Store.remove("levels", ref.sum); yield* Effect.promise(() => forget(ref.sum)); yield* local(async () => (await folder()).removeEntry(ref.sum)).pipe(Effect.ignore) }),
 }))

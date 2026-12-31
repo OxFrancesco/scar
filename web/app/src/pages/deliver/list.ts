@@ -11,7 +11,7 @@ export const list: Fill = (room, node) => {
   const row = (j: Job) => {
     const bar = el("i"), meter = el("div", "meter", bar), far = el("span", "num"), left = el("span", "num"), q = room.queue, remove = button("Remove", () => q.remove(j.id), { icon: "close", only: true }), folder = j.ready?.folder
     meter.role = "progressbar"; meter.ariaLabel = j.name; const said = j.state === "waiting" ? "Waiting" : j.state === "stopped" ? "Stopped" : j.state === "failed" ? j.problem?.title ?? "It didn't work" : j.state === "done" ? `${j.ready?.bytes ? `${bytesOf(j.ready.bytes)}, ` : ""}in ${time(j.took ?? 0)}` : ""
-    const acts = j.state === "running" || j.state === "waiting" ? [button("Stop", () => q.stop(j.id), { kind: "secondary" })] : j.state === "done" ? [folder ? null : button("Save", () => q.save(j.id), { kind: "secondary" })] : [button("Try again", () => q.again(j.id), { icon: "again", kind: "secondary" })]
+    const acts = j.state === "waiting" ? [] : j.state === "running" ? [button("Stop", () => q.stop(j.id), { kind: "secondary" })] : j.state === "done" ? [folder ? null : button("Save", () => q.save(j.id), { kind: "secondary" })] : [button("Try again", () => q.again(j.id), { icon: "again", kind: "secondary" })]
     const box = el("section", `job ${j.state}`, el("div", "row", el("b", "", j.ready?.name ?? `${j.name}.${j.how.kind}`), remove), el("p", "", saysHow(j.how)), j.state === "running" ? meter : null, j.state === "running" ? el("div", "row", far, left) : el("p", j.state === "failed" ? "bad" : "said", said), j.state === "failed" && j.problem?.words ? el("p", "", j.problem.words) : null, folder ? el("p", "", folder) : null, el("div", "acts", ...acts))
     return { el: box, state: j.state, bar, far, left }
   }
