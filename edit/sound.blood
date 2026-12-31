@@ -56,14 +56,15 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Pla
     }
     let speech = t.speech(files, o, keep)?
     for q in t.tracks {
+        if q.off { continue }
         let first = std.f64.floor(q.start * fps + 0.5).to_u64()
         let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
         let f = files[q.file]
         // A loop is a whole number of frames, so its rounds meet.
-        let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) * fps).to_u64(), 1) } else { t.frames + 1 }
+        let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) / q.speed * fps).to_u64(), 1) } else { t.frames + 1 }
         let n = first
         while n < last {
-            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false }
+            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: q.speed, gains: [], filter: "", long: f.sound_seconds, clip: false }
             for i in 0..p.frames + 1 {
                 let s = (n + i).to_f64() / fps
                 let g = q.gain * fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out)
@@ -154,7 +155,7 @@ fn Timeline.speech(t: Timeline, files: Vec<File>, plays: Vec<Play>, keep: str) -
     let fps = t.fps.to_f64()
     let all: Vec<f64> = Vec.filled<f64>((t.seconds * 100.0).to_u64() + 2, 0.0f64)
     for p in plays { if p.clip { hear(mut all, levels_kept(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate, keep)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } }
-    for q in t.tracks { if q.voice { hear(mut all, levels_kept(files[q.file].path, q.from, q.end - q.start, keep)?, q.start, 1.0, [q.gain], fps) } }
+    for q in t.tracks { if q.voice && !q.off { hear(mut all, levels_kept(files[q.file].path, q.from, (q.end - q.start) * q.speed, keep)?, q.start, q.speed, [q.gain], fps) } }
     loud_parts(all, quiet_under(all), 0.6)
 }
 /// `levels`, or what an earlier render put into the cache `keep` when it listened to the same stretch of the same file.

@@ -16,7 +16,7 @@ fn Core.lay_boxes(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails {
     c.stage[0].letter(mut c.type, n, FEW)?
     for i in 0..c.stage[0].t.layers.len() {
         let l = c.stage[0].t.layers[i]
-        if n < l.first || n >= l.last { continue }
+        if n < l.first || n >= l.last || l.away { continue }
         let m = c.stage[0].motion(i, n)
         let area: Option<scar.Place> = if l.kind == "text" { c.stage[0].arts[i].area } else if l.kind == "captions" { c.stage[0].said_on(i, n) } else { .Some(l.shot.box) }
         let .Some(p) = area else { continue }

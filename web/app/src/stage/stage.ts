@@ -135,7 +135,7 @@ const READY = 3
 /** Every stretch of footage in the order of the video. */
 const stretches = (c: Core): ReadonlyArray<Stretch> => {
   const doc = JSON.parse(text) as { clips: Array<Record<string, unknown>>; layers?: Array<Record<string, unknown>> }, places = c.places(), all: Stretch[] = []
-  const put = (p: Place, id: string, item: Record<string, unknown> | undefined) => { const src = item?.src; if (typeof src === "string" && files.get(src)?.kind === "video" && (id[0] === "c" || item?.type === "video")) all.push({ id, file: src, start: p.start, end: p.end, from: p.from, rate: p.end > p.start && p.to > p.from ? (p.to - p.from) / (p.end - p.start) : 1 }) }
+  const put = (p: Place, id: string, item: Record<string, unknown> | undefined) => { const src = item?.src; if (typeof src === "string" && !item?.off && files.get(src)?.kind === "video" && (id[0] === "c" || item?.type === "video")) all.push({ id, file: src, start: p.start, end: p.end, from: p.from, rate: p.end > p.start && p.to > p.from ? (p.to - p.from) / (p.end - p.start) : 1 }) }
   places.clips.forEach((p, i) => put(p, `c${i}`, doc.clips[p.item])); places.layers.forEach((p, i) => put(p, `l${i}`, doc.layers?.[p.item]))
   return all.sort((a, b) => a.start - b.start)
 }

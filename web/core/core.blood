@@ -106,7 +106,7 @@ fn Core.tell(mut c: Core, n: u64) {
     c.list.clear()
     let t = std.mem.take(mut c.frame.tape)
     // Pages come in the order of their layers.
-    let pages = [i for i in 0..c.stage[0].t.layers.len() if c.stage[0].t.layers[i].kind == "html" && n >= c.stage[0].t.layers[i].first && n < c.stage[0].t.layers[i].last]
+    let pages = [i for i in 0..c.stage[0].t.layers.len() if c.stage[0].t.layers[i].kind == "html" && !c.stage[0].t.layers[i].away && n >= c.stage[0].t.layers[i].first && n < c.stage[0].t.layers[i].last]
     let page: u64 = 0
     let fps = c.stage[0].t.fps.to_f64()
     // A transition is told first, then the scene that comes in, then where that goes. Groups inside of the scene have places of their own.
@@ -334,15 +334,19 @@ pub fn core_said(h: u64) -> u32 {
 }
 
 /// Where every piece of a clip and then every layer is: start and end in seconds, first frame and the one after the last, which clip or layer of the
-/// list it is, and from and to in seconds of its file. How many pieces there are comes first. Gives how many numbers there are.
+/// list it is, and from and to in seconds of its file. Then the same for every sound of `audio`. How many pieces and how many layers there are comes
+/// first. Gives how many numbers there are.
 @export("core_places")
 pub fn core_places(h: u64) -> u32 {
     let c = std.hot.box_take<Core>(h)
     c.list.clear()
     if c.stage.len() > 0 {
         c.list.push(c.stage[0].t.clips.len().to_f64())
+        c.list.push(c.stage[0].t.layers.len().to_f64())
         for x in c.stage[0].t.clips { c.list.push(x.at); c.list.push(x.at + x.len); c.list.push(x.first.to_f64()); c.list.push((x.first + x.frames).to_f64()); c.list.push(x.place.to_f64()); c.list.push(x.from); c.list.push(x.to) }
         for i in 0..c.stage[0].t.layers.len() { let x = c.stage[0].t.layers[i]; c.list.push(x.start); c.list.push(x.end); c.list.push(x.first.to_f64()); c.list.push(x.last.to_f64()); c.list.push(i.to_f64()); c.list.push(x.from); c.list.push(x.from + (x.end - x.start) * x.speed) }
+        let fps = c.stage[0].t.fps.to_f64()
+        for i in 0..c.stage[0].t.tracks.len() { let x = c.stage[0].t.tracks[i]; for q in [x.start, x.end, std.f64.floor(x.start * fps + 0.5), std.f64.floor(x.end * fps + 0.5), i.to_f64(), x.from, x.from + (x.end - x.start) * x.speed] { c.list.push(q) } }
     }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)

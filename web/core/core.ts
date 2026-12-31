@@ -326,11 +326,11 @@ export class Core {
     const n = this.run(() => this.wasm.core_finds(this.h, recording)), b = n ? this.list(n) : new Float64Array()
     return Array.from({ length: n / 5 }, (_, i) => { const [k, a, z, x, y] = b.subarray(i * 5, i * 5 + 5) as unknown as [number, number, number, number, number]; return { recording, kind: KINDS[k]!, first: a, last: z - 1, ...(x >= 0 ? { again: { first: x, last: y - 1 } } : {}) } })
   }
-  /** Where every piece of a clip and every layer is, in the order of the timeline. */
-  places(): { clips: ReadonlyArray<Place>; layers: ReadonlyArray<Place> } {
-    const n = this.wasm.core_places(this.h), [clips = 0, ...b] = n ? this.list(n) : []
+  /** Where every piece of a clip, every layer and every sound is, in the order of the timeline. */
+  places(): { clips: ReadonlyArray<Place>; layers: ReadonlyArray<Place>; audio: ReadonlyArray<Place> } {
+    const n = this.wasm.core_places(this.h), [clips = 0, layers = 0, ...b] = n ? this.list(n) : []
     const all = Array.from({ length: b.length / 7 }, (_, i) => ({ start: b[i * 7]!, end: b[i * 7 + 1]!, first: b[i * 7 + 2]!, last: b[i * 7 + 3]!, item: b[i * 7 + 4]!, from: b[i * 7 + 5]!, to: b[i * 7 + 6]! }))
-    return { clips: all.slice(0, clips), layers: all.slice(clips) }
+    return { clips: all.slice(0, clips), layers: all.slice(clips, clips + layers), audio: all.slice(clips + layers) }
   }
   /** Where the layers lie on frame `n`, to tap them. The last one in the list is on top. */
   boxes(n: number): ReadonlyArray<Box> {

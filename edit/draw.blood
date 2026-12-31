@@ -52,7 +52,7 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
 fn Stage.letter(mut s: Stage, mut type: Letters, n: u64, most: u64) needs { scar.Native } fails { scar.Refused } {
     let now: u64 = 0
     for i in 0..s.t.layers.len() {
-        if n < s.t.layers[i].first || n >= s.t.layers[i].last { continue }
+        if n < s.t.layers[i].first || n >= s.t.layers[i].last || s.t.layers[i].away { continue }
         if s.t.layers[i].kind == "text" && s.t.layers[i].type.font != "" {
             if s.arts[i].lines.len() == 0 { let l = s.t.layers[i].clone(); let slot = type.slot(l.type.font)?; s.arts[i].lines = s.draw_text(type.type, l, slot)? }
             s.seen(Drawn { layer: i, line: 0 })
@@ -314,7 +314,7 @@ fn Stage.heard(s: Stage, l: Layer, mut q: Said, m: Room) -> Vec<Shown> {
     }
     for k in 0..s.t.clips.len() {
         let c = s.t.clips[k]
-        if c.src != l.of { continue }
+        if c.src != l.of || c.speed <= 0.0 { continue }
         let g = q.grouped(m, c.speed)
         // A word belongs to the clip its middle is in.
         let (lo, hi) = q.between(c.from, c.to)
@@ -410,7 +410,7 @@ fn Stage.lay_captions(s: Stage, mut d: Desk, type: scar.Setter, mut said: Said, 
     if all.len() == 0 { d.warn(path, if l.of != "" { "$path shows nothing: none of its words fall inside the clips of ${l.of}" } else { "$path shows nothing: it has no words between ${shown(l.start)} and ${shown(l.end)} s" }); return }
     let wide = [widths[w.word] for w in all]
     let lines = lines_of(words, all, wide.view_of(), m, tick)
-    for o in s.t.layers { if l.hide.contains(o.id) && o.id != "" { a.quiet.push((o.start * 1000.0, o.end * 1000.0)) } }
+    for o in s.t.layers { if l.hide.contains(o.id) && o.id != "" && !o.away { a.quiet.push((o.start * 1000.0, o.end * 1000.0)) } }
     let step = l.type.size * l.type.line
     let high = step * l.lines.to_f64()
     let (x, y) = l.spot.corner(s.t.w, s.t.h, l.width, high)
@@ -533,6 +533,7 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
     let fps = s.t.fps.to_f64()
     // Counted in whole frames from the clip's first one, so moving a clip changes none of its numbers and a cache knows its pictures again.
     let t = (n - c.first).to_f64() / fps
+    if c.away { f.clear(scar.ink(s.t.back.rgb)); return }
     f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
     if c.file is .Some(k) {
         let at = s.moment(n - c.first, c.from, c.to, c.speed)
@@ -561,7 +562,7 @@ fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.
         any = true
     }
     if !any { f.clear(scar.ink(s.t.back.rgb)) }
-    for i in 0..s.t.layers.len() { if n >= s.t.layers[i].first && n < s.t.layers[i].last { s.layer(mut f, i, n)? } }
+    for i in 0..s.t.layers.len() { if n >= s.t.layers[i].first && n < s.t.layers[i].last && !s.t.layers[i].away { s.layer(mut f, i, n)? } }
 }
 
 /// How far a layer is on its way in or out on a frame: `t` seconds after it came on, how solid, how far from its place, and how large.
