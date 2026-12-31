@@ -17,7 +17,7 @@ pub struct Load { pub waited: f64, pub cut: bool }
 pub fn Job.load(j: Job) -> Load { j.load }
 
 /// Asks for one frame after another until the video is done. Behind it is a dry run, then workers that draw, one encoder and one reader.
-pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, side: bool, opened: bool, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
+pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, strips: Vec<f64> = [], plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, side: bool, opened: bool, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
 
 /// Starts one of several videos that a program holds: the one `--comp` names, or the first. `Job.video.name` says which.
 /// `info` lists them all. Remotion's `<Composition>`s in one project.
@@ -130,6 +130,7 @@ fn Job.take_notes(mut j: Job, mut f: Frame) needs { Native } {
     if j.kept.on { j.kept.note(mut f) }
     for s in f.sounds { j.sounds.push(Heard { n: j.keys.len() - 1, ..s.clone() }) }
     f.sounds.clear()
+    if f.desk.len() > 0 { j.strips = std.mem.take(mut f.desk) }
 }
 
 fn Job.count(j: Job) -> u64 { j.keys.len() }
@@ -532,7 +533,7 @@ fn Job.make_sound(j: Job, path: str, total: u64, fps: f64) -> str needs { Native
         let rate = ""
         for l in j.cli.notes.split("\n") { if l.starts_with("-rate=") { rate = l.clone() } }
         head = "${j.kept.made_by[0]} ${j.kept.made_by[1]} $kind $codec ${j.cli.audio_bits} $rate"
-        if any && sound_recipe(j.sounds, j.cli.audio, total, j.cli.every, fps) is .Some(r) {
+        if any && sound_recipe(j.sounds, j.strips, j.cli.audio, total, j.cli.every, fps) is .Some(r) {
             let h = std.hash.Blake3.new()
             h.update(std.bytes.of_str("sound of $head\n").view_of())
             h.update(r.view_of())
@@ -540,7 +541,7 @@ fn Job.make_sound(j: Job, path: str, total: u64, fps: f64) -> str needs { Native
             if Native.keep_take(dir.view_of(), key, had, samples_in(total, j.cli.every, fps).to_i64()) > 0 { return had }
         }
     }
-    let sound = mix_sounds(j.sounds, j.cli.audio, total, j.cli.every, fps)?
+    let sound = mix_sounds(j.sounds, j.strips, j.cli.audio, total, j.cli.every, fps)?
     if j.cli.silence && sound.len() == 0 { sound = Vec.filled<f32>((total.to_f64() * 48000.0 / fps * j.cli.every.to_f64() + 0.5).to_u64() * 2, 0.0f32) }
     if sound.len() == 0 { return "" }
     let n = (sound.len() / 2).to_i64()

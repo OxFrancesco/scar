@@ -1,0 +1,190 @@
+namespace edit
+
+// The timeline's sound settings as numbers: what a clip does to its own sound, which track each sound is on, and how the mixing desk is set. The desk itself
+// is `scar/mixer.blood`, which the native engine and the page share, so these numbers are all that both need.
+
+/// How loud something is at second `t` of itself.
+@derive(Copy)
+struct Level { t: f64, db: f64 }
+/// What a clip, a video layer or a piece of audio does to its sound. `up` and `down` are fades of the sound alone, and below 0 when there are none. The bends
+/// say how those go: 0 is straight, 1 gets loud early, and -1 late.
+struct Voice { pan: f64, clean: f64, tone: f64, up: f64, down: f64, up_bend: f64, down_bend: f64, keys: Vec<Level> }
+fn plain_voice() -> Voice { Voice { pan: 0.0, clean: 0.0, tone: 1.0, up: -1.0, down: -1.0, up_bend: 0.0, down_bend: 0.0, keys: [] } }
+
+/// Below this a key counts as silence, in dB.
+const HUSH: f64 = -60.0
+fn decibels(gain: f64) -> f64 { if gain <= 0.001 { HUSH } else { 20.0 * std.f64.log10(gain) } }
+
+fn Desk.voice(mut d: Desk, v: std.json.Value, path: str) -> Voice {
+    let o = Voice { pan: num(v, "pan") ?? 0.0, clean: num(v, "denoise") ?? 0.0, tone: std.f64.pow(2.0, (num(v, "pitch") ?? 0.0) / 12.0), up: num(v, "fadeIn") ?? -1.0, down: num(v, "fadeOut") ?? -1.0, up_bend: num(v, "fadeInCurve") ?? 0.0, down_bend: num(v, "fadeOutCurve") ?? 0.0, keys: [] }
+    if v.get_view("levels") is .Some(l) { if l is .List { items } { for i in 0..items.len() {
+        let k = Level { t: num(items.get(i), "t") ?? 0.0, db: decibels(d.gain(items.get(i), "volume", "$path.levels[$i]", 1.0)) }
+        if o.keys.len() > 0 && k.t <= o.keys[o.keys.len() - 1].t { d.bad("$path.levels[$i].t", "$path.levels[$i].t is ${shown(k.t)} but the key before is at ${shown(o.keys[o.keys.len() - 1].t)}. Keys go forward in time") }
+        o.keys.push(k)
+    } } }
+    o
+}
+/// The same for what's left of a clip that starts `by` seconds later.
+fn Voice.later(mut a: Voice, by: f64) { for k in mut a.keys { k.t -= by } }
+/// The volume that the keys give at second `t`: from one to the next in equal steps of dB.
+fn Voice.level(a: Voice, t: f64) -> f64 {
+    let n = a.keys.len()
+    if n == 0 { return 1.0 }
+    let db = a.keys[n - 1].db
+    if t <= a.keys[0].t { db = a.keys[0].db } else if t < a.keys[n - 1].t {
+        let (lo, hi) = (0u64, n - 1)
+        while hi - lo > 1 { let m = (lo + hi) / 2; if t < a.keys[m].t { hi = m } else { lo = m } }
+        let (p, q) = (a.keys[lo], a.keys[hi])
+        db = p.db + (q.db - p.db) * (t - p.t) / (q.t - p.t)
+    }
+    if db <= HUSH { 0.0 } else { std.f64.pow(10.0, db / 20.0) }
+}
+/// `x` on its way from 0 to 1, bent.
+fn arched(x: f64, bend: f64) -> f64 { if bend == 0.0 || x <= 0.0 || x >= 1.0 { x } else { std.f64.pow(x, std.f64.pow(4.0, -bend)) } }
+/// Up at the start and down at the end.
+fn Voice.fades(a: Voice, t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { arched(unit(t / up), a.up_bend) } else { 1.0 }) * (if down > 0.0 { arched(unit((long - t) / down), a.down_bend) } else { 1.0 }) }
+/// How the desk gets this sound, on track `track`.
+fn Voice.route(a: Voice, track: u64) -> scar.Route { scar.Route { track, pan: a.pan, clean: a.clean, tone: a.tone } }
+
+// ---- which track a sound is on
+
+/// The track of a list's entries, from the settings and otherwise the first with room, counted from `first`. An entry that says where it is comes before all
+/// that don't. `spans` has each one's first frame and the one after its last.
+fn lanes(said: Vec<str>, spans: Vec<(u64, u64)>, letter: str, first: u64) -> Vec<str> {
+    let o = said.clone()
+    for i in 0..said.len() {
+        if said[i] != "" { continue }
+        let n = first
+        loop {
+            let name = "$letter$n"
+            let free = true
+            for j in 0..o.len() { if j != i && o[j] == name && spans[j].0 < spans[i].1 && spans[i].0 < spans[j].1 { free = false; break } }
+            if free { o[i] = name; break }
+            n += 1
+        }
+    }
+    o
+}
+/// The number behind a track's letter, or nothing when it's no such track.
+fn lane_number(id: str, letter: str) -> Option<u64> { if !id.starts_with(letter) || id.len() < 2 { return .None }; try { .Some(std.num.parse_u64("${id[1..id.len()]}")?) } catch { _ => .None } }
+
+/// Puts every sound on its track, and reads how each of those is set. The clips' own sound comes first, then the video layers' from V2 up, then A1 and up.
+fn Desk.mixer(mut d: Desk, mut t: Timeline, v: std.json.Value) {
+    let layers = [text(nth(v, "layers", i), "track") for i in 0..many(v, "layers")]
+    let sounds = [text(nth(v, "audio", i), "track") for i in 0..many(v, "audio")]
+    for i in 0..layers.len() { if layers[i] != "" && lane_number(layers[i], "V") is .None { d.bad("layers[$i].track", "layers[$i].track is \"${layers[i]}\" but takes V2, V3 and so on"); layers[i] = "" } }
+    for i in 0..sounds.len() { if sounds[i] != "" && lane_number(sounds[i], "A") is .None { d.bad("audio[$i].track", "audio[$i].track is \"${sounds[i]}\" but takes A1, A2 and so on"); sounds[i] = "" } }
+    let ids: Vec<str> = ["clips"]
+    let numbers: Vec<u64> = []
+    // With a mistake among them, the lists don't match, and nothing is rendered either way.
+    if layers.len() == t.layers.len() {
+        let on = lanes(layers, [(l.first, l.last) for l in t.layers], "V", 2)
+        for i in 0..on.len() { t.layers[i].on = on[i].clone(); if t.layers[i].kind == "video" { if t.layers[i].file is .Some(k) { if d.files[k].sound { if lane_number(on[i], "V") is .Some(n) { if !numbers.contains(n) { numbers.push(n) } } } } } }
+        numbers.sort()
+        for n in numbers { ids.push("V$n") }
+    }
+    numbers.clear()
+    let fps = t.fps.to_f64()
+    if sounds.len() == t.tracks.len() {
+        let on = lanes(sounds, [(std.f64.floor(q.start * fps + 0.5).to_u64(), std.f64.floor(q.end * fps + 0.5).to_u64()) for q in t.tracks], "A", 1)
+        for i in 0..on.len() { t.tracks[i].on = on[i].clone(); if lane_number(on[i], "A") is .Some(n) { if !numbers.contains(n) { numbers.push(n) } } }
+    }
+    for i in 0..many(v, "tracks") { if lane_number(text(nth(v, "tracks", i), "id"), "A") is .Some(n) { if !numbers.contains(n) { numbers.push(n) } } }
+    numbers.sort()
+    for n in numbers { ids.push("A$n") }
+    for i in 0..t.layers.len() { t.layers[i].strip = place_in(ids, t.layers[i].on) }
+    for i in 0..t.tracks.len() { t.tracks[i].strip = place_in(ids, t.tracks[i].on) }
+    ids.push("main")
+    let strips: Vec<Vec<f64>> = [scar.flat_strip() for _ in ids]
+    let alone = false
+    let seen: Vec<str> = []
+    for i in 0..many(v, "tracks") {
+        let q = nth(v, "tracks", i)
+        let id = text(q, "id")
+        let path = "tracks[$i]"
+        if seen.contains(id) { d.bad("$path.id", "$path.id is \"$id\", which another one has already") }
+        seen.push(id.clone())
+        if id != "clips" && id != "main" && lane_number(id, "V") is .None && lane_number(id, "A") is .None { d.bad("$path.id", "$path.id is \"$id\" but takes clips, V2 and up, A1 and up, or main"); continue }
+        if has(q, "limiter") && id != "main" { d.bad("$path.limiter", "$path.limiter is only for the track main") }
+        let n = d.strip(q, path)
+        for k in 0..ids.len() { if ids[k] == id { strips[k] = n.clone(); if flag(q, "solo") && id != "main" { alone = true } } }
+    }
+    for i in 0..many(v, "tracks") { let q = nth(v, "tracks", i); for k in 0..ids.len() { if ids[k] == text(q, "id") && flag(q, "solo") { strips[k][2] = strips[k][2] * 2.0 } } }
+    // Muted is 0, and 2 stands for one that's alone.
+    for k in 0..ids.len() - 1 { if alone && strips[k][2] < 2.0 { strips[k][2] = 0.0 }; if strips[k][2] > 1.0 { strips[k][2] = 1.0 } }
+    strips[ids.len() - 1][2] = std.num.min(strips[ids.len() - 1][2], 1.0)
+    t.strips = ids
+    t.desk = []
+    for s in strips { for x in s { t.desk.push(x) } }
+}
+fn place_in(ids: Vec<str>, id: str) -> u64 { for i in 0..ids.len() { if ids[i] == id { return i } }; 0 }
+
+const BANDS: [str; 6] = ["bell", "low-shelf", "high-shelf", "notch", "high-pass", "low-pass"]
+/// Whether a part of the strip is there and not switched off.
+fn is_on(v: std.json.Value, k: str) -> bool { if v.get_view(k) is .Some(x) { if x.get_view("on") is .Some(o) { if o is .Bool { value } { return value } }; true } else { false } }
+/// The numbers of one strip, in the order that `scar.STRIP` has them.
+fn Desk.strip(mut d: Desk, v: std.json.Value, path: str) -> Vec<f64> {
+    let o: Vec<f64> = [d.gain(v, "volume", path, 1.0), num(v, "pan") ?? 0.0, if flag(v, "mute") { 0.0 } else { 1.0 }]
+    let none = std.json.Value.Null
+    o.push(if is_on(v, "eq") { 1.0 } else { 0.0 })
+    let eq: view std.json.Value = if v.get_view("eq") is .Some(x) { x } else { none }
+    for i in 0..6u64 {
+        let (kind, hz, db, q, slope) = (0.0f64, 1000.0f64, 0.0f64, 1.0f64, 12.0f64)
+        if i < many(eq, "bands") {
+            let b = nth(eq, "bands", i)
+            let off = if b.get_view("on") is .Some(x) { if x is .Bool { value } { !value } else { false } } else { false }
+            if !off { for k in 0..6u64 { if BANDS[k] == text(b, "type") { kind = (k + 1).to_f64() } } }
+            hz = num(b, "freq") ?? 1000.0
+            db = num(b, "gain") ?? 0.0
+            q = num(b, "q") ?? 1.0
+            slope = num(b, "slope") ?? 12.0
+        }
+        for x in [kind, hz, db, q, slope] { o.push(x) }
+    }
+    let gate: view std.json.Value = if v.get_view("gate") is .Some(x) { x } else { none }
+    let gates: [f64; 6] = [if is_on(v, "gate") { 1.0 } else { 0.0 }, num(gate, "threshold") ?? -35.0, num(gate, "range") ?? 18.0, num(gate, "attack") ?? 1.4, num(gate, "hold") ?? 0.0, num(gate, "release") ?? 93.0]
+    for x in gates { o.push(x) }
+    let hiss: view std.json.Value = if v.get_view("deesser") is .Some(x) { x } else { none }
+    let hisses: [f64; 4] = [if is_on(v, "deesser") { 1.0 } else { 0.0 }, num(hiss, "freq") ?? 6000.0, num(hiss, "threshold") ?? -30.0, num(hiss, "range") ?? 8.0]
+    for x in hisses { o.push(x) }
+    let press: view std.json.Value = if v.get_view("compressor") is .Some(x) { x } else { none }
+    let presses: [f64; 7] = [if is_on(v, "compressor") { 1.0 } else { 0.0 }, num(press, "threshold") ?? -15.0, num(press, "ratio") ?? 2.0, num(press, "knee") ?? 0.0, num(press, "attack") ?? 1.4, num(press, "release") ?? 93.0, num(press, "gain") ?? 0.0]
+    for x in presses { o.push(x) }
+    let top: view std.json.Value = if v.get_view("limiter") is .Some(x) { x } else { none }
+    let tops: [f64; 3] = [if is_on(v, "limiter") { 1.0 } else { 0.0 }, num(top, "ceiling") ?? -1.0, num(top, "release") ?? 100.0]
+    for x in tops { o.push(x) }
+    o
+}
+
+/// Whether anything on strip `i` is heard.
+fn Timeline.hears(t: Timeline, i: u64) -> bool { let at = i * scar.STRIP + 2; at >= t.desk.len() || t.desk[at] != 0.0 }
+/// The desk for a render, or nothing when no strip that's heard changes its sound. Then everything is mixed as it was before there was a desk.
+fn Timeline.desk_needed(t: Timeline) -> Vec<f64> {
+    let o = t.desk.clone()
+    for i in 0..o.len() / scar.STRIP {
+        if !t.hears(i) { let flat = scar.flat_strip(); for k in 0..scar.STRIP { o[i * scar.STRIP + k] = flat[k] } }
+    }
+    // A main output that's muted is a change too.
+    let last = o.len() - scar.STRIP
+    if !t.hears(o.len() / scar.STRIP - 1) { o[last] = 0.0 }
+    if scar.is_flat(o.view_of()) { [] } else { o }
+}
+
+/// `tracks[A1].volume` as `tracks[0].volume`, whichever number that track has in the list. One that isn't in it yet is added, unless something is only to be
+/// taken out. Then there's nothing to do, and the address is empty.
+fn track_named(v: std.json.Value, address: str, out: bool) -> (std.json.Value, str) {
+    if !address.starts_with("tracks[") { return (v.clone(), address.clone()) }
+    let end = address.find("]") catch { _ => return (v.clone(), address.clone()) }
+    let id = "${address[7..end]}"
+    let number: Option<u64> = try std.num.parse_u64(id)
+    if number is .Some(_) { return (v.clone(), address.clone()) }
+    let rest = "${address[end + 1..address.len()]}"
+    let all = listed_in(v, "tracks")
+    for i in 0..all.len() { if text(all[i], "id") == id { return (v.clone(), "tracks[$i]$rest") } }
+    if out { return (v.clone(), "") }
+    let one = std.json.object()
+    one.push("id", .Str { value: id.clone() })
+    let n = all.len()
+    all.push(one.finish())
+    (with(v, "tracks", .Some(list_of(move all))) catch { _ => v.clone() }, "tracks[$n]$rest")
+}
