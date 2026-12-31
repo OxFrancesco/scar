@@ -1,8 +1,9 @@
 // node try-motion.mjs DIST FILMS SHOTS: moves, turns, crops, blends and masks things in the real page with the mouse and the keys, and compares what the page shows with
 // `scar still` of the file it saved. DIST is web/app built with --dev, FILMS the folder that web/prove/films/studio.sh made. ONLY=inspector,handles runs some of
-// the parts, so several can run at once: inspector handles text effects keys mask zoom. THEME=dark for the other colours.
-import { execFileSync } from "node:child_process"
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+// the parts, so several can run at once: inspector handles text effects keys mask zoom alone. THEME=dark for the other colours.
+import { execFileSync, spawn } from "node:child_process"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { studio } from "./pages.mjs"
 const [, , dist, films, shots] = process.argv, dark = process.env.THEME === "dark", only = process.env.ONLY?.split(","), root = new URL("../../..", import.meta.url).pathname; mkdirSync(shots, { recursive: true })
@@ -31,7 +32,7 @@ const part = async (name, run) => {
     ok(`${what}: the page looks like the export at ${at} s`, v >= least, `SSIM ${v.toFixed(4)}`); void was
   }
   try { await run({ t, s, doc, seek, of, spot, scale, drag, knob, type, shot, same, film }) } catch (e) { bad++; console.log(`BAD  ${name} stopped: ${e.message.split("\n").slice(0, 6).join(" ")}`); await shot("stopped").catch(() => {}) }
-  ok(`${name}: nothing went wrong in the console`, !s.wrong.length, s.wrong.join(" | ")); await s.end()
+  ok(`${name}: nothing went wrong in the console`, !s.wrong.length, s.wrong.join(" | ")); await s.end(); rmSync(dir, { recursive: true, force: true })
 }
 const all = []
 
@@ -101,6 +102,27 @@ all.push(part("zoom", async ({ t, seek, of, shot, same, drag, knob, scale, type 
   await seek(1.5); const b = await t.locator(".track").boundingBox(); await t.mouse.click(b.x + b.width / 2 - 60, b.y + 100); await wait(300); await shot("clip"); await type("Scale", 0.8); await type("Rotation", -5); await wait(100); ok("a clip is moved too", (await of("bars")).move?.scale === 0.8, JSON.stringify(await of("bars"))); await same("a clip that's smaller and turned", 1.5)
   await t.getByRole("button", { name: "Reset Transform" }).click(); await t.getByRole("button", { name: "Dynamic Zoom", exact: true }).click(); await t.getByRole("switch", { name: "On" }).click(); await wait(200); await seek(0); let l = await of("bars"); ok("a dynamic zoom has a start and an end", l.zoom?.length === 2 && l.zoom[1].t === 4 && l.zoom[1].scale === 1.25, JSON.stringify(l.zoom))
   const k = await scale(); let p = await knob("Size of the end", 2); await drag(p, [p[0] - 300 * k, p[1] - 170 * k]); l = await of("bars"); ok("the end gets closer by its corner", l.zoom[1].scale > 1.7, JSON.stringify(l.zoom)); const c = await t.locator(".handles .ends g").nth(1).locator(".end").boundingBox(); p = [c.x + c.width / 2, c.y + c.height / 2]; await drag(p, [p[0] + 200 * k, p[1] - 100 * k]); l = await of("bars"); ok("and goes where it's dragged", l.zoom[1].x > 0.58 && l.zoom[1].y < 0.46, JSON.stringify(l.zoom[1])); await shot("ends")
-  await same("a dynamic zoom", 2); await t.getByRole("button", { name: "Swap" }).click(); await wait(150); l = await of("bars"); ok("start and end change places", l.zoom[0].scale > 1.7 && l.zoom[0].t === 0 && l.zoom[1].scale === 1, JSON.stringify(l.zoom))
+  await same("a dynamic zoom", 2); await t.getByRole("button", { name: "Swap Ends" }).click(); await wait(150); l = await of("bars"); ok("start and end change places", l.zoom[0].scale > 1.7 && l.zoom[0].t === 0 && l.zoom[1].scale === 1, JSON.stringify(l.zoom))
+}))
+// In a browser by itself, handed out like any web site: nobody runs `scar edit`, and the browser makes the export.
+if (!only || only.includes("alone")) all.push((async () => {
+  const dir = mkdtempSync(`${tmpdir()}/scar-motion-`), port = 4700 + process.pid % 90, own = spawn("bun", [`${root}/web/app/serve.ts`, String(port)], { stdio: "ignore" }); execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", `${films}/a.mp4`, "-t", "2", "-an", "-c", "copy", `${dir}/trip.mp4`]); await wait(900)
+  const { chromium } = createRequire(`${root}/web/prove/`)("playwright-core"), b = await chromium.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }), t = await b.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true })
+  try {
+    await t.addInitScript(() => { for (const k of ["showOpenFilePicker", "showSaveFilePicker"]) { delete window[k]; delete Window.prototype[k] } }); await t.goto(`http://localhost:${port}/`); const [f] = await Promise.all([t.waitForEvent("filechooser"), t.getByRole("button", { name: "Open a video", exact: true }).first().click()]); await f.setFiles(`${dir}/trip.mp4`); await t.getByRole("button", { name: /^play$/i }).waitFor({ timeout: 20000 }); await wait(1500)
+    const type = async (name, value) => { const f = t.getByRole("textbox", { name, exact: true }).first(); await f.click(); await f.fill(String(value)); await f.press("Enter"); await wait(120) }, seek = (x) => t.evaluate((x) => { window.scar({ seek: x }) }, x), line = await t.locator(".track").boundingBox()
+    await seek(0.5); await wait(300); await t.mouse.click(line.x + line.width / 2 + 40, line.y + 100); await wait(300); await type("Scale", 0.7); await t.getByRole("button", { name: "Rotation, Key", exact: true }).click(); await seek(1.5); await wait(300); await type("Rotation", 40); await type("Motion Blur", 0.6); await t.getByRole("button", { name: "Mask", exact: true }).click(); await t.getByRole("combobox", { name: "Shape" }).selectOption("ellipse"); await type("Softness", 50); await wait(200); await t.screenshot({ path: `${shots}/alone.png` })
+    writeFileSync(`${dir}/film.json`, (await t.evaluate(() => window.scar())).text); const m = JSON.parse(readFileSync(`${dir}/film.json`, "utf8")).clips[0]; ok("alone: a clip is turned, blurred and masked without scar edit", m.move?.rotation?.length === 2 && m.move.blur === 0.6 && m.mask?.soft === 50, JSON.stringify(m))
+    await t.getByRole("button", { name: "Export", exact: true }).click(); await wait(500); const small = t.getByRole("radio", { name: "720p" }); if (await small.count()) await small.click(); await t.getByRole("button", { name: "Export", exact: true }).last().click(); await t.getByRole("button", { name: "Save", exact: true }).waitFor({ timeout: 80000 }); const [d] = await Promise.all([t.waitForEvent("download"), t.getByRole("button", { name: "Save", exact: true }).click()]); await d.saveAs(`${shots}/alone.mp4`)
+    execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-ss", "1", "-i", `${shots}/alone.mp4`, "-frames:v", "1", "-vf", "scale=in_color_matrix=bt709", `${shots}/alone-export.png`]); execFileSync(`${root}/edit/scar`, ["still", `${dir}/film.json`, "1.0001", `${shots}/alone-still.png`], { stdio: "ignore" })
+    const v = +/All:([\d.]+)/.exec(execFileSync("bash", ["-c", `ffmpeg -nostdin -hide_banner -i '${shots}/alone-export.png' -i '${shots}/alone-still.png' -lavfi "[0]scale=640:360:flags=area,format=yuv420p[a];[1]scale=640:360:flags=area,format=yuv420p[c];[a][c]ssim" -f null - 2>&1`]).toString())[1]; ok("alone: the browser's own export looks like the native picture", v > 0.96, `SSIM ${v.toFixed(4)}`)
+  } catch (e) { bad++; console.log(`BAD  alone stopped: ${e.message.split("\n").slice(0, 4).join(" ")}`); await t.screenshot({ path: `${shots}/alone-stopped.png` }).catch(() => {}) } finally { await b.close(); own.kill(); rmSync(dir, { recursive: true, force: true }) }
+})())
+// How long the page's own thread works for each picture of the screen while something is dragged. By itself: ONLY=speed.
+if (only?.includes("speed")) all.push(part("speed", async ({ t, seek, spot, knob, drag, type }) => {
+  await t.evaluate(() => { const own = window.requestAnimationFrame.bind(window); window.took = []; window.requestAnimationFrame = (f) => own((x) => { const a = performance.now(); f(x); window.took.push(performance.now() - a) }) })
+  const measured = async (what, run) => { await t.evaluate(() => { window.took = [] }); await run(); const all = (await t.evaluate(() => window.took)).sort((a, b) => a - b), at = (k) => all[Math.min(all.length - 1, Math.floor(all.length * k))] ?? 0; ok(`${what} stays under 8 ms`, at(0.95) < 8, `${all.length} pictures, half under ${at(0.5).toFixed(1)} ms, 95% under ${at(0.95).toFixed(1)}, the longest ${at(1).toFixed(1)}`) }
+  await seek(1); await t.mouse.click(...await spot(1440, 335)); await wait(400); const c = await spot(1440, 335); await measured("dragging the picture", () => drag(c, [c[0] - 200, c[1] + 100], { steps: 60 })); const r = await knob("Rotate"); await measured("turning it", () => drag(r, [r[0] + 60, r[1] + 30], { steps: 60 }))
+  await t.getByRole("button", { name: "Position X, Key", exact: true }).click(); await seek(2.5); await type("Position X", -500); const b = await t.evaluate(() => { const e = document.querySelectorAll(".graph .beat .gem")[1]; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }); await measured("dragging a key on its curve", () => drag(b, [b[0] - 40, b[1] - 20], { steps: 60 }))
 }))
 await Promise.all(all); console.log(bad ? `${bad} went wrong` : "all good"); process.exit(bad ? 1 : 0)

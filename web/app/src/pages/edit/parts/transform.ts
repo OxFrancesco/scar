@@ -52,7 +52,7 @@ export const transform: Fill = (room, node) => {
   const framed = (z: readonly [View, View] | null) => { const c = chosenOf(d); return c ? [step.set(`${c.address}.zoom`, z)] : [] }
   const zooming = toggle("On", hand(d, (on) => { const c = chosenOf(d); mode.is = on ? "zoom" : "move"; return on && c ? framed([{ t: 0, scale: 1 }, { t: Math.round(c.pose.long * 1000) / 1000, scale: 1.25, x: 0.5, y: 0.5, ease: "linear" }]) : framed(null) }))
   const ease: Control<string> = menu("Ease", [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and Out"]], hand(d, (v) => { const c = chosenOf(d), z = c && zoomOf(c); return z ? framed([z[0], { ...z[1], ease: v as Ease }]) : [] }))
-  const swap = button("Swap", () => now((c) => { const z = zoomOf(c); if (z) d.edit(framed([{ ...z[1], t: z[0].t, ...(z[0].ease ? { ease: z[0].ease } : { ease: "linear" }) }, { ...z[0], t: z[1].t, ...(z[1].ease ? { ease: z[1].ease } : {}) }])) }), { kind: "secondary" })
+  const swap = button("Swap Ends", () => now((c) => { const z = zoomOf(c); if (z) d.edit(framed([{ ...z[1], t: z[0].t, ...(z[0].ease ? { ease: z[0].ease } : { ease: "linear" }) }, { ...z[0], t: z[1].t, ...(z[1].ease ? { ease: z[1].ease } : {}) }])) }), { kind: "secondary" })
   const zoom = fold("Dynamic Zoom", false, undefined, zooming.el, ease.el, swap)
 
   const none = nothing("Choose something in the timeline or on the picture to change it here."), all = [move, crop, zoom, mix, mask], body = el("div", "", ...all.map((x) => x.el)); node.append(none, body)
