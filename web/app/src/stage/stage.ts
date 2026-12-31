@@ -9,6 +9,7 @@ import { Previews } from "../../../media/src/previews.ts"
 import { adopt, drop, Reader } from "../../../media/src/reader.ts"
 import { open, type Playing, type Source } from "../../../media/src/source.ts"
 import { answer, type Known, type StageCalls } from "./protocol.ts"
+import { Scopes } from "./scopes.ts"
 import { mix, openSound, type Sound } from "./sounds.ts"
 
 interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", ReturnType<Source["single"]>>>; /** A smaller copy with the same pictures. */ light: Source | undefined }
@@ -52,14 +53,17 @@ let stir = () => {}
 let want: { t: number; moving: boolean } | undefined, busy = false, playing: Player | undefined, last = 0
 const frameAt = (c: Core, t: number) => Math.min(Math.max(0, Math.floor(t * (c.answer?.fps ?? 30) + 1e-4)), Math.max(0, (c.answer?.frames ?? 1) - 1))
 
-const put = (c: Core, d: Draw, n: number, quick?: Map<string, ImageBitmap>) => {
+const scopes = new Scopes()
+/** What every picture on the screen goes through: the scopes take theirs from it. */
+const seen = (d: Draw) => (frame: WebGLFramebuffer) => { scopes.read(d.gl, frame, d.canvas.width, d.canvas.height); return false }
+const put = (c: Core, d: Draw, n: number, quick?: Map<string, ImageBitmap>, see = seen(d)) => {
   d.draw(c.frame(n), (file, t) => {
     const h = files.get(nameOf(c, file)), k = `${file} ${t}`
     if (h?.kind === "picture") return photoOf(h)
     if (h?.kind !== "video") return undefined
     const s = held.get(k), q = quick?.get(k)
     return s ? pictureOf(h, s.frame, s.from) : q && pictureOf(h, q)
-  })
+  }, see)
 }
 const run = async () => {
   if (busy) return
@@ -88,7 +92,7 @@ const run = async () => {
       // Videos have a decoder each, so they're read side by side. All have to be over before the next moment, also when one fails.
       try { for (const r of await Promise.allSettled(missing.map(read))) if (r.status === "rejected") throw r.reason }
       catch (e) { if (!stop.signal.aborted) tell({ trouble: e instanceof Error ? e.message : String(e) }) } finally { clearInterval(watch) }
-      if (c === core && !playing) put(c, d, n)
+      if (c === core && !playing) { put(c, d, n); scopes.then(() => { if (!want && !playing && c === core && scopes.late) put(c, d, frameAt(c, last)) }) }
       const keep = new Set(need.map(keyOf)); for (const [k, s] of held) if (!keep.has(k)) { drop(s.frame); held.delete(k) }
       if (!w.moving) await sharpen(c, d, n, need)
     }
@@ -186,7 +190,7 @@ class Player {
     if (late) this.late++
     // The graphics chip is still at an earlier frame. The decoders went on, so the next one is on time.
     if (this.draw.behind) return void this.late++
-    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown, l.seen) : undefined })
+    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown, l.seen) : undefined }, seen(this.draw))
     this.shown++; this.ahead(now)
   }
   /** Sends the pictures that come next to the graphics chip, while there's nothing to draw. Then a picture is there when its moment comes, and a slow one
@@ -267,6 +271,43 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
 
 let exporting: Promise<unknown> = Promise.resolve()
 
+/** What somebody looks at in place of the finished picture. */
+let viewed: StageCalls["view"]["args"] = { plain: false, mask: null }
+const look = () => { const m = viewed.mask; if (draw) draw.grades.view = { plain: viewed.plain, node: m?.node ?? -1, how: m?.how ?? "grey" }; core?.peek(m?.who ?? 0, m?.node ?? 0, m ? "node" : undefined) }
+const read = (gl: WebGL2RenderingContext, frame: WebGLFramebuffer, x: number, y: number, w: number, h: number) => { const b = new Uint8ClampedArray(w * h * 4); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b); return b }
+/** A finished picture as a bitmap, `width` pixels wide or as large as it is. */
+const shrunk = (d: Draw, frame: WebGLFramebuffer, width: number) => { const w = d.canvas.width, h = d.canvas.height, k = Math.min(1, width / w); return createImageBitmap(new ImageData(read(d.gl, frame, 0, 0, w, h), w, h), k < 1 ? { resizeWidth: Math.max(1, Math.round(w * k)), resizeHeight: Math.max(1, Math.round(h * k)), resizeQuality: "medium" } : {}) }
+/** A second core with a canvas of its own, for pictures of a timeline that isn't the open one. */
+let another: { readonly core: Core; readonly draw: Draw } | undefined, anotherScale = 0
+const otherWith = async (doc: string, like: Core) => {
+  if (!another || anotherScale !== scale) { another?.draw.close(); const c = await coreAt(scale); another = { core: c, draw: new Draw(new OffscreenCanvas(16, 16), c) }; anotherScale = scale }
+  for (const [n, b] of whole) another.core.file(n, b)
+  for (const [n, f] of facts) another.core.facts(n, f)
+  return another.core.load(doc).ok && like.answer ? another.core : undefined
+}
+
+let drawing: Promise<unknown> = Promise.resolve()
+/** One at a time: they share the second core. */
+const stillOf = async ({ t, width, quick, with: other }: StageCalls["still"]["args"]): Promise<ImageBitmap | null> => {
+  await settle(); const c = core, d = draw; if (!c?.answer?.ok || !d || playing) return null
+  let o: Promise<ImageBitmap> | undefined; const own = other ? await otherWith(other, c) : c; if (!own) return null
+  const n = frameAt(own, t), small = new Map<string, ImageBitmap>(), exact: Shot[] = [], names = new Map<string, Shot>()
+  try {
+    for (const s of Draw.sources(own.frame(n))) {
+      const v = files.get(nameOf(own, s.file)); if (v?.kind !== "video" || held.has(keyOf(s))) continue
+      const p = quick ? await near(v, s.t) : undefined; if (p) { small.set(keyOf(s), p.picture); continue }
+      const frame = await Effect.runPromise(eye(v).picture(s.t)).catch(() => undefined); if (frame) { const x = { frame, from: eye(v) }; exact.push(x); names.set(keyOf(s), x) }
+    }
+    if (playing || draw !== d) return null
+    // Another timeline may name its files in another order, so its tables have to come from its own core.
+    const pen = own === c ? d : another!.draw
+    if (own !== c) { pen.canvas.width = d.canvas.width; pen.canvas.height = d.canvas.height }
+    pen.grades.view = { plain: false, node: -1, how: "grey" }; own.peek(0, 0)
+    pen.draw(own.frame(n), (file, at) => { const h = files.get(nameOf(own, file)), k = `${file} ${at}`, s = names.get(k) ?? held.get(k), q = small.get(k); return h?.kind === "picture" ? photoOf(h) : h?.kind !== "video" ? undefined : s ? pictureOf(h, s.frame, s.from) : q && pictureOf(h, q) }, (frame) => { o = shrunk(pen, frame, width); return true })
+    return await o ?? null
+  } finally { look(); for (const b of small.values()) b.close(); for (const s of exact) drop(s.frame) }
+}
+
 const fit = async () => {
   if (!canvas || !core?.answer) return
   // Whole steps, so that a window being pulled larger doesn't start the core again at every pixel.
@@ -274,8 +315,19 @@ const fit = async () => {
   if (step !== scale || !draw) { scale = step; core = await coreAt(step); draw = undefined }
   const w = EVEN(a.width * scale), h = EVEN(a.height * scale)
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
-  draw ??= new Draw(canvas, core)
+  if (!draw) { draw = new Draw(canvas, core); look() }
 }
+/** A wheel that's turned sends more timelines than there are pictures. Those that wait together are one, the newest. */
+let due = false; const soon = new MessageChannel()
+const settle = () => { if (!due) return turn; due = false; return inTurn(async () => {
+  if (!full && /"type"\s*:\s*"html"/.test(text)) { full = true; module = undefined; core = draw = undefined; scale = 0 }
+  core ??= await coreAt(1)
+  const before = core.answer?.files.join("\n")
+  if (!core.load(text).ok) return
+  // The same files have the same pictures, so nothing is read again.
+  await fit(); if (before === core.answer?.files.join("\n") && !playing) show(want?.t ?? last, false); else again()
+}) }
+soon.port1.onmessage = () => void settle()
 let turn: Promise<unknown> = Promise.resolve()
 const inTurn = <A>(f: () => Promise<A>): Promise<A> => { const p = turn.then(f, f); turn = p.catch(() => {}); return p }
 
@@ -317,13 +369,7 @@ const { tell } = answer<StageCalls>({
   },
   give: ({ name, bytes }) => { whole.set(name, bytes); core?.file(name, bytes) },
   facts: ({ name, facts: f }) => { facts.set(name, f); core?.facts(name, f) },
-  timeline: (a) => inTurn(async () => {
-    text = a.text
-    if (!full && /"type"\s*:\s*"html"/.test(text)) { full = true; module = undefined; core = draw = undefined; scale = 0 }
-    core ??= await coreAt(1)
-    if (!core.load(text).ok) return
-    await fit(); again()
-  }),
+  timeline: (a) => { text = a.text; if (!due) { due = true; soon.port2.postMessage(0) } },
   show: ({ t, moving }) => show(t, moving),
   sides: async ({ a, b, width }, signal) => {
     const one = async (s: { file: string; t: number } | null, side: "a" | "b") => {
@@ -342,9 +388,22 @@ const { tell } = answer<StageCalls>({
   },
   small: async ({ file, t }) => { const h = files.get(file); return h?.kind === "picture" ? { picture: await createImageBitmap(h.image), time: t } : h?.kind === "video" ? await near(h, t) ?? null : null },
   rest: ({ on }) => { for (const v of files.values()) if (v.kind === "video") { if (on) { v.previews?.pause(); v.pair.a?.close(); v.pair.b?.close(); v.pair = {} } else v.previews?.go() } },
-  poster: async ({ width }) => { if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
+  view: ({ plain, mask }) => { viewed = { plain, mask }; look(); if (!playing) show(want?.t ?? last, false) },
+  taste: async ({ t, x, y, who, node }) => {
+    await settle(); const c = core, d = draw; if (!c?.answer?.ok || !d) return null
+    let got: readonly [number, number, number] | null = null; const n = frameAt(c, t), list = Draw.sources(c.frame(n)); if (list.some((s) => files.get(nameOf(c, s.file))?.kind === "video" && !held.has(keyOf(s)))) return null
+    d.grades.view = { plain: false, node: -1, how: "grey" }; c.peek(who, node, "before")
+    try { put(c, d, n, undefined, (frame) => { const w = d.canvas.width, h = d.canvas.height, r = Math.max(1, Math.round(h / 270)), b = read(d.gl, frame, Math.min(Math.max(0, Math.round(x * w) - r), w - 2 * r - 1), Math.min(Math.max(0, Math.round(y * h) - r), h - 2 * r - 1), 2 * r + 1, 2 * r + 1), all = [0, 0, 0]; for (let i = 0; i < b.length; i++) if (i % 4 < 3) all[i % 4]! += b[i]!; got = all.map((v) => v / (b.length / 4) / 255) as unknown as typeof got; return true }) } finally { look() }
+    return got
+  },
+  still: (a) => { const r = drawing.then(() => stillOf(a)); drawing = r.catch(() => {}); return r },
+  scope: ({ id, kind, width, height, dark, canvas: sheet }) => {
+    scopes.dark = dark; if (!kind) return scopes.drop(id); if (sheet) { sheet.width = width; sheet.height = height; scopes.put(id, kind, sheet) } else { scopes.size(id, width, height); scopes.kind(id, kind) }
+    scopes.paint(); if (sheet && !playing) show(want?.t ?? last, false)
+  },
+  poster: async ({ width }) => { await settle(); if (viewed.plain || viewed.mask) return null; if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
   play: async ({ from }) => {
-    playing?.stop(); playing = undefined; stir(); if (!core?.answer || !draw) return
+    playing?.stop(); playing = undefined; stir(); await settle(); if (!core?.answer || !draw) return
     for (const v of files.values()) if (v.kind === "video") v.previews?.pause()
     const p = playing = new Player(core, draw, from); await p.ready()
   },

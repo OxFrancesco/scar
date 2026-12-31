@@ -10,7 +10,9 @@ const built = await Bun.build({ entrypoints: ["main.ts", "stage/stage.ts", "stag
 // What runs the speech model. It's fetched when somebody has words written down, and never before.
 const ort = `${here}/node_modules/onnxruntime-web/dist`; await mkdir(`${dist}/ort`); for (const f of await readdir(ort)) if (/^ort-wasm-simd-threaded(\.asyncify|\.jsep)?\.(wasm|mjs)$/.test(f)) await cp(`${ort}/${f}`, `${dist}/ort/${f}`)
 const tokens = await Bun.file(`${here}/src/ui/ttheme.tokens.css`).text(), paper = [...tokens.matchAll(/--background: ([^;]+);/g)].map((m) => m[1]!)
-await Bun.write(`${dist}/style.css`, tokens + await Bun.file(`${here}/src/ui/style.css`).text())
+// A page of the studio can have a style sheet beside it.
+const own = (await Array.fromAsync(new Bun.Glob("pages/**/*.css").scan(`${here}/src`))).sort()
+await Bun.write(`${dist}/style.css`, tokens + (await Promise.all(["ui/style.css", ...own].map((f) => Bun.file(`${here}/src/${f}`).text()))).join("\n"))
 await Bun.write(`${dist}/index.html`, (await Bun.file(`${here}/index.html`).text()).replace("LIGHT", paper[0]!).replace("DARK", paper[1]!))
 for (const f of ["inter.woff2", "plex-mono.woff2"]) await cp(`${here}/fonts/${f}`, `${dist}/${f}`)
 await cp(`${here}/fonts/Inter-Variable.ttf`, `${dist}/inter.ttf`); await cp(`${here}/fonts/Inter-OFL.txt`, `${dist}/inter-license.txt`)

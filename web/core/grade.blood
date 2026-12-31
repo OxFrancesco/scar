@@ -54,3 +54,26 @@ pub fn core_bend(points: [f64], around: f64, mut out: [f64]) {
     let line = scar.bend_through(p, around, out.len)
     for i in 0..out.len { out[i] = line[i] }
 }
+/// Where the whole picture of clip or layer `who` lies on frame `n`, in pixels of the finished video: left, top, width and height. Nothing when it isn't on.
+@export("core_lies")
+pub fn core_lies(h: u64, who: u32, n: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 { if c.stage[0].on_frame(who.to_u64(), n.to_u64()) is .Some(p) { let (kx, ky) = (c.stage[0].kx, c.stage[0].ky); for x in [p.x / kx, p.y / ky, p.w / kx, p.h / ky] { c.list.push(x) } } }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+fn Stage.on_frame(s: Stage, who: u64, n: u64) -> Option<scar.Place> {
+    let fps = s.t.fps.to_f64()
+    if who >= LAYERS {
+        let i = who - LAYERS
+        if i >= s.t.layers.len() { return .None }
+        let l = s.t.layers[i]
+        if n < l.first || n >= l.last { return .None }
+        return .Some(s.lies(l.file, l.shot, (n - l.first).to_f64() / fps, l.shot.box))
+    }
+    for c in s.t.clips { if c.place == who && n >= c.first && n < c.first + c.frames { return .Some(s.lies(c.file, c.shot, (n - c.first).to_f64() / fps, c.shot.box)) } }
+    .None
+}

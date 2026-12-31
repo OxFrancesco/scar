@@ -140,8 +140,8 @@ export class Desk {
     if (o.sel !== undefined) this.sel = o.sel
     this.check(); this.tell("edit"); return true
   }
-  /** While something is held, all its changes count as one. `live` makes the next one, `commit` lets go. */
-  begin() { this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  /** While something is held, all its changes count as one. `live` makes the next one, `commit` lets go. With `playing` the video goes on meanwhile. */
+  begin(playing = false) { if (!playing) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
     if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false

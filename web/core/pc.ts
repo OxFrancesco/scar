@@ -78,7 +78,7 @@ export class Pc {
   async findBy(known: { readonly name: string; readonly size: number; readonly sum: string }) { return this.none(this.json<PcFile>("POST", "find", known)) }
   private none<A>(p: Promise<A>) { return p.catch((e) => { if (e instanceof PcError && e.status === 404) return undefined; throw e }) }
   /** Opens the computer's own dialog. Empty when nothing was chosen. */
-  async choose(kind?: "words" | "sound") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
+  async choose(kind?: "words" | "sound" | "table") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
   /** Where a file's bytes are, for whoever reads them in parts with `Range`. */
   source(id: number) { return { url: `/api/bytes/${id}`, headers: { "x-scar-key": this.key } } }
   async bytes(id: number) { const r = await this.ask("GET", `bytes/${id}`); if (!r.ok) throw new PcError(r.status, []); return new Uint8Array(await r.arrayBuffer()) }

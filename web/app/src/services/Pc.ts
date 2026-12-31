@@ -123,7 +123,7 @@ export const PcLayers = (pc: Pc) => {
     choose: (kind, several) => Effect.tryPromise({
       try: async (): Promise<ReadonlyArray<Chosen>> => {
         try {
-          const got = await pc.choose(kind === "transcript" ? "words" : kind === "music" ? "sound" : undefined)
+          const got = await pc.choose(kind === "transcript" ? "words" : kind === "music" ? "sound" : kind === "table" ? "table" : undefined)
           return got.map((f) => ({ pc: f, media: remember(f) }))
         } catch (e) {
           if (e instanceof PcError && e.status === 501) return picked(kind, several)

@@ -37,6 +37,7 @@ interface Exports {
   readonly core_sounds: (h: bigint) => number
   readonly core_grade: (h: bigint, hi: number, lo: number, out: number, n: number) => number
   readonly core_peek: (h: bigint, who: number, node: number, how: number) => void
+  readonly core_lies: (h: bigint, who: number, n: number) => number
   readonly core_bend: (points: number, n: number, around: number, out: number, count: number) => void
 }
 
@@ -371,6 +372,8 @@ export class Core {
   /** Draws from now on what one node of a grade picks, or the picture it gets, and without `how` the finished one again. `who` is a clip's place in the
    *  list, or a layer's after `LAYERS`. */
   peek(who: number, node: number, how?: "node" | "before") { this.wasm.core_peek(this.h, who, node, how === "node" ? 1 : how === "before" ? 2 : 0) }
+  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off. */
+  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const [x, y, w, h] = this.list(k) as unknown as [number, number, number, number]; return { x, y, w, h } }
   /** The line a curve draws through points, as `count` heights. `around` is 360 for one that goes around the hues, and otherwise 0. */
   bend(points: ReadonlyArray<readonly [number, number]>, around: number, count: number) {
     const at = this.scratch((points.length * 2 + count) * 8), out = at + points.length * 16
