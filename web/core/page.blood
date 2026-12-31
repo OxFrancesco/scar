@@ -9,7 +9,7 @@ fn Core.html(mut c: Core, i: u64, t: f64, w: u64, h: u64, mut out: [u8]) -> u32 
     let (kx, ky) = (c.stage[0].kx, c.stage[0].ky)
     let o = l.shot.box
     let words = if kx == 1.0 && ky == 1.0 { l.words.clone() } else { "<div style=\"position:absolute;left:0;top:0;width:${o.w}px;height:${o.h}px;transform-origin:0 0;transform:scale($kx,$ky)\">${l.words}</div>" }
-    c.stage[0].web.time = .Some(t)
+    c.stage[0].web.time = .Some(std.num.min(t, l.rests))
     g.html_in(mut c.stage[0].web, words, scar.Place { x: 0.0, y: 0.0, w: o.w * kx, h: o.h * ky })?
     planes(g.px.view_of(), g.alpha.view_of(), mut out)
 }
