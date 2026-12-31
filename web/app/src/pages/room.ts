@@ -1,0 +1,29 @@
+// What a page of the studio is, and what it gets to work with. The editor has several, as a cutting room has: Edit, Colour, Sound and Deliver. Each has a
+// folder of its own here and fills slots around the picture. `ui/App.ts` puts them in place on wide screens; smaller ones have the Edit page alone.
+import type { Desk } from "../page/desk.ts"
+import type { Line } from "../services/Stage.ts"
+import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
+import type { Order } from "../services/Export.ts"
+
+export type PageId = "edit" | "colour" | "sound" | "deliver"
+/** `left` stands beside the picture, `side` on its right, and `below` takes the place of the timeline. */
+export type SlotId = "left" | "side" | "below"
+
+export interface Room {
+  /** The open video: its timeline (`view`), the playhead, what's chosen, and every change (`edit`, or `begin`, `live` and `commit` while something is held). */
+  readonly desk: Desk
+  /** The workers for pictures and for sound. */
+  readonly pictures: Line<StageCalls>
+  readonly ears: Line<EarsCalls>
+  /** Lets the person choose files and adds them to the timeline, as the Add panel does. */
+  readonly add: (kind: "video" | "music" | "picture" | "transcript" | "any") => void
+  /** Goes to another page. */
+  readonly go: (page: PageId) => void
+  /** Says that something went wrong, in plain words. */
+  readonly say: (title: string, words: string) => void
+  /** What an export of this height would be. */
+  readonly order: (height: number, draft?: boolean) => Order | undefined
+}
+/** Fills an element and gives back what empties it again. It draws itself and listens to `room.desk.on`. */
+export type Fill = (room: Room, node: HTMLElement) => () => void
+export interface Page { readonly id: PageId; readonly name: string; readonly left?: Fill; readonly side?: Fill; readonly below?: Fill }

@@ -21,7 +21,8 @@ const SCHEMA: str = r##"{
     "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/known"}, "description": "What the footage is, by the names that `src` uses. `scar files --note` writes it. With it a file is found under another name, and on another device."},
     "clips": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/clip"}, "description": "The picture and its sound, one clip after another, with hard cuts."},
     "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "description": "What lies over the clips. Later ones are on top."},
-    "audio": {"type": "array", "items": {"$ref": "#/$defs/audio"}, "description": "Music, sound effects and recorded voice."}
+    "audio": {"type": "array", "items": {"$ref": "#/$defs/audio"}, "description": "Music, sound effects and recorded voice."},
+    "tracks": {"type": "array", "items": {"$ref": "#/$defs/track"}, "description": "What a whole track is called and how it's set. Layers and audio say with `track` which one they're on."}
   },
   "$defs": {
     "id": {"type": "string", "description": "A name of its own, for set, rm, split and clip anchors. Letters, digits, - and _."},
@@ -89,9 +90,20 @@ const SCHEMA: str = r##"{
       "transition": {"$ref": "#/$defs/transition"},
       "fadeIn": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds from the background and from silence."},
       "fadeOut": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds to the background and to silence."}}},
+    "track": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
+      "id": {"type": "string", "description": "V2, V3 and so on for layers, A1, A2 and so on for audio, and clips for the sound of the clips."},
+      "name": {"type": "string"},
+      "lock": {"type": "boolean", "description": "For the editor: nothing on it can be changed by hand."},
+      "hide": {"type": "boolean", "description": "Its layers aren't shown."},
+      "mute": {"type": "boolean"},
+      "solo": {"type": "boolean", "description": "Only tracks that have this are heard."},
+      "volume": {"$ref": "#/$defs/gain"},
+      "pan": {"type": "number", "minimum": -1, "maximum": 1, "description": "From left to right."}}},
+    "on": {"type": "string", "description": "The track it lies on, such as V2 or A1. Left out: the editor finds one with room. Which layer is on top still follows their order."},
     "layer": {"oneOf": [{"$ref": "#/$defs/text"}, {"$ref": "#/$defs/image"}, {"$ref": "#/$defs/video"}, {"$ref": "#/$defs/html"}, {"$ref": "#/$defs/captions"}]},
     "text": {"type": "object", "additionalProperties": false, "required": ["type", "text"], "properties": {
       "type": {"const": "text"},
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "clip": {"type": "string", "description": "A clip's id: start and end then count from where that clip starts, and it ends with the clip."},
       "start": {"type": "number", "minimum": -86400, "maximum": 86400, "description": "0 when left out."},
@@ -117,6 +129,7 @@ const SCHEMA: str = r##"{
       "shadow": {"type": "number", "minimum": 0, "maximum": 200, "description": "How soft a shadow below the letters is, in pixels. 0 for none."}}},
     "image": {"type": "object", "additionalProperties": false, "required": ["type", "src"], "properties": {
       "type": {"const": "image"},
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "clip": {"type": "string"},
       "start": {"type": "number", "minimum": -86400, "maximum": 86400},
@@ -135,6 +148,7 @@ const SCHEMA: str = r##"{
       "zoom": {"$ref": "#/$defs/zoom"}}},
     "video": {"type": "object", "additionalProperties": false, "required": ["type", "src"], "properties": {
       "type": {"const": "video"},
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "clip": {"type": "string"},
       "start": {"type": "number", "minimum": -86400, "maximum": 86400},
@@ -157,6 +171,7 @@ const SCHEMA: str = r##"{
       "look": {"$ref": "#/$defs/look"}}},
     "html": {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {
       "type": {"const": "html"},
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "clip": {"type": "string"},
       "start": {"type": "number", "minimum": -86400, "maximum": 86400},
@@ -169,6 +184,7 @@ const SCHEMA: str = r##"{
       "box": {"$ref": "#/$defs/box", "description": "The page's size and place. The whole video when left out."}}},
     "captions": {"type": "object", "additionalProperties": false, "required": ["type", "src"], "properties": {
       "type": {"const": "captions"},
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "clip": {"type": "string"},
       "start": {"type": "number", "minimum": -86400, "maximum": 86400},
@@ -194,6 +210,7 @@ const SCHEMA: str = r##"{
       "pop": {"$ref": "#/$defs/part", "description": "How much each group grows as it appears. 0 when left out."},
       "hide": {"type": "array", "items": {"type": "string"}, "description": "Ids of layers that say the same words: no captions while one is on."}}},
     "audio": {"type": "object", "additionalProperties": false, "required": ["src"], "properties": {
+      "track": {"$ref": "#/$defs/on"},
       "id": {"$ref": "#/$defs/id"},
       "src": {"type": "string", "description": "A sound, or a video for its sound."},
       "clip": {"type": "string", "description": "A clip's id: start and end then count from where that clip starts."},
