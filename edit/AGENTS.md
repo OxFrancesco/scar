@@ -48,6 +48,8 @@ Cuts go into the quiet beside a word, found in the sound. A warning names words 
 
 `still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `scar COMMAND --help` has the options, and `scar schema` prints every setting with its meaning.
 
+`render` and `still` take `--resize 3840x2160` for another size of the same shape, which draws everything at that size, and `render` takes `--rate 25` for another frame rate. With `--frames A-B` the numbers are frames at that rate. `--codec h265`, `av1` or `prores` picks how it's compressed.
+
 No command writes over the timeline or a file it names. Results appear under their name once they're finished, so a render that fails or is stopped leaves the old one. Two changes to a timeline at once wait for each other.
 
 A render keeps its finished pieces in `~/.cache/scar` (2 GB at most), so the next one draws only what changed. `rendered` and `reused` in the answer count the frames. Drafts and full renders have pieces of their own. `--no-cache` leaves it out, `--cache-size 5G` allows more, and `SCAR_CACHE` names another folder. `--copy-footage` copies clips that nothing is drawn on instead of encoding them again: faster, with the quality and size of the original. It works for upright H.264 in the video's own size and frame rate.
@@ -82,6 +84,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
 - `files` says what footage is by its content: `scar files edit.json --note` writes it. A video, sound or picture that was moved within the timeline's folder, or renamed, is found again by it. Without it only the path counts.
+- `bins` is the editor's media pool: every file of the project, also what the video doesn't show yet. Renders don't read it. `[{"id": "master", "files": {"talk.mp4": {"name": "First take", "in": 1.2, "out": 8.5}}}, {"id": "day-2", "name": "Second day", "in": "master", "files": {"walk.mp4": {}}}]`. `in` of a bin is the bin it lies in. A file's `name` is only what the editor calls it, and its `in` and `out` are the part marked for the next edit. Put footage in here to hand it to a person without placing it.
 - `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.

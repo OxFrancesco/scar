@@ -392,7 +392,7 @@ const { tell } = answer<StageCalls>({
   },
   small: async ({ file, t }) => { const h = files.get(file); return h?.kind === "picture" ? { picture: await createImageBitmap(h.image), time: t } : h?.kind === "video" ? await near(h, t) ?? null : null },
   rest: ({ on }) => { for (const v of files.values()) if (v.kind === "video") { if (on) { v.previews?.pause(); v.pair.a?.close(); v.pair.b?.close(); v.pair = {} } else v.previews?.go() } },
-  poster: async ({ width }) => { if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
+  poster: async ({ width }) => { if (!canvas || !draw || !core?.answer?.ok) return null; const c0 = core, n = frameAt(c0, last); /* Without its pictures it would only be black. */ if (Draw.sources(c0.frame(n)).some((s) => files.get(nameOf(c0, s.file))?.kind === "video" && !held.has(keyOf(s)))) return null; put(c0, draw, n); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
   play: async ({ from }) => {
     playing?.stop(); playing = undefined; stir(); if (!core?.answer || !draw) return
     for (const v of files.values()) if (v.kind === "video") v.previews?.pause()

@@ -38,7 +38,7 @@ const made = () => existsSync(copies) ? readdirSync(copies).filter((f) => f.ends
 const copyOf = async (f) => { const n = made().length, s = await open(f), got = await until(() => made().length > n || n > 0); await s.end(); return got }
 const until = async (f, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return true; await wait(150) } return false }
 /** How far two pictures of the stage are apart, on average, and the bars that tell the number. */
-const pixels = (file) => execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-vf", "crop=726:408:277:56,scale=160:90,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"])
+const pixels = (file) => execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-vf", "scale=160:90,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"])
 const apart = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length }
 try {
   for (const name of ["plain", "turned", "uneven"].filter(part)) {
@@ -52,8 +52,8 @@ try {
     // The copy's picture, taken in the moment before the video's own comes in, against that one.
     // On a busy computer the screenshot can come too late for the copy. Then another moment has to do.
     const a = `${shots}/light-${name}-copy.png`, b = `${shots}/light-${name}-video.png`; let early = []
-    for (const x of [1.1, 2.6, 0.7, 3.3, 1.8]) { await s.seen(); await s.t.evaluate((x) => { window.scar({ seek: x }) }, x); await wait(200); await s.t.screenshot({ path: a }); early = await s.seen(); await wait(2500); if (early.length && early.every((q) => q.w === 1920)) break }
-    await s.t.screenshot({ path: b })
+    for (const x of [1.1, 2.6, 0.7, 3.3, 1.8]) { await s.seen(); await s.t.evaluate((x) => { window.scar({ seek: x }) }, x); await wait(200); await s.t.locator(".stage .picture").screenshot({ path: a }); early = await s.seen(); await wait(2500); if (early.length && early.every((q) => q.w === 1920)) break }
+    await s.t.locator(".stage .picture").screenshot({ path: b })
     const d = apart(pixels(a), pixels(b)); ok(`${name}: they look the same`, d < 4 && early.every((q) => q.w === 1920), `${d.toFixed(2)} of 255 apart`)
     await s.seen(); await s.t.getByRole("button", { name: /^play$/i }).click(); await wait(1500); await s.t.getByRole("button", { name: /^(pause|stop)$/i }).click(); const v = await s.seen(); ok(`${name}: playing reads the copy alone`, v.length > 2 && v.slice(0, -1).every((q) => q.w === 1920), `${v.length} pictures`)
     ok(`${name}: no errors in the page`, !s.wrong.length, s.wrong.join(" ")); await s.end()
