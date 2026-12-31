@@ -55,7 +55,7 @@ One picture of labelled frames: the last before and the first after every cut, t
   scar sheet edit.json sheet.png
   scar sheet edit.json sheet.png --at 0,1.5,3
 """ } else if verb == "still" { """
-scar still TIMELINE SECONDS OUT.png [--scale N] [--json]
+scar still TIMELINE SECONDS OUT.png [--scale N] [--resize WxH] [--json]
 The frame that's on at that second. The ending says the format: png, jpeg or webp.
   scar still edit.json 2.5 frame.png
 """ } else if verb == "render" { """
@@ -63,7 +63,7 @@ scar render TIMELINE OUT [--draft] [--progress] [--json] [OPTIONS]
 Renders to mp4, mov, webm or mkv, or only the sound to wav, mp3, m4a or flac. --draft is half size and quick.
 Pieces of video are kept in ~/.cache/scar, or in the folder that SCAR_CACHE names, so after a change only what changed is rendered.
 Options go on to Scar: --crf N, --preset NAME, --codec h264|h265|vp9|av1|prores, --scale N, --frames A-B, --video-bitrate N,
---audio-bitrate N, --muted, --jobs N, --no-cache, --cache-size 2G, --copy-footage, --load gentle|full, --hardware-acceleration if-possible, and all others of `scar.sh render`.
+--resize WxH for another size of the same shape, --rate N for another frame rate, --audio-bitrate N, --muted, --jobs N, --no-cache, --cache-size 2G, --copy-footage, --load gentle|full, --hardware-acceleration if-possible, and all others of `scar.sh render`.
   scar render edit.json out.mp4 --crf 18
   scar render edit.json draft.mp4 --draft --progress
 """ } else if verb == "cut" { """

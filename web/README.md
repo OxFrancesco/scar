@@ -90,8 +90,9 @@ When `scar edit` serves the page, `Pc.connect()` gives a line to the computer, a
 | Projects | `projects()`, `open(name)`, `save(name, text, mark)`, `changed(name, mark)` which waits for a change by somebody else, `past(name)`, `keepPast(name, log)`. `Pc.asked()` is the one the person named |
 | Footage | `find(project, name)` for what the core wants, `findBy(sumOf(file))` for a file chosen in the browser, so nothing is copied, `choose()` for the computer's own dialog, `source(id)` an address and headers that take `Range`, `bytes(id)` |
 | Words | `models()`, `writeDown(id, { model, language })` |
-| Export | `export(project, { kind, draft, crf })` renders the saved file with the native engine, into the project's folder |
+| Export | `export(project, how)` renders the saved file with the native engine, into the project's folder |
 | Jobs | `job(n)`, `stop(n)` for the last two |
+| Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for the codecs the computer writes, `unpack(name, blob, sum)` puts footage out of a saved project into the folder |
 
 A timeline can only be saved when all files in it were named by the file on the disk or came from `findBy`, `choose` or `writeDown`. `save` answers `{ conflict }` when the file has changed since `mark`: load what it holds with `who`, and save again.
 
@@ -119,6 +120,18 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 - **`Draw.ahead(file, picture)`** in `web/draw` sends a picture to the graphics chip before a frame needs it.
 
 `web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.
+
+### The export by several hands
+
+`web/media/src/deliver.ts` writes what the page exports. It cuts the film into stretches, and helpers, each another one of `stage.js`, decode, draw and encode a stretch by themselves. It joins what comes back in order, copies what can be copied, and mixes the sound beside it. Two helpers keep a video chip busy, up to six work where the processor encodes, and where it has to draw too, the writer does it all itself, because several would wait for the same graphics. `slowUploads` in `web/draw/uploads.ts` tries with one picture whether pictures get to the graphics side sooner plane by plane. An MP4 goes on after a stop. `write.ts` stays for the proofs. `node web/app/tools/speed-export.mjs DIST` measures it.
+
+### Smaller copies without a computer behind the page
+
+`web/app/src/services/Lighter.ts` decides which videos need one and `stage/copier.ts` makes them, one at a time, never while something plays or is exported. They lie in the page's storage under `light/`, called by the footage's sum, with an empty `SUM.ok` beside each that's whole.
+
+### A project as one file
+
+`web/app/src/services/Bundle.ts` writes a zip with nothing pressed: `project.json`, `timeline.json`, `media/` and `files/`. Unpacked by anything, `scar render timeline.json` works. Opened by the page, footage is read where it lies in the file.
 
 ## web/words (speech to text on the device)
 

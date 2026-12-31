@@ -23,7 +23,7 @@ fn steps_to(v: std.json.Value, address: str) -> Vec<Step> fails { Stop } {
         let cut = p.find("[") catch { _ => p.len() }
         if cut < p.len() { name = "${p[0..cut]}"; rest = "${p[cut..p.len()]}" }
         if name == "" { fail misuse("$address isn't an address. Write an id and a setting, such as hook.out") }
-        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "words", "files", "clips", "layers", "audio", "tracks", "markers"].to_vec().contains(name)) {
+        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "words", "files", "bins", "clips", "layers", "audio", "tracks", "markers"].to_vec().contains(name)) {
             let known: Vec<str> = []
             let found = false
             for l in LISTS { if v.get_view(l) is .Some(q) { if q is .List { items } { for k in 0..items.len() {

@@ -184,10 +184,10 @@ export class Cutter {
       const main = pictures ? video : audio === "clips" ? "A1" : audio, t = under(main); if (t) { a = t.start; b = C.end(t) } else {
         const on = c.things.filter((x) => x.track === main), from = Math.max(0, ...on.map(C.end).filter((x) => x <= head)), to = Math.min(this.total, ...on.map((x) => x.start).filter((x) => x > head)); if (to > from && to > head) { a = from; b = to } else if (way !== "replace") return refuse("The playhead isn't on anything there. Put it on a clip or a gap, or set In and Out") }
     }
-    const news: Thing[] = []; let t = a
+    const news: Thing[] = []; let t = a, cant = ""
     known.forEach(({ b: x, f }, n) => {
       const still = f!.kind === "picture", long = still ? Infinity : f!.kind === "sound" ? f!.sound?.seconds ?? f!.seconds ?? 0 : f!.seconds ?? 0, from0 = x.in ?? 0, to0 = Math.min(x.out ?? long, long); let rate = still ? 0 : 1, from = still ? 0 : from0, len = still ? Math.round((x.seconds ?? 5) * fps) : Math.max(1, Math.floor((to0 - from0) * fps + 0.5))
-      if (way === "fill" && b !== undefined && !n) { len = b - a; if (!still) rate = clamp((to0 - from0) / (len / fps), 0.05, 20) }
+      if (way === "fill" && b !== undefined && !n) { len = b - a; if (!still) { rate = (to0 - from0) / (len / fps); if (rate < 0.05 || rate > 20) { cant = rate < 1 ? "That's too short to fill the place, even at a twentieth of its speed" : "That's too long to fit there, even 20 times as fast"; return } } }
       else if (way === "replace" && !n) {
         // The frame in the source viewer lies under the playhead, and what the file doesn't have stays away.
         const at = x.at ?? from0; if (b !== undefined) { from = still ? 0 : at - (head - a) / fps; len = b - a } else { a = t = head - Math.round((at - from0) * fps) } if (from < 0) { const miss = Math.ceil(-from * fps - 1e-6); from += miss / fps; t += miss; len -= miss } if (!still) len = Math.min(len, Math.floor((long - from) * fps + 1e-3))
@@ -199,7 +199,7 @@ export class Cutter {
       if (rings) { const track = audio === "clips" && (!shows || video !== "V1") ? "A?" : audio, link = shows && track !== "clips" ? `${x.src.replace(/^.*\//, "").replace(/\.\w+$/, "")}/${own}` : ""; news.push(C.made({ src: x.src, track, start: t, len, from, rate, long: f!.sound?.seconds ?? long, own, link, json: track === "clips" ? {} : shows ? { voice: true } : { ...x.json } }, fps)); if (link) { const p = news.findIndex((k) => k.own === own && !C.heard(k)); if (p >= 0) news[p] = { ...news[p]!, link, json: video === "V1" ? { ...news[p]!.json, volume: 0 } : news[p]!.json } } }
       t += len
     })
-    if (!news.length) return refuse("There's nothing in it to bring in"); const start = Math.min(...news.map((n) => n.start)), stop = Math.max(...news.map(C.end))
+    if (cant) return refuse(cant); if (!news.length) return refuse("There's nothing in it to bring in"); const start = Math.min(...news.map((n) => n.start)), stop = Math.max(...news.map(C.end))
     const free = (letter: "V" | "A", least: number) => { let k = least; for (const x of c.things) if (x.track[0] === letter && x.start < stop && C.end(x) > start) k = Math.max(k, C.place(x.track) + 1); return `${letter}${k}` }
     const roomy = (letter: "V" | "A", least: number) => { let k = least; while (this.isLocked(`${letter}${k}`) || c.things.some((x) => x.track === `${letter}${k}` && x.start < stop && C.end(x) > start)) k++; return `${letter}${k}` }
     let put = news.map((n) => n.track === "A?" ? { ...n, track: roomy("A", 1) } : n)
@@ -394,7 +394,8 @@ export class Cutter {
   // ---- In, Out and markers
   /** Sets In or Out, or takes them away. */
   unmark(side: Side | "both") { return this.set2(side, undefined) }
-  mark(side: Side) { return this.set2(side, this.frame) }
+  /** At the playhead, at another frame, or nowhere with null. */
+  mark(side: Side, f: number | null = this.frame) { return this.set2(side, f ?? undefined) }
   private set2(side: Side | "both", f: number | undefined) { const last = Math.max(0, this.total - 1); if (side !== "out") { this.in = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.out < this.in) this.out = undefined } if (side !== "in") { this.out = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.in > this.out) this.in = undefined } this.changed(); return true }
   markAround(all: ReadonlyArray<Thing>) { if (!all.length) return false; this.in = Math.min(...all.map((t) => t.start)); this.out = Math.max(...all.map(C.end)) - 1; this.changed(); return true }
   get markers(): ReadonlyArray<Marker> { return (this.d.view.doc.markers ?? []) as unknown as ReadonlyArray<Marker> }

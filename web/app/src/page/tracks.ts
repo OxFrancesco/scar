@@ -207,6 +207,11 @@ export class Tracks {
   }
   /** A key goes, and a line is as it was before anybody pulled it. */
   private plainly(h: Extract<Hit, { k: "line" }>) { return h.n !== undefined ? dropKey(h.item, h.n) : [...volume(h.item, 0), ...(h.item.levels.length ? [step.set(`${h.item.address}.levels`, null)] : [])] }
+  /** Shows where files would go that are held over a place on the screen, and says so. Without files, or beside the timeline, there's nothing to show any more. */
+  aimed(cx: number, cy: number, files?: ReadonlyArray<Bring>, insert = false): { readonly at: number; readonly video: string | undefined; readonly audio: string | undefined } | undefined {
+    const b = this.view.getBoundingClientRect(), p = { x: cx - b.left, y: cy - b.top }, w = files?.length && p.x >= 0 && p.y >= 0 && p.x <= b.width && p.y <= b.height ? this.where(p, files) : undefined, had = !!this.ghost
+    this.ghost = w && { track: w.video ?? w.audio ?? "V1", start: Math.round(w.at * this.fps), len: w.len, insert }; this.line = w?.line; if (w || had) { this.dirty = true; wake() } return w && { at: w.at, video: w.video, audio: w.audio }
+  }
   /** Where a file that's held over the timeline would go. */
   private where(p: { x: number; y: number }, all: ReadonlyArray<Bring>) {
     const k = this.k, len = all.reduce((n, b) => { const f = this.d.facts.get(b.src); return n + Math.max(1, Math.round(((f?.kind === "picture" ? b.seconds ?? 5 : (b.out ?? f?.seconds ?? f?.sound?.seconds ?? 5) - (b.in ?? 0))) * this.fps)) }, 0); let start = Math.max(0, Math.round(this.frameAt(p.x))); const s = this.snap([start, start + len], new Set()); if (s) start = Math.max(0, start + s.by)
@@ -276,7 +281,7 @@ export class Tracks {
       for (; i < on.length; i++) { const t = on[i]!; if (t.start > hi) break; const x = this.pos(t.start), n = t.len / fps * this.pps; if (n < 1.5 && x - drawn < 1 && !k.picked.has(t.key)) continue; drawn = x + n; if (!(held && t.picked)) this.drawThing(g, t, x, y, n, r.h, dim, on[i - 1]) }
       if (held) for (const t of on) if (t.picked) this.drawThing(g, t, this.pos(t.start), y, t.len / fps * this.pps, r.h, dim, undefined, true)
       const q = k.gap; if (q?.track === id) { g.fillStyle = ink("accent"); g.strokeStyle = ink("foreground"); g.lineWidth = 1.5; box(g, this.pos(q.start) + 1, y + 1, (q.end - q.start) / fps * this.pps - 2, r.h - 2, 6); g.fill(); g.stroke() }
-      const s = this.ghost; if (s?.track === id) { g.globalAlpha = 0.7; g.fillStyle = ink("accent"); g.strokeStyle = ink("foreground"); g.lineWidth = 1.5; box(g, this.pos(s.start) + 1, y + 1, s.len / fps * this.pps - 2, r.h - 2, 6); g.fill(); g.stroke(); g.globalAlpha = 1 }
+      const s = this.ghost; if (s?.track === id) { g.globalAlpha = 0.7; g.fillStyle = ink("accent"); g.strokeStyle = ink("foreground"); g.lineWidth = 1.5; box(g, this.pos(s.start) + 1, y + 1, s.len / fps * this.pps - 2, r.h - 2, 6); g.fill(); g.stroke(); g.globalAlpha = 1; g.fillStyle = ink("foreground"); g.font = `500 12px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillText(s.insert ? "Insert" : "Overwrite", Math.max(8, this.pos(s.start) + 8), y + r.h / 2 + 0.5, Math.max(1, s.len / fps * this.pps - 14)) }
     }
     g.restore(); this.drawRuler(g, w)
   }

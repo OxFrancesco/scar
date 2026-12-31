@@ -132,7 +132,7 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Ori
         play_all(mut f, plays, desk, n, fps)
         if progress && !f.plan {
             let k = scar.Native.add(count, 0, 1).to_u64() + 1
-            if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
+            if k * 100 / all != (k - 1) * 100 / all { std.sys.Stdio.eprintln("${k * 100 / all}%") }
         }
     }
     Origin { from: j.reuse() ?? nowhere().from, unkept: j.cache_problem(), uncopied: j.not_copied(), load: j.load() }
@@ -145,6 +145,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     let draft = took(mut options, "--draft")
     let fresh = took(mut options, "--no-cache")
     let progress = took(mut options, "--progress")
+    let (v, times) = delivered(mut options, v, dir)?
     for x in options { for k in ["--width", "--height", "--fps", "--duration", "--props", "--comp", "--port"] { if x == k || x.starts_with("$k=") { fail misuse("$verb takes size, fps and length from the timeline, not from $k") } } }
     if lower(out).ends_with(".gif") { fail misuse("$verb makes no GIFs. Render an mp4, then turn it into one: ffmpeg -i VIDEO.mp4 -filter_complex \"split[a][b];[a]palettegen[p];[b][p]paletteuse\" $out") }
     let begun = scar.Native.clock()
@@ -159,7 +160,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     if draft { for x in draft_options() { words.push(x.clone()) } }
     for x in options { words.push(x.clone()) }
     let asked = understood(words)?
-    let (s, warnings) = staged(v, dir, if draft { DRAFT_SCALE } else { 1.0 }, true)?
+    let (s, warnings) = staged(v, dir, times * if draft { DRAFT_SCALE } else { 1.0 }, true)?
     let made_from: Vec<str> = [timeline.clone()]
     for x in s.named { made_from.push(x.clone()) }
     for x in asked.named { made_from.push(x.clone()) }
@@ -196,8 +197,8 @@ fn do_still(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, std.sys.Host }
     let named = false
     for x in a { if x == "--image-format" || x.starts_with("--image-format=") { named = true } }
     if !named && !(end.len() > 1 && ["png", "jpg", "jpeg", "webp"].to_vec().contains(end[end.len() - 1])) { fail misuse("a still is a png, jpeg or webp, not ${a[2]}. Give the name one of those endings") }
-    let v = read_json(a[0])?
-    let (s, warnings) = staged(v, folder(a[0]), 1.0, true)?
+    let (v, times) = delivered(mut a, read_json(a[0])?, folder(a[0]))?
+    let (s, warnings) = staged(v, folder(a[0]), times, true)?
     let n = s.t.frame_at(at)?
     spare([a[2].clone()], made_of(a[0], s.named))?
     let new = aside(a[2])

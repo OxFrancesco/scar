@@ -58,8 +58,12 @@ try {
     const v = JSON.parse(film.text); v.layers[0].src = src
     await no(`a page can't write ${src.replace(root, "")} into a timeline to read it then`, raw("/api/projects/film.json", { ...mine, "if-match": film.mark }, "PUT", JSON.stringify(v)), 422)
     const w = JSON.parse(film.text); w.layers.push({ type: "html", box: "full", html: `<img src="${src}">` })
+    const b = JSON.parse(film.text); b.bins = [{ id: "master", files: { [src]: {} } }]
+    await no("nor into the media pool", raw("/api/projects/film.json", { ...mine, "if-match": film.mark }, "PUT", JSON.stringify(b)), 422)
     await no("nor inside of HTML", raw("/api/projects/film.json", { ...mine, "if-match": film.mark }, "PUT", JSON.stringify(w)), 422)
   }
+  for (const name of ["../out", "a/b", ".out", "-out", "a\nb"]) await no(`${JSON.stringify(name)} is no name for an export`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", name })), 422)
+  for (const how of [{ codec: "copy" }, { profile: "x --audio /etc/passwd" }, { crf: "1 2" , bitrate: 1 }, { width: 1e9, height: 2 }, { kind: "sh" }]) await no(`${JSON.stringify(how)} is no way to export`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", ...how })), 422)
   ok("the timeline is as it was", readFileSync(`${dir}/film.json`, "utf8") === film.text)
   const odd = await new Promise<string>((done) => { const s = connect(port, "127.0.0.1", () => s.write(`GET / HTTP/1.1\r\nHost: ${host}\r\nHost: evil.example\r\n\r\n`)); let t = ""; s.on("data", (d) => { t += d }); s.on("close", () => done(t)) })
   ok("two hosts in one request are none", odd.startsWith("HTTP/1.1 400"))

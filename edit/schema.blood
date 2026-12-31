@@ -19,6 +19,7 @@ const SCHEMA: str = r##"{
     "fonts": {"type": "object", "additionalProperties": {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": {"type": "string"}}]}, "description": "Names for font files: {\"Brand\": \"brand.ttf\"}, or by weight {\"Brand\": {\"400\": \"a.ttf\", \"700\": \"b.ttf\"}}."},
     "words": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Transcripts for editing by the words: {\"talk.mp4\": \"talk.json\"}. A recording whose captions are in the video doesn't need it."},
     "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/known"}, "description": "What the footage is, by the names that `src` uses. `scar files --note` writes it. With it a file is found under another name, and on another device."},
+    "bins": {"type": "array", "items": {"$ref": "#/$defs/bin"}, "description": "The editor's media pool: everything there is to work with, also what isn't in the video. Files of the video that no bin has lie in the first one, whose id is master."},
     "clips": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/clip"}, "description": "The picture and its sound, one clip after another, with hard cuts."},
     "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "description": "What lies over the clips. Later ones are on top."},
     "audio": {"type": "array", "items": {"$ref": "#/$defs/audio"}, "description": "Music, sound effects and recorded voice."},
@@ -34,6 +35,15 @@ const SCHEMA: str = r##"{
       "sum": {"type": "string", "description": "A sum over the content, as `scar files` makes it."},
       "size": {"type": "integer", "minimum": 0, "maximum": 9000000000000, "description": "In bytes."},
       "name": {"type": "string", "description": "What the file was called when it came in."}}},
+    "bin": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
+      "id": {"type": "string"},
+      "name": {"type": "string"},
+      "in": {"type": "string", "description": "The id of the bin it lies in. master when left out."},
+      "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/pooled"}, "description": "What's in it, by the names that `src` uses."}}},
+    "pooled": {"type": "object", "additionalProperties": false, "properties": {
+      "name": {"type": "string", "description": "What the editor calls it. The file's own name when left out."},
+      "in": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds into the file: the part that's marked for the next edit."},
+      "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400}}},
     "length": {"anyOf": [{"type": "number", "minimum": -20000, "maximum": 20000}, {"type": "string"}], "description": "Pixels, or a part of the video such as \"50%\"."},
     "spot": {"type": "array", "items": {"$ref": "#/$defs/part"}, "minItems": 2, "maxItems": 2, "description": "A point of the picture: 0 to 1 across, 0 to 1 down."},
     "four": {"type": "array", "items": {"$ref": "#/$defs/length"}, "minItems": 4, "maxItems": 4, "description": "Left, top, width and height."},
