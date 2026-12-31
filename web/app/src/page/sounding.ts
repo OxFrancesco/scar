@@ -60,6 +60,8 @@ export const chosenItem = (d: Desk): Item | undefined => {
 }
 export const choose = (d: Desk, i: Item) => d.select(i.kind === "clip" ? { kind: "clip", id: d.view.clips[i.index]!.id } : i.kind === "layer" ? { kind: "layer", id: d.view.layers[i.index]!.id } : { kind: "music", id: i.address })
 
+/** Which sound that is, for `Desk.begin`. */
+export const onlyOf = (i: Item | undefined) => i && ({ of: i.kind === "clip" ? "clips" : i.kind === "layer" ? "layers" : "audio", item: i.index } as const)
 /** What the keys give at a second of the video, in dB. */
 export const levelAt = (i: Item, t: number) => {
   const k = i.levels, s = t - i.zero; if (!k.length) return 0; if (s <= k[0]!.t) return k[0]!.db

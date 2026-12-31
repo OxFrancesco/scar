@@ -6,7 +6,7 @@ import { HUSH, tableOf, toDb, written } from "../../page/sounding.ts"
 import { fitCanvas, ink } from "../../page/timeline.ts"
 import { gain } from "../../page/view.ts"
 import { el } from "../kit.ts"
-import { type Seen, type State, type Tab, eqOf, jsonOf, meters, mix, mixes, nameOf, numbersOf, set } from "./state.ts"
+import { type Seen, type State, deskNow, type Tab, eqOf, jsonOf, meters, mix, mixes, nameOf, numbersOf, set } from "./state.ts"
 
 const TOP = 10, MARKS = [10, 0, -10, -20, -40]
 /** How high a level stands, 0 to 1. The steps get smaller further down, as on a real desk. */
@@ -37,14 +37,14 @@ const strip = (d: Desk, s: State, id: string, mixer: () => Mixer | undefined, op
   const arm = letter("R", "Record on", () => { s.armed = s.armed === id ? "" : id; s.tell() }), solo = letter("S", "Solo", () => mix(d, set(id, "solo", jsonOf(d, id).solo ? null : true))), mute = letter("M", "Mute", () => mix(d, set(id, "mute", jsonOf(d, id).mute ? null : true))), title = el("span", "name")
   const node = el("section", `strip${main ? " main" : ""}`, el("div", "", title, eq, dyn, pan, el("div", "letters", !main && id.startsWith("A") && arm, !main && solo, mute)), el("div", "", most, el("div", "level", marks, fader, meter), value)); node.dataset.track = id
   node.onpointerdown = () => { if (s.track !== id && !main) { s.track = id; s.tell() } }
-  let drawn = ""
+  let drawn = "", tall = 0; const size = new ResizeObserver(() => { tall = fader.clientHeight; show() }); size.observe(fader)
   const show = () => {
-    const n = numbersOf(tableOf(d), id); if (!n) return; const j = jsonOf(d, id), who = name(); title.textContent = who; node.ariaLabel = who; node.ariaCurrent = String(s.track === id)
-    db = Math.max(HUSH, toDb(gain(j.volume, 1))); p = n[1]!; knob.style.transform = `translateY(${-height(db) * (fader.clientHeight || 1)}px)`; fader.ariaLabel = `Volume of ${who}`; fader.ariaValueNow = db.toFixed(1); fader.ariaValueText = `${said(db)} dB`; if (document.activeElement !== value) value.value = said(db); value.ariaLabel = `Volume of ${who} in dB`
+    const n = numbersOf(deskNow(d), id); if (!n) return; const j = jsonOf(d, id), who = name(); title.textContent = who; node.ariaLabel = who; node.ariaCurrent = String(s.track === id)
+    db = Math.max(HUSH, toDb(gain(j.volume, 1))); p = n[1]!; knob.style.transform = `translateY(${-height(db) * tall}px)`; fader.ariaLabel = `Volume of ${who}`; fader.ariaValueNow = db.toFixed(1); fader.ariaValueText = `${said(db)} dB`; if (document.activeElement !== value) value.value = said(db); value.ariaLabel = `Volume of ${who} in dB`
     dot.style.transform = `translateX(${p * 18}px)`; side.textContent = panned(p); pan.ariaLabel = `Pan of ${who}`; pan.ariaValueNow = p.toFixed(2); pan.ariaValueMin = "-1"; pan.ariaValueMax = "1"; pan.ariaValueText = panned(p)
     for (const [b, on, what] of [[arm, s.armed === id, "Record on"], [solo, !!j.solo, "Solo"], [mute, !!j.mute, "Mute"]] as const) { b.ariaPressed = String(on); b.ariaLabel = `${what} ${who}` }
     eq.ariaLabel = `Equaliser of ${who}`; dyn.ariaLabel = `Dynamics of ${who}`; eq.classList.toggle("on", n[3] !== 0); dyn.classList.toggle("on", n[34] !== 0 || n[40] !== 0 || n[44] !== 0 || n[51] !== 0)
-    const m = mixer(), key = `${[...eqOf(n)].join()} ${!!m} ${ink("foreground")} ${curve.clientWidth}`; if (key === drawn) return; drawn = key
+    const m = mixer(), key = `${[...eqOf(n)].join()} ${!!m} ${ink("foreground")} ${tall}`; if (key === drawn) return; drawn = key
     const { g, w, h } = fitCanvas(curve); if (!w) { drawn = ""; return } g.strokeStyle = ink("border"); g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke(); if (!m || !n[3]) return
     const c = m.curve(eqOf(n), FREQS); g.strokeStyle = ink("foreground"); g.lineWidth = 1.5; g.beginPath(); c.forEach((v, i) => { const x = i / (c.length - 1) * w, y = clamp(h / 2 - v / 20 * h / 2, 1, h - 1); if (i) g.lineTo(x, y); else g.moveTo(x, y) }); g.stroke()
   }

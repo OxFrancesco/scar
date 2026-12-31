@@ -20,7 +20,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 let theme: Record<string, string> = {};
 export function readTheme() {
   const c = getComputedStyle(document.documentElement);
-  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "card", "popover", "overlay"]) theme[k] = c.getPropertyValue("--" + k).trim();
+  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "card", "popover", "overlay", "destructive"]) theme[k] = c.getPropertyValue("--" + k).trim();
   wake();
 }
 export const ink = (k: string) => theme[k] ?? "";

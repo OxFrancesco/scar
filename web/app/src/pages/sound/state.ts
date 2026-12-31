@@ -3,7 +3,7 @@ import { type MixingDesk, type Step, step } from "../../../../core/core.ts"
 import { EQ, EQ_SIZE, LOOKS, LOUD, STRIP } from "../../../../core/mixer.ts"
 import type { Desk } from "../../page/desk.ts"
 import { loop, wake } from "../../page/feel.ts"
-import { tableOf } from "../../page/sounding.ts"
+import { chosenItem, onlyOf, tableOf } from "../../page/sounding.ts"
 import type { Json } from "../../page/view.ts"
 import type { Hand } from "../kit.ts"
 
@@ -15,17 +15,33 @@ export const stateOf = (d: Desk): State => {
   states.set(d, s = { track: "", armed: "", open: null, tall: 76, tell: () => { for (const f of [...ears]) f(); wake() }, on: (f) => { ears.add(f); return () => void ears.delete(f) } }); return s
 }
 
-/** Ties a control to the mixing desk: it's heard while it's held, and playing goes on. */
-export const mixes = <A>(d: Desk, steps: (v: A) => ReadonlyArray<Step>): Hand<A> => held(d, "mix", steps)
-/** The same for a setting of a clip or another sound by itself. */
-export const sounds = <A>(d: Desk, steps: (v: A) => ReadonlyArray<Step>): Hand<A> => held(d, "sound", steps)
-const held = <A>(d: Desk, how: "mix" | "sound", steps: (v: A) => ReadonlyArray<Step>): Hand<A> => ({
-  live: (v) => { const all = steps(v); if (!all.length) return; if (!d.busy) d.begin(how); d.live(all) }, done: () => { if (d.busy) d.commit() },
+/** A strip that's being turned. The timeline gets it once it's let go, because reading a long one again for every step of a hand would take too long. */
+const turned = new WeakMap<Desk, { readonly id: string; json: Json; numbers: Float64Array; readonly steps: Map<string, Step> }>()
+/** The desk's numbers as they're heard now. */
+export const deskNow = (d: Desk): MixingDesk => {
+  const t = tableOf(d), h = turned.get(d), i = h ? t.strips.indexOf(h.id) : -1; if (!h || i < 0) return t
+  const numbers = t.numbers.slice(), heard = numbers[i * STRIP + 2]!; numbers.set(h.numbers, i * STRIP); numbers[i * STRIP + 2] = heard; return { ...t, numbers }
+}
+/** Ties a control to the mixing desk: it's heard while it's held, and playing goes on. The steps come from `set`. */
+export const mixes = <A>(d: Desk, steps: (v: A) => ReadonlyArray<Step>): Hand<A> => ({
+  live: (v) => {
+    for (const s of steps(v)) {
+      const [, id, key] = /^tracks\[([^\]]+)\]\.(\w+)$/.exec(s[1]!) ?? []; if (!id || !key) continue
+      const had = turned.get(d), h = had?.id === id ? had : { id, json: { id, ...jsonOf(d, id) }, numbers: new Float64Array(), steps: new Map<string, Step>() }, value = JSON.parse(s[2]!) as unknown, { [key]: _, ...rest } = h.json, json = value === null ? rest : { ...rest, [key]: value }, numbers = d.core.strip(json)
+      if (!numbers) continue; h.json = json; h.numbers = numbers; h.steps.set(key, s); turned.set(d, h)
+    }
+    d.player.turn(deskNow(d).numbers); stateOf(d).tell()
+  },
+  done: () => { const h = turned.get(d); turned.delete(d); if (!h?.steps.size) return; d.begin("mix"); d.live([...h.steps.values()]); d.commit() },
+})
+/** For a setting of a clip or another sound by itself. */
+export const sounds = <A>(d: Desk, steps: (v: A) => ReadonlyArray<Step>): Hand<A> => ({
+  live: (v) => { const all = steps(v); if (!all.length) return; if (!d.busy) d.begin("sound", onlyOf(chosenItem(d))); d.live(all) }, done: () => { if (d.busy) d.commit() },
 })
 /** One change of the desk that's over at once, such as a press on Mute. */
 export const mix = (d: Desk, ...steps: ReadonlyArray<Step>) => { const h = mixes<void>(d, () => steps); h.live(); h.done() }
 
-export const jsonOf = (d: Desk, id: string): Json => ((d.view.doc as unknown as { tracks?: ReadonlyArray<Json> }).tracks ?? []).find((t) => t.id === id) ?? {}
+export const jsonOf = (d: Desk, id: string): Json => { const h = turned.get(d); return h?.id === id ? h.json : ((d.view.doc as unknown as { tracks?: ReadonlyArray<Json> }).tracks ?? []).find((t) => t.id === id) ?? {} }
 export const set = (id: string, setting: string, value: unknown): Step => step.set(`tracks[${id}].${setting}`, value)
 const NAMES: Record<string, string> = { clips: "Clips", main: "Main" }
 export const nameOf = (d: Desk, id: string) => { const n = jsonOf(d, id).name; return typeof n === "string" && n ? n : NAMES[id] ?? id }

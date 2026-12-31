@@ -8,7 +8,7 @@ import { box, fitCanvas, ink } from "../../page/timeline.ts"
 import type { Json } from "../../page/view.ts"
 import { button, choose, el, menu, number, toggle } from "../kit.ts"
 import { FREQS } from "./strips.ts"
-import { type State, type Tab, eqOf, jsonOf, meters, mixes, nameOf, numbersOf, set } from "./state.ts"
+import { type State, deskNow, type Tab, eqOf, jsonOf, meters, mixes, nameOf, numbersOf, set } from "./state.ts"
 
 type Kind = "bell" | "low-shelf" | "high-shelf" | "notch" | "high-pass" | "low-pass"
 interface Band { readonly on?: boolean; readonly type: Kind; readonly freq: number; readonly gain?: number; readonly q?: number; readonly slope?: number }
@@ -41,7 +41,7 @@ const equaliser = (d: Desk, id: string, mixer: () => Mixer | undefined, body: HT
   })
   body.append(cv, el("div", "bands", ...cells.map((c) => c.node)))
   const bins = new Float32Array(2048), draw = () => {
-    const { g, w, h } = fitCanvas(cv); if (!w) return d.player.on; const n = numbersOf(tableOf(d), id), m = mixer(); g.lineWidth = 1; g.font = '500 10px "IBM Plex Mono", monospace'; g.textBaseline = "alphabetic"
+    const { g, w, h } = fitCanvas(cv); if (!w) return d.player.on; const n = numbersOf(deskNow(d), id), m = mixer(); g.lineWidth = 1; g.font = '500 10px "IBM Plex Mono", monospace'; g.textBaseline = "alphabetic"
     for (const hz of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { const x = Math.round(xOf(hz) * w) + 0.5; g.strokeStyle = ink("border"); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillStyle = ink("meta-foreground"); g.textAlign = "left"; g.fillText(hz < 1000 ? String(hz) : `${hz / 1000}k`, x + 4, h - 5) }
     for (const db of [-12, 0, 12]) { const y = Math.round(h / 2 - db / SPAN * h / 2) + 0.5; g.strokeStyle = ink(db ? "border" : "input"); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); if (db) { g.textAlign = "right"; g.fillText(`${db > 0 ? "+" : ""}${db}`, w - 5, y - 4) } }
     if (d.player.pitches(bins)) { const each = (d.player.sound?.sampleRate ?? 48000) / 2 / bins.length; g.beginPath(); g.moveTo(0, h); for (let x = 0; x <= w; x += 2) { const a = hzAt(x / w) / each, b = Math.max(a + 1, hzAt((x + 2) / w) / each); let v = -100; for (let i = Math.floor(a); i < b && i < bins.length; i++) if (bins[i]! > v) v = bins[i]!; g.lineTo(x, h - clamp((v + 100) / 90, 0, 1) * h) } g.lineTo(w, h); g.closePath(); g.fillStyle = ink("muted-foreground"); g.globalAlpha = 0.22; g.fill(); g.globalAlpha = 1 }
@@ -80,10 +80,10 @@ export const deskWindow = (d: Desk, s: State, mixer: () => Mixer | undefined) =>
   const shut = () => { s.open = null; s.tell() }, keys = (e: KeyboardEvent) => { if (e.key === "Escape" && node && !(e.target as HTMLElement).closest?.("input, select")) { e.stopImmediatePropagation(); shut() } }
   const sync = () => {
     const key = s.open ? `${s.open.strip} ${s.open.tab}` : ""; if (key === had) { show(); return } had = key; off(); off = () => {}; show = () => {}; const was = node; node = undefined; was?.remove(); if (!s.open) return
-    const { strip: id, tab } = s.open; if (!numbersOf(tableOf(d), id)) { s.open = null; had = ""; return }
+    const { strip: id, tab } = s.open; if (!numbersOf(deskNow(d), id)) { s.open = null; had = ""; return }
     const body = el("div", "inside"), tabs = choose<Tab>("Part", [["eq", "Equaliser"], ["dynamics", "Dynamics"]], { live: (t) => { s.open = { strip: id, tab: t }; s.tell() }, done: () => {} }); tabs.set(tab)
     const top = el("header", "", el("b", "", nameOf(d, id)), tabs.el), n = node = el("div", "desk-window", top, body); n.role = "dialog"; n.ariaLabel = nameOf(d, id); document.body.append(n)
-    if (tab === "eq") { const on = toggle("On", mixes<boolean>(d, (v) => { const { on: _, ...rest } = (jsonOf(d, id).eq ?? {}) as Json; return [set(id, "eq", v ? { ...rest, bands: rest.bands ?? START } : { on: false, ...rest })] })), reset = button("Reset", () => { const h = mixes<void>(d, () => [set(id, "eq", null)]); h.live(); h.done() }); top.append(on.el, reset); const e = equaliser(d, id, mixer, body); off = e.off; show = () => { on.set(numbersOf(tableOf(d), id)?.[3] === 1); e.show() } }
+    if (tab === "eq") { const on = toggle("On", mixes<boolean>(d, (v) => { const { on: _, ...rest } = (jsonOf(d, id).eq ?? {}) as Json; return [set(id, "eq", v ? { ...rest, bands: rest.bands ?? START } : { on: false, ...rest })] })), reset = button("Reset", () => { const h = mixes<void>(d, () => [set(id, "eq", null)]); h.live(); h.done() }); top.append(on.el, reset); const e = equaliser(d, id, mixer, body); off = e.off; show = () => { on.set(numbersOf(deskNow(d), id)?.[3] === 1); e.show() } }
     else { const y = dynamics(d, id, body); off = y.off; show = y.show }
     top.append(button("Close", shut, { icon: "close", only: true })); show()
     const put = (x: number, y: number) => { place = { x: clamp(x, 8, Math.max(8, innerWidth - n.offsetWidth - 8)), y: clamp(y, 8, Math.max(8, innerHeight - n.offsetHeight - 8)) }; n.style.transform = `translate(${place.x}px, ${place.y}px)` }

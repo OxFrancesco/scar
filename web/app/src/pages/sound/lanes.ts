@@ -3,7 +3,7 @@
 import { step, type Step } from "../../../../core/core.ts"
 import type { Desk } from "../../page/desk.ts"
 import { Glide, buzz, clamp, loop, wake } from "../../page/feel.ts"
-import { type Item, addKey, choose, chosenItem, dbAt, drawLine, drawWave, dropKey, fadeAt, itemsOf, lineY, moveKey, pull, tableOf, toDb } from "../../page/sounding.ts"
+import { type Item, addKey, choose, chosenItem, dbAt, drawLine, drawWave, dropKey, fadeAt, itemsOf, lineY, moveKey, onlyOf, pull, tableOf, toDb } from "../../page/sounding.ts"
 import { box, fitCanvas, ink } from "../../page/timeline.ts"
 import { gain } from "../../page/view.ts"
 import { button, el, icon } from "../kit.ts"
@@ -65,7 +65,7 @@ export class Lanes {
   private static readonly CURSOR: Record<Grip["k"], string> = { key: "move", up: "ew-resize", down: "ew-resize", upbend: "ns-resize", downbend: "ns-resize", line: "ns-resize", in: "ew-resize", out: "ew-resize", body: "default", none: "grab" }
   private touch() {
     const cv = this.cv, d = this.d; let g: Grip = { k: "none", strip: -1 }, x0 = 0, y0 = 0, now0 = 0, mode: "" | "wait" | "pan" | "held" = "", speed: Array<{ t: number; x: number }> = [], track = ""
-    const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }, live = (steps: ReadonlyArray<Step>) => { if (!steps.length) return; if (!d.busy) d.begin("sound"); d.live(steps) }
+    const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }, live = (steps: ReadonlyArray<Step>) => { if (!steps.length) return; if (!d.busy) d.begin("sound", onlyOf(chosenItem(d))); d.live(steps) }
     cv.onpointerdown = (e) => {
       if (e.button) return; cv.setPointerCapture(e.pointerId); const p = at(e); x0 = p.x; y0 = p.y; g = this.hit(p.x, p.y); mode = "wait"; now0 = d.now; speed = [{ t: performance.now(), x: p.x }]
       if (g.k !== "none") { track = g.item.track; if (chosenItem(d)?.key !== g.item.key) choose(d, g.item); if (this.s.track !== track) { this.s.track = track; this.s.tell() } if (g.k === "line" && e.altKey) { const t = this.at(p.x), steps = addKey(g.item, t); if (steps.length) { live(steps); buzz(6); const i = chosenItem(d), n = i?.levels.findIndex((k) => Math.abs(k.t + i.zero - t) < 0.02) ?? -1; if (i && n >= 0) { g = { k: "key", item: i, n }; mode = "held" } } } }

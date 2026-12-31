@@ -166,7 +166,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     spare([out.clone(), apart.clone()], made_from)?
     let scale = asked.scale
     let r = Range { from: asked.from, to: std.num.min(asked.to ?? s.t.frames, s.t.frames) }
-    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r, asked.keep, false) catch { e => fail no(e) } }
+    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r, asked.keep, false, .None) catch { e => fail no(e) } }
     let sound = plays.len() > 0
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from

@@ -31,7 +31,12 @@ fn Voice.level(a: Voice, t: f64) -> f64 {
     let n = a.keys.len()
     if n == 0 { return 1.0 }
     let db = a.keys[n - 1].db
-    if t <= a.keys[0].t { db = a.keys[0].db } else { for i in 1..n { if t < a.keys[i].t { let (p, q) = (a.keys[i - 1], a.keys[i]); db = p.db + (q.db - p.db) * (t - p.t) / (q.t - p.t); break } } }
+    if t <= a.keys[0].t { db = a.keys[0].db } else if t < a.keys[n - 1].t {
+        let (lo, hi) = (0u64, n - 1)
+        while hi - lo > 1 { let m = (lo + hi) / 2; if t < a.keys[m].t { hi = m } else { lo = m } }
+        let (p, q) = (a.keys[lo], a.keys[hi])
+        db = p.db + (q.db - p.db) * (t - p.t) / (q.t - p.t)
+    }
     if db <= HUSH { 0.0 } else { std.f64.pow(10.0, db / 20.0) }
 }
 /// `x` on its way from 0 to 1, bent.

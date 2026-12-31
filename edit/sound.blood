@@ -19,7 +19,8 @@ fn unit(x: f64) -> f64 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x }
 fn fades(t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { unit(t / up) } else { 1.0 }) * (if down > 0.0 { unit((long - t) / down) } else { 1.0 }) }
 
 /// `keep` is the folder of the cache, or empty. With `all`, sounds on tracks that are muted are there too, because a page lets them be heard again at once.
-fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool) -> Vec<Play> needs { scar.Native, Probe } fails { scar.Refused } {
+/// `only` leaves out what isn't of that kind, or of the clips' and not that one of its list, as `Play.of` and `Play.item` count.
+fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool, only: Option<(u64, u64)>) -> Vec<Play> needs { scar.Native, Probe } fails { scar.Refused } {
     let o: Vec<Play> = []
     let fps = t.fps.to_f64()
     for i in 0..t.clips.len() {
@@ -49,6 +50,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
     }
     for i in 0..t.layers.len() {
         let l = t.layers[i]
+        if !wanted_sound(only, 1, i) { continue }
         let .Some(k) = l.file else { continue }
         if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first || !all && !t.hears(l.strip) { continue }
         let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false, route: l.voice.route(l.strip), of: 1, item: i }
@@ -57,9 +59,10 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
         for n in 0..p.frames + 1 { p.gains.push(l.gain * l.voice.fades(n.to_f64() / fps, l.end - l.start, up, down) * l.voice.level(n.to_f64() / fps)) }
         o.push(move p)
     }
-    let speech = t.speech(files, o, keep)?
+    let speech = if only is .Some(x) { if x.0 == 2 && x.1 < t.tracks.len() && t.tracks[x.1].duck is .Some(_) { t.speech(files, o, keep)? } else { [] } } else { t.speech(files, o, keep)? }
     for j in 0..t.tracks.len() {
         let q = t.tracks[j]
+        if !wanted_sound(only, 2, j) { continue }
         if !all && !t.hears(q.strip) { continue }
         let first = std.f64.floor(q.start * fps + 0.5).to_u64()
         let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
@@ -81,10 +84,11 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
     }
     let kept: Vec<Play> = []
     for p in o {
-        if !all && !t.hears(p.route.track) { continue }
+        if !all && !t.hears(p.route.track) || !wanted_sound(only, p.of, p.item) { continue }
         if p.within(r, fps) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
     kept
 }
+fn wanted_sound(only: Option<(u64, u64)>, of: u64, item: u64) -> bool { if only is .Some(x) { x.0 == of && (of == 0 || x.1 == item) } else { true } }
 /// Whether `q` is simply more of the same recording, as after a split.
 fn Play.goes_on(p: Play, q: Play, fps: f64) -> bool { p.clip && p.path == q.path && p.route.pan == q.route.pan && p.route.clean == q.route.clean && p.route.tone == q.route.tone && p.rate == q.rate && p.first + p.frames == q.first && std.f64.abs(p.at + p.frames.to_f64() / fps * p.rate - q.at) < 0.0015 }
 

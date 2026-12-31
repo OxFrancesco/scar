@@ -90,6 +90,8 @@ export class Player {
     const x = await Effect.runPromise(this.ears.ask("dry", { first: at, count, rate: RATE })); if (run !== this.run || take !== this.take) return
     this.tell({ block: { run, take, at, count, x } }, [x.buffer as ArrayBuffer])
   }
+  /** Turns the desk, which is heard at once. */
+  turn(numbers: Float64Array) { if (this.on) this.tell({ numbers }) }
   /** Something about the sound changed while it plays. A desk that's turned is heard at once, and with `all` the sounds themselves are laid out anew. */
   change(plays: Plays, all: boolean) {
     if (!this.on) return

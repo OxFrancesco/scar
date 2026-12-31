@@ -14,6 +14,8 @@ export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly ki
 export type News = "edit" | "live" | "sel" | "files" | "open" | "time"
 export interface Bitmaps { readonly a: ImageBitmap | null; readonly b: ImageBitmap | null; readonly active: 0 | 1 }
 
+/** Which sound a change is about. */
+export interface Only { readonly of: "clips" | "layers" | "audio"; readonly item: number }
 export class Desk {
   view!: View
   sel: Sel = null
@@ -102,7 +104,13 @@ export class Desk {
     void this.player.play(this.now, this.view.seconds, this.plays()); this.tell("sel")
   }
   /** Everything that's heard, for the worker for sound. */
-  plays(): Plays { return { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps, numbers: this.core.desk().numbers } }
+  plays(): Plays { return this.sounding = { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps, numbers: this.core.desk().numbers } }
+  private sounding: Plays | undefined
+  /** The same after a change to one sound alone. The others stay as they were, unless they make room for the clips. */
+  private playsOf(only: Only | undefined): Plays {
+    const had = this.sounding; if (!only || !had || only.of === "clips" && (this.view.doc.audio ?? []).some((a) => a.duck) || had.files.join() !== this.core.answer?.files.join()) return this.plays()
+    return this.sounding = { ...had, plays: [...had.plays.filter((p) => p.of !== only.of || only.of !== "clips" && p.item !== only.item), ...this.core.sounds(only)], numbers: this.core.desk().numbers }
+  }
   get time() { return clamp(this.now, 0, this.view.seconds) }
 
   // ---- what's chosen
@@ -147,16 +155,16 @@ export class Desk {
     this.check(); this.tell("edit"); return true
   }
   /** What changes while it plays on: only the mixing desk, or the sounds too. */
-  private keeps: "" | "mix" | "sound" = ""; private told = 0; private lately = false
+  private only: Only | undefined; private keeps: "" | "mix" | "sound" = ""; private told = 0; private lately = false
   /** Lets the change be heard, the newest one some thirty times a second. */
   private hears() {
     if (!this.player.on || !this.keeps) return
     const all = this.keeps === "sound", wait = this.told + (all ? 90 : 25) - performance.now(); if (this.lately) return
-    const go = () => { this.lately = false; this.told = performance.now(); if (this.player.on) this.player.change(all ? this.plays() : { plays: [], files: [], fps: this.view.fps, numbers: this.core.desk().numbers }, all) }
+    const go = () => { this.lately = false; this.told = performance.now(); if (this.player.on) this.player.change(all ? this.playsOf(this.only) : { plays: [], files: [], fps: this.view.fps, numbers: this.core.desk().numbers }, all) }
     if (wait <= 0) go(); else { this.lately = true; setTimeout(go, wait) }
   }
   /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on. `live` makes the next one, `commit` lets go. */
-  begin(while_?: "mix" | "sound") { this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  begin(while_?: "mix" | "sound", only?: Only) { this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
     if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false
