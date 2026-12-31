@@ -35,7 +35,7 @@ export type Opened = { readonly open: string } | { readonly gathering: Gathering
 export const STYLES: ReadonlyArray<Json> = [{ color: "#ffffffd9", active: "#ffffff", shadow: 24 }, { color: "#ffffff", active: "#ffd84a", outline: 8, weight: 800 }, { color: "#ffffff", active: "#1d1c1a", plate: "#e8654f" }]
 const TEXTS = /\.(json|srt|vtt)$/i, base = (n: string) => n.replace(/^.*[\\/]/, ""), stem = (n: string) => base(n).replace(/\.\w+$/, "")
 
-interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project; readonly release: () => void; asks: ReadonlyArray<Ref> }
+interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project; readonly release: () => void; asks: ReadonlyArray<Ref>; /** Aborted once it's closed. */ readonly over: AbortController }
 interface Shape {
   readonly facts: Stream.Stream<Facts>
   readonly now: () => { readonly desk: Desk; readonly smalls: Smalls } | undefined
@@ -130,7 +130,9 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
      *  itself is shown. */
     const lighten = (o: Open, name: string, ref: Ref, f: FileFacts) => Effect.gen(function* () {
       if (f.kind !== "video" || Math.min(f.width ?? 0, f.height ?? 0) <= 1088 || !footage.light) return
-      const small = yield* footage.light(ref); if (!small || open !== o || !o.project.files[name]) return
+      const small = yield* footage.light(ref, o.over.signal)
+      // Meanwhile another file may have come under the same name.
+      if (!small || open !== o || o.project.files[name]?.ref.sum !== ref.sum) return
       yield* stage.pictures.ask("light", { name, file: small })
     }).pipe(Effect.ignore)
     const applyExternal = Effect.fnUntraced(function* (o: Open, next: Project) {
@@ -160,12 +162,12 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>, initialSave = true) {
       yield* closeNow
-      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), o: Open = { desk, smalls, project, asks, release: () => {} }
+      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) } for (const n of missing) desk.missing.add(n)
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
       const off = desk.on((k) => { if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       let watcher: Fiber.Fiber<void, never> | undefined
-      seen.desk = desk; open = { ...o, release: () => { if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
+      seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
       for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n)) yield* Effect.forkDetach(lighten(mine, n, u.ref, u.facts))
       if (projects.watch) watcher = yield* Effect.forkDetach(projects.watch(project.id).pipe(Stream.runForEach((next) => applyExternal(mine, next)), Effect.ignore))

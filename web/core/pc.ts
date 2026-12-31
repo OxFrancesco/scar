@@ -90,7 +90,7 @@ export class Pc {
   async writeDown(file: number, how: { readonly model?: string; readonly language?: string } = {}) { return (await this.json<{ job: number }>("POST", "words", { id: file, ...how })).job }
   /** A smaller copy of a large video, for looking at while editing. Nothing when there can't be one. The first time it has to be made, which takes a while. */
   async light(file: number, signal?: AbortSignal): Promise<PcFile | undefined> {
-    const rest = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const rest = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); signal?.addEventListener("abort", () => { clearTimeout(t); r() }, { once: true }) })
     for (;;) {
       if (signal?.aborted) return undefined
       const a = await this.json<{ file: PcFile } | { busy: true } | { job: number }>("POST", "light", { id: file }, signal)

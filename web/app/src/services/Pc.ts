@@ -165,7 +165,7 @@ export const PcLayers = (pc: Pc) => {
       const bytes = await pc.bytes(hit.id)
       return { kind: "file", bytes }
     }, `Couldn't read ${name}`),
-    light: (ref) => Effect.promise(async (signal) => {
+    light: (ref, signal) => Effect.promise(async () => {
       const f = ref.sum ? bySum.get(ref.sum) : undefined; if (!f) return undefined
       // Without one the video itself is shown, as before.
       const got = await pc.light(f.id, signal).catch(() => undefined); return got && mediaOf(got)

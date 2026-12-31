@@ -22,8 +22,9 @@ extern service Door {
 
 /// A request. `match_` is the mark somebody last saw of what they want to change.
 struct Request { id: i64, method: str, target: str, host: str, origin: str, key: str, range: str, match_: str, site: str, type: str, long: u64 }
-/// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it.
-struct Allowed { real: str, src: str }
+/// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it. `small` is a smaller copy,
+/// which no timeline may name.
+struct Allowed { real: str, src: str, small: bool = false }
 /// Something that runs beside: `kind` is export, words, light or choose. `ask` waits for its end, and `done` is the answer once it's over.
 struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str }
 /// A page that wants to know when a timeline changes.
@@ -33,7 +34,7 @@ struct Pc { dir: str, one: str, port: u32, key: str, root: str, app: str, files:
 
 fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 fn mark_of(path: str) -> u64 needs { Door } { let p = bytes(path); Door.mark(p.view_of()) }
-fn start(words: Vec<str>, whole: bool) -> i32 needs { Door } { let w = bytes(std.text.join(words, "\n")); Door.run(w.view_of(), if whole { 1 } else { 0 }) }
+fn start(words: Vec<str>, whole: bool) -> i32 needs { Door } { let b = std.bytes.Bytes.new(); for w in words { b.push_str(w); b.push_byte(0) }; Door.run(b.view_of(), if whole { 1 } else { 0 }) }
 /// How a timeline in `dir` names a file: from there when it lies inside, and with its whole path otherwise.
 fn named_from(dir: str, real: str) -> str { if real.starts_with("$dir/") { "${real[dir.len() + 1..]}" } else { real.clone() } }
 
@@ -253,6 +254,7 @@ fn Pc.allow(mut p: Pc, path: str, src: str) -> Option<u64> needs { std.sys.Fs } 
     p.files.push(Allowed { real, src: src.clone() })
     .Some(p.files.len() - 1)
 }
+fn Pc.allow_small(mut p: Pc, path: str) -> Option<u64> needs { std.sys.Fs } { let i = p.allow(path, path)?; p.files[i].small = true; .Some(i) }
 /// What the page learns about a file. `facts` is what `scar probe` says of footage.
 fn Pc.told(p: Pc, i: u64, facts: bool) -> str needs { Door, Probe, std.sys.Fs } {
     let f = p.files[i]
@@ -277,7 +279,7 @@ fn Pc.open_project(mut p: Pc, a: Request, at: str) needs { Probe, Door, std.sys.
 fn Pc.may_name(p: Pc, path: str, before: Vec<str>) -> bool needs { std.sys.Fs } {
     if before.contains(path) { return true }
     let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
-    for f in p.files { if f.real == real { return true } }
+    for f in p.files { if f.real == real && !f.small { return true } }
     for x in before { if (std.sys.Fs.resolve(x) catch { _ => "" }) == real { return true } }
     is_font_here(real)
 }
@@ -352,7 +354,7 @@ fn Pc.find(mut p: Pc, a: Request, v: std.json.Value) needs { Door, Probe, std.sy
     let ok = is_font_here(std.sys.Fs.resolve(path) catch { _ => path.clone() })
     let project = text(v, "project")
     if !ok && project != "" { let at = p.project(project)?; if std.sys.Fs.exists(at) catch { _ => false } { let (d, _) = load(read_json(at)?, p.dir); for f in d.files { if f.name == name && f.why == "" { path = f.path.clone() } }; ok = d.named.contains(path) } }
-    for f in p.files { if f.src == name { ok = true; path = f.real.clone() } }
+    for f in p.files { if f.src == name && !f.small { ok = true; path = f.real.clone() } }
     if ok { if p.allow(path, name) is .Some(i) { give_json(a, p.told(i, true)); return } }
     sorry(a, "404 Not Found", "there's no file at $path that this timeline names")
 }
@@ -456,9 +458,12 @@ fn Pc.light(mut p: Pc, a: Request, v: std.json.Value) needs { Door, Probe, std.s
     // One that lies there already goes through the same program the first time, which notes that it was used.
     let asked = false
     for t in p.tasks { if t.kind == "light" && t.out == out && t.done != "" { asked = true } }
-    if asked && (std.sys.Fs.exists(out) catch { _ => false }) { if p.allow(out, out) is .Some(k) { give_json(a, "{\"file\":${p.told(k, false)}}"); return } }
+    if asked && (std.sys.Fs.exists(out) catch { _ => false }) { if p.allow_small(out) is .Some(k) { give_json(a, "{\"file\":${p.told(k, false)}}"); return } }
     for k in 0..p.tasks.len() { if p.tasks[k].kind == "light" && p.tasks[k].done == "" { give_json(a, if p.tasks[k].out == out { "{\"job\":$k}" } else { "{\"busy\":true}" }); return } }
-    let j = start(["bash", "${p.root}/tools/light.sh", f.real.clone(), out.clone()], true)
+    // Those that a page here has already aren't thrown away to make room.
+    let words: Vec<str> = ["bash", "${p.root}/tools/light.sh", f.real.clone(), out.clone()]
+    for x in p.files { if x.small && x.real != out && words.len() < 60 { words.push(x.real.clone()) } }
+    let j = start(words, true)
     if j < 0 { fail stop("a smaller copy can't be made") }
     p.tasks.push(Task { job: j, kind: "light", out, src: f.src.clone(), model: "", ask: .None, done: "" })
     give_json(a, "{\"job\":${p.tasks.len() - 1}}")
@@ -484,7 +489,7 @@ fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { Door, Probe, std.sys.
         return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(if tail == "" { "the export ended with code ${s[2]}" } else { "$tail" })}}]}"
     }
     if s[2] != 0 { let l = tail.split("\n"); return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(l[l.len() - 1].replace("scar: ", ""))}}]}" }
-    if t.kind == "light" { return if p.allow(t.out, t.out) is .Some(i) { "{\"state\":\"done\",\"file\":${p.told(i, false)}}" } else { "{\"state\":\"failed\",\"errors\":[]}" } }
+    if t.kind == "light" { return if p.allow_small(t.out) is .Some(i) { "{\"state\":\"done\",\"file\":${p.told(i, false)}}" } else { "{\"state\":\"failed\",\"errors\":[]}" } }
     // Who made it goes along with the words.
     try {
         let words = words_in(std.sys.Fs.read_text(t.out)?)?

@@ -120,6 +120,15 @@ cd web/app && bun install && bun run build
 
 `web/app/dist` is also a standalone static web app. It runs Scar's timeline engine in WebAssembly, decodes and exports with WebCodecs, transcribes speech on the device with Whisper, and keeps files local without an account.
 
+When `scar edit` opens a video whose short side has more than 1088 pixels, such as 4K, the computer makes a smaller copy in the background at 1080 pixels on the short side. You can edit with the video itself while it works. Moving around and playing show the copy. After about a third of a second at rest, the video's own picture comes in. Exports always read the video itself. Copies are in `~/.cache/scar/light`, at most 3 MB for each second of video and 10 GB together. `SCAR_LIGHT_SIZE=20000` allows 20 GB. The copies used longest ago go first, 5 GB of the disk stay free, and you can delete the folder at any time. In a browser without `scar edit`, there are no copies yet. `node web/app/tools/pc-light.mjs DIST` tests this in the real page, and `node web/app/tools/smooth.mjs DIST FILM.json` measures it. Both need a page built with `bun build.ts --dev`. The ranges below are the middle values of several runs on an M1 Pro laptop on Linux with grainy 4K footage at 60 pictures a second, including runs with other programs busy. For dragging, the higher numbers now are close to the test browser's 60 Hz.
+
+| Grainy 4K footage at 60 pictures a second | Before | Now |
+|---|---|---|
+| Jump on the timeline | 333 to 488 ms | 13 to 53 ms |
+| Jump with a second 4K video on top | 527 to 831 ms | 27 to 81 ms |
+| New pictures a second while dragging the timeline | 8 to 14 | 41 to 59 |
+| Dragging with a second 4K video on top | 6 to 9 | 35 to 58 |
+
 A render keeps its finished pieces in `~/.cache/scar`, 2 GB at most, and the next one draws and encodes only what changed. `--no-cache` turns that off, and `--cache-size 5G` allows more.
 
 Renders give way to your other programs. Several at once share the memory and the processor, or wait their turn, so the computer stays usable. `--load full` turns that off.

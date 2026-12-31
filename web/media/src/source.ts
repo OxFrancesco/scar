@@ -16,6 +16,8 @@ export interface Facts {
   readonly container: string
   /** Seconds the last picture ends at. */
   readonly length: number
+  /** Seconds it starts at. */
+  readonly last: number
   /** Size on screen, after turning. */
   readonly width: number
   readonly height: number
@@ -66,6 +68,8 @@ export interface Playing {
   readonly take: (hurry?: number) => VideoFrame | undefined
   readonly next: (signal?: AbortSignal) => Promise<VideoFrame | undefined>
   readonly ended: () => boolean
+  /** Whether it gave up, as when the file is gone. */
+  readonly failed: () => boolean
   readonly close: () => void
 }
 
@@ -92,7 +96,7 @@ const facts = async (file: Footage, input: Input, v: InputVideoTrack, h: Heard |
     facts: {
       name: nameOf(file), bytes: file.size,
       container: (await input.getFormat()).name,
-      length: last ? last.timestamp + last.duration - origin : 0,
+      length: last ? last.timestamp + last.duration - origin : 0, last: last ? last.timestamp - origin : 0,
       width: await v.getDisplayWidth(), height: await v.getDisplayHeight(), rotation: await v.getRotation(),
       fps: stats.averagePacketRate, codec: config.codec, startable, hdr: await v.hasHighDynamicRange(),
       playable: await v.canDecode(),
@@ -134,7 +138,7 @@ export const open = (file: Footage, small = false): Effect.Effect<Source, MediaE
     },
     play: (from, ahead = AHEAD) => {
       const r = reader(ahead)
-      return { first: () => r.at(from), take: (hurry) => r.take(hurry), next: (signal) => r.next(signal), ended: () => r.ended, close: () => r.close() }
+      return { first: () => r.at(from), take: (hurry) => r.take(hurry), next: (signal) => r.next(signal), ended: () => r.ended, failed: () => r.failed, close: () => r.close() }
     },
     picture: (t) => attempt("decoder", (signal) => still.at(t, signal)),
     sound: (from, count, rate, speed) => h ? h.sound(from, count, rate, speed) : Promise.resolve([new Float32Array(count), new Float32Array(count)])

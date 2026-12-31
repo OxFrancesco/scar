@@ -229,8 +229,11 @@ static void *follow(void *x) {
 // Starts a program with these words, a line each. Gives its number, or -1. With `whole`, stopping it stops everything it started too. A render isn't stopped
 // like that: it leaves somebody behind who tidies up.
 int32_t edit_run(const uint8_t *words, size_t n, int32_t whole) {
-  char *b = strndup((const char *)words, n), *argv[64], *save = NULL; int k = 0, o[2] = {-1, -1}, e[2] = {-1, -1}, at = -1;
-  for (char *w = strtok_r(b, "\n", &save); w && k < 63; w = strtok_r(NULL, "\n", &save)) argv[k++] = w;
+  // The words have a zero behind each, the one thing a file's name can't hold.
+  char *b = malloc(n + 1), *argv[64]; int k = 0, o[2] = {-1, -1}, e[2] = {-1, -1}, at = -1;
+  if (!b) return -1;
+  memcpy(b, words, n); b[n] = 0;
+  for (size_t i = 0; i < n && k < 63; i += strlen(b + i) + 1) argv[k++] = b + i;
   argv[k] = NULL;
   pthread_mutex_lock(&lock); for (int i = 0; i < JOBS && at < 0; i++) if (!jobs[i].state) at = i;
   if (at >= 0) { memset(&jobs[at], 0, sizeof jobs[at]); jobs[at].state = 1; jobs[at].part = -1; jobs[at].whole = whole; }

@@ -95,6 +95,8 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 - **`draw.behind`**, new in web/draw. Don't draw a frame while it's true, but go on calling `take`, or the decoder falls behind too. On a slow graphics chip frames piled up to 3 GB otherwise.
 - **Copied pieces in the export** (question 4): give `Film` an `original(n)` that answers `{ source, t }` when frame `n` is that whole picture and nothing else, and undefined otherwise. `Show.plain` in `web/media/page/loop/show.ts` finds that out from the draw list. `write` copies the groups it can and gives the rest to the encoder without drawing it. `copied` in its answer counts frames. It works for upright H.264 in BT.709 with the video's own size and frame rate. `source.original` is undefined for all else.
 - **The encoder** never holds more than 6 pictures now. Before, 4K pictures drawn quickly piled up to 5 GB.
+- **`open(file, true)`** opens a small copy. Its `picture` and `single()` use `Jumper` in `web/media/src/jumper.ts`, which decodes the short group up to the wanted picture, empties the decoder at once, and keeps 12 pictures ready. In the video worker, `light` hands over a copy for a video already added.
+- **`Draw.ahead(file, picture)`** in `web/draw` sends a picture to the graphics chip before a frame needs it.
 
 `web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.
 

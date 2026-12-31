@@ -110,6 +110,8 @@ export class Reader {
     }
   }
 
+  /** Whether it can't go on. */
+  get failed() { return this.#dead !== undefined }
   /** Whether the last picture was handed out. */
   get ended() { return this.#closed || this.#settled && !this.#out.length }
 
