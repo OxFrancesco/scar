@@ -357,8 +357,7 @@ fn written_back(v: std.json.Value, old: Vec<Whole>, new: Vec<Whole>) -> std.json
             c = with(c, "in", .Some(number(b.from)))?
             let d = (a.from - b.from) / b.speed
             moved.push((b.id.clone(), d))
-            if c.get_view("zoom") is .Some(z) { if z is .List { items } { let n = items.len(); for i in 0..n { c = changed(c, [.Name("zoom"), .At(i), .Name("t")], 0, .Some(number((num(nth(c, "zoom", i), "t") ?? 0.0) + d)))? } } }
-            if c.get_view("levels") is .Some(z) { if z is .List { items } { let n = items.len(); for i in 0..n { c = changed(c, [.Name("levels"), .At(i), .Name("t")], 0, .Some(number((num(nth(c, "levels", i), "t") ?? 0.0) + d)))? } } }
+            c = keys_later(c, d)?
         }
         if b.to != a.to { c = with(c, "out", .Some(number(b.to)))? }
         clips.push(move c)

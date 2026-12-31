@@ -144,8 +144,7 @@ fn divide(v: std.json.Value, t: Timeline, c: Whole, d: f64, m: f64) -> (std.json
     b = put(put(b, "$here.transition", .None)?, "$here.fadeIn", .None)?
     a = put(a, "$here.fadeOut", .None)?
     // Both halves keep the whole movement. The second one is further along in it.
-    if item(v, "clips", k).get_view("zoom") is .Some(z) { if z is .List { items } { for i in 0..items.len() { b = put(b, "$here.zoom[$i].t", .Some(number((num(items.get(i), "t") ?? 0.0) - d)))? } } }
-    if item(v, "clips", k).get_view("levels") is .Some(z) { if z is .List { items } { for i in 0..items.len() { b = put(b, "$here.levels[$i].t", .Some(number((num(items.get(i), "t") ?? 0.0) - d)))? } } }
+    b = put(b, here, .Some(keys_later(item(b, "clips", k), 0.0 - d)?))?
     let all: Vec<std.json.Value> = []
     if v.get_view("clips") is .Some(q) { if q is .List { items } { for i in 0..items.len() { if i == k { all.push(item(a, "clips", k)); all.push(item(b, "clips", k)) } else { all.push(items.get(i).clone()) } } } }
     let o = put(a, "clips", .Some(list_of(move all)))?

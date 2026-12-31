@@ -1,0 +1,382 @@
+namespace edit
+
+// Where a clip or a layer is, how large, turned and solid, and what's cut off it: `move`, `flip`, `mask` and `blend`. Each value stands still or goes from key
+// to key. It comes on top of `box`, `at`, `zoom`, `enter` and `exit`, and a film without these settings is drawn as if this file weren't there.
+
+/// A value at a second of its clip or layer, and how it gets there from the one before.
+@derive(Copy)
+struct Beat { t: f64, v: f64, ease: scar.Ease }
+/// The values of `move` in the order they're kept, and what each is when nothing says so.
+const DIALS: [str; 14] = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "anchorX", "anchorY", "opacity", "cropLeft", "cropRight", "cropTop", "cropBottom", "cropSoft"]
+const RESTS: [f64; 14] = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.5, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+/// A shape in parts of the box it belongs to. `kind` counts as `scar.Cutout` does.
+struct Mask { kind: u64, x: f64, y: f64, w: f64, h: f64, round: f64, turn: f64, soft: f64, invert: bool, points: Vec<(f64, f64)> }
+/// `on` is false when nothing here changes the picture, and then the rest is empty.
+struct Moves { on: bool = false, dials: Vec<Vec<Beat>> = [], across: bool = false, down: bool = false, mask: Option<Mask> = .None, blend: scar.Blend = .Normal, blur: f64 = 0.0 }
+
+// ---- reading
+
+fn Desk.moves(mut d: Desk, v: std.json.Value, path: str) -> Moves {
+    let o = Moves {}
+    if v.get_view("move") is .Some(m) {
+        let all: Vec<Vec<Beat>> = []
+        for i in 0..14u64 { let b = d.dial(m, DIALS[i], "$path.move.${DIALS[i]}"); if b.len() > 0 { o.on = true }; all.push(move b) }
+        if o.on { o.dials = move all; o.blur = std.num.clamp(num(m, "blur") ?? 0.0, 0.0, 1.0) }
+    }
+    let f = text(v, "flip")
+    o.across = f == "across" || f == "both"
+    o.down = f == "down" || f == "both"
+    o.blend = blend_of(text(v, "blend"))
+    if v.get_view("mask") is .Some(m) { o.mask = d.mask(m, "$path.mask") }
+    if o.across || o.down || o.mask is .Some(_) || !(o.blend is .Normal) { o.on = true }
+    o
+}
+fn Desk.dial(mut d: Desk, m: std.json.Value, k: str, path: str) -> Vec<Beat> {
+    let o: Vec<Beat> = []
+    let .Some(x) = m.get_view(k) else { return o }
+    if as_num(x) is .Some(q) { o.push(Beat { t: 0.0, v: q, ease: scar.linear() }) }
+    if x is .List { items } { for i in 0..items.len() {
+        let b = Beat { t: num(items.get(i), "t") ?? 0.0, v: num(items.get(i), "v") ?? 0.0, ease: ease_of(items.get(i)) }
+        if o.len() > 0 && b.t <= o[o.len() - 1].t { d.bad("$path[$i].t", "$path[$i].t is ${shown(b.t)} but the key before is at ${shown(o[o.len() - 1].t)}. Keys go forward in time") }
+        o.push(b)
+    } }
+    o
+}
+fn blend_of(s: str) -> scar.Blend {
+    if s == "multiply" { .Multiply } else if s == "screen" { .Screen } else if s == "overlay" { .Overlay } else if s == "soft-light" { .SoftLight } else if s == "hard-light" { .HardLight } else if s == "add" { .PlusLighter } else if s == "darken" { .Darken } else if s == "lighten" { .Lighten } else if s == "difference" { .Difference } else if s == "color-dodge" { .ColorDodge } else if s == "color-burn" { .ColorBurn } else { .Normal }
+}
+fn Desk.mask(mut d: Desk, m: std.json.Value, path: str) -> Option<Mask> {
+    let s = text(m, "shape")
+    let o = Mask { kind: if s == "ellipse" { 2 } else if s == "polygon" { 3 } else { 1 }, x: num(m, "x") ?? 0.5, y: num(m, "y") ?? 0.5, w: num(m, "width") ?? 0.5, h: num(m, "height") ?? 0.5, round: num(m, "radius") ?? 0.0, turn: num(m, "rotation") ?? 0.0, soft: num(m, "soft") ?? 0.0, invert: flag(m, "invert"), points: [] }
+    if m.get_view("points") is .Some(p) { if p is .List { items } { for i in 0..items.len() { if items.get(i) is .List { items: q } { if q.len() == 2 { o.points.push((as_num(q.get(0)) ?? 0.0, as_num(q.get(1)) ?? 0.0)) } } } } }
+    if o.kind == 3 && o.points.len() < 3 { d.bad("$path.points", "$path.points: a polygon needs at least three points, as [[0.2, 0.1], [0.8, 0.3], [0.5, 0.9]]"); return .None }
+    if o.kind != 3 && o.points.len() > 0 { d.bad("$path.points", "$path.points is for the shape polygon. A $s has x, y, width and height") }
+    .Some(o)
+}
+/// Counts the keys from `by` seconds later on.
+fn Moves.later(mut m: Moves, by: f64) { for b in mut m.dials { for q in mut b { q.t -= by } } }
+/// The clip `c` with all its keys this much later: those of `zoom`, of its volume, and of everything in `move`.
+fn keys_later(c: std.json.Value, by: f64) -> std.json.Value fails { Stop } {
+    let o = c.clone()
+    for k in ["zoom", "levels"] { if c.get_view(k) is .Some(x) { if x is .List { items } { for i in 0..items.len() { o = changed(o, [.Name(k.clone()), .At(i), .Name("t")], 0, .Some(number((num(items.get(i), "t") ?? 0.0) + by)))? } } } }
+    let .Some(m) = c.get_view("move") else { return o }
+    for k in DIALS { if m.get_view(k) is .Some(x) { if x is .List { items } { for i in 0..items.len() { o = changed(o, [.Name("move"), .Name(k.clone()), .At(i), .Name("t")], 0, .Some(number((num(items.get(i), "t") ?? 0.0) + by)))? } } } }
+    o
+}
+
+// ---- at a moment
+
+fn value_at(b: Vec<Beat>, t: f64) -> f64 {
+    let n = b.len()
+    let i: u64 = 0
+    while i < n && b[i].t <= t { i += 1 }
+    if i == 0 { return b[0].v }
+    if i == n { return b[n - 1].v }
+    b[i - 1].v + (b[i].v - b[i - 1].v) * b[i].ease.at((t - b[i - 1].t) / (b[i].t - b[i - 1].t))
+}
+fn Moves.at(m: Moves, t: f64) -> [f64; 14] {
+    let o = RESTS
+    for i in 0..m.dials.len() { if m.dials[i].len() > 0 { o[i] = value_at(m.dials[i], t) } }
+    for i in 2..5u64 { o[i] = std.num.max(o[i], 0.0) }
+    o[8] = unit(o[8])
+    o
+}
+/// The largest it gets, for pictures that are made as sharp as they're shown.
+fn Moves.largest(m: Moves) -> f64 {
+    if m.dials.len() == 0 { return 1.0 }
+    let most = [1.0f64, 1.0, 1.0]
+    for i in 0..3u64 { if m.dials[i + 2].len() > 0 { most[i] = 0.0; for b in m.dials[i + 2] { most[i] = std.num.max(most[i], b.v) } } }
+    std.num.max(most[0] * std.num.max(most[1], most[2]), 1.0)
+}
+/// The seconds of its keys, each once.
+fn Moves.beats(m: Moves) -> Vec<f64> {
+    let o: Vec<f64> = []
+    for d in m.dials { if d.len() > 1 { for b in d { if !o.contains(b.t) { o.push(b.t) } } } }
+    o
+}
+
+/// Where something lies on a frame: its anchor (`ax`, `ay`, on the canvas before it's moved) comes to `ox`, `oy` there, `sx` and `sy` are pixels of the frame
+/// for one of the canvas. `v` has the values of `move`.
+@derive(Copy)
+struct Pose { ox: f64, oy: f64, sx: f64, sy: f64, turn: f64, ax: f64, ay: f64, opacity: f64, v: [f64; 14] }
+/// `e` is how far it's on its way in or out. That comes last, so something that's turned still comes in from below.
+fn Stage.pose(s: Stage, m: Moves, box: scar.Place, t: f64, e: Motion) -> Pose {
+    let v = m.at(t)
+    let (ax, ay) = (box.x + box.w * v[6], box.y + box.h * v[7])
+    let p = Pose { ox: (ax + v[0]) * s.kx, oy: (ay + v[1]) * s.ky, sx: v[2] * v[3] * s.kx, sy: v[2] * v[4] * s.ky, turn: v[5], ax, ay, opacity: e.opacity * v[8], v }
+    let (mx, my) = p.matrix().at(box.x + box.w / 2.0, box.y + box.h / 2.0)
+    Pose { ox: mx + (p.ox - mx) * e.k + e.dx * s.kx, oy: my + (p.oy - my) * e.k + e.dy * s.ky, sx: p.sx * e.k, sy: p.sy * e.k, ..p }
+}
+/// From the canvas to the frame.
+fn Pose.matrix(p: Pose) -> scar.Matrix { scar.Matrix {}.move_by(0.0 - p.ax, 0.0 - p.ay).scale(p.sx, p.sy).turn(p.turn).move_by(p.ox, p.oy) }
+fn Pose.shows(p: Pose) -> bool { p.opacity > 0.0 && p.sx > 0.000001 && p.sy > 0.000001 }
+/// The other way round across or down, inside of `b`.
+fn Moves.flipped(m: Moves, b: scar.Place) -> scar.Matrix { scar.Matrix {}.scale(if m.across { -1.0 } else { 1.0 }, if m.down { -1.0 } else { 1.0 }).around(b.x + b.w / 2.0, b.y + b.h / 2.0) }
+fn Moves.cuts(m: Moves, p: Pose) -> bool { p.v[9] > 0.0 || p.v[10] > 0.0 || p.v[11] > 0.0 || p.v[12] > 0.0 || p.v[13] != 0.0 || m.mask is .Some(_) }
+
+/// Far outside of everything, for sides that cut nothing.
+const AWAY: f64 = 100000.0
+/// What's cut off `seen`, the part of `box` that shows something. `open` says which of its sides (left, top, right, bottom) have no edge of their own.
+fn Moves.cutout(m: Moves, p: Pose, box: scar.Place, seen: scar.Place, radius: f64, open: [bool; 4]) -> scar.Cutout {
+    let (x1, y1) = (seen.x + seen.w, seen.y + seen.h)
+    let hard = p.v[13] >= 0.0
+    let (l, r, u, d) = (p.v[9], p.v[10], p.v[11], p.v[12])
+    let (bx, by) = (if open[0] { seen.x - AWAY } else { seen.x }, if open[1] { seen.y - AWAY } else { seen.y })
+    let (cx, cy) = (if hard && l <= 0.0 { seen.x - AWAY } else { seen.x + l }, if hard && u <= 0.0 { seen.y - AWAY } else { seen.y + u })
+    let (ex, ey) = (if hard && r <= 0.0 { x1 + AWAY } else { x1 - r }, if hard && d <= 0.0 { y1 + AWAY } else { y1 - d })
+    let o = scar.Cutout { matrix: p.matrix(), box: scar.Place { x: bx, y: by, w: (if open[2] { x1 + AWAY } else { x1 }) - bx, h: (if open[3] { y1 + AWAY } else { y1 }) - by }, radius, crop: scar.Place { x: cx, y: cy, w: ex - cx, h: ey - cy }, soft: p.v[13] }
+    if m.mask is .Some(q) {
+        o.mask = q.kind
+        o.at = scar.Place { x: box.x + (q.x - q.w / 2.0) * box.w, y: box.y + (q.y - q.h / 2.0) * box.h, w: q.w * box.w, h: q.h * box.h }
+        o.round = q.round
+        o.turn = q.turn
+        o.feather = q.soft
+        o.invert = q.invert
+        o.points = [(box.x + a.0 * box.w, box.y + a.1 * box.h) for a in q.points]
+    }
+    o
+}
+
+// ---- motion blur
+
+/// The ways back to where something was, for as many moments as it takes while the shutter is open around this one. None when it hardly moves.
+fn Stage.ways(s: Stage, m: Moves, box: scar.Place, t: f64, e: Motion) -> Vec<scar.Matrix> {
+    let o: Vec<scar.Matrix> = []
+    if m.blur <= 0.0 { return o }
+    let open = m.blur / s.t.fps.to_f64()
+    let now = s.pose(m, box, t, e).matrix()
+    let far: f64 = 0.0
+    for q in [-0.5f64, 0.5] {
+        let k = s.pose(m, box, t + q * open, e).matrix()
+        for c in [(box.x, box.y), (box.x + box.w, box.y), (box.x, box.y + box.h), (box.x + box.w, box.y + box.h)] { let (a, b) = (now.at(c.0, c.1), k.at(c.0, c.1)); far = std.num.max(far, std.f64.hypot(a.0 - b.0, a.1 - b.1)) }
+    }
+    if far < 0.25 { return o }
+    // One for every pixel and a half of the way.
+    let many = std.num.clamp(std.f64.ceil(far * 2.0 / 1.5), 2.0, scar.MOMENTS.to_f64())
+    for i in 0..many.to_u64() { if s.pose(m, box, t + ((i.to_f64() + 0.5) / many - 0.5) * open, e).matrix().back() is .Some(k) { o.push(k.then(now)) } }
+    o
+}
+/// The same without what's done once it's blurred.
+fn Moves.solid(m: Moves) -> Moves { let o = m.clone(); o.blur = 0.0; o.blend = .Normal; if o.dials.len() > 8 { o.dials[8].clear() }; o }
+
+// ---- drawing
+
+/// Which part of the canvas a picture fills before it's moved: its box, or less where the picture ends sooner. `win` is the part of the file in the box.
+fn seen_of(box: scar.Place, q: scar.Place, win: scar.Place) -> scar.Place {
+    let (kx, ky) = (box.w / win.w, box.h / win.h)
+    let (x0, y0) = (std.num.max(box.x + (q.x - win.x) * kx, box.x), std.num.max(box.y + (q.y - win.y) * ky, box.y))
+    scar.Place { x: x0, y: y0, w: std.num.min(box.x + (q.x + q.w - win.x) * kx, box.x + box.w) - x0, h: std.num.min(box.y + (q.y + q.h - win.y) * ky, box.y + box.h) - y0 }
+}
+fn ends(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
+/// What's done to a picture besides moving it: the green screen, its colours and its effects. `when` and `frame` are the clock of the effects.
+struct Dress { nodes: Option<scar.Grading>, grade: Option<Grade>, lut: Option<u64>, fx: Touch, when: f64, frame: u64 }
+fn Dress.is_none(d: Dress) -> bool { d.nodes is .None && d.grade is .None && d.fx.is_none() }
+/// Where something would lie on the frame if it weren't turned.
+fn Pose.upright(p: Pose, b: scar.Place) -> scar.Place { scar.Place { x: p.ox + (b.x - p.ax) * p.sx, y: p.oy + (b.y - p.ay) * p.sy, w: b.w * p.sx, h: b.h * p.sy } }
+/// How far something on a picture is turned once that is flipped and turned.
+fn Moves.turned(m: Moves, p: Pose, deg: f64) -> f64 { let a = if m.across { 0.0 - deg } else { deg }; (if m.down { 180.0 - a } else { a }) + p.turn }
+/// Lays a grade on something that's moved. Its windows go, grow and turn with the picture. `whole` is where all of the picture would lie on the canvas.
+fn Stage.grade_moved(s: Stage, mut f: scar.Frame, nodes: Option<scar.Grading>, m: Moves, p: Pose, box: scar.Place, whole: scar.Place) {
+    let .Some(g) = nodes else { return }
+    let at = p.upright(whole)
+    let to = m.flipped(box).then(p.matrix())
+    let q = g.clone()
+    for n in mut q.nodes { if n.window is .Some(w) {
+        let (x, y) = to.at(whole.x + w.x * whole.w, whole.y + w.y * whole.h)
+        n.window = .Some(scar.GradeWindow { x: (x - at.x) / at.w, y: (y - at.y) / at.h, turn: m.turned(p, w.turn), ..w })
+    } }
+    s.grade(mut f, .Some(move q), at)
+}
+/// Where all of a picture would lie on the canvas before it's moved.
+fn Stage.canvas(s: Stage, file: u64, shot: Shot, t: f64) -> scar.Place { let l = s.lies(.Some(file), shot, t, shot.box); scar.Place { x: l.x / s.kx, y: l.y / s.ky, w: l.w / s.kx, h: l.h / s.ky } }
+/// The part of the frame that something moved lies on, in whole pairs of pixels and no smaller than it is.
+fn Stage.covered(s: Stage, p: Pose, seen: scar.Place) -> Option<scar.Place> {
+    let m = p.matrix()
+    let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
+    for c in [(seen.x, seen.y), (seen.x + seen.w, seen.y), (seen.x, seen.y + seen.h), (seen.x + seen.w, seen.y + seen.h)] { let (x, y) = m.at(c.0, c.1); x0 = std.num.min(x0, x); y0 = std.num.min(y0, y); x1 = std.num.max(x1, x); y1 = std.num.max(y1, y) }
+    inward(scar.Place { x: std.f64.floor(x0 / 2.0) * 2.0 - 2.0, y: std.f64.floor(y0 / 2.0) * 2.0 - 2.0, w: std.f64.ceil((x1 - x0) / 2.0) * 2.0 + 6.0, h: std.f64.ceil((y1 - y0) / 2.0) * 2.0 + 6.0 }, s.w, s.h)
+}
+/// A picture or a video that's moved.
+fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, e: Motion, d: Dress) needs { scar.Native } fails { scar.Refused } {
+    let m = shot.moves
+    let p = s.pose(m, shot.box, t, e)
+    if !p.shows() { return }
+    let ways = s.ways(m, shot.box, t, e)
+    if ways.len() > 0 {
+        let g = f.open()
+        s.lay_moved(mut g, file, pic, Shot { moves: m.solid(), ..shot.clone() }, at, t, Motion { opacity: 1.0, ..e }, d)?
+        g.smear(ways.view_of())
+        f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+        return
+    }
+    if d.fx.all.len() > 0 { s.lay_touched(mut f, file, pic, shot, at, t, p, d)?; return }
+    // Its box as large as it's shown, counted from the anchor. Only turning, flipping and moving are left to the matrix, so pictures are read as sharp as without one.
+    let b = scar.Place { x: (shot.box.x - p.ax) * p.sx, y: (shot.box.y - p.ay) * p.sy, w: shot.box.w * p.sx, h: shot.box.h * p.sy }
+    let straight = p.turn % 360.0 == 0.0 && !m.across && !m.down
+    let whole = scar.Look { opacity: p.opacity, blend: m.blend }
+    if straight && !m.cuts(p) {
+        let flat = Shot { radius: shot.radius * std.f64.sqrt(p.sx * p.sy) / s.ky, ..shot.clone() }
+        let box = scar.Place { x: (p.ox + b.x) / s.kx, y: (p.oy + b.y) / s.ky, w: b.w / s.kx, h: b.h / s.ky }
+        if m.blend is .Normal && d.is_none() { s.lay(mut f, file, pic, flat, at, t, box, p.opacity)?; return }
+        let g = f.open()
+        s.lay(mut g, file, pic, flat, at, t, box, 1.0)?
+        s.key(mut g, d.fx.key, s.covered(p, shot.box))
+        s.grade_moved(mut g, d.nodes, m, p, shot.box, s.canvas(file, shot, t))
+        s.graded(mut g, d.grade, d.lut)
+        f.close(move g, whole)
+        return
+    }
+    let i = s.files[file]
+    let q = shot.source(i)
+    let win = shot.seen(q, t)
+    let (kx, ky) = (b.w / win.w, b.h / win.h)
+    let to = scar.Place { x: b.x - win.x * kx, y: b.y - win.y * ky, w: i.w.to_f64() * kx, h: i.h.to_f64() * ky }
+    let seen = if shot.blurred { shot.box } else { seen_of(shot.box, q, win) }
+    // A side where the file itself ends has its edge already.
+    let (sx0, sy0, sx1, sy1) = ((seen.x - p.ax) * p.sx, (seen.y - p.ay) * p.sy, (seen.x + seen.w - p.ax) * p.sx, (seen.y + seen.h - p.ay) * p.sy)
+    let open = if shot.radius > 0.0 || shot.blurred { [false, false, false, false] } else { [ends(sx0, to.x), ends(sy0, to.y), ends(sx1, to.x + to.w), ends(sy1, to.y + to.h)] }
+    let turned = m.flipped(b).turn(p.turn).move_by(p.ox, p.oy)
+    if open[0] && open[1] && open[2] && open[3] && !m.cuts(p) && m.blend is .Normal && d.is_none() {
+        s.lay_file(mut f, i.path, pic, at, to, scar.Look { opacity: p.opacity, matrix: .Some(turned), turns: true })?
+        return
+    }
+    let g = f.open()
+    if shot.blurred {
+        let (c, z) = (times(shot.box, s.kx, s.ky), g.open_solid())
+        z.clear(scar.ink(0))
+        s.lay_window(mut z, file, pic, shot.window(q, Key { t: 0.0, scale: 1.0, x: 0.5, y: 0.5, ease: scar.linear() }, false), q, at, c, scar.Look {})?
+        z.blur(c.h / 40.0)
+        z.tone(scar.Tone {}.brightness(0.6), .None)
+        g.close(move z, scar.Look { matrix: .Some(m.flipped(c).scale(1.0 / s.kx, 1.0 / s.ky).then(p.matrix())) })
+    }
+    s.lay_file(mut g, i.path, pic, at, to, scar.Look { matrix: .Some(turned), turns: true })?
+    s.key(mut g, d.fx.key, s.covered(p, seen))
+    s.grade_moved(mut g, d.nodes, m, p, shot.box, s.canvas(file, shot, t))
+    s.graded(mut g, d.grade, d.lut)
+    g.cut_out(m.cutout(p, shot.box, seen, shot.radius, open))
+    f.close(move g, whole)
+}
+/// The same with effects. It's made where it rests, as `touched_layer` does it, and then moves as a whole, so an effect stays on its picture and grows with it.
+fn Stage.lay_touched(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, p: Pose, d: Dress) needs { scar.Native } fails { scar.Refused } {
+    let m = shot.moves
+    let area = s.shows(.Some(file), shot, t)
+    let z = f.open()
+    s.lay(mut z, file, pic, Shot { radius: 0.0, ..shot.clone() }, at, t, shot.box, 1.0)?
+    s.key(mut z, d.fx.key, area)
+    s.grade(mut z, d.nodes, s.lies(.Some(file), shot, t, shot.box))
+    s.graded(mut z, d.grade, d.lut)
+    s.touch(mut z, d.fx, area, d.when, d.frame)
+    let g = f.open()
+    g.close(move z, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(m.flipped(shot.box)).then(p.matrix())) })
+    let q = shot.source(s.files[file])
+    let seen = if shot.blurred { shot.box } else { seen_of(shot.box, q, shot.seen(q, t)) }
+    let round = shot.radius > 0.0
+    if round || m.cuts(p) { g.cut_out(m.cutout(p, shot.box, seen, shot.radius, [!round, !round, !round, !round])) }
+    f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+}
+fn Stage.lay_file(s: Stage, mut f: scar.Frame, path: str, pic: Option<u64>, at: f64, to: scar.Place, l: scar.Look) needs { scar.Native } fails { scar.Refused } {
+    if pic is .Some(k) { f.picture(s.pics[k].1, to, l) } else { f.video(path, at, to, l)? }
+}
+
+/// A clip that's moved, over its background. Without a file it's a card of its colour.
+fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
+    let c = s.t.clips[i]
+    let still = Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 }
+    let d = Dress { nodes: s.grading(c.nodes, c.place), grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: c.from / c.speed + t, frame: n - c.first }
+    if c.file is .Some(k) {
+        f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
+        s.lay_moved(mut f, k, s.clip_pics[i], c.shot, at, t, still, d)?
+        return
+    }
+    f.clear(scar.ink(s.t.back.rgb))
+    let p = s.pose(c.shot.moves, c.shot.box, t, still)
+    if !p.shows() { return }
+    let g = f.open()
+    g.rect(c.shot.box, scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }), scar.Look { matrix: .Some(p.matrix()), radius: c.shot.radius })
+    s.grade_moved(mut g, d.nodes, c.shot.moves, p, c.shot.box, c.shot.box)
+    s.graded(mut g, d.grade, d.lut)
+    s.touch(mut g, d.fx, s.covered(p, c.shot.box), d.when, d.frame)
+    if c.shot.moves.cuts(p) { g.cut_out(c.shot.moves.cutout(p, c.shot.box, c.shot.box, 0.0, [true, true, true, true])) }
+    let ways = s.ways(c.shot.moves, c.shot.box, t, still)
+    if ways.len() > 0 { g.smear(ways.view_of()) }
+    f.close(move g, scar.Look { opacity: p.opacity })
+}
+
+/// Puts what's on the frame onto a group just opened from it, which can be cut afterwards. `as_below` makes one that can't.
+fn copy_below(f: scar.Frame, mut g: scar.Frame) {
+    if g.noted(AS_BELOW, []) { return }
+    let (n, m) = (f.px.len(), g.alpha.len())
+    let _ = std.slice.copy_bytes(mut g.px.items.slice_mut(0, n), f.px.view_of())
+    if f.alpha.len() == m { let _ = std.slice.copy_bytes(mut g.alpha.items.slice_mut(0, m), f.alpha.view_of()) } else { for x in mut g.alpha { x = 255 } }
+}
+/// The place of a layer before it's moved.
+fn Stage.home(s: Stage, i: u64) -> scar.Place { if s.arts[i].area is .Some(a) { a } else { s.t.layers[i].shot.box } }
+
+/// A layer that's moved.
+fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    let e = s.motion(i, n)
+    let kind = s.t.layers[i].kind.clone()
+    if kind == "image" || kind == "video" {
+        let l = s.t.layers[i]
+        let .Some(q) = l.file else { return }
+        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { nodes: s.grading(l.nodes, LAYERS + i), grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: l.from / l.speed + e.t, frame: n - l.first })?
+        return
+    }
+    let home = s.home(i)
+    let m = s.t.layers[i].shot.moves.clone()
+    let p = s.pose(m, home, e.t, e)
+    if !p.shows() { return }
+    if kind == "adjustment" {
+        // What moves is the part of the video it counts for, and never the picture below.
+        let l = s.t.layers[i]
+        let area = s.covered(p, home)
+        let g = f.open()
+        copy_below(f, mut g)
+        s.grade_moved(mut g, s.grading(l.nodes, LAYERS + i), m, p, home, home)
+        s.graded(mut g, l.grade, s.arts[i].lut)
+        s.touch(mut g, l.fx, area, e.t, n - l.first)
+        g.cut_out(m.cutout(p, home, home, l.shot.radius, [false, false, false, false]))
+        f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+        return
+    }
+    let to = m.flipped(home).then(p.matrix())
+    let cut = m.cuts(p)
+    let ways = s.ways(m, home, e.t, e)
+    if kind == "text" && !cut && ways.len() == 0 && p.opacity >= 1.0 && m.blend is .Normal { s.words_moved(mut f, i, to); return }
+    let g = f.open()
+    if kind == "text" { s.words_moved(mut g, i, to) }
+    else if kind == "html" { s.page(mut g, i, e.t, false, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(to)) })? }
+    else {
+        let (lo, hi) = s.arts[i].near.at(n)
+        for j in lo..hi {
+            let c = s.arts[i].said[j]
+            if n < c.first || n >= c.last { continue }
+            let z = g.open()
+            z.captions(c.art, ((n - c.base).to_f64() + 0.5) * (1000.0 / s.t.fps.to_f64()))
+            g.close(move z, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(to)) })
+        }
+    }
+    if cut { g.cut_out(m.cutout(p, home, home, 0.0, [true, true, true, true])) }
+    if ways.len() > 0 { g.smear(ways.view_of()) }
+    f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+}
+/// The same as `Stage.words`, laid by a matrix from the canvas.
+fn Stage.words_moved(s: Stage, mut f: scar.Frame, i: u64, to: scar.Matrix) {
+    let l = s.t.layers[i]
+    let a = s.arts[i]
+    if a.plate is .Some(p) { if l.plate is .Some(c) { f.rect(p, scar.ink(c.rgb), scar.Look { radius: l.round, opacity: c.a, matrix: .Some(to) }) } }
+    let look = scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / (s.kx * a.level), 1.0 / (s.ky * a.level)).then(to)) }
+    for q in a.lines { if q.shade is .Some(d) { f.stamp(d, q.x, q.y + l.type.shadow * s.ky * a.level * 0.5, scar.ink(0), scar.Look { opacity: 0.8, ..look }) } }
+    for q in a.lines { if q.edge is .Some(e) { f.stamp(e, q.x, q.y, scar.ink(l.type.edge.rgb), look) } }
+    for q in a.lines { f.stamp(q.ink, q.x, q.y, scar.ink(l.type.color.rgb), scar.Look { opacity: l.type.color.a, ..look }) }
+}
+/// How much larger than written the letters of a text layer are drawn for frame `n`, so they stay sharp: 1, or a power of two around how large they show.
+fn Stage.level(s: Stage, i: u64, n: u64) -> f64 {
+    let m = s.t.layers[i].shot.moves
+    if !m.on { return 1.0 }
+    let v = m.at((n - s.t.layers[i].first).to_f64() / s.t.fps.to_f64())
+    let (k, z) = (v[2] * std.num.max(v[3], v[4]), 0.125f64)
+    let home = s.home(i)
+    while z < 8.0 && z < k - 0.001 && (z < 1.0 || std.num.max(home.w * s.kx, home.h * s.ky) * z * 2.0 <= 4096.0) { z = z * 2.0 }
+    z
+}

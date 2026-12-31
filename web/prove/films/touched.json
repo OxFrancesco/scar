@@ -1,0 +1,9 @@
+{"size": [1920, 1080], "fps": 30,
+ "clips": [
+  {"id": "one", "src": "a.mp4", "in": 0, "out": 2, "color": "#405060", "key": {"color": "#00ff00"}, "effects": [{"type": "vignette", "amount": 0.9}, {"type": "blur", "radius": 6}], "move": {"scale": [{"t": 0, "v": 0.6}, {"t": 2, "v": 0.9}], "rotation": 12}, "mask": {"shape": "ellipse", "width": 0.9, "height": 0.9, "soft": 60}},
+  {"id": "two", "src": "b.mp4", "in": 1, "out": 3, "color": "#405060", "key": {"color": "#00a000"}, "move": {"scale": 1.3, "rotation": -8, "cropTop": 100}, "flip": "across"},
+  {"id": "three", "src": "b.mp4", "in": 1, "out": 3}],
+ "layers": [
+  {"id": "layer", "type": "video", "src": "a.mp4", "start": 0, "end": 4, "box": [900, 300, 800, 450], "radius": 30, "key": {"color": "#ff00ff"}, "effects": [{"type": "pixelate", "size": 16}, {"type": "glow"}], "move": {"x": [{"t": 0, "v": -500}, {"t": 2, "v": 100}], "rotation": 30, "scaleX": 1.3, "blur": 0.8}, "mask": {"shape": "polygon", "points": [[0.05, 0.1], [0.95, 0.2], [0.8, 0.95], [0.2, 0.8]], "soft": 20}, "blend": "screen"},
+  {"id": "sharp", "type": "video", "src": "a.mp4", "start": 0, "end": 4, "box": [100, 600, 480, 270], "key": {"color": "#ffff00"}, "look": "golden-hour", "move": {"scale": 1.8, "x": 120}, "blend": "multiply"},
+  {"id": "part", "type": "adjustment", "start": 4, "end": 6, "box": [500, 200, 700, 500], "effects": [{"type": "pixelate", "size": 40}], "look": "hard-mono", "move": {"rotation": [{"t": 0, "v": 0}, {"t": 2, "v": 60}], "opacity": 0.9}, "mask": {"shape": "ellipse", "width": 1, "height": 1, "soft": 40}}]}

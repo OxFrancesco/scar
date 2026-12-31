@@ -25,8 +25,8 @@ export const windowHands = (g: Grader, over: HTMLElement) => {
   const scene = () => {
     const w = g.node.window, a = g.desk.core.answer, t = g.target; if (g.tool !== "window" || !w || !a || !t || g.view.plain) return undefined
     const lies = g.desk.core.lies(t.who, clamp(Math.floor(g.desk.time * a.fps + 1e-4), 0, a.frames - 1)); if (!lies) return undefined
-    const k = over.clientWidth / a.width, v = { ...WINDOW, ...w }
-    return { shape: w.shape, k, lies, cx: (lies.x + v.x * lies.w) * k, cy: (lies.y + v.y * lies.h) * k, rx: Math.max(1, v.width * lies.w * k), ry: Math.max(1, v.height * lies.h * k), turn: v.turn, soft: v.soft * lies.h * k }
+    const k = over.clientWidth / a.width, v = { ...WINDOW, ...w }, m = lies.matrix
+    return { shape: w.shape, k, lies, cx: (m[0] * v.x + m[1] * v.y + m[2]) * k, cy: (m[3] * v.x + m[4] * v.y + m[5]) * k, rx: Math.max(1, v.width * lies.w * k), ry: Math.max(1, v.height * lies.h * k), turn: lies.turn[0] + lies.turn[1] * v.turn, soft: v.soft * lies.h * k }
   }
   let shown = "", kind = ""
   const draw = () => {
@@ -44,9 +44,12 @@ export const windowHands = (g: Grader, over: HTMLElement) => {
     if (!held) return; const { s, w } = held, r = over.getBoundingClientRect(), a = s.turn * Math.PI / 180, X = e.clientX - r.left - s.cx, Y = e.clientY - r.top - s.cy, u = X * Math.cos(a) + Y * Math.sin(a), v = Y * Math.cos(a) - X * Math.sin(a), wide = s.lies.w * s.k, high = s.lies.h * s.k
     if (held.what === "left" || held.what === "right") h.live({ width: Math.max(0.005, Math.abs(u) / wide) }); else if (held.what === "top" || held.what === "bottom") h.live({ height: Math.max(0.005, Math.abs(v) / high) })
     else if (held.what === "corner") { const k = s.shape === "round" ? Math.SQRT2 : 1; if (e.shiftKey) { const f = Math.max(Math.abs(u) * k / s.rx, Math.abs(v) * k / s.ry); h.live({ width: Math.max(0.005, w.width * f), height: Math.max(0.005, w.height * f) }) } else h.live({ width: Math.max(0.005, Math.abs(u) * k / wide), height: Math.max(0.005, Math.abs(v) * k / high) }) }
-    else if (held.what === "turn") { let t = Math.atan2(X, -Y) * 180 / Math.PI; if (e.shiftKey) t = Math.round(t / 15) * 15; h.live({ turn: t }) }
+    else if (held.what === "turn") { let t = Math.atan2(X, -Y) * 180 / Math.PI; if (e.shiftKey) t = Math.round(t / 15) * 15; t = (t - s.lies.turn[0]) * s.lies.turn[1]; h.live({ turn: ((t % 360) + 540) % 360 - 180 }) }
     else if (held.what === "soft") { const d = s.shape === "gradient" ? Math.abs(v) : s.shape === "round" ? Math.max(0, Math.hypot(u, v) - Math.hypot(s.rx, s.ry) * Math.SQRT1_2) : Math.max(0, (Math.abs(u) - s.rx + Math.abs(v) - s.ry) / Math.SQRT2); h.live({ soft: clamp(d * 2 / high, 0, 4) }) }
-    else h.live({ x: clamp(w.x + (e.clientX - held.x) / wide, -2, 3), y: clamp(w.y + (e.clientY - held.y) / high, -2, 3) })
+    else {
+      // The way back from the screen to the picture, which can be moved, turned and flipped.
+      const m = s.lies.matrix, by = m[0] * m[4] - m[1] * m[3] || 1e-9, X = (e.clientX - held.x) / s.k, Y = (e.clientY - held.y) / s.k; h.live({ x: clamp(w.x + (X * m[4] - Y * m[1]) / by, -2, 3), y: clamp(w.y + (Y * m[0] - X * m[3]) / by, -2, 3) })
+    }
   })
   const end = () => { if (held) { held = undefined; h.done() } }; svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end)
   const off = loop(() => { draw(); return false }, true), quiet = g.on(draw); return () => { off(); quiet(); svg.remove() }
