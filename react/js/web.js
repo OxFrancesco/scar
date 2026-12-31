@@ -312,20 +312,20 @@ export const fontSize = (el) => { const up = el.parentNode?.nodeType === 1 ? fon
 
 // ---- fonts: names and files, handed to Scar before it draws
 
-export const fonts = []; // {family, path, weight, slant}
+export const fonts = []; // {family, path, low, high, italic}, with the weights a file stands for. 0 and 0 leave that to the file
 const has = new Set();
-export const useFont = (family, path, weight, italic) => { family = family.replace(/^["']|["']$/g, ''); const k = `${family}|${path}|${weight}|${italic}`; if (has.has(k)) return; has.add(k); fonts.push({family, path, weight, italic: !!italic}); };
-const oneWeight = (w) => { w = String(w ?? '400').trim(); if (/\s/.test(w)) return 0; return w === 'normal' ? 400 : w === 'bold' ? 700 : +w || 400; };
+export const useFont = (family, path, weight, italic) => { family = family.replace(/^["']|["']$/g, ''); const [a, b = a] = [weight].flat(), low = Math.min(a, b), high = Math.max(a, b), k = `${family}|${path}|${low}|${high}|${italic}`; if (has.has(k)) return; has.add(k); fonts.push({family, path, low, high, italic: !!italic}); };
+const weightsOf = (w) => w === 'auto' ? [0, 0] : String(w ?? '400').trim().split(/\s+/).map(oneWeight), oneWeight = (w) => { w = String(w ?? '400').trim(); return w === 'normal' ? 400 : w === 'bold' ? 700 : +w || 400; };
 const urlOf = (s) => { const l = [...String(s).matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)(?:\s*format\(\s*["']?([-\w]+))?/g)].map((m) => ({u: m[1] ?? m[2] ?? m[3], f: m[4]})); return l; };
 const loadFace = (family, src, d, base = '') => {
-  if (typeof src !== 'string') { const b = new g.Blob([src]), p = fileOf(g.URL.createObjectURL(b)); useFont(family, p, oneWeight(d.weight), /italic|oblique/.test(d.style ?? '')); return true; }
-  for (const {u} of urlOf(src)) { const p = fileOf(base && !/^(data:|blob:|https?:|\/)/.test(u) ? `${base}/${u}` : u); if (p) { useFont(family, p, oneWeight(d.weight), /italic|oblique/.test(d.style ?? '')); return true; } }
+  if (typeof src !== 'string') { const b = new g.Blob([src]), p = fileOf(g.URL.createObjectURL(b)); useFont(family, p, weightsOf(d.weight), /italic|oblique/.test(d.style ?? '')); return true; }
+  for (const {u} of urlOf(src)) { const p = fileOf(base && !/^(data:|blob:|https?:|\/)/.test(u) ? `${base}/${u}` : u); if (p) { useFont(family, p, weightsOf(d.weight), /italic|oblique/.test(d.style ?? '')); return true; } }
   return false;
 };
 g.FontFace = class { constructor(family, src, d = {}) { this.family = family; this._src = src; this._d = d; this.status = 'unloaded'; this.weight = d.weight ?? 'normal'; this.style = d.style ?? 'normal'; this.loaded = Promise.resolve(this); } async load() { if (this.status !== 'loaded') { if (!loadFace(this.family, this._src, this._d)) { this.status = 'error'; throw new Error(`cannot load the font ${this.family}`); } this.status = 'loaded'; } return this; } };
 const set = new Set(); doc.fonts = {add: (f) => { set.add(f); f.load().catch(() => {}); return doc.fonts; }, delete: (f) => set.delete(f), has: (f) => set.has(f), clear: () => set.clear(), forEach: (f) => set.forEach(f), get size() { return set.size; }, get ready() { return Promise.resolve(doc.fonts); }, status: 'loaded', check: () => true, load: async () => [], addEventListener() {}, removeEventListener() {}, [Symbol.iterator]: () => set[Symbol.iterator]()};
 let facesRead = 0;
-const readFaces = () => { for (; facesRead < fontFaces.length; facesRead++) { const f = fontFaces[facesRead]; if (f['font-family'] && f.src) { const r = f['unicode-range']; if (r && !/U\+0{0,4}(00)?-|U\+0000/i.test(r)) continue; loadFace(f['font-family'], f.src, {weight: f['font-weight'], style: f['font-style']}, f.base); } } if (facesRead > fontFaces.length) facesRead = fontFaces.length; };
+const readFaces = () => { for (; facesRead < fontFaces.length; facesRead++) { const f = fontFaces[facesRead]; if (f['font-family'] && f.src) { const r = f['unicode-range']; if (r && !/U\+0{0,4}(00)?-|U\+0000/i.test(r)) continue; loadFace(f['font-family'], f.src, {weight: f['font-weight'] ?? 'auto', style: f['font-style']}, f.base); } } if (facesRead > fontFaces.length) facesRead = fontFaces.length; };
 
 // Fonts of this computer, as the browser finds them: by name, and by kind. Like Chrome, a stand-in counts only when its letters are as wide.
 const asked = new Map();
@@ -348,18 +348,22 @@ export const systemFonts = (more = families) => {
     const list = /^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/.test(v) ? v.replace(/^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/, '') : v;
     for (const n of [...list.split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')), 'serif', 'emoji']) {
       if (!n || seen.has(`=${n}`) || fonts.some((f) => f.family === n)) continue; seen.add(`=${n}`);
-      for (const [w, i] of n === 'emoji' ? ONE : KINDS) { const s = systemFont(n, w, i); if (s) { useFont(n, s.file, s.variable ? 0 : w, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
+      for (const [w, i] of n === 'emoji' ? ONE : KINDS) { const s = systemFont(n, w, i); /* A family without a bold gives its regular file again, and that one still counts as regular. */ if (s && !fonts.some((f) => f.family === n && f.path === s.file)) { useFont(n, s.file, s.variable ? [1, 1000] : w, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
     }
   }
 };
+// How far a font is from a weight, in the order CSS takes them. The same as `astray` in scar/text.blood.
+const astray = (low, high, want) => { if (want >= low && want <= high) return 0; const bolder = low > want, off = bolder ? low - want : want - high; if (want >= 400 && want <= 500) return !bolder ? 1000 + off : low <= 500 ? off : 2000 + off; return bolder === want > 500 ? off : 1000 + off; };
 // The file and weight a style ends up with, for measuring text.
-const faces = new Map();
+const faces = new Map(), opened = (path) => { let h = faces.get(path); if (h === undefined) faces.set(path, (h = N.font(path))); return h; };
+// A sheet that names no weight leaves it to the file: its own range, or 400.
+const span = (f) => f.high ? [f.low, f.high] : (f.span ??= N.fontRange(opened(f.path)) ?? [400, 400]);
 export const faceFor = (family, weight = 400, italic = false, ch = 65) => {
   const w = oneWeight(weight), l = String(family ?? '').split(',').map((s) => s.trim().replace(/^["']|["']$/g, ''));
   for (const n of [...l, 'serif', 'emoji']) {
     if (!fonts.some((f) => f.family === n)) systemFonts(new Set([n]));
     let best = null, off = 1e9;
-    for (const f of fonts) if (f.family === n) { const d = (f.weight ? Math.abs(f.weight - w) : 0) + (f.italic === italic ? 0 : 1000); if (d < off) { let h = faces.get(f.path); if (h === undefined) faces.set(f.path, (h = N.font(f.path))); if (ch > 32 && !N.covers(h, ch)) continue; off = d; best = {h, weight: f.weight ? 0 : w}; } }
+    for (const f of fonts) if (f.family === n) { const [low, high] = span(f), d = astray(low, high, w) + (f.italic === italic ? 0 : 10000); if (d < off) { const h = opened(f.path); if (ch > 32 && !N.covers(h, ch)) continue; off = d; best = {h, weight: Math.min(high, Math.max(low, w))}; } }
     if (best) return best;
   }
   return null;
@@ -375,7 +379,7 @@ export const fontBox = (family, size, weight, italic) => { const f = faceFor(fam
 // ---- where things are: Scar lays the page out and tells
 
 let boxes = null, boxesFor = null, told = 0;
-export const fontLine = (f) => `${f.weight || 0}\t${f.italic ? 1 : 0}\t${f.family}\t${f.path}`;
+export const fontLine = (f) => `${f.low}\t${f.high}\t${f.italic ? 1 : 0}\t${f.family}\t${f.path}`;
 // The page as Scar gets it: what `html` and `body` pass on, and a serif font to start from, as in Chrome.
 export const wrapped = (inside) => { const a = doc.documentElement, b = doc.body, css = [a, b].map((e) => { let c = e._cascaded().css + ';' + (e._style?.cssText ?? ''); if (c.includes('--')) { c = resolveVars(c, e._custom()); noteFonts(c); } return needsVars.urls(needsVars.colors.test(c) ? needsVars.plain(c) : c); }).join(';'); return `<div style="font-family:serif;${attr(css)};position:absolute;top:0;left:0;width:${sheetFor.size.w}px;height:${sheetFor.size.h}px;margin:0;padding:0;display:block;min-height:0">${inside}</div>`; };
 doc._boxOf = (el, plain) => {

@@ -1,0 +1,92 @@
+[
+ {
+  "id": "font-regular-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face0\";src:url(i400.ttf) format(\"truetype\")}.h{font:400 62px/80px Face0;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-medium-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face1\";src:url(i500.ttf) format(\"truetype\")}.h{font:400 62px/80px Face1;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-semibold-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face2\";src:url(i600.ttf) format(\"truetype\")}.h{font:400 62px/80px Face2;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-bold-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face3\";src:url(i700.ttf) format(\"truetype\")}.h{font:400 62px/80px Face3;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-semibold-as-400",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face4\";src:url(i600.ttf) format(\"truetype\");font-weight:400}.h{font:400 62px/80px Face4;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-regular-as-700",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face5\";src:url(i400.ttf) format(\"truetype\");font-weight:700}.h{font:400 62px/80px Face5;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-light-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face6\";src:url(ll.ttf) format(\"truetype\")}.h{font:400 62px/80px Face6;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:300;font-style:normal\">Hamburg 300</div><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div></section>"
+ },
+ {
+  "id": "font-italic-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face7\";src:url(li.ttf) format(\"truetype\")}.h{font:400 62px/80px Face7;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:400;font-style:italic\">Hamburg 400</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:700;font-style:italic\">Hamburg 700</div></section>"
+ },
+ {
+  "id": "font-bold-italic-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face8\";src:url(lbi.ttf) format(\"truetype\")}.h{font:400 62px/80px Face8;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:400;font-style:italic\">Hamburg 400</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:700;font-style:italic\">Hamburg 700</div></section>"
+ },
+ {
+  "id": "font-upright-leans",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face9\";src:url(lr.ttf) format(\"truetype\")}.h{font:400 62px/80px Face9;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:400;font-style:italic\">Hamburg 400</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:700;font-style:italic\">Hamburg 700</div></section>"
+ },
+ {
+  "id": "font-pair",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face10\";src:url(lr.ttf) format(\"truetype\")}@font-face{font-family:\"Face10\";src:url(lb.ttf) format(\"truetype\");font-weight:700}.h{font:400 62px/80px Face10;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:500;font-style:normal\">Hamburg 500</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:italic\">Hamburg 700</div></section>"
+ },
+ {
+  "id": "font-range-plain",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face11\";src:url(mv.ttf) format(\"truetype\")}.h{font:400 56px/80px Face11;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-range-as-700",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face12\";src:url(mv.ttf) format(\"truetype\");font-weight:700}.h{font:400 56px/80px Face12;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-range-part",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face13\";src:url(mv.ttf) format(\"truetype\");font-weight:300 500}.h{font:400 56px/80px Face13;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:200;font-style:normal\">Hamburg 200</div><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-nearest",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face14\";src:url(ll.ttf) format(\"truetype\");font-weight:300}@font-face{font-family:\"Face14\";src:url(lb.ttf) format(\"truetype\");font-weight:500}.h{font:400 62px/80px Face14;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:200\">Hamburg 200</div><div class=\"h\" style=\"font-weight:400\">Hamburg 400</div><div class=\"h\" style=\"font-weight:450\">Hamburg 450</div><div class=\"h\" style=\"font-weight:600\">Hamburg 600</div></section>"
+ },
+ {
+  "id": "font-nearest-bold",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face15\";src:url(ll.ttf) format(\"truetype\");font-weight:300}@font-face{font-family:\"Face15\";src:url(lr.ttf) format(\"truetype\");font-weight:500}@font-face{font-family:\"Face15\";src:url(lb.ttf) format(\"truetype\");font-weight:700}.h{font:400 62px/80px Face15;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:350\">Hamburg 350</div><div class=\"h\" style=\"font-weight:400\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600\">Hamburg 600</div><div class=\"h\" style=\"font-weight:900\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-range-normal",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face16\";src:url(mv.ttf) format(\"truetype\");font-weight:normal}.h{font:400 56px/80px Face16;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ },
+ {
+  "id": "font-range-auto",
+  "name": "html",
+  "html": "<style>@font-face{font-family:\"Face17\";src:url(mv.ttf) format(\"truetype\");font-weight:auto}.h{font:400 56px/80px Face17;padding-left:24px;white-space:nowrap}</style><section style=\"width:640px;height:360px;background:#fff;color:#111\"><div class=\"h\" style=\"font-weight:400;font-style:normal\">Hamburg 400</div><div class=\"h\" style=\"font-weight:600;font-style:normal\">Hamburg 600</div><div class=\"h\" style=\"font-weight:700;font-style:normal\">Hamburg 700</div><div class=\"h\" style=\"font-weight:900;font-style:normal\">Hamburg 900</div></section>"
+ }
+]

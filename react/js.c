@@ -417,11 +417,19 @@ uint64_t scar_audio_len(int64_t h);
 void scar_audio_take(int64_t h, float *out, size_t n);
 uint64_t scar_why(uint8_t *out, size_t n);
 int32_t scar_covers(int64_t h, uint32_t c);
+int32_t scar_font_looks(int64_t h, double *out, size_t n);
 
 static JSValue fail_native(JSContext *ctx) { char b[513]; b[scar_why((uint8_t *)b, 512)] = 0; return JS_ThrowInternalError(ctx, "%s", b); }
 
 FN(js_font) { ARG_STR(p, 0); int64_t h = scar_font_open((const uint8_t *)p, strlen(p)); JS_FreeCString(ctx, p); return h < 0 ? fail_native(ctx) : JS_NewInt64(ctx, h); }
 FN(js_covers) { int64_t h; uint32_t c; JS_ToInt64(ctx, &h, argv[0]); JS_ToUint32(ctx, &c, argv[1]); return JS_NewBool(ctx, scar_covers(h, c) != 0); }
+// fontRange(font): the lightest and the boldest weight of a font that holds a range, or null.
+FN(js_font_range) {
+  int64_t h; double r[2]; JS_ToInt64(ctx, &h, argv[0]); scar_font_looks(h, r, 2);
+  if (r[1] <= 0) return JS_NULL;
+  JSValue a = JS_NewArray(ctx); for (uint32_t i = 0; i < 2; i++) JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, r[i]));
+  return a;
+}
 FN(js_font_box) {
   int64_t h; double s, w, o[8] = {0};
   JS_ToInt64(ctx, &h, argv[0]); JS_ToFloat64(ctx, &s, argv[1]); JS_ToFloat64(ctx, &w, argv[2]);
@@ -548,7 +556,7 @@ static int start(void) {
   JSValue g = JS_GetGlobalObject(cx), n = JS_NewObject(cx);
   static const struct { const char *n; JSCFunction *f; int a; } all[] = {
     {"readText", js_read_text, 1}, {"readBytes", js_read_bytes, 1}, {"writeBytes", js_write_bytes, 2}, {"exists", js_exists, 1}, {"writeQoi", js_write_qoi, 6}, {"turn", js_turn, 5}, {"room", js_room, 1}, {"pixels", js_pixels, 2}, {"fetch", js_fetch, 3}, {"fontMatch", js_font_match, 3}, {"link", js_link, 2}, {"files", js_files, 0}, {"drop", js_drop, 1}, {"tidy", js_tidy, 0}, {"log", js_log, 1},
-    {"jobs", js_jobs, 0}, {"ask", js_ask, 1}, {"font", js_font, 1}, {"covers", js_covers, 2}, {"fontBox", js_font_box, 3}, {"textWidth", js_text_width, 5}, {"sound", js_sound, 2}, {"probe", js_probe, 1}};
+    {"jobs", js_jobs, 0}, {"ask", js_ask, 1}, {"font", js_font, 1}, {"covers", js_covers, 2}, {"fontRange", js_font_range, 1}, {"fontBox", js_font_box, 3}, {"textWidth", js_text_width, 5}, {"sound", js_sound, 2}, {"probe", js_probe, 1}};
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) JS_SetPropertyStr(cx, n, all[i].n, JS_NewCFunction(cx, all[i].f, all[i].n, all[i].a));
   JS_SetPropertyStr(cx, n, "pid", JS_NewInt32(cx, own_pid = getpid()));
   rjs_gl_init(cx, n);

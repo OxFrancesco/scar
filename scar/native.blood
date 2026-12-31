@@ -55,6 +55,7 @@ pub extern service Native {
     fn tune(h: i64, text: [u8], back: i32) -> i32 = "scar_tune"
     fn in_color(h: i64) -> i32 = "scar_in_color"
     fn covers(h: i64, c: u32) -> i32 = "scar_covers"
+    fn font_looks(h: i64, mut range: [f64]) -> i32 = "scar_font_looks"
     fn shape(h: i64, size: f64, weight: f64, tracking: f64, text: [u8], mut out: [f64]) -> i64 = "scar_shape"
     fn glyph(h: i64, size: f64, weight: f64, glyph: u32, x: f64, y: f64, mut mask: [u8], w: u32, hh: u32) -> i32 = "scar_glyph"
     fn outline(h: i64, size: f64, weight: f64, glyph: u32, x: f64, y: f64, mut out: [f64]) -> i64 = "scar_outline"

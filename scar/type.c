@@ -111,6 +111,21 @@ int32_t scar_font_box(int64_t h, double size, double weight, double *out, size_t
 // Whether a font holds coloured pictures rather than outlines.
 int32_t scar_in_color(int64_t h) { FT_Face f = ((Face *)P(h))->face; return FT_HAS_COLOR(f) && !FT_IS_SCALABLE(f); }
 
+// What a file's own letters look like: 1 when they are semibold or bolder, plus 2 when they lean. Browsers don't thicken or lean those again.
+// `out` gets the lightest and the boldest weight of a file that holds a range, and 0 and 0 from the others.
+int32_t scar_font_looks(int64_t h, double *out, size_t n) {
+  FT_Face f = ((Face *)P(h))->face; FT_MM_Var *mm = NULL;
+  if (n < 2) return 0;
+  out[0] = out[1] = 0;
+  if (FT_HAS_MULTIPLE_MASTERS(f) && !FT_Get_MM_Var(f, &mm)) {
+    for (FT_UInt i = 0; i < mm->num_axis; i++) if (mm->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) { out[0] = mm->axis[i].minimum / 65536.0; out[1] = mm->axis[i].maximum / 65536.0; }
+    FT_Done_MM_Var(ft, mm);
+  }
+  TT_OS2 *t = FT_Get_Sfnt_Table(f, FT_SFNT_OS2);
+  int dark = t && t->version != 0xFFFF && t->usWeightClass ? t->usWeightClass >= 600 : (f->style_flags & FT_STYLE_FLAG_BOLD) != 0;
+  return dark | ((f->style_flags & FT_STYLE_FLAG_ITALIC) != 0) << 1;
+}
+
 // Whether a font can draw a character.
 int32_t scar_covers(int64_t h, uint32_t c) { return FT_Get_Char_Index(((Face *)P(h))->face, c) != 0; }
 

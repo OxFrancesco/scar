@@ -46,11 +46,11 @@ fn taken() -> str needs { Js } {
 /// The page that measures, and the fonts it has so far.
 struct Page { web: scar.Web, frame: scar.Frame, cache: str, made: str, count: u64 }
 
-/// Adds fonts, a line for each: weight, slant, family and file.
+/// Adds fonts, a line for each: the weights it stands for, slant, family and file.
 fn add_fonts(mut w: scar.Web, lines: str) needs { scar.Native } fails { scar.Refused } {
     for l in lines.split("\n") {
         let p = l.split("\t")
-        if p.len() == 4 { w.font_styled(p[2], p[3], std.num.parse_f64(p[0]) catch { _ => 400.0 }, p[1] == "1")? }
+        if p.len() == 5 { w.font_ranged(p[3], p[4], std.num.parse_f64(p[0]) catch { _ => 400.0 }, std.num.parse_f64(p[1]) catch { _ => 400.0 }, p[2] == "1")? }
     }
 }
 

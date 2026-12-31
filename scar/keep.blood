@@ -34,7 +34,7 @@ fn Web.vouch(w: Web, mut f: Frame, src: str) needs { Native } {
     if !f.plan || f.salt == 0 { return }
     Native.page(src, w.css, w.root)
     let k = std.hash.wyhash(w.css, std.hash.wyhash(w.root, 19))
-    for q in w.fonts { k = std.hash.wymix(std.hash.wyhash(q.name, k) ^ std.hash.wyhash(q.path, 20), q.weight.to_bits() ^ (if q.slant { 0xE703_7ED1_A0B4_28DB } else { 0x5851_F42D_4C95_7F2D })) }
+    for q in w.fonts { k = std.hash.wymix(std.hash.wyhash(q.name, k) ^ std.hash.wyhash(q.path, 20), q.low.to_bits() ^ q.high.to_bits().rotate_left(17) ^ (if q.slant { 0xE703_7ED1_A0B4_28DB } else { 0x5851_F42D_4C95_7F2D })) }
     let _ = f.noted(19, [(k >> 32).to_f64(), (k & 0xFFFF_FFFF).to_f64()])
 }
 

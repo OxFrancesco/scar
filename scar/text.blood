@@ -20,7 +20,16 @@ fn Web.pick_as(mut w: Web, s: Style, c: u32, size: f64) -> Font needs { Native }
         w.picks.insert(key, i)
     }
     let f = w.fonts[i]
-    Font { slot: f.slot, size, tracking: s.tracking, weight: if f.weight == 0.0 { s.weight } else { 0.0 }, optical: size, slant: if s.slant && !f.slant && !f.color { 0.25 } else { 0.0 }, bold: !f.color && f.weight > 0.0 && f.weight < 600.0 && s.weight >= 600.0 }
+    Font { slot: f.slot, size, tracking: s.tracking, weight: std.num.clamp(s.weight, f.low, f.high), optical: size, slant: if s.slant && !f.slant && !f.leans && !f.color { 0.25 } else { 0.0 }, bold: !f.color && f.high < 600.0 && !f.dark && s.weight >= 600.0 }
+}
+/// How far a font that stands for the weights `low` to `high` is from `want`, in the order CSS takes them. For 400 to 500 that's up to 500, then lighter,
+/// then bolder. Below, lighter ones come first, and above, bolder ones.
+fn astray(low: f64, high: f64, want: f64) -> f64 {
+    if want >= low && want <= high { return 0.0 }
+    let bolder = low > want
+    let off = if bolder { low - want } else { want - high }
+    if want >= 400.0 && want <= 500.0 { return if !bolder { 1000.0 + off } else if low <= 500.0 { off } else { 2000.0 + off } }
+    if bolder == (want > 500.0) { off } else { 1000.0 + off }
 }
 fn Web.nearest(w: Web, name: str, s: Style, c: u32) -> Option<u64> needs { Native } {
     let best: Option<u64> = .None
@@ -29,7 +38,7 @@ fn Web.nearest(w: Web, name: str, s: Style, c: u32) -> Option<u64> needs { Nativ
         let f = w.fonts[i]
         if name != "" && f.name != name { continue }
         // Pictures only stand in for letters when there is nothing else.
-        let d = (if f.weight == 0.0 { 0.0 } else { std.f64.abs(f.weight - s.weight) }) + (if f.slant == s.slant { 0.0 } else { 1000.0 }) + if f.color && c < 0x203C { 100000.0 } else { 0.0 }
+        let d = astray(f.low, f.high, s.weight) + (if f.slant == s.slant { 0.0 } else { 10000.0 }) + if f.color && c < 0x203C { 100000.0 } else { 0.0 }
         if d >= off { continue }
         if c > 32 && Native.covers(w.type.faces[f.slot], c) == 0 { continue }
         off = d
