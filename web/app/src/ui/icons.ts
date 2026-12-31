@@ -28,6 +28,11 @@ const ICONS = {
   video: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["path", {"d": "M10.5 9.25v5.5l4.5-2.75Z"}]]},
   music: {"body": [["circle", {"cx": "7.25", "cy": "16.75", "r": "2.5"}], ["circle", {"cx": "16.75", "cy": "14.75", "r": "2.5"}]], "lines": [["path", {"d": "M9.75 16.75V7l9.5-2v9.75"}]], "detail": [["path", {"d": "M9.75 10.25l9.5-2"}]]},
   share: {"body": [["path", {"d": "M8 10.5H6.75A2 2 0 0 0 4.75 12.5v5.25a2 2 0 0 0 2 2h10.5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2H16"}]], "detail": [["path", {"d": "M12 14.5V4M8.5 7.25 12 4l3.5 3.25"}]]},
+  next: {"lines": [["path", {"d": "M9.5 5.5 16 12l-6.5 6.5"}]]},
+  key: {"body": [["path", {"d": "M12 5.25 18.75 12 12 18.75 5.25 12Z"}]]},
+  reset: {"lines": [["path", {"d": "M5 5.25V9.5h4.25"}]], "detail": [["path", {"d": "M5.4 9.5a7.25 7.25 0 1 1-.55 4.25"}]]},
+  across: {"body": [["path", {"d": "M8.75 6.5v11h-5Z"}], ["path", {"d": "M15.25 6.5v11h5Z"}]], "detail": [["path", {"d": "M12 4v16"}]]},
+  down: {"body": [["path", {"d": "M6.5 8.75h11v-5Z"}], ["path", {"d": "M6.5 15.25h11v5Z"}]], "detail": [["path", {"d": "M4 12h16"}]]},
 } satisfies Record<string, Layers>
 export type Icon = keyof typeof ICONS
 const SVG = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" as const }

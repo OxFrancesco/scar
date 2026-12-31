@@ -100,7 +100,7 @@ export const DIALS = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "anchor
 export type Dial = typeof DIALS[number]
 /** Where a clip or a layer is on a frame. `t` is the second on the clock of its keys and `long` how long it lasts there, `box` where it would be without `move`, and `seen` the part of that which shows something. `matrix` goes from there to the
  *  finished video: x = a * x + b * y + c, y = d * x + e * y + f. */
-export interface Pose { readonly t: number; readonly long: number; readonly box: Rect; readonly seen: Rect; readonly matrix: readonly [number, number, number, number, number, number]; readonly opacity: number; readonly values: Readonly<Record<Dial, number>>; readonly safe: Rect }
+export interface Pose { readonly t: number; readonly long: number; readonly box: Rect; readonly seen: Rect; readonly matrix: readonly [number, number, number, number, number, number]; readonly opacity: number; readonly values: Readonly<Record<Dial, number>>; readonly safe: Rect; /** Of a picture or a video, in pixels of its file: what's used of it, what of that is in the box now, and what is at the first and the last key of `zoom`. */ readonly view?: { readonly all: Rect; readonly now: Rect; readonly first: Rect; readonly last: Rect } }
 
 /** One step of a change, made by `step`. */
 export type Step = ReadonlyArray<string>
@@ -351,7 +351,7 @@ export class Core {
   pose(list: "clips" | "layers", item: number, n: number): Pose | undefined {
     const k = this.run(() => this.wasm.core_pose(this.h, list === "clips" ? 1 : 0, item, n)); if (!k) return undefined
     const b = [...this.list(k)], rect = (i: number) => b.slice(i, i + 4) as unknown as Rect
-    return { t: b[0]!, long: b[1]!, box: rect(2), seen: rect(6), matrix: b.slice(10, 16) as unknown as Pose["matrix"], opacity: b[16]!, values: Object.fromEntries(DIALS.map((d, i) => [d, b[17 + i]!])) as Record<Dial, number>, safe: rect(31) }
+    return { t: b[0]!, long: b[1]!, box: rect(2), seen: rect(6), matrix: b.slice(10, 16) as unknown as Pose["matrix"], opacity: b[16]!, values: Object.fromEntries(DIALS.map((d, i) => [d, b[17 + i]!])) as Record<Dial, number>, safe: rect(31), ...(b.length > 35 ? { view: { all: rect(35), now: rect(39), first: rect(43), last: rect(47) } } : {}) }
   }
   /** What to draw on frame `n`: entries of a kind, a count and that many numbers. A view into the core, so copy what has to outlive the next call. */
   frame(n: number): Float64Array {

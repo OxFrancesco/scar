@@ -2,7 +2,8 @@ namespace edit
 
 /// Where a clip's piece or a layer is on frame `n`, for handles and for the inspector. `clip` is 1 for a place in the list of clips, 0 for one in the list of
 /// layers. It gives the second it's at on the clock of its keys and how long it lasts there, its box and the part of it that shows something (4 numbers each),
-/// the way from the canvas to the finished video (6), how solid it is, the 14 values of `move`, and the safe zone (4). Nothing when it isn't on.
+/// the way from the canvas to the finished video (6), how solid it is, the 14 values of `move`, the safe zone (4), and for a picture
+/// or a video what's used of its file, what of that is in the box now, and what is at its first and at its last key of `zoom` (4 each). Nothing when it isn't on.
 @export("core_pose")
 pub fn core_pose(h: u64, clip: u32, item: u32, n: u32) -> u32 {
     let c = std.hot.box_take<Core>(h)
@@ -35,10 +36,17 @@ fn Core.lay_pose(mut c: Core, clip: bool, item: u64, n: u64) {
 fn Stage.posed(s: Stage, shot: Shot, file: Option<u64>, box: scar.Place, t: f64, own: f64, long: f64, e: Motion) -> Vec<f64> {
     let p = s.pose(shot.moves, box, t, e)
     let m = p.matrix()
-    let seen = if file is .Some(k) { if shot.blurred { box } else { let q = shot.source(s.files[k]); seen_of(box, q, shot.seen(q, t)) } } else { box }
+    let views: Vec<scar.Place> = []
+    if file is .Some(k) {
+        let q = shot.source(s.files[k])
+        let n = shot.keys.len()
+        views = [q, shot.seen(q, t), if n > 0 { shot.window(q, shot.keys[0], shot.contain) } else { shot.seen(q, t) }, if n > 0 { shot.window(q, shot.keys[n - 1], shot.contain) } else { shot.seen(q, t) }]
+    }
+    let seen = if views.len() == 0 || shot.blurred { box } else { seen_of(box, views[0], views[1]) }
     let z = zone(s.t.w, s.t.h, s.t.h)
     let o: Vec<f64> = [own, long, box.x, box.y, box.w, box.h, seen.x, seen.y, seen.w, seen.h, m.a / s.kx, m.b / s.kx, m.c / s.kx, m.d / s.ky, m.e / s.ky, m.f / s.ky, p.opacity]
     for v in p.v { o.push(v) }
     for v in [z.x, z.y, z.w, z.h] { o.push(v) }
+    for r in views { for v in [r.x, r.y, r.w, r.h] { o.push(v) } }
     o
 }
