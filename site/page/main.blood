@@ -1,0 +1,317 @@
+namespace page
+
+// Writes the website into a folder: the HTML with its styles, the files it names, and Cloudflare's _headers.
+
+const REPO: str = "https://github.com/OxFrancesco/scar"
+const FILE: str = "https://github.com/OxFrancesco/scar/blob/main"
+const HOME: str = "https://scar.buddytools.org"
+
+/// A film behind the headline. `start` is the second its first showing begins at, because some films open on an empty picture.
+struct Film { name: str, title: str, source: str, long: u64, start: f64 }
+
+struct Site { out: str, renders: str, js: str, wasm: str, inter: str, mono: str, css: str }
+
+fn films() -> Vec<Film> {
+    [
+        Film { name: "reel", title: "Forty turning tiles", source: "site/videos/reel/main.blood", long: 8, start: 0.0 }
+        Film { name: "space", title: "Black hole", source: "teaching/examples/space/main.blood", long: 10, start: 5.6 }
+        Film { name: "boat", title: "Boat at dawn", source: "site/videos/clips/main.blood", long: 6, start: 0.0 }
+        Film { name: "board", title: "Chalk on a blackboard", source: "teaching/examples/board/main.blood", long: 14, start: 4.0 }
+        Film { name: "lighthouse", title: "Lighthouse at night", source: "site/videos/clips/main.blood", long: 6, start: 0.0 }
+    ]
+}
+
+/// The first twelve hexadecimal digits of a file's SHA-256, for names that change with the contents.
+fn sum(bytes: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(bytes)
+    std.enc.hex_32(h.finish())[0..12].clone()
+}
+
+/// Copies a file to /a/ under a name that changes with its contents, and gives its address.
+fn asset(out: str, from: str, name: str, ending: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(from)?
+    let to = "/a/${name}.${sum(bytes)}.${ending}"
+    std.sys.Fs.write("${out}${to}", bytes)?
+    to
+}
+
+/// A video's address. The query changes with the file, so nobody keeps an old one.
+fn video(s: Site, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { "/videos/${name}?${sum(std.sys.Fs.read("${s.out}/videos/${name}")?)}" }
+
+const PLAY: str = "<button type=\"button\" class=\"button ghost icon\" data-play aria-label=\"Play\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" aria-hidden=\"true\"><path class=\"go\" fill=\"currentColor\" d=\"M8 5.5v13L18.25 12Z\"/><path class=\"wait\" d=\"M8.5 5v14M15.5 5v14\"/></svg></button>"
+
+/// The bar under a video: play, and a time line with a slit at every cut.
+fn bar(label: str, long: f64, cuts: Vec<f64>, more: str) -> str {
+    let marks = ""
+    for t in cuts { marks.push("<svg class=\"slit\" viewBox=\"0 0 8 32\" aria-hidden=\"true\" style=\"left:${fixed(t / long * 100.0, 3)}%\"><path d=\"M4 0C8 10 8 22 4 32C0 22 0 10 4 0Z\"/></svg>") }
+    "<div class=\"bar\">${PLAY}<span class=\"line\">${marks}<input type=\"range\" data-time min=\"0\" max=\"${fixed(long, 2)}\" step=\"0.01\" value=\"0\" aria-label=\"Time in: ${escape(label)}\"></span>${more}</div>"
+}
+
+/// A video rendered with Scar, with its own time line.
+fn player(s: Site, name: str, w: u64, h: u64, label: str, bar: str, second: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let still = video(s, "${name}.webp")?
+    let other = if second.is_empty() { "" } else { "<video class=\"other\" muted loop playsinline preload=\"none\" width=\"${w}\" height=\"${h}\" data-src=\"${video(s, "${second}.mp4")?}\" aria-hidden=\"true\"></video>" }
+    """
+    <figure class="player" data-player>
+      <div class="film two" style="aspect-ratio:${w}/${h}"><video muted loop playsinline preload="none" width="${w}" height="${h}" data-src="${video(s, "${name}.mp4")?}" data-poster="${still}" aria-label="${escape(label)}"></video>${other}<noscript><img src="${still}" width="${w}" height="${h}" alt="${escape(label)}"></noscript></div>
+      ${bar}
+    </figure>
+    """
+}
+
+fn hero(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = ""
+    let made = ""
+    let all_films = films()
+    for i in 0..all_films.len() {
+        let f = all_films[i].clone()
+        let still = video(s, "${f.name}.webp")?
+        let on = if i == 0 { " class=\"on\"" } else { "" }
+        let poster = if i == 0 { "poster" } else { "data-poster" }
+        all.push("<video${on} muted loop playsinline preload=\"none\" ${poster}=\"${still}\" data-src=\"${video(s, "${f.name}.mp4")?}\" data-start=\"${fixed(f.start, 1)}\" tabindex=\"-1\" aria-hidden=\"true\"></video>")
+        made.push("<p${on}><a href=\"${FILE}/${f.source}\">${f.title}</a> <span>${f.long} s of video, rendered in ${fixed(timed(s.renders, f.name), 1)} s</span></p>")
+    }
+    """
+    <header class="hero">
+      <div class="films">${all}</div>
+      <canvas aria-hidden="true"></canvas>
+      <div class="scrim"></div>
+      <div class="top"><span class="name"><img src="/icon.svg" width="28" height="28" alt="">Scar</span><a class="button" href="${REPO}">GitHub</a></div>
+      <h1>Make videos <br>with code</h1>
+      <div class="hands">
+        <button type="button" class="button" data-cut>Cut</button><p class="hint">Or drag across the video.</p>
+        <div class="made">${made}</div>
+        <button type="button" class="button" data-pause>Pause</button>
+      </div>
+    </header>
+    """
+}
+
+fn table(name: str, rows: Vec<Row>) -> str {
+    let out = "<tbody><tr class=\"kind\"><th scope=\"rowgroup\" colspan=\"7\">${name}</th></tr>"
+    let sorted = [r.clone() for r in rows]
+    sorted.sort_by({ a, b => if a.times() > b.times() { .Less } else if a.times() < b.times() { .Greater } else { .Equal } })
+    for r in sorted {
+        out.push("<tr data-scar=\"${fixed(r.scar, 3)}\" data-remotion=\"${fixed(r.remotion, 3)}\"><th scope=\"row\">${escape(r.name)}</th><td class=\"bars\" aria-hidden=\"true\"><span class=\"whole\" style=\"--part:${fixed(r.scar / r.remotion, 4)}\"><i></i><b></b></span></td><td class=\"n t\">${fixed(r.scar, 1)} s</td><td class=\"n t\">${fixed(r.remotion, 1)} s</td><td class=\"n lead\">${fixed(r.times(), 1)}×</td><td class=\"n m\">${memory(r.scar_held)}</td><td class=\"n m\">${memory(r.remotion_held)}</td></tr>")
+    }
+    "${out}</tbody>"
+}
+
+fn race() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let own = runs(std.sys.Fs.read_text("../bench/duel/results/8-cores/runs.jsonl")?)?
+    let react = runs(std.sys.Fs.read_text("../bench/react/results/8-cores/runs.jsonl")?)?
+    let ours: Vec<Row> = []
+    for p in [["effects", "Picture effects"], ["mix", "Blur, captions and sound"], ["page", "Dashboard"], ["titles", "Titles"], ["footage", "Footage with titles"], ["credits", "Rolling credits"], ["slides", "Slides"], ["dots", "1,200 moving dots"]] {
+        ours.push(row(own, p[0], p[1], "blotion", ["remotion", "remotion-best"]))
+    }
+    let theirs: Vec<Row> = []
+    for p in [["promo", "Promo"], ["phone", "3D phone"], ["mix", "Blur, captions and sound"], ["titles", "Titles"], ["page", "Dashboard"]] {
+        theirs.push(row(react, p[0], p[1], "scar", ["remotion-4", "remotion-8"]))
+    }
+    """
+    <table>
+      <thead><tr><th scope="col">Video</th><td></td><th scope="col">Scar</th><th scope="col">Remotion</th><th scope="col">Lead</th><th scope="col" class="m">Scar's memory</th><th scope="col" class="m">Remotion's memory</th></tr></thead>
+      ${table("The same Remotion project in both", theirs)}
+      ${table("Written once for Scar and once for Remotion", ours)}
+    </table>
+    """
+}
+
+/// The lines of the example between its two marks, moved to the left edge, and how many lines the rest of the file has.
+fn example() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let file = std.sys.Fs.read_text("videos/hello/main.blood")?
+    let out: Vec<str> = []
+    let inside = false
+    for l in file.lines() {
+        if l.trim() == "// page:end" { inside = false }
+        if inside { out.push(if l.starts_with("    ") { l[4..].clone() } else { l.clone() }) }
+        if l.trim() == "// page:start" { inside = true }
+    }
+    std.text.join(out, "\n")
+}
+
+fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    // The line of a clip or title lights up while it's on, so each one carries its times.
+    let day = std.sys.Fs.read_text("videos/day.json")?
+    let c = std.json.Cursor.new(std.bytes.of_str(day))
+    let at: Map<str, str> = Map.new()
+    let end: f64 = 0.0
+    let cuts: Vec<f64> = []
+    let clips = c.field("clips")?
+    while clips.next_elem()? is .Some(one) {
+        let long = one.field("out")?.as_f64()? - one.field("in")?.as_f64()?
+        if end > 0.0 { cuts.push(end) }
+        at.insert(one.field("id")?.as_str()?, " data-from=\"${fixed(end, 2)}\" data-to=\"${fixed(end + long, 2)}\"")
+        end += long
+    }
+    let edit = ""
+    for l in day.trim().lines() {
+        let when = ""
+        for id in at.keys_view() { if l.contains("\"id\": \"${id}\"") || l.contains("\"clip\": \"${id}\"") { when = at.get(id) ?? "" } }
+        let shown = coloured(l).replace("Out at six", "<span data-word>Out at six</span>")
+        edit.push("<span class=\"row\"${when}>${shown}</span>\n")
+    }
+    let first = timed(s.renders, "edit-first")
+    let again = timed(s.renders, "edit-again")
+    let install = "git clone ${REPO} && cd scar\n./setup.sh && export PATH=\"$$HOME/.local/bin:$$PATH\"\n\nscar new edit.json talk.mp4 screen.mp4\nscar render edit.json out.mp4"
+    let react = "./setup.sh react\n./scar.sh react src/index.tsx render out.mp4 --comp Main"
+    let scene = "A sunrise over hills, with birds and a clock on frosted glass"
+    """
+    ${hero(s)?}
+    <main>
+      <section class="intro">
+        <p class="what">Scar renders videos from code or one JSON file. It needs no browser and no graphics card.</p>
+        <div class="side">
+          <p>An unofficial port of <a href="https://www.remotion.dev">Remotion</a>, written in <a href="https://github.com/anomalyco/blood">Blood</a>. It isn't affiliated with or endorsed by Remotion, and contains none of its code.</p>
+          <p class="go"><a class="button main" href="#install">Install</a></p>
+        </div>
+      </section>
+
+      <section class="same">
+        <div class="part">
+          <h2>Render a Remotion project without Chrome</h2>
+          <p class="lead">Scar and Remotion 4.0.553 rendered the same project. The two videos match at 0.996 SSIM, where 1 is identical. Drag the cut to compare.</p>
+        </div>
+        <figure class="player" data-player data-same>
+          <div class="film">
+            <video muted loop playsinline preload="none" data-src="${video(s, "morning.mp4")?}" data-poster="${video(s, "morning.webp")?}" aria-label="${scene}"></video><noscript><img src="${video(s, "morning.webp")?}" alt="${scene}"></noscript><canvas aria-hidden="true"></canvas>
+            <p class="left"><b>Scar</b> <span>${fixed(timed(s.renders, "morning-scar"), 1)} s</span></p><p class="right"><b>Remotion</b> <span>${fixed(std.num.min(timed(s.renders, "morning-remotion-4"), timed(s.renders, "morning-remotion-8")), 1)} s</span></p>
+            <input type="range" data-where min="4" max="96" value="56" aria-label="How much of the picture Scar's side covers">
+          </div>
+          ${bar(scene, 6.0, [], "")}
+        </figure>
+        <div class="part pair">
+          <div class="code"><pre tabindex="0"><code>${rows(react)}</code></pre></div>
+          <p class="lead">Scar runs the project's own React in QuickJS, a small JavaScript engine. D3, Tailwind, GSAP, three.js and many other libraries work. WebAssembly, Web Workers and iframes don't. See <a href="${FILE}/PORTING.md">what works and what doesn't</a> and <a href="${FILE}/site/videos/morning/src/index.tsx">the code for this video</a>.</p>
+        </div>
+      </section>
+
+      <section class="part race" data-race>
+        <h2>Faster than Remotion in all 13 test videos</h2>
+        <div class="ask"><p class="lead">Each full bar is Remotion's time, and the coral part is Scar's. Start the race to watch the bars grow in real time, up to 48.6 s.</p><button type="button" class="button main" data-go>Race</button></div>
+        ${race()?}
+        <p class="lead small">All times on this page are medians of five or more whole renders run on cloud machines with 8 processors and no graphics card on 30 and 31 December 2026. Remotion 4.0.553 ran in two setups for each video, and the faster one counts. Memory is what the processes hold for themselves. Remotion can use a graphics card for some effects. Scar also won the second group on 4 and 16 processors, while the React group ran on 8 only. Scar's author wrote this benchmark, and every run and <a href="${FILE}/bench/duel/README.md">the method</a> are in the repo.</p>
+      </section>
+
+      <section class="part">
+        <h2>A frame is a function of its number</h2>
+        <p class="lead">Write a frame in HTML and CSS and use the frame number n wherever something moves. Scar lays out and draws each frame itself.</p>
+        <div class="sheet">
+          <div class="code one"><pre tabindex="0"><code>${rows(example()?)}</code></pre></div>
+          ${player(s, "hello", 960, 720, "A coral disc fills up clockwise while a large number counts from 0 to 119", bar("the counting disc", 4.0, [], "<output data-frame=\"30\">n = 0</output>"), "")?}
+        </div>
+        <p class="lead small"><a href="${FILE}/site/videos/hello/main.blood">The whole program</a></p>
+      </section>
+
+      <section class="part">
+        <h2>Change one word, wait ${fixed(again, 1)} seconds</h2>
+        <p class="lead">The <code>scar</code> command reads one JSON file and renders it. You don't write or compile a program. After an edit, it renders only what changed.</p>
+        <div class="sheet wide" data-edit data-first="${fixed(first, 2)}" data-again="${fixed(again, 2)}">
+          <div class="code one"><pre tabindex="0"><code>${edit}</code></pre></div>
+          ${player(s, "day", 720, 900, "A boat at dawn, a train on a bridge and a lighthouse at night, each with a title", bar("the three clips", end, cuts, ""), "later")?}
+        </div>
+        <div class="try"><button type="button" class="button" data-change>Change the title</button><p class="lead" data-said>The first render of this ${fixed(end, 1)} s video took ${fixed(first, 1)} s.</p></div>
+        <p class="lead small">It also supports captions, zooms, transitions, and music that gets quieter under a voice. See <a href="${FILE}/edit/AGENTS.md">every setting</a>, written so agents can use it too.</p>
+      </section>
+
+      <section class="part" id="install">
+        <h2>Install</h2>
+        <div class="pair">
+          <div class="code copy"><pre tabindex="0"><code>${rows(install)}</code></pre><button type="button" class="button" data-copy="${escape(install)}">Copy</button></div>
+          <div>
+            <p class="lead first">Put two videos of your own in the folder before you run <code>scar new</code>. The first <code>scar</code> command builds the editor and can take up to a minute.</p>
+            <p class="lead">On Debian 13 and Ubuntu 24.04, <code>setup.sh</code> installs the packages it needs. On Arch, it installs no packages and prints the <code>pacman</code> command for what's missing.</p>
+            <p class="lead">Debian and Ubuntu need an x86-64 processor. Arch also works on ARM. Blood is pre-alpha, so Scar pins a single version and <code>setup.sh</code> downloads it.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer><span>Made by <a href="https://oddofrancesco.com">Francesco Oddo</a></span><a href="${FILE}/LICENSE">MIT licence</a></footer>
+    """
+}
+
+const BOOT: str = "document.documentElement.classList.add(\"js\")"
+
+fn page(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let title = "Scar | Make videos with code, without a browser"
+    let about = "Scar renders videos from code or one JSON file, without a browser or graphics card. An unofficial port of Remotion, written in Blood."
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>${title}</title>
+    <meta name="description" content="${about}">
+    <link rel="canonical" href="${HOME}/">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#111214">
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="/icon-180.png">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="${HOME}/">
+    <meta property="og:title" content="${title}">
+    <meta property="og:description" content="${about}">
+    <meta property="og:image" content="${HOME}/preview.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Make videos with code. A picture of coloured tiles is cut in two, and a black hole shows through the cut.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="preload" href="${video(s, "reel.webp")?}" as="image" fetchpriority="high">
+    <link rel="preload" href="${s.inter}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="${s.mono}" as="font" type="font/woff2" crossorigin>
+    <style>${s.css}</style>
+    <script>${BOOT}</script>
+    <script type="module" src="${s.js}" data-wasm="${s.wasm}"></script>
+    </head>
+    <body>
+    ${body(s)?}
+    </body>
+    </html>
+    """
+}
+
+fn missing(s: Site) -> str {
+    """
+    <!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark"><title>Not found | Scar</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><style>${s.css}</style></head>
+    <body><main class="part"><h1 class="lost">Page not found</h1><p class="lead"><a href="/">Go to the first page</a></p></main></body>
+    </html>
+    """
+}
+
+fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        if e.name == "videos" { copy("${from}/videos", "${to}/videos")? } else { std.sys.Fs.write("${to}/${e.name}", std.sys.Fs.read("${from}/${e.name}")?)? }
+    }
+}
+
+fn run() needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let args = std.os.args()
+    let out = args[0].clone()
+    copy("public", out)?
+    std.sys.Fs.make_dir_all("${out}/a")?
+    let inter = asset(out, "fonts/inter.woff2", "inter", "woff2")?
+    let mono = asset(out, "fonts/plex-mono.woff2", "plex-mono", "woff2")?
+    let css = "${std.sys.Fs.read_text("styles/ttheme.tokens.css")?}${std.sys.Fs.read_text("styles/page.css")?.replace("/fonts/inter.woff2", inter).replace("/fonts/plex-mono.woff2", mono)}"
+    let s = Site { out: out.clone(), renders: std.sys.Fs.read_text("measured/renders.txt")?, js: asset(out, "page.js", "page", "js")?, wasm: asset(out, args[1], "cut", "wasm")?, inter, mono, css }
+    std.sys.write_text("${out}/index.html", page(s)?)?
+    std.sys.write_text("${out}/404.html", missing(s))?
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(BOOT))
+    let boot = std.enc.base64_str(h.finish(), .Standard)
+    let rules = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-${boot}'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    std.sys.write_text("${out}/_headers", "${std.sys.Fs.read_text("public/_headers")?.trim()}\n  Content-Security-Policy: ${rules}\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try { run()?; 0 } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("a file is missing or can't be written, run this in site/"); 1 }
+        std.json.Bad { .. } => { std.sys.Stdio.eprintln("a file with measurements or day.json isn't good JSON"); 1 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("a file isn't good text"); 1 }
+    }
+}

@@ -1,0 +1,63 @@
+namespace page
+
+// The numbers on the page, worked out from every single run in the benchmark's own files.
+
+pub struct Run { scene: str, side: str, seconds: f64, held: f64 }
+
+pub struct Row { name: str, scar: f64, remotion: f64, scar_held: f64, remotion_held: f64 }
+
+pub fn Row.times(r: Row) -> f64 { r.remotion / r.scar }
+
+pub fn runs(text: str) -> Vec<Run> fails { std.json.Bad } {
+    let out: Vec<Run> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        if !c.field("ok")?.as_bool()? { continue }
+        out.push(Run { scene: c.field("scene")?.as_str()?, side: c.field("side")?.as_str()?, seconds: c.field("seconds")?.as_f64()?, held: c.field("held")?.as_f64()? })
+    }
+    out
+}
+
+pub fn middle(all: Vec<f64>) -> f64 {
+    let v = all.clone()
+    v.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let m = v.len() / 2
+    if v.len() == 0 { 0.0 } else if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 }
+}
+
+fn seconds(all: Vec<Run>, scene: str, side: str) -> f64 { middle([r.seconds for r in all if r.scene == scene && r.side == side]) }
+fn held(all: Vec<Run>, scene: str, side: str) -> f64 { middle([r.held for r in all if r.scene == scene && r.side == side]) }
+
+/// Scar against whichever way of running Remotion was fastest for this video.
+pub fn row(all: Vec<Run>, scene: str, name: str, ours: str, theirs: Vec<str>) -> Row {
+    let best = theirs[0].clone()
+    for t in theirs { if seconds(all, scene, t) < seconds(all, scene, best) { best = t.clone() } }
+    Row { name: name.clone(), scar: seconds(all, scene, ours), remotion: seconds(all, scene, best), scar_held: held(all, scene, ours), remotion_held: held(all, scene, best) }
+}
+
+/// `x` with `d` digits after the point.
+pub fn fixed(x: f64, d: u64) -> str {
+    let k: u64 = 1
+    for _ in 0..d { k *= 10 }
+    let n = std.f64.round(x * k.to_f64()).to_u64()
+    if d == 0 { return "${n}" }
+    let rest = "${n % k}"
+    while rest.len() < d { rest = "0${rest}" }
+    "${n / k}.${rest}"
+}
+
+pub fn memory(bytes: f64) -> str {
+    let mb = bytes / 1048576.0
+    if mb < 1000.0 { "${fixed(mb, 0)} MB" } else { "${fixed(mb / 1024.0, 1)} GB" }
+}
+
+/// The middle time of a render in measured/renders.txt, whose lines are a name and seconds.
+pub fn timed(text: str, name: str) -> f64 {
+    let all: Vec<f64> = []
+    for line in text.lines() {
+        let p = line.split(" ")
+        if p.len() == 2 && p[0] == name { all.push(std.num.parse_f64(p[1]) catch { std.Malformed { .. } => 0.0 }) }
+    }
+    middle(all)
+}

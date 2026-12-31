@@ -1,0 +1,7 @@
+Package {
+    name: "cut"
+    ffi: Ffi {
+        symbols: ["cv_*", "cut_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

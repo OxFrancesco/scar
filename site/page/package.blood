@@ -1,0 +1,2 @@
+// Writes the website. `blood run page.main -- OUT_DIR CUT.wasm` in site/, or build.sh for everything.
+Package { name: "page", entry: "page.main" }

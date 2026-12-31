@@ -10,3 +10,5 @@ bench/react/lab/public/*.*
 !bench/react/lab/public/data.json
 bench/react/ext
 __pycache__/
+site/dist/
+site/videos/morning/public/

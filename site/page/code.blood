@@ -1,0 +1,79 @@
+namespace page
+
+// Colours for the code on the page: strings, numbers, comments, a few keywords, and what stands inside ${}.
+
+fn keyword(s: str) -> bool { match s { "let" | "while" | "for" | "in" | "is" | "if" | "else" | "mut" | "fn" | "pub" | "return" => true, _ => false } }
+
+pub fn escape(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// A coloured part ends with its line and starts again on the next, so that every line stands by itself.
+fn wrap(mut out: str, kind: str, text: str) {
+    let first = true
+    for l in text.split("\n") {
+        if !first { out.push("\n") }
+        first = false
+        if l.is_empty() { continue }
+        if kind.is_empty() { out.push(escape(l)) } else { out.push("<b class=\"${kind}\">${escape(l)}</b>") }
+    }
+}
+
+/// Every line of the coloured code in an element of its own.
+pub fn rows(code: str) -> str { std.text.join(["<span class=\"row\">${l}</span>" for l in coloured(code).split("\n")], "\n") }
+
+fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Where a string that starts at `i` ends.
+fn close(s: str, i: u64) -> u64 {
+    let three = s[i..].starts_with("\"\"\"")
+    let k = if three { i + 3 } else { i + 1 }
+    while k < s.len() {
+        if three && s[k..].starts_with("\"\"\"") { return k + 3 }
+        if !three && s.byte(k) == '\\' { k += 2; continue }
+        if !three && s.byte(k) == '"' { return k + 1 }
+        k += 1
+    }
+    s.len()
+}
+
+/// A string, with the values inside ${} in their own colour.
+fn text(mut out: str, s: str) {
+    let from: u64 = 0
+    loop {
+        let at = s.find_from("$${", from) catch { NotFound => break }
+        let end = (s.find_from("}", at) catch { NotFound => s.len() - 1 }) + 1
+        wrap(mut out, "s", s[from..at])
+        wrap(mut out, "v", s[at..end])
+        from = end
+    }
+    wrap(mut out, "s", s[from..])
+}
+
+/// Two slashes, unless they belong to an address.
+fn note(s: str, i: u64) -> bool { s[i..].starts_with("//") && (i == 0 || s.byte(i - 1) != ':') }
+
+pub fn coloured(code: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < code.len() {
+        let b = code.byte(i)
+        let from = i
+        if b == '"' {
+            i = close(code, i)
+            text(mut out, code[from..i])
+        } else if b == '#' || note(code, i) {
+            while i < code.len() && code.byte(i) != '\n' { i += 1 }
+            wrap(mut out, "c", code[from..i])
+        } else if digit(b) {
+            while i < code.len() && (digit(code.byte(i)) || code.byte(i) == '.') { i += 1 }
+            wrap(mut out, "n", code[from..i])
+        } else if letter(b) {
+            while i < code.len() && (letter(code.byte(i)) || digit(code.byte(i))) { i += 1 }
+            wrap(mut out, if keyword(code[from..i]) { "k" } else { "" }, code[from..i])
+        } else {
+            while i < code.len() && !letter(code.byte(i)) && !digit(code.byte(i)) && code.byte(i) != '"' && code.byte(i) != '#' && !note(code, i) { i += 1 }
+            wrap(mut out, "", code[from..i])
+        }
+    }
+    out
+}

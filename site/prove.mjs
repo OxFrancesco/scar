@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// prove.mjs URL [PICTURES_DIR]: uses everything on the page once in Chromium, on six kinds of screen, two at a time, and says what didn't work.
+//   ./build.sh && bunx wrangler dev --port 8799 & node prove.mjs http://127.0.0.1:8799/ /tmp/pictures
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+const [, , address, dir = "../out/site/prove"] = process.argv; mkdirSync(dir, { recursive: true });
+const SCREENS = { desk: { w: 1440, h: 900 }, phone: { w: 390, h: 844, touch: true, scale: 2 }, dark: { w: 1280, h: 800, dark: true }, calm: { w: 1440, h: 900, calm: true }, tablet: { w: 820, h: 1180 }, wide: { w: 2200, h: 1200 } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function browser({ w, h, touch = false, dark = false, calm = false, scale = 1 }) {
+  const home = mkdtempSync(`${tmpdir()}/scar-prove-`), p = spawn("chromium", ["--headless=new", "--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--remote-debugging-port=0", `--user-data-dir=${home}`, `--window-size=${w},${h}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const port = await new Promise((done) => p.stderr.on("data", (d) => { const m = /127\.0\.0\.1:(\d+)/.exec(d); if (m) done(m[1]); }));
+  let page; for (let i = 0; i < 50 && !page; i++) { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); if (!page) await wait(100); }
+  const s = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => { s.onopen = r; });
+  let id = 0; const waiting = new Map(), errors = [];
+  s.onmessage = ({ data }) => { const d = JSON.parse(data); waiting.get(d.id)?.(d.result);
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description);
+    if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(d.params.entry.text);
+    if (d.method === "Runtime.consoleAPICalled" && /error|warning/.test(d.params.type)) errors.push(d.params.args.map((a) => a.description ?? a.value).join(" ")); };
+  const c = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); s.send(JSON.stringify({ id, method, params })); });
+  await Promise.all([c("Page.enable"), c("Runtime.enable"), c("Log.enable"), c("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: scale, mobile: touch }), c("Emulation.setTouchEmulationEnabled", { enabled: touch }),
+    c("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }, { name: "prefers-reduced-motion", value: calm ? "reduce" : "no-preference" }] })]);
+  const js = async (expression) => { const r = await c("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
+  const hand = (what, x, y) => touch ? c("Input.dispatchTouchEvent", { type: { down: "touchStart", move: "touchMove", up: "touchEnd" }[what], touchPoints: what === "up" ? [] : [{ x, y }] })
+    : c("Input.dispatchMouseEvent", { type: { down: "mousePressed", move: "mouseMoved", up: "mouseReleased" }[what], x, y, button: "left", buttons: what === "up" ? 0 : 1, clickCount: 1 });
+  return { c, js, errors, async drag(from, to, halfway) { await hand("down", ...from); for (let i = 1; i <= 10; i++) { await hand("move", from[0] + (to[0] - from[0]) * i / 10, from[1] + (to[1] - from[1]) * i / 10); await wait(12); } await halfway?.(); await hand("up", ...to); },
+    shot: async (f) => writeFileSync(f, Buffer.from((await c("Page.captureScreenshot")).data, "base64")), async close() { p.kill(); await new Promise((r) => p.once("exit", r)); rmSync(home, { recursive: true, force: true }); } };
+}
+
+async function use(kind) {
+  const k = SCREENS[kind], b = await browser(k), { js } = b, bad = []; let n = 0;
+  const is = (what, ok) => { if (!ok) bad.push(what); }, shot = (name) => b.shot(`${dir}/${kind}-${++n}-${name}.png`);
+  const at = async (q, block = "center") => { await js(`document.querySelector(${JSON.stringify(q)}).scrollIntoView({ block: "${block}", behavior: "instant" })`); await wait(600); };
+  const film = () => js(`document.querySelector(".made .on a").textContent`), said = () => js(`document.querySelector("[data-said]").textContent`), click = (q) => js(`document.querySelector(${JSON.stringify(q)}).click()`);
+  await b.c("Page.navigate", { url: address }); for (let i = 0; i < 100 && !(await js(`document.documentElement.classList.contains("cuts")`)); i++) await wait(50);
+  await wait(700); is("the cutting starts", await js(`document.documentElement.classList.contains("cuts")`)); is("the first video plays, or stays still when asked", await js(`document.querySelector(".films .on").paused`) === !!k.calm); await shot("first");
+  const one = await film(), [w, h] = [k.w, k.h];
+  await b.drag([w * 0.8, h * 0.12], [w * 0.78, h * 0.14]); await wait(500); is("a short drag heals", await film() === one);
+  await b.drag([w * 0.8, h * 0.12], k.touch ? [w * 0.2, h * 0.3] : [w * 0.5, h * 0.62], () => shot("line")); await wait(560); await shot("parting"); await wait(800);
+  const two = await film(); is("a drag cuts to the next video", two !== one);
+  await click("[data-cut]"); await wait(150); await click("[data-cut]"); await wait(1900); is("two quick cuts go on by two", ![one, two].includes(await film()));
+  if (!k.calm) { await click("[data-pause]"); await wait(150); is("the pause button stops the videos", await js(`[...document.querySelectorAll(".films video")].every((v) => v.paused)`)); }
+  await at("[data-same] .film"); const [x, y, fw, fh] = await js(`(() => { const r = document.querySelector("[data-same] .film").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+  await b.drag([x + fw * 0.5, y + fh / 2], [x + fw * 0.3, y + fh / 2]); await wait(200); is("the comparison follows the hand", Math.abs(await js(`+document.querySelector("[data-where]").value`) - 30) <= 1); await shot("same");
+  await at(".race h2", "start"); await click("[data-go]"); await wait(2500); const t = await js(`[...document.querySelector("tr[data-scar]").querySelectorAll(".t")].map((e) => parseFloat(e.textContent))`); is(`the race runs in real time (${t})`, t[1] > 2 && t[1] < 3.2); await shot("race");
+  await at(".sheet"); await shot("frame"); is("the frame's number counts", k.calm || await js(`document.querySelector("output").textContent !== "n = 0"`));
+  await at("[data-edit]"); await click("[data-change]"); await wait(1700); is(`the edit shows its new video (${await said()})`, /again/.test(await said()) && await js(`getComputedStyle(document.querySelectorAll("[data-edit] video")[1]).visibility === "visible"`));
+  is("the changed word is in sight", await js(`(() => { const w = document.querySelector("[data-word]").getBoundingClientRect(), p = document.querySelector("[data-word]").closest("pre").getBoundingClientRect(); return w.right <= p.right && w.left >= p.left; })()`)); await shot("edit");
+  await at("#install"); await shot("install"); is("nothing scrolls sideways", await js(`document.documentElement.scrollWidth <= innerWidth`)); is(`no errors (${b.errors.slice(0, 3)})`, !b.errors.length);
+  await b.close(); console.log(bad.length ? `${kind}: ${bad.map((x) => `NOT ${x}`).join(", ")}` : `${kind}: all good`); return bad.length;
+}
+
+const todo = Object.keys(SCREENS); let failed = 0;
+await Promise.all([0, 1].map(async () => { for (let k; (k = todo.shift());) failed += await use(k).catch((e) => { console.log(`${k}: ${e.message}`); return 1; }); }));
+process.exit(failed ? 1 : 0);

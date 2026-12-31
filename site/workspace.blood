@@ -1,0 +1,2 @@
+// The website's own workspace: `page` writes the HTML, `cut` runs in the browser.
+Workspace { members: ["page", "cut"], toolchain: "0.0.26" }
