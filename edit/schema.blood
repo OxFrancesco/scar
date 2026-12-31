@@ -60,7 +60,7 @@ const SCHEMA: str = r##"{
       "description": "warm-film, cold-night, bleach, faded-print, teal-and-orange, soft-pastel, hard-mono, old-sepia, golden-hour, moonlight, cross-processed, neon, or a .cube file."},
     "grade": {"type": "object", "additionalProperties": false, "properties": {
       "off": {"type": "boolean", "description": "Shows the picture as it is and keeps the nodes."},
-      "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "description": "One after another: each changes what the one before made."}},
+      "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 32, "description": "One after another: each changes what the one before made."}},
       "description": "Colour correction in nodes. It comes before `look`."},
     "wheel": {"type": "array", "items": {"type": "number", "minimum": -4, "maximum": 16}, "minItems": 4, "maxItems": 4},
     "curve": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -360, "maximum": 720}, "minItems": 2, "maxItems": 2}},

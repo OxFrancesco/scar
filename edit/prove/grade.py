@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """grade.py DIR: draws graded frames with `scar still` and compares every pixel with the same sums written out in numpy, without tables. DIR has what
-web/prove/films/scene.py made. It also looks whether films without a grade stay as they are and whether the render cache notices every setting."""
+web/prove/films/scene.py made. With --films it only writes two timelines there with all of
+these grades, for web/prove/compare.ts, which looks whether the page draws the same. It also looks whether films without a grade stay as they are and whether the render cache notices every setting."""
 import concurrent.futures as cf, json, os, subprocess, sys, tempfile, numpy as np
 d = os.path.abspath(sys.argv[1]); scar = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scar"); W, H = 960, 540; t = tempfile.mkdtemp(prefix="scar-grade-"); bad = []
 def run(*a): return subprocess.run([scar, *a], capture_output=True, text=True)
@@ -71,6 +72,12 @@ G = {
  "pick": [{"pick": {"hue": [20, 40, 15], "saturation": [.12, 1, .05]}, "hue": 120, "saturation": 1.3}], "round": [{"exposure": -.4}, {"window": {"shape": "round", "x": .33, "y": .48, "width": .14, "height": .32, "turn": 20, "soft": .15}, "exposure": 1.1}],
  "box": [{"window": {"shape": "box", "x": .6, "y": .6, "width": .2, "height": .2, "turn": -30, "soft": .1, "invert": True}, "saturation": 0}], "sky": [{"window": {"shape": "gradient", "x": .5, "y": .5, "turn": 8, "soft": .3}, "temperature": -60, "amount": .8}],
  "beside": [{"window": {"shape": "round", "x": .3, "y": .5}, "exposure": .7}, {"join": "parallel", "outside": True, "window": {"shape": "round", "x": .3, "y": .5}, "saturation": 0}, {"join": "layer", "pick": {"luminance": [.8, 1, .1]}, "tint": 80}]}
+if "--films" in sys.argv:
+    # Half of the clips lie in a box or show their edges, and half are zoomed.
+    for part in (0, 1):
+        some = list(G.items())[part::2]; clips = [{"id": k, "src": "scene.mp4", "in": .5, "out": 1.5, "grade": {"nodes": n}, **({"zoom": [{"t": 0, "scale": 1}, {"t": 1, "scale": 1.8, "x": .3, "y": .5}]} if i % 2 else {"box": [60, 40, 800, 440], "radius": 30})} for i, (k, n) in enumerate(some)]
+        json.dump({"size": [W, H], "fps": 30, "background": "#808080", "clips": clips, "layers": [{"id": "over", "type": "video", "src": "scene.mp4", "box": [700, 330, 240, 135], "radius": 20, "opacity": .8, "enter": "pop", "grade": {"nodes": G["pick"] + G["round"]}}, {"id": "still", "type": "image", "src": "scene.png", "box": [10, 330, 240, 135], "grade": {"nodes": G["curves"]}}]}, open(f"{d}/all{part}.json", "w"))
+    sys.exit()
 pool = cf.ThreadPoolExecutor(8); plain = still("plain"); drawn = {k: pool.submit(still, k, grade={"nodes": n}) for k, n in G.items()}
 for k, n in G.items():
     a, b = drawn[k].result(), exact(plain, n); e = abs(luma(a) - luma(b)) * 255; ok = e.mean() < .9 and np.quantile(e, .995) < 6 and abs(a - b).mean() * 255 < 2.2; bad += [] if ok else [k]
