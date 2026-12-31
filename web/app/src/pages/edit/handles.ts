@@ -64,7 +64,7 @@ export const handles = (d: Desk, node: HTMLElement) => {
     const p = place(e), hit = d.core.boxes(c.n).filter((b) => b.opacity > 0.05 && p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h).at(-1), l = hit && d.view.layers[hit.layer]
     if (l && l.id !== c.id) return d.select({ kind: "layer", id: l.id })
     if (c.list === "clips" || !l) return d.play()
-    if (c.kind === "text") { const t = node.closest(".slot")?.querySelector<HTMLTextAreaElement>(".words"); t?.focus(); t?.select() }
+    if (c.kind === "text") { const t = node.closest(".slot")?.querySelector<HTMLTextAreaElement>(".field-in textarea"); t?.focus(); t?.select() }
   }
   const set = (values: Partial<Record<Dial, number>>) => { const c = chosenOf(d); return c ? setting(d, c, values) : [] }
   const moving = (c: Chosen) => {

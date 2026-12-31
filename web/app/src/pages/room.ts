@@ -19,6 +19,8 @@ export interface Room {
   readonly add: (kind: "video" | "music" | "picture" | "transcript" | "any") => void
   /** Goes to another page. */
   readonly go: (page: PageId) => void
+  /** Fetches what the core asked for with a change, such as a font that's installed on this computer. False when none of it can be had. */
+  readonly bring?: (names: ReadonlyArray<string>) => Promise<boolean>
   /** Says that something went wrong, in plain words. */
   readonly say: (title: string, words: string) => void
   /** What an export of this height would be. */

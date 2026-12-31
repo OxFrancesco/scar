@@ -12,7 +12,7 @@ const NS = "http://www.w3.org/2000/svg", svg = <K extends keyof SVGElementTagNam
 const HIGH = 132, PAD = 8, LANE = 26
 /** The least and the most each value can be, as the schema has it. */
 const RANGE: Partial<Record<Dial, Pick<Range, "min" | "max">>> = { scale: { min: 0, max: 100 }, scaleX: { min: 0, max: 100 }, scaleY: { min: 0, max: 100 }, opacity: { min: 0, max: 1 }, cropLeft: { min: 0, max: 20000 }, cropRight: { min: 0, max: 20000 }, cropTop: { min: 0, max: 20000 }, cropBottom: { min: 0, max: 20000 } }
-const EASES = [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and out"]] as const
+const EASES = [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and Out"]] as const
 
 export const keys: Fill = ({ desk: d }, node) => {
   const lanes = el("div", "lanes"), graph = svg("svg", "graph"), box = el("div", "curve"); box.append(graph)
@@ -55,7 +55,7 @@ export const keys: Fill = ({ desk: d }, node) => {
 
   const draw = () => {
     if (hold && latest) { const e = latest; latest = undefined; hold.move(e) }
-    const c = chosenOf(d), all = c ? used(c) : []; part.el.hidden = !all.length; if (!c || !all.length) { drawn = ""; return }
+    const c = chosenOf(d), all = c ? used(c) : []; node.hidden = !all.length; if (!c || !all.length) { drawn = ""; return }
     if (c.id !== id) { id = c.id; open = undefined; picked = new Set() } if (!open || !all.includes(open)) open = all.includes(touched.dial) ? touched.dial : all[0]!
     const w = part.body.clientWidth, key = `${c.id} ${d.revision} ${c.n} ${w} ${open} ${[...picked].join()}`; if (key === drawn || !w) return; drawn = key
     const long = Math.max(c.pose.long, 1 / d.view.fps), left = 92, wide = w - left - PAD, x = (t: number) => left + t / long * wide, across = (px: number) => px / wide * long

@@ -167,19 +167,30 @@ fn seen_of(box: scar.Place, q: scar.Place, win: scar.Place) -> scar.Place {
     scar.Place { x: x0, y: y0, w: std.num.min(box.x + (q.x + q.w - win.x) * kx, box.x + box.w) - x0, h: std.num.min(box.y + (q.y + q.h - win.y) * ky, box.y + box.h) - y0 }
 }
 fn ends(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
+/// What's done to a picture besides moving it: the green screen, its colours and its effects. `when` and `frame` are the clock of the effects.
+struct Dress { grade: Option<Grade>, lut: Option<u64>, fx: Touch, when: f64, frame: u64 }
+fn Dress.is_none(d: Dress) -> bool { d.grade is .None && d.fx.is_none() }
+/// The part of the frame that something moved lies on, in whole pairs of pixels and no smaller than it is.
+fn Stage.covered(s: Stage, p: Pose, seen: scar.Place) -> Option<scar.Place> {
+    let m = p.matrix()
+    let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
+    for c in [(seen.x, seen.y), (seen.x + seen.w, seen.y), (seen.x, seen.y + seen.h), (seen.x + seen.w, seen.y + seen.h)] { let (x, y) = m.at(c.0, c.1); x0 = std.num.min(x0, x); y0 = std.num.min(y0, y); x1 = std.num.max(x1, x); y1 = std.num.max(y1, y) }
+    inward(scar.Place { x: std.f64.floor(x0 / 2.0) * 2.0 - 2.0, y: std.f64.floor(y0 / 2.0) * 2.0 - 2.0, w: std.f64.ceil((x1 - x0) / 2.0) * 2.0 + 6.0, h: std.f64.ceil((y1 - y0) / 2.0) * 2.0 + 6.0 }, s.w, s.h)
+}
 /// A picture or a video that's moved.
-fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, e: Motion, grade: Option<Grade>, lut: Option<u64>) needs { scar.Native } fails { scar.Refused } {
+fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, e: Motion, d: Dress) needs { scar.Native } fails { scar.Refused } {
     let m = shot.moves
     let p = s.pose(m, shot.box, t, e)
     if !p.shows() { return }
     let ways = s.ways(m, shot.box, t, e)
     if ways.len() > 0 {
         let g = f.open()
-        s.lay_moved(mut g, file, pic, Shot { moves: m.solid(), ..shot.clone() }, at, t, Motion { opacity: 1.0, ..e }, grade, lut)?
+        s.lay_moved(mut g, file, pic, Shot { moves: m.solid(), ..shot.clone() }, at, t, Motion { opacity: 1.0, ..e }, d)?
         g.smear(ways.view_of())
         f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
         return
     }
+    if d.fx.all.len() > 0 { s.lay_touched(mut f, file, pic, shot, at, t, p, d)?; return }
     // Its box as large as it's shown, counted from the anchor. Only turning, flipping and moving are left to the matrix, so pictures are read as sharp as without one.
     let b = scar.Place { x: (shot.box.x - p.ax) * p.sx, y: (shot.box.y - p.ay) * p.sy, w: shot.box.w * p.sx, h: shot.box.h * p.sy }
     let straight = p.turn % 360.0 == 0.0 && !m.across && !m.down
@@ -187,10 +198,11 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
     if straight && !m.cuts(p) {
         let flat = Shot { radius: shot.radius * std.f64.sqrt(p.sx * p.sy) / s.ky, ..shot.clone() }
         let box = scar.Place { x: (p.ox + b.x) / s.kx, y: (p.oy + b.y) / s.ky, w: b.w / s.kx, h: b.h / s.ky }
-        if m.blend is .Normal && grade is .None { s.lay(mut f, file, pic, flat, at, t, box, p.opacity)?; return }
+        if m.blend is .Normal && d.is_none() { s.lay(mut f, file, pic, flat, at, t, box, p.opacity)?; return }
         let g = f.open()
         s.lay(mut g, file, pic, flat, at, t, box, 1.0)?
-        s.graded(mut g, grade, lut)
+        s.key(mut g, d.fx.key, s.covered(p, shot.box))
+        s.graded(mut g, d.grade, d.lut)
         f.close(move g, whole)
         return
     }
@@ -204,7 +216,7 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
     let (sx0, sy0, sx1, sy1) = ((seen.x - p.ax) * p.sx, (seen.y - p.ay) * p.sy, (seen.x + seen.w - p.ax) * p.sx, (seen.y + seen.h - p.ay) * p.sy)
     let open = if shot.radius > 0.0 || shot.blurred { [false, false, false, false] } else { [ends(sx0, to.x), ends(sy0, to.y), ends(sx1, to.x + to.w), ends(sy1, to.y + to.h)] }
     let turned = m.flipped(b).turn(p.turn).move_by(p.ox, p.oy)
-    if open[0] && open[1] && open[2] && open[3] && !m.cuts(p) && m.blend is .Normal && grade is .None {
+    if open[0] && open[1] && open[2] && open[3] && !m.cuts(p) && m.blend is .Normal && d.is_none() {
         s.lay_file(mut f, i.path, pic, at, to, scar.Look { opacity: p.opacity, matrix: .Some(turned), turns: true })?
         return
     }
@@ -218,21 +230,40 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
         g.close(move z, scar.Look { matrix: .Some(m.flipped(c).scale(1.0 / s.kx, 1.0 / s.ky).then(p.matrix())) })
     }
     s.lay_file(mut g, i.path, pic, at, to, scar.Look { matrix: .Some(turned), turns: true })?
-    s.graded(mut g, grade, lut)
+    s.key(mut g, d.fx.key, s.covered(p, seen))
+    s.graded(mut g, d.grade, d.lut)
     g.cut_out(m.cutout(p, shot.box, seen, shot.radius, open))
     f.close(move g, whole)
+}
+/// The same with effects. It's made where it rests, as `touched_layer` does it, and then moves as a whole, so an effect stays on its picture and grows with it.
+fn Stage.lay_touched(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, shot: Shot, at: f64, t: f64, p: Pose, d: Dress) needs { scar.Native } fails { scar.Refused } {
+    let m = shot.moves
+    let area = s.shows(.Some(file), shot, t)
+    let z = f.open()
+    s.lay(mut z, file, pic, Shot { radius: 0.0, ..shot.clone() }, at, t, shot.box, 1.0)?
+    s.key(mut z, d.fx.key, area)
+    s.graded(mut z, d.grade, d.lut)
+    s.touch(mut z, d.fx, area, d.when, d.frame)
+    let g = f.open()
+    g.close(move z, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(m.flipped(shot.box)).then(p.matrix())) })
+    let q = shot.source(s.files[file])
+    let seen = if shot.blurred { shot.box } else { seen_of(shot.box, q, shot.seen(q, t)) }
+    let round = shot.radius > 0.0
+    if round || m.cuts(p) { g.cut_out(m.cutout(p, shot.box, seen, shot.radius, [!round, !round, !round, !round])) }
+    f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
 }
 fn Stage.lay_file(s: Stage, mut f: scar.Frame, path: str, pic: Option<u64>, at: f64, to: scar.Place, l: scar.Look) needs { scar.Native } fails { scar.Refused } {
     if pic is .Some(k) { f.picture(s.pics[k].1, to, l) } else { f.video(path, at, to, l)? }
 }
 
 /// A clip that's moved, over its background. Without a file it's a card of its colour.
-fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, t: f64) needs { scar.Native } fails { scar.Refused } {
+fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
     let c = s.t.clips[i]
     let still = Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 }
+    let d = Dress { grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: c.from / c.speed + t, frame: n - c.first }
     if c.file is .Some(k) {
         f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
-        s.lay_moved(mut f, k, s.clip_pics[i], c.shot, s.moment(n - c.first, c.from, c.to, c.speed), t, still, c.grade, s.clip_luts[i])?
+        s.lay_moved(mut f, k, s.clip_pics[i], c.shot, at, t, still, d)?
         return
     }
     f.clear(scar.ink(s.t.back.rgb))
@@ -240,13 +271,21 @@ fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, t: f64) needs {
     if !p.shows() { return }
     let g = f.open()
     g.rect(c.shot.box, scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }), scar.Look { matrix: .Some(p.matrix()), radius: c.shot.radius })
-    s.graded(mut g, c.grade, s.clip_luts[i])
+    s.graded(mut g, d.grade, d.lut)
+    s.touch(mut g, d.fx, s.covered(p, c.shot.box), d.when, d.frame)
     if c.shot.moves.cuts(p) { g.cut_out(c.shot.moves.cutout(p, c.shot.box, c.shot.box, 0.0, [true, true, true, true])) }
     let ways = s.ways(c.shot.moves, c.shot.box, t, still)
     if ways.len() > 0 { g.smear(ways.view_of()) }
     f.close(move g, scar.Look { opacity: p.opacity })
 }
 
+/// Puts what's on the frame onto a group just opened from it, which can be cut afterwards. `as_below` makes one that can't.
+fn copy_below(f: scar.Frame, mut g: scar.Frame) {
+    if g.noted(AS_BELOW, []) { return }
+    let (n, m) = (f.px.len(), g.alpha.len())
+    let _ = std.slice.copy_bytes(mut g.px.items.slice_mut(0, n), f.px.view_of())
+    if f.alpha.len() == m { let _ = std.slice.copy_bytes(mut g.alpha.items.slice_mut(0, m), f.alpha.view_of()) } else { for x in mut g.alpha { x = 255 } }
+}
 /// The place of a layer before it's moved.
 fn Stage.home(s: Stage, i: u64) -> scar.Place { if s.arts[i].area is .Some(a) { a } else { s.t.layers[i].shot.box } }
 
@@ -257,13 +296,25 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
     if kind == "image" || kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
-        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, l.grade, s.arts[i].lut)?
+        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: l.from / l.speed + e.t, frame: n - l.first })?
         return
     }
     let home = s.home(i)
     let m = s.t.layers[i].shot.moves.clone()
     let p = s.pose(m, home, e.t, e)
     if !p.shows() { return }
+    if kind == "adjustment" {
+        // What moves is the part of the video it counts for, and never the picture below.
+        let l = s.t.layers[i]
+        let area = s.covered(p, home)
+        let g = f.open()
+        copy_below(f, mut g)
+        s.graded(mut g, l.grade, s.arts[i].lut)
+        s.touch(mut g, l.fx, area, e.t, n - l.first)
+        g.cut_out(m.cutout(p, home, home, l.shot.radius, [false, false, false, false]))
+        f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+        return
+    }
     let to = m.flipped(home).then(p.matrix())
     let cut = m.cuts(p)
     let ways = s.ways(m, home, e.t, e)
