@@ -67,7 +67,9 @@ export class Cutter {
       if (k === "files" || k === "open") this.files++
       if (k === "open") { this.held = undefined; this.base = undefined }
       // Something else on the page chose a clip or a layer.
-      if (d.sel !== this.mine) { this.mine = d.sel; const s = d.sel; this.edges = []; this.gap = undefined; this.picked = !s || s.kind === "words" || s.kind === "cut" ? none : new Set(this.cut.things.filter((t) => s.kind === "clip" ? t.index === d.clip(s.id)?.index && (t.kind === "clip" || t.kind === "sound") : s.kind === "music" ? t.kind === "audio" && d.view.sounds[t.index]?.address === d.view.music?.address : "id" in s && t.key === s.id).map((t) => t.key)) }
+      const same = d.sel && this.mine && d.sel.kind === this.mine.kind && ("id" in d.sel ? d.sel.id : "") === ("id" in this.mine ? this.mine.id : "") && this.picked.size > 0
+      if (same) this.mine = d.sel
+      else if (d.sel !== this.mine) { this.mine = d.sel; const s = d.sel; this.edges = []; this.gap = undefined; this.picked = !s || s.kind === "words" || s.kind === "cut" ? none : new Set(this.cut.things.filter((t) => s.kind === "clip" ? t.index === d.clip(s.id)?.index && (t.kind === "clip" || t.kind === "sound") : s.kind === "music" ? t.kind === "audio" && d.view.sounds[t.index]?.address === d.view.music?.address : "id" in s && t.key === s.id).map((t) => t.key)) }
       if (k === "edit" && !this.base) this.check()
     }))
   }
@@ -258,20 +260,45 @@ export class Cutter {
   /** 1 is as it was filmed. The Trim tool moves the rest along, and the other one leaves a gap or covers what's next. */
   speed(rate: number, ripple = this.tool === "trim") { return this.apply(C.speed(this.cut, this.keys(), clamp(rate, 0.05, 20), ripple ? this.follows : undefined)) }
   duration(frames: number, ripple = this.tool === "trim") { return this.apply(C.lasting(this.cut, this.keys(), Math.max(1, frames), ripple ? this.follows : undefined)) }
-  /** Lets one thing go over into the next, or in and out where it stands alone. A second long, or as much as the footage has. */
-  transition(only?: "video" | "audio"): boolean {
+  /** The clip `key` comes in over the one before it with the transition `how`, `n` frames long. The cut stays where it is, as in Resolve, and so does everything on
+   *  other tracks: the transition shows what was filmed before the cut. Where there's less of that, the clip gives its own beginning, and the rest closes up. */
+  crossed(c: Cut, key: string, how: Json, n: number): ReadonlyArray<Thing> | undefined {
+    const next = c.things.find((x) => x.key === key), prev = next && C.before(c, next); if (!next || next.kind !== "clip" || !prev || prev.kind !== "clip") return undefined
+    const far = C.after(c, next), most = Math.min(prev.len, next.len + next.lead - (far?.lead ?? 0) - 1), want = Math.min(n, most); if (want < 2) return undefined
+    const spare = -C.room({ ...next, lead: 0 }, "in", c.fps)[0], short = Math.max(0, want - spare), own = c.things.find((x) => x.kind === "sound" && x.own === next.own && x.start === next.start)
+    const flat = c.things.map((x) => x.key === key || x === own ? { ...x, lead: 0 } : x), things = short ? C.trim({ ...c, things: flat }, [{ key, side: "in" }, ...(own ? [{ key: own.key, side: "in" as const }] : [])], short, "ripple", this.follows).things : flat, { transition: _t, ...rest } = next.json, json = { ...rest, transition: how }
+    // All pieces of a clip have the same settings, and only the first one shows the transition.
+    return things.map((x) => x.key === key ? { ...x, lead: want, json } : own && x.key === own.key ? { ...x, lead: want } : x.kind === "clip" && x.group === next.group && x.json === next.json ? { ...x, json } : x)
+  }
+  /** Puts a transition on a cut, by the piece that comes in. `seconds` is a second when left out. */
+  cross(key: string, how: Json, seconds = 1): boolean { if (this.isLocked("V1")) { this.d.refused = "V1 is locked"; this.changed(); return false } const r = this.crossed(this.cut, key, how, Math.round(seconds * this.fps)); return !!r && this.apply(r) }
+  /** Lets one thing go over into the next, or in and out where it stands alone. A second long, or as much as there's room for. */
+  transition(only?: "video" | "audio", how: Json = { type: "fade" }): boolean {
     const c = this.cut, fps = c.fps, long = Math.round(fps), at = this.edges.length ? this.edges : this.picked.size ? this.chosen.flatMap((t) => [{ key: t.key, side: "in" as const }, { key: t.key, side: "out" as const }]) : this.nearest()?.edges ?? []; let things: ReadonlyArray<Thing> = c.things, any = false
     const seen = new Set<string>(), fade = { type: "fade", duration: 1 }
     for (const e of at) {
       const t = things.find((x) => x.key === e.key); if (!t || this.isLocked(t.track) || only && (only === "video") === C.heard(t)) continue; const here = { ...c, things }, next = e.side === "in" ? t : C.after(here, t), prev = e.side === "in" ? C.before(here, t) : t
-      if (t.kind === "clip" && next && prev) {
-        if (seen.has(next.key)) continue; seen.add(next.key); const [spare] = C.room({ ...next, lead: 0 }, "in", fps), n = Math.min(long, prev.len, next.len - 1), lead = Math.min(n, spare === -Infinity ? n : -spare); if (n < 2) continue
-        // Without anything filmed before the cut, the clip gives its own first second.
-        const short = lead < Math.min(n, 4) ? n - lead : 0, put = (x: Thing): Thing => ({ ...x, lead: lead + short, json: { ...x.json, transition: "fade" } }); things = short ? C.trim(here, [{ key: next.key, side: "in" }, ...(things.some((x) => x.key === `${next.key} ~`) ? [{ key: `${next.key} ~`, side: "in" as const }] : [])], short, "ripple", this.follows).things : things
-        things = things.map((x) => x.key === next.key ? put(x) : x.key === `${next.key} ~` ? { ...x, lead: lead + short } : x); any = true
-      } else if (t.kind !== "sound") { const k = t.kind === "layer" ? e.side === "in" ? "enter" : "exit" : e.side === "in" ? "fadeIn" : "fadeOut", v = t.kind === "layer" ? { ...fade, duration: Math.min(1, t.len / fps / 2) } : Math.min(1, t.len / fps / 2); things = things.map((x) => x.key === t.key ? { ...x, json: { ...x.json, [k]: v } } : x); any = true }
+      if (t.kind === "clip" && next && prev) { if (seen.has(next.key)) continue; seen.add(next.key); const r = this.crossed(here, next.key, how, long); if (r) { things = r; any = true } }
+      else if (t.kind !== "sound") { const k = t.kind === "layer" ? e.side === "in" ? "enter" : "exit" : e.side === "in" ? "fadeIn" : "fadeOut", v = t.kind === "layer" ? { ...fade, duration: Math.min(1, t.len / fps / 2) } : Math.min(1, t.len / fps / 2); things = things.map((x) => x.key === t.key ? { ...x, json: { ...x.json, [k]: v } } : x); any = true }
     }
     return any && this.apply(things)
+  }
+  /** Ties a control to a change that's worked out from how things were when it was taken in hand. One drag is one change. */
+  hand<A>(f: (base: Cut, v: A) => ReadonlyArray<Thing> | undefined): { readonly live: (v: A) => void; readonly done: () => void } {
+    return { live: (v) => { const r = f(this.base ?? this.hold(), v); if (r) this.show(r) }, done: () => { if (this.base) this.drop() } }
+  }
+
+  // ---- things that aren't files: titles and adjustment clips
+  /** The track where something new has room from one frame to another: the one that's wished for when it's free, or else the lowest one above everything there. Never
+   *  a locked track, and never a hidden one, where nobody would see it. */
+  roomFor(a: number, b: number, wish?: string): string {
+    const on = (track: string) => this.cut.things.filter((t) => t.track === track && t.start < b && C.end(t) > a), good = (track: string) => { const t = this.track(track); return !t?.lock && !t?.hide && !on(track).length }; if (wish && C.place(wish) > 1 && good(wish)) return wish
+    let k = Math.max(2, wish ? C.place(wish) + 1 : 2); for (const t of this.cut.things) if (!wish && t.kind === "layer" && t.start < b && C.end(t) > a) k = Math.max(k, C.place(t.track) + 1); while (!good(`V${k}`)) k++; return `V${k}`
+  }
+  /** Puts a layer into the timeline and chooses it. `track` is where it was dropped. False when it can't be, and `desk.refused` says why. */
+  put(json: Json, at: number, seconds: number, track?: string): boolean {
+    const total = this.total, start = Math.min(Math.max(0, Math.floor(at * this.fps + 1e-3)), Math.max(0, total - Math.ceil(this.fps / 2))), len = Math.max(1, Math.min(total - start, Math.round(seconds * this.fps))), to = this.roomFor(start, start + len, track), thing = C.made({ src: "", track: to, start, len, from: 0, rate: 0, long: Infinity, own: C.another(), json }, this.fps)
+    return this.apply([...this.cut.things.map((t) => t.picked ? { ...t, picked: false } : t), { ...thing, json }], { pick: true })
   }
 
   // ---- trimming with the keys

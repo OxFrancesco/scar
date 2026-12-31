@@ -22,7 +22,7 @@ const kept = (): Record<string, number> => { try { return JSON.parse(localStorag
 
 /** Minutes, seconds and frames, as short as they can be. */
 export const timecode = (f: number, fps: number, frames = true) => { const s = Math.floor(f / fps), two = (n: number) => String(n).padStart(2, "0"), h = Math.floor(s / 3600); return `${h ? `${h}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}${frames ? `:${two(Math.round(f - s * fps))}` : ""}` }
-const nameOf = (t: Thing) => { const j = t.json, own = t.kind === "layer" && j.type === "text" ? String(j.text ?? "").replace(/\s+/g, " ") : j.type === "captions" ? "Captions" : j.type === "html" ? String(j.id ?? "Page") : t.src ? t.src.replace(/^.*\//, "").replace(/\.\w+$/, "") : "Colour"; return j.freeze ? `${own}  frozen` : t.rate && t.rate !== 1 ? `${own}  ${Math.round(t.rate * 100)}%` : own }
+const nameOf = (t: Thing) => { const j = t.json, own = j.type === "captions" ? "Captions" : t.kind === "layer" && !t.src ? (t.name ?? "Title").replace(/\s+/g, " ") : t.src ? t.src.replace(/^.*\//, "").replace(/\.\w+$/, "") : "Colour"; return j.freeze ? `${own}  frozen` : t.rate && t.rate !== 1 ? `${own}  ${Math.round(t.rate * 100)}%` : own }
 
 export class Tracks {
   readonly node = el("div", "cutting"); private readonly heads = el("div", "heads"); private readonly list = el("div", "head-list"); private readonly view = el("div", "lanes"); private readonly base = el("canvas", "timeline"); private readonly over = el("canvas", "timeline over"); private readonly tip = el("div", "tip num")
@@ -47,6 +47,17 @@ export class Tracks {
   pos(f: number) { return (f / this.fps - this.left) * this.pps }
   private frameAt(x: number) { return (x / this.pps + this.left) * this.fps }
   range(): readonly [number, number] { return [this.left, this.left + this.W / Math.max(0.001, this.pps)] }
+  /** What lies under a place on the screen, for something that's dropped there: the moment, the layer or the piece of a clip, and boxes on the screen. What's on a
+   *  locked track isn't there for it. `track` is where something new would lie, and `lane` its box there. */
+  under(cx: number, cy: number, seconds = 5) {
+    const b = this.view.getBoundingClientRect(), x = cx - b.left, y = cy - b.top; if (x < 0 || y < 0 || x > b.width || y > b.height || !this.rows.length) return undefined
+    const f = Math.max(0, Math.floor(this.frameAt(x))), t = Math.min(f / this.fps, this.d.view.seconds), row = this.rowAt(y), id = row?.track.id, open = id !== undefined && !this.k.isLocked(id), hit = open ? this.onTrack(id).find((q) => f >= q.start && f < C.end(q)) : undefined, V1 = this.row("V1")
+    const at = (from: number, to: number, r: Row | undefined) => { const top = r ? r.y + RULER - this.top : 0, y0 = clamp(top, RULER, b.height), y1 = clamp(top + (r?.h ?? usual("V2")), RULER, b.height), x0 = clamp(this.pos(from * this.fps), 0, b.width), x1 = clamp(this.pos(to * this.fps), 0, b.width); return new DOMRect(b.left + x0, b.top + y0, x1 - x0, y1 - y0) }
+    // The sound of a clip stands for the clip.
+    const clip = hit && (hit.kind === "clip" || hit.kind === "sound") && !this.k.isLocked("V1") ? this.d.view.pieces.find((p) => hit.key === p.key || hit.key === `${p.key} ~`) : undefined
+    const wish = id && id[0] === "V" && id !== "V1" ? id : undefined, track = this.k.roomFor(f, Math.min(this.k.total, f + Math.round(seconds * this.fps)), wish)
+    return { t, layer: hit?.kind === "layer" ? { id: hit.key, box: at(hit.start / this.fps, C.end(hit) / this.fps, row) } : undefined, piece: clip, box: (from: number, to: number) => at(from, to, V1), track, lane: (from: number, to: number) => { const r = this.row(track); if (r) return at(from, to, r); const top = this.rows[0]!, y = clamp(top.y + RULER - this.top, RULER, b.height), a = at(from, to, top); return new DOMRect(a.left, b.top + y, a.width, 4) } }
+  }
   private row(id: string) { return this.rows.find((r) => r.track.id === id) }
   private rowAt(y: number) { const at = y - RULER + this.top; return this.rows.find((r) => at >= r.y && at < r.y + r.h + 2) }
   /** For the tests: where a track lies on the page. */

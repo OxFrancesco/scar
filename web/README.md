@@ -97,6 +97,8 @@ What `web/media` would need for footage on the PC: `open()` and `listen()` for `
 
 Proofs: `web/prove/all.sh`.
 
+**Effects.** `edit/effects.blood` works out every effect's numbers for a frame and draws them for renders. `web/draw/effects.ts` draws from the same numbers. Films with all of them come from `web/prove/films/effects.sh` and `titles.ts`, for `compare.ts`. `web/prove/films/effects-check.py` changes every setting once and looks whether the cache notices, and `web/app/tools/try-effects.mjs` tries it all in the page.
+
 ## web/media (files, pictures, sound, writing)
 
 Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you own the loop. I had built one too before I read your section; it now only runs my test page (`web/media/page/loop`) and isn't for shipping.

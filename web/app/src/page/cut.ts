@@ -33,6 +33,8 @@ export interface Thing {
   readonly zero: number
   /** It ends with the video, wherever that is. */
   readonly open: boolean
+  /** What it's called when it has no file. */
+  readonly name?: string | undefined
   readonly json: Json
   /** Its place in its list, or -1 for something new. */
   readonly index: number
@@ -80,8 +82,8 @@ export const read = (v: View, facts: (src: string) => { readonly seconds?: numbe
   }
   const layers = v.layers.map((l) => ({ start: F(l.start), len: max(0, F(l.end) - F(l.start)), track: text(l.json.track) || undefined })), on = spread(layers, 2, true)
   v.layers.forEach((l, i) => {
-    const j = l.json, moves = j.type === "video" && !j.freeze, rate = moves ? numb(j.speed, 1) : 0, { start, len } = layers[i]!, from = numb(j.in, 0), long = moves ? facts(text(j.src))?.seconds ?? Infinity : Infinity
-    if (len > 0) things.push({ key: l.id, kind: "layer", track: `V${on[i]}`, start, len, src: text(j.src), from, to: from + len / fps * rate, rate, long, own: l.id, link: text(j.link), off: !!j.off, group: l.id, lead: 0, zero: 0, open: j.end === undefined && !j.clip && start + len >= total, json: j, index: i })
+    const j = l.json, moves = j.type === "video" && !j.freeze, rate = moves ? numb(j.speed, 1) : 0, { start, len } = layers[i]!, from = j.type === "html" ? 0 : numb(j.in, 0), long = moves ? facts(text(j.src))?.seconds ?? Infinity : Infinity
+    if (len > 0) things.push({ key: l.id, kind: "layer", track: `V${on[i]}`, start, len, src: text(j.src), from, to: from + len / fps * rate, rate, long, own: l.id, link: text(j.link), off: !!j.off, group: l.id, lead: 0, zero: 0, open: j.end === undefined && !j.clip && start + len >= total, name: l.text, json: j, index: i })
   })
   const sounds = v.sounds.map((l) => ({ start: F(l.start), len: max(0, F(l.end) - F(l.start)), track: text(l.json.track) || undefined })), at = spread(sounds, 1, false)
   v.sounds.forEach((l, i) => {
@@ -116,10 +118,12 @@ const across = (all: ReadonlyArray<Thing>, at: number, fps: number, which: (t: T
   const hit = new Set(all.filter((t) => which(t) && at > t.start && at < end(t)).map((t) => `${t.kind} ${t.group}`)); if (!hit.size) return [...all]
   // Named after the frame, so that a picture and its sound still belong together when they're cut one after the other.
   const n = `@${at}`, of = halves(), second = (t: Thing, x: Partial<Thing> = {}): Thing => ({ ...t, ...x, group: `${t.group}/${n}`, link: t.link && `${t.link}/${n}`, json: of(t.json)[1] })
+  // The animations of a page go on in its second half where the first one stopped.
+  const goesOn = (t: Thing, n: Thing): Thing => t.json.type === "html" ? { ...n, zero: 0, json: { ...n.json, in: tidy(numb(t.json.in, 0) + t.zero + (at - t.start) / fps) } } : n
   return all.flatMap((t) => {
     if (!hit.has(`${t.kind} ${t.group}`) || !which(t)) return [t]
     if (end(t) <= at) return [{ ...t, json: of(t.json)[0] }]; if (t.start >= at) return [second(t)]
-    return [{ ...tail(t, at - end(t), fps), json: of(t.json)[0], open: false }, second(head(t, at - t.start, fps), { key: `${t.key}/${n}`, own: `${t.own}/${n}`, lead: 0 })]
+    return [{ ...tail(t, at - end(t), fps), json: of(t.json)[0], open: false }, goesOn(t, second(head(t, at - t.start, fps), { key: `${t.key}/${n}`, own: `${t.own}/${n}`, lead: 0 }))]
   })
 }
 /** Takes everything on a track out from frame `a` to `b`, and leaves a gap. */
@@ -303,8 +307,9 @@ export const freeze = (c: Cut, keys: Keys, at: number): Thing[] => {
   const mine = c.things.filter((t) => keys.has(t.key) && video(t) && t.rate), own = new Set(mine.map((t) => t.own)), set = new Set(mine.map((t) => t.key))
   return c.things.filter((t) => t.kind !== "sound" || !own.has(t.own)).map((t) => { if (!set.has(t.key)) return t; const from = t.from + max(0, min(t.len - 1, at - t.start)) / c.fps * t.rate, { speed: _s, out: _o, struck: _k, volume: _v, ...rest } = t.json; return { ...t, from, to: from, rate: 0, long: Infinity, group: `${t.group}/${++fresh}`, json: { ...rest, freeze: true, ...(t.kind === "clip" ? { duration: 1 } : {}) } } })
 }
+const alike = (j: Json) => { const { id: _i, start: _s, end: _e, clip: _c, track: _t, enter: _n, exit: _x, in: _f, link: _l, duration: _d, transition: _r, fadeIn: _a, fadeOut: _b, zoom: _z, ...rest } = j; return JSON.stringify(rest) }
 /** Whether two things are one that was cut: the file goes on from one to the next. */
-export const through = (a: Thing, b: Thing, fps: number) => a.track === b.track && end(a) === b.start && a.kind === b.kind && a.src === b.src && a.rate === b.rate && a.off === b.off && !b.lead && (a.rate ? near(a.to, b.from, 0.4 / fps) : near(a.from, b.from) && !!a.src === !!b.src && a.json.text === b.json.text)
+export const through = (a: Thing, b: Thing, fps: number) => a.track === b.track && end(a) === b.start && a.kind === b.kind && a.src === b.src && a.rate === b.rate && a.off === b.off && !b.lead && (a.rate ? near(a.to, b.from, 0.4 / fps) : near(a.from, b.from) && (a.json.type === "html" ? near(numb(b.json.in, 0), numb(a.json.in, 0) + a.zero + a.len / fps, 0.4 / fps) : true) && alike(a.json) === alike(b.json))
 export const join = (c: Cut, pairs: ReadonlyArray<readonly [string, string]>): Thing[] => {
   let all: Thing[] = [...c.things]
   for (const [p, q] of pairs) { const a = all.find((t) => t.key === p), b = all.find((t) => t.key === q); if (a && b && through(a, b, c.fps)) { const { fadeOut, exit } = b.json, x = { ...a, len: a.len + b.len, to: b.to, open: b.open, json: { ...a.json, ...(fadeOut ? { fadeOut } : {}), ...(exit ? { exit } : {}) } }; all = all.filter((t) => t.key !== q).map((t) => t.key === p ? x : t.group === b.group ? { ...t, group: a.group } : t) } }
@@ -408,6 +413,8 @@ export const steps = (c: Cut, now: ReadonlyArray<Thing>, all: ReadonlySet<string
       const a = w ? tidy(clock(w, t.start)) : S(t.start), z = w ? tidy(clock(w, end(t) - 1) + 1 / fps) : S(end(t)); more.start = a || w || j.start !== undefined ? a : undefined
       more.end = t.open || j.end === undefined && !w && lasts === end(t) ? undefined : z
       if (t.long !== Infinity || t.rate || j.freeze) { more.in = o && o.kind === t.kind && near(o.from, t.from) ? j.in : tidy(max(0, t.from)) || undefined; more.speed = t.rate && t.rate !== 1 ? tidy(t.rate) : undefined }
+      // A page that began later in its time already goes on doing so when its start is moved. Others play from their start, wherever that is.
+      if (j.type === "html" && j.in !== undefined) more.in = tidy(max(0, numb(j.in, 0) + t.zero)) || undefined
       if (kind === "audio" && !t.track) more.track = undefined
       const done = put(j, more), x = near(t.zero, 0) ? done : keyed(done, (k) => tidy(k - t.zero)), [fi, fo] = kind === "audio" ? [numb(x.fadeIn, 0), numb(x.fadeOut, 0)] : [0, 0], long = t.len / fps
       items.push({ json: fi + fo > long ? put(x, { fadeIn: tidy(fi / (fi + fo) * long), fadeOut: tidy(fo / (fi + fo) * long) }) : x, t, index: t.index })

@@ -153,6 +153,11 @@ fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { scar.Native, s
         if values.get(i) is .Str { value } { s.web.font(keys.get(i), full_path(dir, value.clone()), 0.0)? }
         if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { s.web.font(keys.get(i), full_path(dir, value.clone()), std.num.parse_f64(ws.get(j)) catch { _ => 400.0 })? } } }
     } } }
+    for i in 0..s.t.layers.len() {
+        let f = s.t.layers[i].faces.clone()
+        if f.len() < 2 || f[0] == "" || f[1] == "" { continue }
+        if f[0] == f[1] { s.web.font(face_of("layers[$i]"), f[0], 0.0)? } else { s.web.font(face_of("layers[$i]"), f[0], 400.0)?; s.web.font(face_of("layers[$i]"), f[1], 700.0)? }
+    }
     let e = first_there(EMOJI_FONTS)
     if e != "" { s.web.font("emoji", e, 400.0)? }
 }
@@ -535,11 +540,11 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
     let t = (n - c.first).to_f64() / fps
     if c.away { f.clear(scar.ink(s.t.back.rgb)); return }
     f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
-    if c.file is .Some(k) {
-        let at = s.moment(n - c.first, c.from, c.to, c.speed)
-        s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+    let at = if c.file is .Some(_) { s.moment(n - c.first, c.from, c.to, c.speed) } else { 0.0 }
+    if !c.fx.is_none() { s.touched_clip(mut f, i, n, at, t)? } else {
+        if c.file is .Some(k) { s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)? }
+        s.graded(mut f, c.grade, s.clip_luts[i])
     }
-    s.graded(mut f, c.grade, s.clip_luts[i])
     let show = fades(t + 0.5 / fps, c.len, c.fade_in, c.fade_out)
     if show < 1.0 { f.rect(scar.place(0, 0, s.w, s.h), scar.ink(s.t.back.rgb), scar.Look { opacity: 1.0 - show }) }
 }
@@ -556,7 +561,7 @@ fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.
             let p = unit(((n - c.first).to_f64() + 0.5) / fps / c.lap)
             let g = f.open_solid()
             s.clip(mut g, i, n)?
-            let smooth = if c.join == "fade" || c.join == "dissolve" { p } else { scar.ease(.Cubic).in_out().at(p) }
+            let smooth = if c.turn is .Some(e) { e.at(p) } else if c.join == "fade" || c.join == "dissolve" { p } else { scar.ease(.Cubic).in_out().at(p) }
             let _ = f.transition_named(move g, c.join, s.sides[i], smooth)
         } else { s.clip(mut f, i, n)? }
         any = true
@@ -588,13 +593,14 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
     let fps = s.t.fps.to_f64()
     let m = s.motion(i, n)
     let (t, opacity, dx, dy, k) = (m.t, m.opacity, m.dx, m.dy, m.k)
+    if s.t.layers[i].kind == "adjustment" { s.adjusted(mut f, i, n, m); return }
     if s.t.layers[i].kind == "image" || s.t.layers[i].kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
         let o = l.shot.box
         let box = scar.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
         let at = if l.kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
-        if l.grade is .Some(_) {
+        if !l.fx.is_none() { s.touched_layer(mut f, i, n, q, at, m)? } else if l.grade is .Some(_) {
             let g = f.open()
             s.lay(mut g, q, s.arts[i].pic, l.shot, at, t, box, 1.0)?
             s.graded(mut g, l.grade, s.arts[i].lut)
@@ -617,7 +623,7 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
     let whole = opacity >= 1.0 && k == 1.0 && dx == 0.0 && dy == 0.0
     if s.t.layers[i].kind == "html" {
         let o = s.t.layers[i].shot.box
-        s.page(mut f, i, t, whole, scar.Look { opacity, matrix: if whole { .None } else { .Some(scar.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })?
+        s.page(mut f, i, t + s.t.layers[i].from, whole, scar.Look { opacity, matrix: if whole { .None } else { .Some(scar.Matrix {}.scale(k, k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(dx * s.kx, dy * s.ky)) } })?
         return
     }
     if whole { s.words(mut f, i); return }
