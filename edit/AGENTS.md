@@ -103,6 +103,7 @@ They play in order with hard cuts.
 | `crop`, `box`, `radius` | The part of the file to use, where it goes, round corners |
 | `zoom` | `1.12`, or `{"scale", "x", "y"}`, or keys with `t` in seconds from the clip's start. `x` and `y` are 0 to 1 across the picture |
 | `look` | A name such as `golden-hour`, a `.cube` file, or `{"name", "amount", "brightness", "contrast", "saturation"}` |
+| `grade` | Colour correction in nodes, see below. It comes before `look` |
 | `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right", "ease": "out"}`. The clips overlap, so the video gets shorter |
 | `key`, `effects` | A green screen, and what's done to the picture. See below |
 | `fadeIn`, `fadeOut` | From and to the background and silence |
@@ -116,9 +117,9 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 | Type | Its own settings |
 |---|---|
 | `text` | `text`, `at`, `width`, `size`, `font`, `weight`, `color`, `align`, `background`, `padding`, `radius`, `outline`, `shadow` |
-| `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`, `key`, `effects`. Videos: `in`, `speed`, `volume`, `look` |
+| `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`, `grade`, `key`, `effects`. Videos: `in`, `speed`, `volume`, `look` |
 | `html` | `html` or `src`, and `box`. CSS animations start with the layer. Files it names count from the timeline's folder. No scripts. `font` is for text that names none. `var(--layer)` in its CSS is how long the layer lasts |
-| `adjustment` | `effects` and `look` for everything below it, and `box` and `radius` for only a part. Its `opacity` says how much |
+| `adjustment` | `effects`, `grade` and `look` for everything below it, and `box` and `radius` for only a part. Its `opacity` says how much |
 | `captions` | `src`, `of`, `at`, `lines`, `hold`, `active`, `plate`, `pop`, `hide`, and the letters' settings of `text` |
 
 - `at` is `top`, `center`, `off-center`, `bottom`, `left`, `right`, a corner such as `top-right`, or `[x, y]` for the middle.
@@ -127,6 +128,29 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 - Lines follow the recording: they end at sentences and at silences of half a second, cut out or not. So an edit leaves the lines of other clips alone.
 - `hide` names layers that say the same words. Captions stay away while one is on.
 - `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `scar font "Inter" 700 inter.ttf` downloads one.
+
+## Grading
+
+`grade` works on clips, on image and video layers, and on adjustment layers, where it changes everything below. It comes after a green screen and before `look` and `effects`. Its `nodes` change the picture one after another:
+
+```json
+"grade": {"nodes": [
+  {"name": "Balance", "gain": [1.05, 1, 0.95, 1.1], "temperature": -8, "contrast": 1.15, "saturation": 1.1},
+  {"name": "Skin", "pick": {"hue": [22, 40, 15], "saturation": [0.1, 0.6, 0.08]}, "exposure": 0.3},
+  {"name": "Sky", "window": {"shape": "gradient", "y": 0.4, "soft": 0.3}, "exposure": -0.5, "amount": 0.8}
+]}
+```
+
+- `lift` (dark parts), `gamma` (middle), `gain` (bright parts) and `offset` (all) are red, green, blue and all three together. They rest at `[0, 0, 0, 0]`, and `gain` at `[1, 1, 1, 1]`. Small numbers go far: 0.03 of lift is easy to see.
+- `temperature`, `tint`, `highlights` and `shadows` go from -100 to 100, `exposure` counts stops, `contrast` turns around `pivot`, `hue` is in degrees, and `saturation` 1 leaves colours as they are.
+- `curves` has lists of points: `master`, `red`, `green` and `blue` from 0 to 1 both ways, `hueHue`, `hueSaturation` and `hueLuminance` by hue in degrees, and `luminanceSaturation`.
+- `lut` is a `.cube` file or the name of a look, and comes last in its node.
+- `pick` takes only some colours: `hue` as middle, width and softness in degrees, `saturation` and `luminance` as from, to and softness.
+- `window` takes only a part of the picture: `round`, `box`, or `gradient`, which is everything above a line. Its place counts across the clip's own picture, so it stays on a face while the clip zooms. It doesn't follow something that moves inside the picture.
+- `amount` counts a node in part, `off` leaves it out, and `outside` turns what it takes around.
+- `"join": "parallel"` gives a node the same colours as the one before and adds both changes. `"join": "layer"` lays it over that one.
+
+Look at `scar still` after a change, and compare it with one where the grade is `"off": true`.
 
 ## Effects and green screens
 

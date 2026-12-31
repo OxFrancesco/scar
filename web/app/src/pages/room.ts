@@ -18,6 +18,8 @@ export interface Room {
   readonly ears: Line<EarsCalls>
   /** Lets the person choose files and adds them to the timeline, as the Add panel does. */
   readonly add: (kind: "video" | "music" | "picture" | "transcript" | "any") => void
+  /** Lets the person choose a colour table, a .cube file, and keeps it with the video. Gives its name in the timeline, or nothing. */
+  readonly table: () => Promise<string | undefined>
   /** Goes to another page. */
   readonly go: (page: PageId) => void
   /** Fetches what the core asked for with a change, such as a font that's installed on this computer. False when none of it can be had. */

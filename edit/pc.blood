@@ -365,7 +365,7 @@ fn Pc.choose(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     let title = "Scar"
     let words: Vec<str> = []
     let kind = text(v, "kind")
-    let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
+    let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "table" { "*.cube" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
     if program("zenity") { words = ["zenity", "--file-selection", "--multiple", "--separator=\t", "--title=$title", "--filename=${p.dir}/", "--file-filter=$ends"] }
     else if program("kdialog") { words = ["kdialog", "--title", title.clone(), "--multiple", "--separate-output", "--getopenfilename", p.dir.clone(), ends.clone()] }
     else { sorry(a, "501 Not Implemented", "this computer has no dialog for files that Scar knows. Install zenity or kdialog, or choose the file in the browser"); return }

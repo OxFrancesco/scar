@@ -179,9 +179,11 @@ fn Stage.touched_clip(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f
     let c = s.t.clips[i]
     let area = s.shows(c.file, c.shot, t)
     let when = c.from / c.speed + t
+    let (nodes, lies) = (s.grading(c.nodes, c.place), s.lies(c.file, c.shot, t, c.shot.box))
     let straight = if area is .Some(p) { s.fills(p) && c.shot.radius <= 0.0 && c.fx.key is .None } else { false }
     if straight {
         if c.file is .Some(k) { s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)? }
+        s.grade(mut f, nodes, lies)
         s.graded(mut f, c.grade, s.clip_luts[i])
         s.touch(mut f, c.fx, area, when, n - c.first)
         return
@@ -189,6 +191,7 @@ fn Stage.touched_clip(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f
     let g = f.open()
     if c.file is .Some(k) { s.lay(mut g, k, s.clip_pics[i], Shot { radius: 0.0, ..c.shot.clone() }, at, t, c.shot.box, 1.0)? }
     s.key(mut g, c.fx.key, area)
+    s.grade(mut g, nodes, lies)
     s.graded(mut g, c.grade, s.clip_luts[i])
     s.touch(mut g, c.fx, area, when, n - c.first)
     f.close(move g, scar.Look { inside: .Some(times(c.shot.box, s.kx, s.ky)), radius: c.shot.radius * s.ky })
@@ -201,6 +204,7 @@ fn Stage.touched_layer(s: Stage, mut f: scar.Frame, i: u64, n: u64, file: u64, a
     let g = f.open()
     s.lay(mut g, file, s.arts[i].pic, Shot { radius: 0.0, ..l.shot.clone() }, at, m.t, o, 1.0)?
     s.key(mut g, l.fx.key, area)
+    s.grade(mut g, s.grading(l.nodes, LAYERS + i), s.lies(.Some(file), l.shot, m.t, o))
     s.graded(mut g, l.grade, s.arts[i].lut)
     s.touch(mut g, l.fx, area, l.from / l.speed + m.t, n - l.first)
     let still = m.k == 1.0 && m.dx == 0.0 && m.dy == 0.0
@@ -214,8 +218,10 @@ fn Stage.adjusted(s: Stage, mut f: scar.Frame, i: u64, n: u64, m: Motion) {
     let b = times(l.shot.box, s.kx, s.ky)
     let area = inward(b, s.w, s.h)
     let .Some(p) = area else { return }
-    if m.opacity >= 1.0 && l.shot.radius <= 0.0 && s.fills(p) { s.graded(mut f, l.grade, s.arts[i].lut); s.touch(mut f, l.fx, area, m.t, n - l.first); return }
+    let nodes = s.grading(l.nodes, LAYERS + i)
+    if m.opacity >= 1.0 && l.shot.radius <= 0.0 && s.fills(p) { s.grade(mut f, nodes, b); s.graded(mut f, l.grade, s.arts[i].lut); s.touch(mut f, l.fx, area, m.t, n - l.first); return }
     let g = as_below(mut f)
+    s.grade(mut g, nodes, b)
     s.graded(mut g, l.grade, s.arts[i].lut)
     s.touch(mut g, l.fx, area, m.t, n - l.first)
     f.close(move g, scar.Look { opacity: m.opacity, inside: .Some(b), radius: l.shot.radius * s.ky })

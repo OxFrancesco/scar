@@ -38,6 +38,10 @@ interface Exports {
   readonly core_sounds: (h: bigint, of: number, item: number) => number
   readonly core_desk: (h: bigint) => number
   readonly core_strip: (h: bigint, track: number, n: number) => number
+  readonly core_grade: (h: bigint, hi: number, lo: number, out: number, n: number) => number
+  readonly core_peek: (h: bigint, who: number, node: number, how: number) => void
+  readonly core_lies: (h: bigint, who: number, n: number) => number
+  readonly core_bend: (points: number, n: number, around: number, out: number, count: number) => void
 }
 
 /** What a file holds, as `scar probe` tells it. Sizes are upright and times are seconds. */
@@ -199,7 +203,10 @@ export class Text {
 }
 
 /** What the entries of a draw list are. `web/core/core.blood` has their numbers. */
-export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, CUT = 25, SMEAR = 26
+export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, GRADE = 20, CUT = 25, SMEAR = 26
+
+/** From here on `peek` counts layers. */
+export const LAYERS = 1000000
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -391,6 +398,23 @@ export class Core {
   look(hi: number, lo: number, side: number) {
     const n = side ** 3 * 3, at = this.scratch(n * 4)
     return this.run(() => this.wasm.core_look(this.h, hi, lo, side, at, n)) ? new Float32Array(this.wasm.memory.buffer, at, n) : undefined
+  }
+  /** The tables of a grade, `n` numbers in all: for each pass its lines, then the cubes. web/draw/grade.ts reads them. */
+  grade(hi: number, lo: number, n: number) {
+    const at = this.scratch(n * 4)
+    return this.run(() => this.wasm.core_grade(this.h, hi, lo, at, n)) ? new Float32Array(this.wasm.memory.buffer, at, n) : undefined
+  }
+  /** Draws from now on what one node of a grade picks, or the picture it gets, and without `how` the finished one again. `who` is a clip's place in the
+   *  list, or a layer's after `LAYERS`. */
+  peek(who: number, node: number, how?: "node" | "before") { this.wasm.core_peek(this.h, who, node, how === "node" ? 1 : how === "before" ? 2 : 0) }
+  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off. */
+  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const [x, y, w, h] = this.list(k) as unknown as [number, number, number, number]; return { x, y, w, h } }
+  /** The line a curve draws through points, as `count` heights. `around` is 360 for one that goes around the hues, and otherwise 0. */
+  bend(points: ReadonlyArray<readonly [number, number]>, around: number, count: number) {
+    const at = this.scratch((points.length * 2 + count) * 8), out = at + points.length * 16
+    new Float64Array(this.wasm.memory.buffer, at, points.length * 2).set(points.flat())
+    this.run(() => this.wasm.core_bend(at, points.length * 2, around, out, count))
+    return Float64Array.from(new Float64Array(this.wasm.memory.buffer, out, count))
   }
   /** Every sound, already mixed down to loudness for each frame. With `only`, those of the clips, or of one layer or piece of audio. */
   sounds(only?: { readonly of: Play["of"]; readonly item: number }): ReadonlyArray<Play> {

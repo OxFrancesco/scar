@@ -32,9 +32,14 @@ const ICONS = {
   share: {"body": [["path", {"d": "M8 10.5H6.75A2 2 0 0 0 4.75 12.5v5.25a2 2 0 0 0 2 2h10.5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2H16"}]], "detail": [["path", {"d": "M12 14.5V4M8.5 7.25 12 4l3.5 3.25"}]]},
   next: {"lines": [["path", {"d": "M9.5 5.5 16 12l-6.5 6.5"}]]},
   key: {"body": [["path", {"d": "M12 5.25 18.75 12 12 18.75 5.25 12Z"}]]},
-  reset: {"lines": [["path", {"d": "M5 5.25V9.5h4.25"}]], "detail": [["path", {"d": "M5.4 9.5a7.25 7.25 0 1 1-.55 4.25"}]]},
   across: {"body": [["path", {"d": "M8.75 6.5v11h-5Z"}], ["path", {"d": "M15.25 6.5v11h5Z"}]], "detail": [["path", {"d": "M12 4v16"}]]},
   down: {"body": [["path", {"d": "M6.5 8.75h11v-5Z"}], ["path", {"d": "M6.5 15.25h11v5Z"}]], "detail": [["path", {"d": "M4 12h16"}]]},
+  eye: {"body": [["path", {"d": "M3.5 12S6.75 6.25 12 6.25 20.5 12 20.5 12 17.25 17.75 12 17.75 3.5 12 3.5 12Z"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "2.25"}]]},
+  mask: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "3.75", "fill": "currentColor", "stroke": "none"}]]},
+  still: {"body": [["path", {"d": "M5.75 7.75h2l1.1-1.9a1.2 1.2 0 0 1 1.04-.6h4.22a1.2 1.2 0 0 1 1.04.6l1.1 1.9h2a2 2 0 0 1 2 2v6.75a2 2 0 0 1-2 2H5.75a2 2 0 0 1-2-2V9.75a2 2 0 0 1 2-2Z"}]], "detail": [["circle", {"cx": "12", "cy": "12.75", "r": "2.75"}]]},
+  wipe: {"body": [["rect", {"x": "3.75", "y": "5.75", "width": "16.5", "height": "12.5", "rx": "2.75"}]], "detail": [["path", {"d": "M12 3.5v17"}]]},
+  pipette: {"body": [["path", {"d": "m12.75 7.75 3.5 3.5-7.9 7.9a1.9 1.9 0 0 1-1.35.55H4.5V17a1.9 1.9 0 0 1 .55-1.35Z"}]], "lines": [["path", {"d": "m11 6 7 7"}]], "detail": [["path", {"d": "m14.75 9.25 2.9-2.9a1.75 1.75 0 0 0-2.5-2.5"}]]},
+  reset: {"lines": [["path", {"d": "M5 4.75v4.5h4.5"}]], "detail": [["path", {"d": "M5.5 9.25a7.25 7.25 0 1 1-.6 5"}]]},
 } satisfies Record<string, Layers>
 export type Icon = keyof typeof ICONS
 const SVG = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" as const }

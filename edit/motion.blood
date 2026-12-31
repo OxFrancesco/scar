@@ -169,8 +169,23 @@ fn seen_of(box: scar.Place, q: scar.Place, win: scar.Place) -> scar.Place {
 }
 fn ends(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
 /// What's done to a picture besides moving it: the green screen, its colours and its effects. `when` and `frame` are the clock of the effects.
-struct Dress { grade: Option<Grade>, lut: Option<u64>, fx: Touch, when: f64, frame: u64 }
-fn Dress.is_none(d: Dress) -> bool { d.grade is .None && d.fx.is_none() }
+struct Dress { nodes: Option<scar.Grading>, grade: Option<Grade>, lut: Option<u64>, fx: Touch, when: f64, frame: u64 }
+fn Dress.is_none(d: Dress) -> bool { d.nodes is .None && d.grade is .None && d.fx.is_none() }
+/// Lays a grade on something that's moved. Its windows go, grow and turn with the picture. `whole` is where all of the picture would lie on the canvas.
+fn Stage.grade_moved(s: Stage, mut f: scar.Frame, nodes: Option<scar.Grading>, m: Moves, p: Pose, box: scar.Place, whole: scar.Place) {
+    let .Some(g) = nodes else { return }
+    let at = scar.Place { x: p.ox + (whole.x - p.ax) * p.sx, y: p.oy + (whole.y - p.ay) * p.sy, w: whole.w * p.sx, h: whole.h * p.sy }
+    let to = m.flipped(box).then(p.matrix())
+    let q = g.clone()
+    for n in mut q.nodes { if n.window is .Some(w) {
+        let (x, y) = to.at(whole.x + w.x * whole.w, whole.y + w.y * whole.h)
+        let turn = if m.across { 0.0 - w.turn } else { w.turn }
+        n.window = .Some(scar.GradeWindow { x: (x - at.x) / at.w, y: (y - at.y) / at.h, turn: (if m.down { 180.0 - turn } else { turn }) + p.turn, ..w })
+    } }
+    s.grade(mut f, .Some(move q), at)
+}
+/// Where all of a picture would lie on the canvas before it's moved.
+fn Stage.canvas(s: Stage, file: u64, shot: Shot, t: f64) -> scar.Place { let l = s.lies(.Some(file), shot, t, shot.box); scar.Place { x: l.x / s.kx, y: l.y / s.ky, w: l.w / s.kx, h: l.h / s.ky } }
 /// The part of the frame that something moved lies on, in whole pairs of pixels and no smaller than it is.
 fn Stage.covered(s: Stage, p: Pose, seen: scar.Place) -> Option<scar.Place> {
     let m = p.matrix()
@@ -203,6 +218,7 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
         let g = f.open()
         s.lay(mut g, file, pic, flat, at, t, box, 1.0)?
         s.key(mut g, d.fx.key, s.covered(p, shot.box))
+        s.grade_moved(mut g, d.nodes, m, p, shot.box, s.canvas(file, shot, t))
         s.graded(mut g, d.grade, d.lut)
         f.close(move g, whole)
         return
@@ -232,6 +248,7 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
     }
     s.lay_file(mut g, i.path, pic, at, to, scar.Look { matrix: .Some(turned), turns: true })?
     s.key(mut g, d.fx.key, s.covered(p, seen))
+    s.grade_moved(mut g, d.nodes, m, p, shot.box, s.canvas(file, shot, t))
     s.graded(mut g, d.grade, d.lut)
     g.cut_out(m.cutout(p, shot.box, seen, shot.radius, open))
     f.close(move g, whole)
@@ -243,6 +260,7 @@ fn Stage.lay_touched(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, s
     let z = f.open()
     s.lay(mut z, file, pic, Shot { radius: 0.0, ..shot.clone() }, at, t, shot.box, 1.0)?
     s.key(mut z, d.fx.key, area)
+    s.grade(mut z, d.nodes, s.lies(.Some(file), shot, t, shot.box))
     s.graded(mut z, d.grade, d.lut)
     s.touch(mut z, d.fx, area, d.when, d.frame)
     let g = f.open()
@@ -261,7 +279,7 @@ fn Stage.lay_file(s: Stage, mut f: scar.Frame, path: str, pic: Option<u64>, at: 
 fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
     let c = s.t.clips[i]
     let still = Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 }
-    let d = Dress { grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: c.from / c.speed + t, frame: n - c.first }
+    let d = Dress { nodes: s.grading(c.nodes, c.place), grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: c.from / c.speed + t, frame: n - c.first }
     if c.file is .Some(k) {
         f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
         s.lay_moved(mut f, k, s.clip_pics[i], c.shot, at, t, still, d)?
@@ -272,6 +290,7 @@ fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64
     if !p.shows() { return }
     let g = f.open()
     g.rect(c.shot.box, scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }), scar.Look { matrix: .Some(p.matrix()), radius: c.shot.radius })
+    s.grade_moved(mut g, d.nodes, c.shot.moves, p, c.shot.box, c.shot.box)
     s.graded(mut g, d.grade, d.lut)
     s.touch(mut g, d.fx, s.covered(p, c.shot.box), d.when, d.frame)
     if c.shot.moves.cuts(p) { g.cut_out(c.shot.moves.cutout(p, c.shot.box, c.shot.box, 0.0, [true, true, true, true])) }
@@ -297,7 +316,7 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
     if kind == "image" || kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
-        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: l.from / l.speed + e.t, frame: n - l.first })?
+        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { nodes: s.grading(l.nodes, LAYERS + i), grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: l.from / l.speed + e.t, frame: n - l.first })?
         return
     }
     let home = s.home(i)
@@ -310,6 +329,7 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
         let area = s.covered(p, home)
         let g = f.open()
         copy_below(f, mut g)
+        s.grade_moved(mut g, s.grading(l.nodes, LAYERS + i), m, p, home, home)
         s.graded(mut g, l.grade, s.arts[i].lut)
         s.touch(mut g, l.fx, area, e.t, n - l.first)
         g.cut_out(m.cutout(p, home, home, l.shot.radius, [false, false, false, false]))

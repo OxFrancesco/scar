@@ -33,7 +33,7 @@ struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Optio
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. Letters are measured and placed,
 /// but only drawn once a frame shows them, by `Stage.letter`.
-struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, near: Near, drawn: Vec<Drawn> = [], type: Vec<Letters> = [] }
+struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, arts: Vec<Art>, clip_pics: Vec<Option<u64>>, clip_luts: Vec<Option<u64>>, sides: Vec<scar.Options>, pics: Vec<(str, scar.Pic)>, luts: Vec<(str, scar.Lut)>, web: scar.Web, art: bool, named: Vec<str>, near: Near, drawn: Vec<Drawn> = [], type: Vec<Letters> = [], baked: Map<u64, scar.Baked> = Map.new(), peek: Option<Peek> = .None }
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
@@ -45,6 +45,7 @@ fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool
     let s = Stage.bare(d, move t, k, art)
     let type = Letters { type: scar.Setter.new(), slots: [], library: Library { said: [] }, room: EDGES }
     s.fill(mut d, mut type, v)?
+    if art { s.bake() }
     s.type.push(move type)
     s
 }
@@ -91,12 +92,14 @@ fn Stage.fill(mut s: Stage, mut d: Desk, mut type: Letters, v: std.json.Value) n
         s.clip_pics.push(pic)
         let lut = s.lut_of(s.t.clips[i].grade.clone())?
         s.clip_luts.push(lut)
+        s.t.clips[i].nodes = s.graded_as(s.t.clips[i].nodes)?
         s.sides.push(scar.Options.parse(if s.t.clips[i].side == "" { "{}" } else { "{\"direction\":\"${s.t.clips[i].side}\"}" })?)
     }
     let pages = false
     for i in 0..s.t.layers.len() {
         let l = s.t.layers[i].clone()
         let a = Art { lines: [], plate: .None, pic: .None, said: [], quiet: [], lut: s.lut_of(l.grade.clone())? }
+        s.t.layers[i].nodes = s.graded_as(l.nodes)?
         if l.kind == "image" { a.pic = s.picture_of(l.file, l.shot.clone())? }
         if l.kind == "html" { pages = true }
         if (l.kind == "text" || l.kind == "captions") && l.type.font != "" {
@@ -544,8 +547,20 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
     let at = if c.file is .Some(_) { s.moment(n - c.first, c.from, c.to, c.speed) } else { 0.0 }
     if c.shot.moves.on { s.clip_moved(mut f, i, n, at, t)? } else {
         f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
+        let g = s.grading(c.nodes, c.place)
         if !c.fx.is_none() { s.touched_clip(mut f, i, n, at, t)? } else {
-            if c.file is .Some(k) { s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)? }
+            if c.file is .Some(k) {
+                // Bars and the background beside a picture aren't graded with it.
+                if g is .Some(_) && c.is_apart(s.t.w, s.t.h, .Some((c.shot.source(s.files[k]).w, c.shot.source(s.files[k]).h))) {
+                    let own = f.open()
+                    s.lay(mut own, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+                    s.grade(mut own, g, s.lies(c.file, c.shot, t, c.shot.box))
+                    f.close(move own, scar.Look {})
+                } else {
+                    s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+                    s.grade(mut f, g, s.lies(c.file, c.shot, t, c.shot.box))
+                }
+            } else { s.grade(mut f, g, s.lies(.None, c.shot, t, c.shot.box)) }
             s.graded(mut f, c.grade, s.clip_luts[i])
         }
     }
@@ -605,9 +620,11 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
         let o = l.shot.box
         let box = scar.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
         let at = if l.kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
-        if !l.fx.is_none() { s.touched_layer(mut f, i, n, q, at, m)? } else if l.grade is .Some(_) {
+        let nodes = s.grading(l.nodes, LAYERS + i)
+        if !l.fx.is_none() { s.touched_layer(mut f, i, n, q, at, m)? } else if l.grade is .Some(_) || nodes is .Some(_) {
             let g = f.open()
             s.lay(mut g, q, s.arts[i].pic, l.shot, at, t, box, 1.0)?
+            s.grade(mut g, nodes, s.lies(l.file, l.shot, t, box))
             s.graded(mut g, l.grade, s.arts[i].lut)
             f.close(move g, scar.Look { opacity })
         } else { s.lay(mut f, q, s.arts[i].pic, l.shot, at, t, box, opacity)? }

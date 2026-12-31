@@ -1,6 +1,7 @@
 // Draws a frame's list from the core with WebGL2. It keeps textures of what's drawn often and gives back what hasn't been used for a while.
-import { BLUR, CLEAR, CLOSE, type Core, CUT, DRAWING, HTML, JOIN, LOOK, OPEN, RECT, SMEAR, SOURCE, STAMP, TONE } from "../core/core"
+import { BLUR, CLEAR, CLOSE, type Core, CUT, DRAWING, GRADE, HTML, JOIN, LOOK, OPEN, RECT, SMEAR, SOURCE, STAMP, TONE } from "../core/core"
 import { AS_BELOW, FX, type Pen, touch } from "./effects"
+import { GRADED, Grades } from "./grade"
 import * as shaders from "./shaders"
 
 /** Planes as a decoder gives them: light, then two colours at half size, or both in one plane. */
@@ -54,11 +55,13 @@ export class Draw {
   private readonly unfinished: Array<WebGLSync> = []
   /** Files that had no picture on the last frame. */
   missing: Array<number> = []
+  readonly grades: Grades
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, private readonly core: Core, options: WebGLContextAttributes = {}) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", ...options }) as WebGL2RenderingContext | null
     if (!gl) throw new Error("this browser has no WebGL2")
     this.gl = gl
+    this.grades = new Grades(gl, core)
     this.corners = gl.createVertexArray()
     gl.bindVertexArray(this.corners)
     gl.disable(gl.DEPTH_TEST)
@@ -343,9 +346,9 @@ export class Draw {
 
   /**
    * Draws a list on the canvas. `pictures` gives what a file shows at a second: the last picture that has begun by then. Without one, whatever lies
-   * below shows instead, and `missing` says which file it was.
+   * below shows instead, and `missing` says which file it was. `see` gets the finished picture, top row first, and when it says so the canvas stays as it is.
    */
-  draw(list: Float64Array, pictures: (file: number, t: number) => Picture | undefined) {
+  draw(list: Float64Array, pictures: (file: number, t: number) => Picture | undefined, see: (frame: WebGLFramebuffer) => boolean = () => false) {
     const { gl } = this, w = this.canvas.width, h = this.canvas.height
     // The core's memory can move while textures are fetched from it.
     const l = Float64Array.from(list)
@@ -395,6 +398,14 @@ export class Draw {
         this.whole("tone", shaders.TONE, o, (p) => { gl.uniformMatrix4fv(this.at(p, "u_tone"), false, m); gl.uniform4f(this.at(p, "u_edge"), b[0], b[1], b[0] + b[2], b[1] + b[3]) })
         this.give(t); stack[top] = o
       }
+      else if (kind === GRADE) {
+        const g = this.grades.view.plain ? undefined : this.grades.tables(l, a, l[i + 1]!)
+        if (!g) continue
+        const o = this.take(w, h, t.open)
+        this.bind(t.texture)
+        this.whole("grade", GRADED, o, (p) => this.grades.set(g, l, a, (name) => this.at(p, name)))
+        this.give(t); stack[top] = o
+      }
       else if (kind === LOOK) {
         const table = this.look(l[a]!, l[a + 1]!, l[a + 2]!)
         if (!table) continue
@@ -405,7 +416,9 @@ export class Draw {
         this.give(t); stack[top] = o
       }
     }
-    const last = stack[0]!, p = this.use("show", shaders.SHOW)
+    const last = stack[0]!
+    if (see(last.frame)) { for (const t of stack) this.give(t); this.forget(); return }
+    const p = this.use("show", shaders.SHOW)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, w, h)
     gl.disable(gl.BLEND)
