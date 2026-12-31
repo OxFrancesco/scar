@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
 
-export const Reason = Schema.Literals(["unreadable", "no picture track", "codec", "decoder", "encoder", "disk full", "disk", "stopped"])
+export const Reason = Schema.Literals(["unreadable", "no picture track", "codec", "decoder", "encoder", "size", "graphics", "disk full", "disk", "stopped", "broken"])
 export type Reason = typeof Reason.Type
 
 export class MediaError extends Schema.TaggedError<MediaError>()("MediaError", { reason: Reason, message: Schema.String }) {}

@@ -25,8 +25,9 @@ struct Request { id: i64, method: str, target: str, host: str, origin: str, key:
 /// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it. `small` is a smaller copy,
 /// which no timeline may name, and `read` when a page last read it.
 struct Allowed { real: str, src: str, small: bool = false, read: f64 = 0.0, grows: bool = false }
-/// Something that runs beside: `kind` is export, words, light or choose. `ask` waits for its end, and `done` is the answer once it's over.
-struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str }
+/// Something that runs beside: `kind` is export, words, light or choose. `ask` waits for its end, and `done` is the answer once it's over. `own` is a timeline
+/// that was written for this one alone, and goes with it.
+struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str, own: str = "" }
 /// A page that wants to know when a timeline changes.
 struct Wait { ask: Request, path: str, mark: u64, until: f64 }
 /// `one` is the only timeline when a file was opened and not a folder.
@@ -95,6 +96,7 @@ fn do_edit(mut a: Vec<str>) -> Reply needs { scar.Native, Probe, Door, std.sys.H
     std.sys.Stdio.eprintln("The editor is open for ${if p.one != "" { p.one.clone() } else { p.dir.clone() }}. Ctrl-C ends it.")
     p.go()
     Door.jobs_end()
+    for t in p.tasks { if t.done == "" && t.own != "" { std.sys.Fs.remove(t.own) catch { _ => () } } }
     if note != "" { std.sys.Fs.remove(note) catch { _ => () } }
     Reply { say: "", json: "\"port\":${p.port}", warnings: [] }
 }
@@ -157,6 +159,7 @@ fn Pc.look_around(mut p: Pc) needs { scar.Native, Probe, Door, std.sys.Host } {
         if s[0] == 1 { continue }
         let done = p.over(p.tasks[i].clone(), s)
         Door.job_free(p.tasks[i].job)
+        if p.tasks[i].own != "" { std.sys.Fs.remove(p.tasks[i].own) catch { _ => () } }
         if p.tasks[i].ask is .Some(a) { give_json(a, done) }
         p.tasks[i].ask = .None
         p.tasks[i].done = move done
@@ -543,7 +546,7 @@ fn ordered(v: std.json.Value, mut words: Vec<str>) fails { Stop } {
     if whole_in(v, "from", 0.0, 11000000.0)? is .Some(x) { if whole_in(v, "to", 0.0, 11000000.0)? is .Some(y) { words.push("--frames"); words.push("$x-$y") } }
     if flag(v, "muted") { words.push("--muted") }
 }
-fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Host } fails { Stop } {
+fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Probe, Door, std.sys.Host } fails { Stop } {
     let at = p.project(text(v, "project"))?
     let end = text(v, "kind")
     if end == "" { end = "mp4" }
@@ -555,14 +558,26 @@ fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     if called.starts_with(".") || called.starts_with("-") || called.len() > 150 { fail stop("$called isn't a name for a file") }
     let out = p.free_name(called, ".$end")
     let me = if p.root != "" { "${p.root}/edit/scar" } else { "scar" }
+    // The timeline as it was when somebody ordered this, which the one on the disk may not be any more. It lies beside it, where its files are found.
+    let own = ""
+    if text(v, "text") != "" {
+        let t = std.json.Value.parse(text(v, "text")) catch { _ => fail stop("the timeline isn't JSON") }
+        let before: Vec<str> = if (try read_json(at)) is .Ok(old) { let (d, _) = load(old, p.dir); d.named.clone() } else { [] }
+        let (d, _) = load(t, p.dir)
+        for x in d.named { if !p.may_name(x, before) { fail stop("${leaf(x)} wasn't opened here. Choose it in the editor first") } }
+        own = "${p.dir}/.scar-${std.hash.wyhash("${p.key} export ${p.tasks.len()}", 5)}.json"
+        let b = bytes(text(v, "text"))
+        std.sys.Fs.write_atomic(own, b.view_of()) catch { _ => fail stop("the project's folder can't be written to") }
+        at = own.clone()
+    }
     let words: Vec<str> = [me.clone(), "render", at.clone(), out.clone(), "--progress", "--json"]
     if end == "png" || end == "jpg" || end == "webp" { words = [me, "still", at, shown(std.num.max(num(v, "at") ?? 0.0, 0.0)), out.clone(), "--json"] }
     // The computer's video chip helps where it can. Drafts are half as large and quicker without it.
     else if flag(v, "draft") { words.push("--draft") } else { words.push("--hardware-acceleration"); words.push("chip") }
-    ordered(v, mut words)?
+    ordered(v, mut words) catch { e => { if own != "" { std.sys.Fs.remove(own) catch { _ => () } }; fail e } }
     let j = start(words, false)
-    if j < 0 { fail stop("the export can't be started") }
-    p.tasks.push(Task { job: j, kind: "export", out, src: "", model: "", ask: .None, done: "" })
+    if j < 0 { if own != "" { std.sys.Fs.remove(own) catch { _ => () } }; fail stop("the export can't be started") }
+    p.tasks.push(Task { job: j, kind: "export", out, src: "", model: "", ask: .None, done: "", own })
     give_json(a, "{\"job\":${p.tasks.len() - 1}}")
 }
 const MODELS: [str; 9] = ["tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en", "large-v3-turbo"]

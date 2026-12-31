@@ -4,7 +4,7 @@ import { type Facts, sumOf } from "../../../core/core.ts"
 import { type Job, Pc, type PcCodec, type PcOrder, PcError, type PcFile, type PcProject, type WordsJob } from "../../../core/pc.ts"
 import { type Can, Export, type Order } from "./Export.ts"
 import type { How } from "./Queue.ts"
-import { type Chosen, Footage, type Found, type MediaFile, picked, type Ref, type Wanted } from "./Footage.ts"
+import { type Added, type Chosen, Footage, type Found, type MediaFile, picked, type Ref, type Wanted } from "./Footage.ts"
 import { Nobody } from "./Later.ts"
 import { type Problem, problem } from "./Problem.ts"
 import { type Project, Projects, type Used, type Version } from "./Projects.ts"
@@ -103,6 +103,7 @@ export const PcLayers = (pc: Pc) => {
     }),
     past: (id) => tryPc(() => pc.past(id), "Couldn't read undo history").pipe(Effect.orElseSucceed(() => [])),
     keepPast: (id, delta, all) => tryPc(() => pc.keepPast(id, all ?? delta), "Couldn't save undo history").pipe(Effect.asVoid, Effect.ignore),
+    back: () => Effect.void,
     remove: () => Effect.fail(problem("Delete the file in your folder", "Scar doesn't remove timeline files from your computer.")),
     rename: (id, name) => tryPc(async () => { const to = `${name.replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.\s]+|\s+$/g, "").slice(0, 150) || "video"}.json`; if (to === id) return id; const mark = await pc.rename(id, to); marks.delete(id); marks.set(to, mark); return to }, `${stem(id)} can't be renamed`),
     duplicate: (id, name) => tryPc(async () => { const { text } = await pc.open(id), { projects: all } = await pc.projects(), taken = new Set(all.map((p) => p.name.toLowerCase())), base = name.replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^\.+/, "") || "video"; let to = `${base}.json`; for (let i = 2; taken.has(to.toLowerCase()); i++) to = `${base} ${i}.json`; const r = await pc.save(to, text, "new"); if ("conflict" in r) throw new Error(`${to} is there already`); return to }, `${stem(id)} can't be duplicated`),
@@ -156,13 +157,13 @@ export const PcLayers = (pc: Pc) => {
       catch: (e) => err(e, "Couldn't open the file picker"),
     }),
     add: (c) => Effect.tryPromise({
-      try: async (): Promise<Ref> => {
-        if ("pc" in c) { remember(c.pc); return { sum: c.pc.sum, size: c.pc.size, name: c.pc.name } }
+      try: async (): Promise<Added> => {
+        if ("pc" in c) { remember(c.pc); return { ref: { sum: c.pc.sum, size: c.pc.size, name: c.pc.name }, fresh: false } }
         const ref = await sumOf(c.file, c.file.name)
         const found = await pc.findBy(ref)
         if (!found) throw problem(`${c.file.name} isn't in a folder Scar can read`, "Put it in the project folder or in Videos, Downloads, Desktop, Pictures, Music or Documents, or pick it from the computer's dialog.", "find")
         remember(found)
-        return ref
+        return { ref, fresh: false }
       },
       catch: (e) => e instanceof Error && "_tag" in e && (e as { _tag: string })._tag === "Problem" ? e as Problem : err(e, "Couldn't add that file", "find"),
     }),
@@ -254,7 +255,7 @@ export const PcLayers = (pc: Pc) => {
       let jobId: number | undefined
       void (async () => {
         try {
-          jobId = await pc.export(o.projectId, o.how ? asked(o.how, o.name) : { kind: "mp4", ...(o.draft ? { draft: true } : {}) })
+          jobId = await pc.export(o.projectId, { text: o.text, ...(o.how ? asked(o.how, o.name) : { kind: "mp4", ...(o.draft ? { draft: true } : {}) }) })
           const began = performance.now()
           while (!stop.signal.aborted) {
             const s: Job = await pc.job(jobId)
@@ -277,7 +278,7 @@ export const PcLayers = (pc: Pc) => {
       })()
       return Effect.sync(() => { stop.abort(); if (jobId !== undefined) void pc.stop(jobId).catch(() => {}) })
     }),
-    save: () => Effect.void, forget: () => Effect.void,
+    save: () => Effect.void,
     can: () => Effect.promise(() => can ??= pc.can().catch(() => { can = undefined; return ["h264" as const] })).pipe(Effect.map((codecs): Can => ({ codecs, kinds: ["mp4", "mov", "mkv", ...(codecs.includes("vp9") || codecs.includes("av1") ? ["webm" as const] : []), "wav", "mp3", "m4a", "flac", "png", "jpg", "webp"] }))),
     share: () => Effect.succeed(false),
   }))

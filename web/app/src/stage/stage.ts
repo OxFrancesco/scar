@@ -21,14 +21,19 @@ interface Video { readonly kind: "video"; readonly file: Footage; readonly sourc
 interface Photo { readonly kind: "picture"; readonly file: Footage; readonly image: ImageBitmap }
 type Held = Video | Photo | { readonly kind: "sound"; readonly file: Footage }
 
+/** Counts what happened to a name. A file that takes long to open mustn't replace one that came later, as when another project is opened quickly. */
+const opens = new Map<string, number>()
 const files = new Map<string, Held>(), facts = new Map<string, Facts | string>(), whole = new Map<string, Uint8Array>()
-let module: Promise<WebAssembly.Module> | undefined, full = false, canvas: OffscreenCanvas | undefined, core: Core | undefined, draw: Draw | undefined, scale = 0, height = 720, text = ""
+const modules = new Map<boolean, Promise<WebAssembly.Module>>(), pages = (text: string) => /"type"\s*:\s*"html"/.test(text)
+let full = false, canvas: OffscreenCanvas | undefined, core: Core | undefined, draw: Draw | undefined, scale = 0, height = 720, text = ""
 
 /** The small core first. Only a timeline with an html layer needs the full one. */
-const compiled = () => module ??= WebAssembly.compileStreaming(fetch(new URL(full ? "core.wasm" : "core-small.wasm", self.location.href)))
-const coreAt = async (scale: number, words = text) => {
-  const c = new Core(await WebAssembly.instantiate(await compiled(), {}), scale)
+const compiled = (large: boolean) => { let m = modules.get(large); if (!m) modules.set(large, m = WebAssembly.compileStreaming(fetch(new URL(large ? "core.wasm" : "core-small.wasm", self.location.href)))); return m }
+/** `texts` are small files that take the place of those that are open now. */
+const coreAt = async (scale: number, words = text, texts: Readonly<Record<string, Uint8Array>> = {}) => {
+  const c = new Core(await WebAssembly.instantiate(await compiled(full || pages(words)), {}), scale)
   for (const [n, b] of whole) c.file(n, b)
+  for (const [n, b] of Object.entries(texts)) c.file(n, b)
   for (const [n, f] of facts) c.facts(n, f)
   if (words) c.load(words)
   return c
@@ -145,7 +150,7 @@ const near = async (v: Video, t: number) => {
 // ---- playing
 
 /** One stretch of one file: a piece of a clip, or a video that lies over it. */
-interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; readonly playing: Playing; /** What it reads. */ readonly eye: Source; /** What `shown` was read from, which is something else for a moment when the copy went away. */ seen: Source; /** Whether its first picture came. */ began: boolean; shown: VideoFrame | undefined; next: VideoFrame | undefined; /** The last picture that went to the graphics chip ahead of time. */ sent: number; failed: boolean }
+interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; /** When the file's last picture starts. That one stays when a layer is longer than its file. */ readonly last: number; readonly playing: Playing; /** What it reads. */ readonly eye: Source; /** What `shown` was read from, which is something else for a moment when the copy went away. */ seen: Source; /** Whether its first picture came. */ began: boolean; shown: VideoFrame | undefined; next: VideoFrame | undefined; /** The last picture that went to the graphics chip ahead of time. */ sent: number; failed: boolean }
 type Stretch = Omit<Lane, "playing" | "eye" | "seen" | "began" | "shown" | "next" | "sent" | "failed">
 /** Seconds before it's needed that the next decoder starts. A jump to the last picture of a long group takes the longest. */
 const READY = 3
@@ -153,18 +158,18 @@ const READY = 3
 /** Every stretch of footage in the order of the video. */
 const stretches = (c: Core, words = text): ReadonlyArray<Stretch> => {
   const doc = JSON.parse(words) as { clips: Array<Record<string, unknown>>; layers?: Array<Record<string, unknown>> }, places = c.places(), all: Stretch[] = []
-  const put = (p: Place, id: string, item: Record<string, unknown> | undefined) => { const src = item?.src; if (typeof src === "string" && !item?.off && files.get(src)?.kind === "video" && (id[0] === "c" || item?.type === "video")) all.push({ id, file: src, start: p.start, end: p.end, from: p.from, rate: p.end > p.start && p.to > p.from ? (p.to - p.from) / (p.end - p.start) : 1 }) }
+  const put = (p: Place, id: string, item: Record<string, unknown> | undefined) => { const src = item?.src, f = typeof src === "string" ? files.get(src) : undefined; if (typeof src === "string" && !item?.off && f?.kind === "video" && (id[0] === "c" || item?.type === "video")) all.push({ id, file: src, start: p.start, end: p.end, from: p.from, last: f.source.facts.last, /* One that's frozen stays at one picture. */ rate: p.end > p.start ? Math.max(0, p.to - p.from) / (p.end - p.start) : 1 }) }
   places.clips.forEach((p, i) => put(p, `c${i}`, doc.clips[p.item])); places.layers.forEach((p, i) => put(p, `l${i}`, doc.layers?.[p.item]))
   return all.sort((a, b) => a.start - b.start)
 }
-/** The stretch that shows a file's second `t` on this frame. */
-const laneFor = <L extends Stretch>(all: Iterable<L>, file: string, t: number, now: number) => { let best: L | undefined, off = Infinity; for (const l of all) { if (l.file !== file || now < l.start - 0.1 || now > l.end + 1.1) continue; const d = Math.abs(l.from + (now - l.start) * l.rate - t); if (d < off) { off = d; best = l } } return off < 0.2 ? best : undefined }
+/** The stretch that shows a file's second `t` on this frame, `most` seconds away from where it should be. */
+const laneFor = <L extends Stretch>(all: Iterable<L>, file: string, t: number, now: number, most = 0.2) => { let best: L | undefined, off = Infinity; for (const l of all) { if (l.file !== file || now < l.start - 0.1 || now > l.end + 1.1) continue; const d = Math.abs(Math.min(l.from + (now - l.start) * l.rate, l.last) - Math.min(t, l.last)); if (d < off) { off = d; best = l } } return off < most ? best : undefined }
 
 class Player {
   shown = 0; late = 0
   private readonly lanes = new Map<string, Lane>(); private readonly all: ReadonlyArray<Stretch>
   private clock: { audible: number; now: number } | undefined; private n = -1; private stopped = false
-  constructor(private readonly core: Core, private readonly draw: Draw, private readonly from: number) { this.all = stretches(core) }
+  constructor(private readonly core: Core, /** Another one after the graphics chip was reset. */ public draw: Draw, private readonly from: number) { this.all = stretches(core) }
   private lane(s: Stretch, t: number) {
     const v = files.get(s.file); if (v?.kind !== "video") return undefined
     const e = eye(v), l: Lane = { ...s, playing: e.play(Math.max(0, t)), eye: e, seen: e, began: false, shown: undefined, next: undefined, sent: -1, failed: false }; this.lanes.set(s.id, l)
@@ -246,24 +251,28 @@ const paced = (text: string, fps: number | undefined) => { if (!fps) return text
 /** A decoded picture as its planes. */
 const planesOf = async (f: VideoFrame): Promise<Picture["image"]> => { const data = new Uint8Array(f.allocationSize()), l = await f.copyTo(data), format = f.format as "I420" | "NV12"; return { format, data, offsets: l.map((p) => p.offset), strides: l.map((p) => p.stride), matrix: f.colorSpace.matrix, fullRange: f.colorSpace.fullRange } }
 /** A film that's drawn for an export, by itself: nothing here touches what's on the screen. Its own frame `base` is the first of the export. */
-const reelOf = async (text: string, height: number, fps: number | undefined, base: number) => {
-  const words = paced(text, fps), one = await coreAt(1, words), k = one.answer?.ok ? height / one.answer.height : 1, why = one.answer?.ok ? "" : one.load(words).errors.map((e) => e.message).join(" "), mine = k === 1 ? one : await coreAt(k, words), a = mine.answer; if (!a?.ok) throw fail("unreadable", `This video can't be put together. ${why}`)
-  const width = EVEN(a.width * k), tall = EVEN(a.height * k), sheet = new OffscreenCanvas(width, tall), readers = new Map<string, Reader>(), all = stretches(mine, words); let pen: Draw | undefined, slow: boolean | undefined, straight: { source: Source; reader: Reader } | undefined
+const reelOf = async (text: string, texts: Readonly<Record<string, Uint8Array>> | undefined, height: number, fps: number | undefined, first: number) => {
+  const words = paced(text, fps), one = await coreAt(1, words, texts), k = one.answer?.ok ? height / one.answer.height : 1, why = one.answer?.ok ? "" : one.load(words).errors.map((e) => e.message).join(" "), mine = k === 1 ? one : await coreAt(k, words, texts), a = mine.answer; if (!a?.ok) throw fail("unreadable", `This video can't be put together. ${why}`)
+  // At the very end there's no picture any more, so it's the last one.
+  const base = Math.min(first, Math.max(0, a.frames - 1)), width = EVEN(a.width * k), tall = EVEN(a.height * k), sheet = new OffscreenCanvas(width, tall), readers = new Map<string, Reader>(), all = stretches(mine, words); let pen: Draw | undefined, slow: boolean | undefined, straight: { source: Source; reader: Reader } | undefined
   const stamp = (n: number) => ({ timestamp: Math.round(n / a.fps * 1e6), duration: Math.round(1e6 / a.fps) }), original = (n: number) => { const p = plain(mine.frame(n + base), width, tall), v = p && files.get(nameOf(mine, p.file)); return v?.kind === "video" ? { source: v.source, t: p!.t } : undefined }
+  /** A chip that was reset draws nothing and says nothing, and the picture is only black. */
+  const sure = () => { if (pen?.gl.isContextLost()) throw fail("graphics", "The graphics chip was reset") }
   const paint = async (n: number, stop: AbortSignal) => {
-    pen ??= new Draw(sheet, mine); const at = n + base, list = Float64Array.from(mine.frame(at)), now = at / a.fps, got = new Map<string, VideoFrame>(), flat = new Map<string, Picture["image"]>()
-    for (const [id, x] of readers) { const s = all.find((s) => s.id === id)!; if (now > s.end + 1) { x.close(); readers.delete(id) } }
+    try { pen ??= new Draw(sheet, mine) } catch (e) { throw fail("graphics", e instanceof Error ? e.message : String(e)) } const at = n + base, list = Float64Array.from(mine.frame(at)), now = at / a.fps, got = new Map<string, VideoFrame>(), flat = new Map<string, Picture["image"]>()
+    for (const [id, x] of readers) { const s = all.find((s) => s.id === id); if (s && now > s.end + 1) { x.close(); readers.delete(id) } }
     try {
       for (const s of Draw.sources(list)) {
         const name = nameOf(mine, s.file), v = files.get(name); if (v?.kind !== "video") continue
-        const id = laneFor(all, name, s.t, now)?.id ?? "still", x = readers.get(id) ?? v.source.reader(6); readers.set(id, x); const f = await x.at(s.t, stop); got.set(keyOf(s), f)
+        const id = laneFor(all, name, s.t, now, Infinity)?.id ?? `file ${name}`, x = readers.get(id) ?? v.source.reader(6); readers.set(id, x); const f = await x.at(s.t, stop); got.set(keyOf(s), f)
         if ((f.format === "I420" || f.format === "NV12") && (slow ??= softly() && slowUploads(pen.gl, f))) flat.set(keyOf(s), await planesOf(f))
       }
       pen.draw(mine.frame(at), (file, t) => { const h = files.get(nameOf(mine, file)), f = got.get(`${file} ${t}`); return h?.kind === "picture" ? photoOf(h) : h?.kind === "video" && f ? { ...pictureOf(h, f, h.source), ...(flat.has(`${file} ${t}`) ? { image: flat.get(`${file} ${t}`)! } : {}) } : undefined })
+      sure()
     } finally { for (const f of got.values()) drop(f) }
   }
   return {
-    a, width, tall, sheet, paint, original, core: mine,
+    a, base, width, tall, sheet, paint, sure, original, core: mine,
     /** Picture `n` of the export. One that shows a file as it is goes to the encoder without being drawn. */
     picture: async (n: number, stop: AbortSignal) => {
       const x = original(n)
@@ -271,20 +280,25 @@ const reelOf = async (text: string, height: number, fps: number | undefined, bas
         if (straight?.source !== x.source) { straight?.reader.close(); straight = { source: x.source, reader: x.source.reader(6) } }
         const f = await straight.reader.at(x.t, stop); try { return adopt(new VideoFrame(f, stamp(n))) } finally { drop(f) }
       }
-      await paint(n, stop); return adopt(new VideoFrame(sheet, stamp(n)))
+      await paint(n, stop); const f = adopt(new VideoFrame(sheet, stamp(n))); try { sure() } catch (e) { drop(f); throw e } return f
     },
     close: () => { for (const x of readers.values()) x.close(); straight?.reader.close(); pen?.close() },
   }
 }
-/** Somebody who draws and encodes stretches of an export: another one of this worker. */
-const helper = async () => {
+/** Somebody who draws and encodes stretches of an export: another one of this worker. It can be sent away before it has opened everything. */
+const helper = (texts: Readonly<Record<string, Uint8Array>> = {}) => {
   const w = new Worker(self.location.href, { type: "module" }), waiting = new Map<number, { done: (x: unknown) => void; failed: (e: unknown) => void; say?: ((x: never) => void) | undefined }>(); let ids = 0
   w.onmessage = ({ data }: MessageEvent<Answer>) => { if ("event" in data) return; const q = waiting.get(data.id); if (!q) return; if ("say" in data) return q.say?.(data.say as never); waiting.delete(data.id); if ("error" in data) q.failed(fail(data.error.reason as "encoder", data.error.message)); else q.done(data.done) }
   w.onerror = (e) => { e.preventDefault(); for (const q of waiting.values()) q.failed(fail("encoder", e.message || "A part of the export stopped")); waiting.clear() }
-  const ask = <K extends keyof StageCalls & string>(what: K, args: StageCalls[K]["args"], signal?: AbortSignal, say?: (x: never) => void) => new Promise<StageCalls[K]["done"]>((done, failed) => { const id = ++ids; waiting.set(id, { done: done as (x: unknown) => void, failed, say }); signal?.addEventListener("abort", () => w.postMessage({ cancel: id }), { once: true }); w.postMessage({ id, do: what, args }) })
-  for (const [name, bytes] of whole) void ask("give", { name, bytes }); for (const [name, f] of facts) if (!["video", "picture"].includes(files.get(name)?.kind ?? "")) void ask("facts", { name, facts: f })
-  await Promise.all([...files].filter(([, h]) => h.kind !== "sound").map(async ([name, h]) => { await ask("add", { name, file: h.file, alone: true }); const f = facts.get(name); if (f) await ask("facts", { name, facts: f }) }))
-  return { ask, end: () => w.terminate() }
+  const ask = <K extends keyof StageCalls & string>(what: K, args: StageCalls[K]["args"], signal?: AbortSignal, say?: (x: never) => void) => new Promise<StageCalls[K]["done"]>((done, failed) => {
+    // One that's stopped isn't waited for: it ends with the export.
+    const id = ++ids, stopped = () => { waiting.delete(id); w.postMessage({ cancel: id }); failed(new DOMException("Stopped", "AbortError")) }; if (signal?.aborted) return stopped()
+    waiting.set(id, { done: done as (x: unknown) => void, failed, say }); signal?.addEventListener("abort", stopped, { once: true }); w.postMessage({ id, do: what, args })
+  })
+  for (const [name, bytes] of [...whole, ...Object.entries(texts)]) void ask("give", { name, bytes }); for (const [name, f] of facts) if (!["video", "picture"].includes(files.get(name)?.kind ?? "")) void ask("facts", { name, facts: f })
+  const ready = Promise.all([...files].filter(([, h]) => h.kind !== "sound").map(async ([name, h]) => { await ask("add", { name, file: h.file, alone: true }); const f = facts.get(name); if (f) await ask("facts", { name, facts: f }) }))
+  ready.catch(() => {})
+  return { ask, end: () => w.terminate(), /** Once it has all files, or as soon as `stop` says so. */ ready: (stop: AbortSignal) => new Promise<void>((done, failed) => { const off = () => failed(new DOMException("Stopped", "AbortError")); if (stop.aborted) return off(); stop.addEventListener("abort", off, { once: true }); ready.then(() => done(), failed) }) }
 }
 /** Whether there's no graphics chip, and the processor draws. */
 let software: boolean | undefined
@@ -292,33 +306,33 @@ const softly = () => { if (software === undefined) { const g = new OffscreenCanv
 /** How many can work at once. A video chip is busy with two, and otherwise there are the processor's cores, as far as memory goes. */
 const lanesFor = (config: VideoEncoderConfig) => { const cores = navigator.hardwareConcurrency || 4, memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8, large = config.width * config.height > 4e6; if (/Android|iPhone|iPad/.test(navigator.userAgent)) return 1; const most = config.hardwareAcceleration === "prefer-hardware" ? 2 : large ? 4 : 6; return Math.max(1, Math.min(most, Math.floor(cores / 2), Math.floor(memory / (large ? 2 : 1)))) }
 
-const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: StageCalls["export"]["say"]) => void) => Promise<StageCalls["export"]["done"]> = async (o, signal, say) => {
+const exportOnce: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: StageCalls["export"]["say"]) => void) => Promise<StageCalls["export"]["done"]> = async (o, signal, say) => {
   // Only an export needs the writer and its encoder for sound.
   const [{ deliver, deliverSound, Hand: Encoding }, { pictureSettings }] = await Promise.all([import("../../../media/src/deliver.ts"), import("../../../media/src/write.ts")])
-  const kind = o.kind ?? "mp4", base = o.from ?? 0, words = text, film = await reelOf(words, o.height, o.fps, base), { a, width, tall } = film, frames = Math.max(1, Math.min(a.frames, o.to ?? a.frames) - base), seconds = frames / a.fps, sounds = new Map<string, Sound>(), helpers: Array<Awaited<ReturnType<typeof helper>>> = []
+  signal.throwIfAborted(); const kind = o.kind ?? "mp4", words = o.text, film = await reelOf(words, o.texts, o.height, o.fps, o.from ?? 0), { a, base, width, tall } = film, frames = Math.max(1, Math.min(a.frames, o.to ?? a.frames) - base), seconds = frames / a.fps, sounds = new Map<string, Sound>(), helpers: Array<ReturnType<typeof helper>> = []
   const dir = await folder(), disk = async (n: string): Promise<Disk> => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), began = performance.now(); let first = -1, data: Disk | undefined, log: Disk | undefined, handed = false, alone: Hand | undefined
   const tell = (part: number, bytes: number) => { if (first < 0) first = part; say({ part, bytes, speed: (part - first) * seconds / Math.max(0.001, (performance.now() - began) / 1000) }) }
   for (const v of files.values()) if (v.kind === "video") v.previews?.pause()
   try {
     signal.throwIfAborted()
-    const lost = a.files.filter((f) => !files.has(f) && !whole.has(f)); if (lost.length) throw fail("unreadable", `${lost.join(", ")} isn't here. Open it again first`)
+    const lost = a.files.filter((f) => !files.has(f) && !whole.has(f)); if (lost.length) throw fail("unreadable", `${lost.join(", ")} isn't here`)
     if (kind === "png" || kind === "jpg" || kind === "webp") {
-      await film.paint(0, signal); const b = await film.sheet.convertToBlob({ type: `image/${kind === "jpg" ? "jpeg" : kind}`, quality: 0.95 }); data = await disk(o.name); data.truncate(0); data.write(new Uint8Array(await b.arrayBuffer())); data.flush()
+      await film.paint(0, signal); const b = await film.sheet.convertToBlob({ type: `image/${kind === "jpg" ? "jpeg" : kind}`, quality: 0.95 }); film.sure(); signal.throwIfAborted(); data = await disk(o.name); data.truncate(0); data.write(new Uint8Array(await b.arrayBuffer())); data.flush()
       return { name: o.name, bytes: b.size, seconds: 0, copied: 0, frames: 1 }
     }
-    const plays = o.muted ? [] : film.core.sounds(); for (const p of plays) { const n = a.files[p.file]!; if (!sounds.has(n)) sounds.set(n, await openSound(files.get(n)!.file)) }
+    const plays = o.muted ? [] : film.core.sounds(); for (const p of plays) { signal.throwIfAborted(); const n = a.files[p.file]!; if (!sounds.has(n)) sounds.set(n, await openSound(files.get(n)!.file)) }
     // The mixing desk starts a little before the part that's exported, so its compressors are where they would be.
     const mixed = plays.length ? new Mixdown(new Mixer(await mixerModule()), plays, film.core.desk().numbers, a.fps, (f) => sounds.get(a.files[f]!)) : undefined
     const sound = async (from: number, count: number, rate: number): Promise<[Float32Array, Float32Array]> => { if (!mixed) return [new Float32Array(count), new Float32Array(count)]; const m = await mixed.block(Math.round(base / a.fps * rate) + from, count, rate); return [m.left, m.right] }
     if (kind === "wav" || kind === "m4a" || kind === "ogg" || kind === "flac") { data = await disk(o.name); handed = true; const r = await Effect.runPromise(deliverSound(kind, seconds, o.soundBits ?? 192000, sound, data, tell), { signal }); return { name: o.name, bytes: r.bytes, seconds, copied: 0, frames: 0 } }
-    const codec = o.codec ?? (kind === "webm" ? "vp9" : "avc"), bitrate = o.bitrate ?? Math.round(width * tall * a.fps * 0.08), config = await pictureSettings(codec, width, tall, a.fps, bitrate); if (!config) throw fail("encoder", `This browser can't write ${codec} at ${width} by ${tall}`)
+    const codec = o.codec ?? (kind === "webm" ? "vp9" : "avc"), bitrate = o.bitrate ?? Math.round(width * tall * a.fps * 0.08), config = await pictureSettings(codec, width, tall, a.fps, bitrate); if (!config) throw fail("size", `This browser can't write ${codec} at ${width} by ${tall}`)
     // Where the processor draws, everybody waits for the same one, so several only help when most pictures aren't drawn.
     const some = Array.from({ length: 24 }, (_, i) => film.original(Math.floor(i * frames / 24))).filter((x) => x?.source.original).length, lanes = Math.max(1, Math.min(o.lanes ?? (softly() && some < 20 ? 1 : lanesFor(config)), Math.ceil(frames / (a.fps * 2))))
-    data = await disk(o.name); if (kind === "mp4") log = await disk(`${o.name}.log`); handed = true
+    signal.throwIfAborted(); data = await disk(o.name); if (kind === "mp4") log = await disk(`${o.name}.log`); handed = true
     const r = await Effect.runPromise(deliver({
       print: `${o.print} ${kind} ${codec} ${bitrate} ${a.fps} ${base} ${frames} ${o.muted ? "" : o.soundBits ?? 192000}`, container: kind, codec, width, height: tall, fps: a.fps, frames, lanes, soundBits: o.soundBits ?? 192000,
       // One alone works right here, where the film is open already.
-      make: async (lane, from, count, on, stop) => { if (lanes === 1) return (alone ??= new Encoding(config)).run(from, count, a.fps, film.picture, on, stop); const h = helpers[lane] ??= await helper(); await h.ask("make", { text: words, height: o.height, fps: o.fps, base, config, first: from, count }, stop, on as (x: never) => void) },
+      make: async (lane, from, count, on, stop) => { if (lanes === 1) return (alone ??= new Encoding(config)).run(from, count, a.fps, film.picture, on, stop); const h = helpers[lane] ??= helper(o.texts); await h.ready(stop); await h.ask("make", { text: words, height: o.height, fps: o.fps, base, config, first: from, count }, stop, on as (x: never) => void) },
       ...(codec === "avc" ? { original: film.original } : {}), ...(plays.length ? { sound } : {}),
     }, data, log, tell), { signal })
     if (kind === "mp4") await dir.removeEntry(`${o.name}.log`).catch(() => {})
@@ -329,6 +343,8 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
     film.close(); for (const v of files.values()) if (v.kind === "video") v.previews?.go()
   }
 }
+/** A chip that was reset in the middle is there again a moment later. An MP4 goes on from its last whole piece then, and anything else starts over. */
+const exportTo: typeof exportOnce = async (o, signal, say) => { for (let again = 0;; again++) try { return await exportOnce(o, signal, say) } catch (e) { if (again === 2 || signal.aborted || (e as { reason?: unknown } | undefined)?.reason !== "graphics") throw e; await new Promise((r) => setTimeout(r, 500)); signal.throwIfAborted() } }
 /** The film a helper is at work on, and its encoder. */
 let helping: { key: string; film: Awaited<ReturnType<typeof reelOf>>; hand: Hand } | undefined
 
@@ -345,7 +361,7 @@ const shrunk = (d: Draw, frame: WebGLFramebuffer, width: number) => { const w = 
 /** A second core with a canvas of its own, for pictures of a timeline that isn't the open one. */
 let another: { readonly core: Core; readonly draw: Draw } | undefined, anotherScale = 0
 const otherWith = async (doc: string, like: Core) => {
-  if (!another || anotherScale !== scale) { another?.draw.close(); const c = await coreAt(scale); another = { core: c, draw: new Draw(new OffscreenCanvas(16, 16), c) }; anotherScale = scale }
+  if (!another || anotherScale !== scale || another.draw.gl.isContextLost()) { another?.draw.close(); const c = await coreAt(scale); another = { core: c, draw: new Draw(new OffscreenCanvas(16, 16), c) }; anotherScale = scale }
   for (const [n, b] of whole) another.core.file(n, b)
   for (const [n, f] of facts) another.core.facts(n, f)
   return another.core.load(doc).ok && like.answer ? another.core : undefined
@@ -382,10 +398,16 @@ const fit = async () => {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
   if (!draw) { draw = new Draw(canvas, core); look() }
 }
+/** A graphics chip that was reset gives the canvas back empty, and everything that lay on it is gone. */
+const watched = (c: OffscreenCanvas) => {
+  c.addEventListener("webglcontextlost", (e) => e.preventDefault())
+  c.addEventListener("webglcontextrestored", () => void inTurn(async () => { if (c !== canvas) return; draw = undefined; scopes.lost(); await fit(); if (playing && draw) playing.draw = draw; again() }))
+  return c
+}
 /** A wheel that's turned sends more timelines than there are pictures. Those that wait together are one, the newest. */
 let due = false; const soon = new MessageChannel()
 const settle = () => { if (!due) return turn; due = false; return inTurn(async () => {
-  if (!full && /"type"\s*:\s*"html"/.test(text)) { full = true; module = undefined; core = draw = undefined; scale = 0 }
+  if (!full && pages(text)) { full = true; core = draw = undefined; scale = 0 }
   core ??= await coreAt(1)
   const before = core.answer?.files.join("\n")
   if (!core.load(text).ok) return
@@ -397,29 +419,30 @@ let turn: Promise<unknown> = Promise.resolve()
 const inTurn = <A>(f: () => Promise<A>): Promise<A> => { const p = turn.then(f, f); turn = p.catch(() => {}); return p }
 
 const { tell } = answer<StageCalls>({
-  screen: (a) => inTurn(async () => { canvas = a.canvas; height = a.height; draw = undefined; await fit(); again() }),
+  screen: (a) => inTurn(async () => { canvas = watched(a.canvas); height = a.height; draw = undefined; await fit(); again() }),
   size: (a) => inTurn(async () => { height = a.height; await fit(); again() }),
   add: async ({ name, file, as, alone }): Promise<Known> => {
-    await letGo(name)
+    await letGo(name); const mine = opens.get(name), late = () => opens.get(name) !== mine, gone = () => fail("stopped", `${name} is another file now`)
     const isImage = file instanceof Blob ? file.type.startsWith("image/") : /\.(png|jpe?g|webp|avif|gif)$/i.test(file.name ?? "")
     if (isImage) {
       const blob = file instanceof Blob ? file : await fetch(file.url, file.headers ? { headers: { ...file.headers } } : undefined).then((r) => { if (!r.ok) throw fail("unreadable", "This picture can't be read"); return r.blob() })
-      const image = await createImageBitmap(blob, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" }).catch(() => { throw fail("unreadable", "This picture can't be read") })
+      const image = await createImageBitmap(blob, { premultiplyAlpha: "premultiply", colorSpaceConversion: "none" }).catch(() => { throw fail("unreadable", "This picture can't be read") }); if (late()) { image.close(); throw gone() }
       const mime = blob.type || `image/${(file instanceof Blob ? "" : file.name ?? "").split(".").pop()?.toLowerCase() ?? "png"}`
       const f: Facts = { kind: "picture", width: image.width, height: image.height, codec: mime.slice(6), alpha: /png|webp|avif|gif/.test(mime) }
       files.set(name, { kind: "picture", file, image }); facts.set(name, f); core?.facts(name, f)
       return { facts: f, playable: true, codec: f.codec! }
     }
     const scope = Effect.runSync(Scope.make()), source = await Effect.runPromise(Effect.exit(Effect.provideService(open(file, !!as), Scope.Scope, scope)))
+    if (late()) { await Effect.runPromise(Scope.close(scope, Exit.void)); throw gone() }
     if (Exit.isFailure(source)) {
       await Effect.runPromise(Scope.close(scope, Exit.void))
-      const s = await openSound(file); s.close(); files.set(name, { kind: "sound", file }); facts.set(name, s.facts); core?.facts(name, s.facts)
+      const s = await openSound(file); s.close(); if (late()) throw gone(); files.set(name, { kind: "sound", file }); facts.set(name, s.facts); core?.facts(name, s.facts)
       return { facts: s.facts, playable: s.playable, codec: s.codec }
     }
     const s = source.value, x = s.facts, f: Facts = as ?? { kind: "video", width: x.width, height: x.height, rotation: x.rotation, codec: x.codec, hdr: x.hdr, seconds: x.length, fps: x.fps, sound: x.sound && { codec: x.sound.codec, channels: x.sound.channels, rate: x.sound.rate, seconds: x.length } }
     const v: Video = { kind: "video", file, source: s, scope, previews: undefined, pair: {}, light: undefined }; files.set(name, v); facts.set(name, f); core?.facts(name, f)
-    if (x.playable && !alone) v.previews = await Previews.open(s, file).then((p) => { void p.make().catch(() => {}); return p }, () => undefined)
-    return { facts: f, playable: x.playable, codec: x.codec }
+    if (x.playable && !alone) v.previews = await Previews.open(s, file).then((p) => { if (late()) { p.close(); return undefined } void p.make().catch(() => {}); return p }, () => undefined)
+    if (late()) throw gone(); return { facts: f, playable: x.playable, codec: x.codec }
   },
   drop: ({ name }) => letGo(name),
   light: async ({ name, file }) => {
@@ -487,17 +510,19 @@ const { tell } = answer<StageCalls>({
   // A stopped one lets go of its files first.
   export: (a, signal, say) => { const r = exporting.then(() => exportTo(a, signal, say)); exporting = r.catch(() => {}); return r },
   make: async (o, signal, say) => {
-    const key = JSON.stringify([o.text, o.height, o.fps, o.base, o.config]); if (helping?.key !== key) { helping?.film.close(); helping?.hand.close(); full = /"type"\s*:\s*"html"/.test(o.text); const { Hand } = await import("../../../media/src/deliver.ts"); helping = { key, film: await reelOf(o.text, o.height, o.fps, o.base), hand: new Hand(o.config) } }
+    const key = JSON.stringify([o.text, o.height, o.fps, o.base, o.config]); if (helping?.key !== key) { helping?.film.close(); helping?.hand.close(); helping = undefined; const { Hand } = await import("../../../media/src/deliver.ts"); helping = { key, film: await reelOf(o.text, undefined, o.height, o.fps, o.base), hand: new Hand(o.config) } }
     const { film, hand } = helping!; await hand.run(o.first, o.count, film.a.fps, film.picture, say, signal)
   },
   can: async ({ width, height, fps }) => {
     const [{ pictureSettings }, { soundKinds }] = await Promise.all([import("../../../media/src/write.ts"), import("../../../media/src/deliver.ts")]), codecs: Codec[] = []
     if (typeof VideoEncoder !== "undefined") for (const c of ["avc", "hevc", "av1", "vp9"] as const) if (await pictureSettings(c, width, height, fps, 8e6)) codecs.push(c); return { codecs, sounds: await soundKinds() }
   },
-  unfinished: async ({ name }) => { try { const dir = await folder(), f = await (await dir.getFileHandle(`${name}.log`)).getFile(); return f.size > 0 } catch { return false } },
+  // One that was just stopped still holds its files, and may even make them now.
+  forget: async ({ name }) => { const rid = async () => { const dir = await folder(); for (const n of [name, `${name}.log`]) await dir.removeEntry(n).catch(() => {}) }; await rid(); await exporting; await rid() },
 }, (a) => { if ("clock" in a && playing) playing.at = a.clock })
 
 async function letGo(name: string) {
+  opens.set(name, (opens.get(name) ?? 0) + 1)
   const h = files.get(name); files.delete(name); if (!h) return
   for (const [k, s] of held) { drop(s.frame); held.delete(k) }
   if (h.kind === "picture") h.image.close()

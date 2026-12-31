@@ -30,6 +30,8 @@ export type PcCodec = "h264" | "h265" | "av1" | "vp9" | "prores"
 /** What an export can be. Without a size, a rate or a range it's the timeline's own. `from` and `to` are its first and last frame at that rate, `at` the second
  *  of a still, and `crf` the quality, where less is better. */
 export interface PcOrder {
+  /** The timeline as it was when it was ordered. Left out, it's the saved one. */
+  readonly text?: string
   /** What to call the file, without its ending. The timeline's name when left out. */
   readonly name?: string
   readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "mp3" | "m4a" | "flac" | "png" | "jpg" | "webp"; readonly codec?: PcCodec; readonly profile?: "proxy" | "lt" | "standard" | "hq" | "4444"; readonly draft?: boolean
@@ -116,7 +118,7 @@ export class Pc {
   source(id: number) { return { url: `/api/bytes/${id}`, headers: { "x-scar-key": this.key } } }
   async bytes(id: number) { const r = await this.ask("GET", `bytes/${id}`); if (!r.ok) throw new PcError(r.status, []); return new Uint8Array(await r.arrayBuffer()) }
 
-  /** Renders the saved timeline with the native engine, into the project's folder. */
+  /** Renders a timeline with the native engine, into the project's folder. */
   async export(project: string, how: PcOrder = {}) { return (await this.json<{ job: number }>("POST", "export", { project, ...how })).job }
   /** The codecs this computer can write. */
   async can() { return (await this.json<{ codecs: ReadonlyArray<PcCodec> }>("GET", "can")).codecs }

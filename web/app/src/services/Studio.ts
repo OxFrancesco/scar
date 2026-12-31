@@ -6,13 +6,14 @@ import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
 import { Smalls } from "../page/smalls.ts"
 import type { ExportProgress } from "../stage/protocol.ts"
-import { type Can, type Order, Export, type Ready } from "./Export.ts"
-import { type How, makeQueue, type Queue } from "./Queue.ts"
+import { type Can, type Order, Export, type Ready, storeOf } from "./Export.ts"
+import { makeQueue, type Queue, type Rendering } from "./Queue.ts"
 import { type Chosen, chosenMedia, chosenName, Footage, type MediaFile, type Ref } from "./Footage.ts"
 import { type Brought, type Pool, binsOf, folder as folderIn, gathered, put as putIn, relabelled, renamed, usedIn } from "./Pool.ts"
 import { type Problem, explain, problem, unplayable } from "./Problem.ts"
-import { type About, type Entry, pack, unpack } from "./Bundle.ts"
+import { type About, aboutOf, type Entry, pack, unpack } from "./Bundle.ts"
 import { type Project, Projects, type Used, type Version } from "./Projects.ts"
+import type { Added } from "./Footage.ts"
 import { type Heard, type ModelId, Words } from "./Words.ts"
 import { MODELS } from "../../../words/src/models.ts"
 import { Stage } from "./Stage.ts"
@@ -132,16 +133,21 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     }
 
     // ---- opening
+    /** Counts the videos that were closed. What was asked for before that isn't for the one that's open now. */
+    let era = 0
+    /** What was handed to the workers for a video that isn't open yet, in case it never is. */
+    const strays = new Set<string>()
+    const over = () => problem("Stopped", "The video was closed meanwhile.")
     const failing = (name: string) => (e: { reason: string }) => explain(e, `open ${name}`, name)
     /** Hands a file to both workers and says what's in it. */
     const bring = Effect.fnUntraced(function* (name: string, file: MediaFile, ref?: Ref) {
       // Where the computer can make a smaller copy, a video that this browser can't show is shown from that one, and the computer knows what's in it.
-      const told = ref && footage.light ? footage.factsOf?.(ref) : undefined; stand.delete(name); broken.delete(name); lights.delete(name)
-      const known = yield* stage.pictures.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => told?.kind === "video" ? Effect.succeed(undefined) : Effect.fail(p)))
+      const told = ref && footage.light ? footage.factsOf?.(ref) : undefined, at = era; stand.delete(name); broken.delete(name); lights.delete(name); if (!open) strays.add(name)
+      const known = yield* stage.pictures.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => told?.kind === "video" ? Effect.succeed(undefined) : Effect.fail(p))); if (at !== era) return yield* over()
       here.set(name, file); const alone = told?.kind === "video" && !(known?.playable && known.facts.kind === "video")
       if (alone) { stand.set(name, told); stage.pictures.tell("facts", { name, facts: told }) } else if (!known!.playable) return yield* unplayable(name, known!.codec)
       const f = alone ? told : known!.facts
-      if (f.kind === "sound" || f.sound) yield* stage.ears.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => alone ? Effect.void : Effect.fail(p)))
+      if (f.kind === "sound" || f.sound) yield* stage.ears.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => alone ? Effect.void : Effect.fail(p))); if (at !== era) return yield* over()
       return f
     })
     /** Listens to a whole file in the background: for the wave, for cuts in the quiet, and for music that makes room. */
@@ -163,7 +169,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       // Meanwhile another file may have come under the same name.
       if (open !== o || o.project.files[name]?.ref.sum !== ref.sum || stand.get(name) !== alone) return
       if (small) lights.set(name, small); if (!alone) { if (small) yield* stage.pictures.ask("light", { name, file: small }); return }
-      const shown = small && (yield* stage.pictures.ask("add", { name, file: small, as: alone }).pipe(Effect.map((k) => k.playable), Effect.orElseSucceed(() => false)))
+      const shown = small && (yield* stage.pictures.ask("add", { name, file: small, as: alone }).pipe(Effect.map((k) => k.playable), Effect.orElseSucceed(() => false))); if (open !== o) return
       if (!shown) broken.add(name); o.smalls.forget(name); o.desk.again(); o.desk.tell("files")
     }).pipe(Effect.ignore)
     /** What a change of the timeline or of its files means for them: those that are needed and aren't here are missed, and those that are in the video now
@@ -184,7 +190,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         if (!here.has(n)) {
           const f = yield* footage.find(u.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const })))
           if (f.at === "here") {
-            const facts = yield* bring(n, f.file, u.ref).pipe(Effect.orElseSucceed(() => u.facts))
+            const facts = yield* bring(n, f.file, u.ref).pipe(Effect.orElseSucceed(() => u.facts)); if (open !== o) return
             o.desk.facts.set(n, facts); o.desk.core.facts(n, facts); o.gone.delete(n)
           } else {
             o.desk.facts.set(n, u.facts); o.desk.core.facts(n, u.facts); o.gone.add(n)
@@ -200,11 +206,11 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       kept = all.at(-1)?.n ?? kept; saved = true; tell()
     })
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>, initialSave = true) {
-      yield* closeNow
-      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), queue: makeQueue(rendering, (r) => void Effect.runPromise(exporter.save(r)), (r) => void Effect.runPromise(exporter.forget(r))), heard: new Set(), lit: new Set(), release: () => {} }
+      yield* closeNow; const jobs = exporter.kept ? yield* exporter.kept.of(project.id) : []; strays.clear()
+      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), queue: makeQueue(rendering, jobs), heard: new Set(), lit: new Set(), release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) }
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
-      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" && open) byItself(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); footage.rest?.(desk.player.on); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
+      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" && open) byItself(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); quiet(); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       let watcher: Fiber.Fiber<void, never> | undefined
       seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close(); o.queue.close() } }
       const mine = open; tend(mine); opening = core.text(); keptAt = Date.now()
@@ -223,7 +229,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       if (res && res.conflict) { yield* applyExternal(o, { ...o.project, timeline: res.conflict.text }); return }
       const all = o.desk.core.log(), past = o.desk.core.log(kept); yield* projects.keepPast(o.project.id, past, all); kept = all.at(-1)?.n ?? kept; if (open === o && !saved) { saved = true; tell() }
     })
-    const closeNow: Effect.Effect<void> = Effect.gen(function* () { if (!open) return; if (!saved || !open.project.poster && !projects.watch) yield* save.pipe(Effect.ignore); const o = open; open = undefined; o.release(); here.clear(); lights.clear(); stand.clear(); broken.clear(); small.clear(); for (const n of Object.keys(o.project.files)) { stage.pictures.tell("drop", { name: n }); stage.ears.tell("drop", { name: n }) } })
+    const closeNow: Effect.Effect<void> = Effect.gen(function* () { if (!open) return; if (!saved || !open.project.poster && !projects.watch) yield* save.pipe(Effect.ignore); const o = open; open = undefined; era++; o.release(); quiet(); here.clear(); lights.clear(); stand.clear(); broken.clear(); small.clear(); for (const n of Object.keys(o.project.files)) { stage.pictures.tell("drop", { name: n }); stage.ears.tell("drop", { name: n }) } })
 
     // ---- what the page hears
     const wordsOf = (o: Open): Pick<Facts, "canWrite" | "unwritten"> => { const talk = talkOf(o); if (!talk || o.desk.missing.has(talk)) return { canWrite: false, unwritten: null }; const name = textOf(o, talk), m = name ? madeOf(o.project.texts[name]) : null; return { canWrite: !name, unwritten: m && !m.done ? { model: m.by === MODELS[1]!.name ? "better" : "fast", until: m.until ?? 0 } : null } }
@@ -255,14 +261,19 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       try { const j = JSON.parse(t) as { clips?: unknown }; return Array.isArray(j.clips) ? t : undefined } catch { return undefined }
     }
 
+    /** Only one video is opened at a time, and what it left behind when that didn't work goes. Two at once would take each other's files where they have the same name. */
+    const door = yield* Semaphore.make(1)
+    const enter = <A>(e: Effect.Effect<A, Problem>) => door.withPermits(1)(e.pipe(Effect.ensuring(Effect.sync(() => { for (const name of strays) { here.delete(name); lights.delete(name); stand.delete(name); stage.pictures.tell("drop", { name }); stage.ears.tell("drop", { name }) } strays.clear() }))))
+    /** Nobody wants to hear what went wrong with a video that isn't open any more. */
+    const during = <A>(o: Open | undefined, e: Effect.Effect<A, Problem>) => e.pipe(Effect.catch((p) => open === o ? Effect.fail(p) : Effect.succeed(undefined)))
     const start: Shape["start"] = Effect.fn("Studio.start")(function* (files) {
       if (!files.length) return { gathering: { name: "", missing: [] } }
-      const packed = files.find(isPack); if (packed && "file" in packed) return yield* unpacking(packed.file)
+      yield* closeNow; const packed = files.find(isPack); if (packed && "file" in packed) return yield* unpacking(packed.file)
       for (const c of files) { const text = yield* Effect.promise(() => isTimeline(c)); if (text) { waiting = { name: stem(chosenName(c)), text, files: files.filter((x) => x !== c) }; return yield* tryGather } }
       const media = files.filter((c) => !TEXTS.test(chosenName(c))), texts = files.filter((c) => TEXTS.test(chosenName(c))); if (!media.length) return yield* problem("Choose the video too", "A transcript needs the recording it belongs to. Choose both files together.")
       const used: Record<string, Used> = {}, facts = new Map<string, FileFacts>(), clips: Json[] = [], audio: Json[] = []
       for (const c of media) {
-        const ref = yield* footage.add(c), same = Object.entries(used).find(([, u]) => u.ref.sum === ref.sum)
+        const { ref } = yield* footage.add(c), same = Object.entries(used).find(([, u]) => u.ref.sum === ref.sum)
         const name = same?.[0] ?? footage.srcOf?.(ref) ?? free(chosenName(c), (n) => n in used)
         const found = same ? undefined : yield* footage.find(ref)
         const f = same?.[1].facts ?? (yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref))
@@ -300,17 +311,21 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const w = waiting!, need = named(w.text), by = new Map(w.files.map((c) => [chosenName(c).toLowerCase(), c])), missing = need.filter((n) => !by.has(base(n).toLowerCase()))
       if (missing.length) return { gathering: { name: w.name, missing } } as Opened
       const used: Record<string, Used> = {}, texts: Record<string, Uint8Array> = {}, facts = new Map<string, FileFacts>()
-      for (const n of need) { const c = by.get(base(n).toLowerCase())!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const ref = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
+      for (const n of need) { const c = by.get(base(n).toLowerCase())!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const { ref } = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
       waiting = undefined; return yield* put(w.name, w.text, used, texts, facts)
     })
     const locked = (id: string) => Effect.callback<boolean>((resume) => { if (!navigator.locks) return resume(Effect.succeed(true)); void navigator.locks.request(`scar ${id}`, { ifAvailable: true }, (l) => { resume(Effect.succeed(!!l)); return l ? new Promise<void>((done) => { unlock?.(); unlock = done }) : undefined }) })
     let unlock: (() => void) | undefined
 
+    const letGo = () => { unlock?.(); unlock = undefined }
     const openIt: Shape["open"] = Effect.fn("Studio.open")(function* (id) {
       if (open?.project.id === id) return { open: id }
       const p = yield* projects.open(id); if (!p) return yield* problem("This video isn't here", "It was deleted, or made in another browser. Choose one from the list.")
       if (!(yield* locked(id))) return yield* problem(`${p.name} is open in another tab`, "Go on there, or close that tab and open it here again.")
-      yield* closeNow; const core = yield* coreFor(p.timeline), facts = new Map(Object.entries(p.files).map(([n, u]) => [n, u.facts])), missing: string[] = [], asks: Ref[] = [], need = usedIn(JSON.parse(p.timeline)), later: string[] = []
+      yield* closeNow; return yield* opening_(id, p).pipe(Effect.tapError(() => Effect.sync(letGo)))
+    }, enter)
+    const opening_ = Effect.fnUntraced(function* (id: string, p: Project) {
+      const core = yield* coreFor(p.timeline), facts = new Map(Object.entries(p.files).map(([n, u]) => [n, u.facts])), missing: string[] = [], asks: Ref[] = [], need = usedIn(JSON.parse(p.timeline)), later: string[] = []
       for (const [n, u] of Object.entries(p.files)) { if (!need.has(n)) { later.push(n); continue } const f = yield* footage.find(u.ref); if (f.at === "here") yield* bring(n, f.file, u.ref).pipe(Effect.tap((known) => Effect.sync(() => { facts.set(n, known) })), Effect.catch(() => Effect.sync(() => { missing.push(n) }))); else { missing.push(n); if (f.at === "asks") asks.push(u.ref) } }
       const a = yield* load(core, gathered(p.timeline), giver(id, core, facts, p.texts), { past: yield* projects.past(id).pipe(Effect.orElseSucceed(() => [])) }); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
       const files = Object.fromEntries(Object.entries(p.files).map(([n, u]) => [n, { ...u, facts: facts.get(n) ?? u.facts }]))
@@ -320,18 +335,20 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const follow = (o: Open, names: ReadonlyArray<string>) => Effect.gen(function* () {
       for (const n of names) {
         if (open !== o) return; const u = o.project.files[n]!, f = yield* footage.find(u.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const }))); if (open !== o) return
-        if (f.at === "here") yield* back(o, n, f.file).pipe(Effect.catch(() => Effect.sync(() => { broken.add(n) }))); else { o.gone.add(n); if (f.at === "asks") o.asks = [...o.asks, u.ref] }
-        o.desk.tell("files")
+        if (f.at === "here") yield* back(o, n, f.file).pipe(Effect.catch(() => Effect.sync(() => { if (open === o) broken.add(n) }))); else { o.gone.add(n); if (f.at === "asks") o.asks = [...o.asks, u.ref] }
+        if (open !== o) return; o.desk.tell("files")
       }
     })
     const back = Effect.fnUntraced(function* (o: Open, name: string, file: MediaFile) { const u = o.project.files[name]!, f = yield* bring(name, file, u.ref); o.project = { ...o.project, files: { ...o.project.files, [name]: { ...u, facts: f } } }; o.desk.facts.set(name, f); o.desk.core.facts(name, f); o.gone.delete(name); o.heard.delete(name); o.lit.delete(name); o.smalls.forget(name); tend(o) })
     const after = (o: Open) => { o.asks = o.asks.filter((r) => [...o.gone].some((n) => o.project.files[n]?.ref.sum === r.sum)); o.desk.again(); o.desk.tell("files") }
 
+    /** Forgets a file again that turned out to be of no use. One that was known before belongs to another project, or to one that can still be brought back. */
+    const unwanted = ({ ref, fresh }: Added) => fresh ? footage.remove(ref).pipe(Effect.ignore) : Effect.void
     /** Takes a file into the project, under a name of its own. The same file twice is one file. */
     const receive = Effect.fnUntraced(function* (o: Open, c: Chosen) {
-      const ref = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? footage.srcOf?.(ref) ?? free(chosenName(c), (n) => n in o.project.files)
+      const { ref, fresh } = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? footage.srcOf?.(ref) ?? free(chosenName(c), (n) => n in o.project.files)
       const found = same && !o.gone.has(name) ? undefined : yield* footage.find(ref)
-      const f = same && !o.gone.has(name) ? same[1].facts : yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref).pipe(Effect.tapError(() => same ? Effect.void : footage.remove(ref).pipe(Effect.ignore)))
+      const f = same && !o.gone.has(name) ? same[1].facts : yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref).pipe(Effect.tapError(() => same ? Effect.void : unwanted({ ref, fresh })))
       o.gone.delete(name); o.desk.facts.set(name, f); o.desk.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }; return { name, ref, f }
     })
     const keep: Shape["keep"] = Effect.fn("Studio.keep")(function* (file) {
@@ -364,7 +381,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const o = open, c = (yield* footage.choose("table", false))[0]; if (!o || !c) return undefined
       const cname = chosenName(c); if (!TABLE.test(cname)) return yield* problem(`${cname} isn't a colour table`, "Choose a file that ends in .cube.")
       // Served by the computer, it keeps the name it has there, because the export reads it from the disk.
-      const ref = yield* footage.add(c), name = footage.srcOf?.(ref) ?? free(cname, (n) => n in o.project.texts || n in o.project.files), bytes = yield* transcript(c)
+      const { ref } = yield* footage.add(c), name = footage.srcOf?.(ref) ?? free(cname, (n) => n in o.project.texts || n in o.project.files), bytes = yield* transcript(c)
       o.desk.core.file(name, bytes); stage.pictures.tell("give", { name, bytes }); o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }; return name
     })
     const round = (x: number) => Math.round(x * 1000) / 1000
@@ -373,11 +390,11 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     /** Files that were missing, shown again. On a computer one can lie somewhere else now, and then the timeline names that place. */
     const finding = Effect.fnUntraced(function* (o: Open, files: ReadonlyArray<Chosen>, only?: string) {
       for (const c of files) {
-        const cname = chosenName(c), ref = yield* footage.add(c), lost = only ? [only] : [...o.desk.missing, ...o.gone], alike = (n: string) => base(n).toLowerCase() === cname.toLowerCase()
+        const cname = chosenName(c), { ref, fresh } = yield* footage.add(c), lost = only ? [only] : [...o.desk.missing, ...o.gone], alike = (n: string) => base(n).toLowerCase() === cname.toLowerCase()
         // An old timeline doesn't say what was in its files. Then the name has to do.
         const name = lost.find((n) => o.project.files[n]?.ref.sum === ref.sum) ?? lost.find((n) => !o.project.files[n]?.ref.sum && alike(n))
         if (!name) {
-          yield* Object.values(o.project.files).some((u) => u.ref.sum === ref.sum) ? Effect.void : footage.remove(ref).pipe(Effect.ignore)
+          yield* Object.values(o.project.files).some((u) => u.ref.sum === ref.sum) ? Effect.void : unwanted({ ref, fresh })
           return yield* problem(lost.some(alike) ? `This is another ${cname}` : `${cname} isn't the file that's missing`, `It has other contents than the one this video was made with. Look for ${[...new Set(lost)].join(", ")}, as it was.`, "find")
         }
         const got = yield* footage.find(ref), file = got.at === "here" ? got.file : chosenMedia(c), now = footage.srcOf?.(ref) ?? name
@@ -409,18 +426,23 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const isPack = (c: Chosen) => /\.scar$/i.test(chosenName(c)) && !("pc" in c)
     /** Opens a project that was saved as one file. Its footage goes where this one keeps footage, unless it's there already. */
     const unpacking = Effect.fnUntraced(function* (file: File): Effect.fn.Return<Opened, Problem> {
-      const all = yield* Effect.tryPromise({ try: () => unpack(file), catch: (e) => problem(`${file.name} can't be opened`, e instanceof Error ? e.message : String(e)) }), body = (n: string) => Effect.tryPromise({ try: async () => JSON.parse(await all.get(n)!.text()) as unknown, catch: () => problem(`${file.name} can't be opened`, "It isn't a project that Scar saved, or it's damaged.") })
-      const about = (yield* body("project.json")) as About, doc = yield* body("timeline.json"), used: Record<string, Used> = {}, facts = new Map<string, FileFacts>(), texts: Record<string, Uint8Array> = {}, missing: string[] = [], names = new Map<string, string>()
-      if (about.scar !== 1 || typeof about.files !== "object" || !Array.isArray((doc as { clips?: unknown }).clips)) return yield* problem(`${file.name} can't be opened`, "It was saved by a newer Scar.")
+      const all = yield* Effect.tryPromise({ try: () => unpack(file), catch: (e) => problem(`${file.name} can't be opened`, e instanceof Error ? e.message : String(e)) }), bad = problem(`${file.name} can't be opened`, "It isn't a project that Scar saved, or it's damaged."), body = (n: string) => Effect.tryPromise({ try: async () => { const b = all.get(n); if (!b || b.size > 64 << 20) throw bad; return JSON.parse(await b.text()) as unknown }, catch: () => bad })
+      const said = yield* body("project.json"), doc = yield* body("timeline.json"); if (typeof said !== "object" || said === null || typeof doc !== "object" || doc === null) return yield* bad
+      if ((said as { scar?: unknown }).scar !== 1) return yield* problem(`${file.name} can't be opened`, "It was saved by a newer Scar.")
+      const about = aboutOf(said); if (!about || !Array.isArray((doc as { clips?: unknown }).clips)) return yield* bad
+      const used: Record<string, Used> = {}, facts = new Map<string, FileFacts>(), texts: Record<string, Uint8Array> = {}, missing: string[] = [], names = new Map<string, string>()
       for (const [n, f] of Object.entries(about.files)) {
         const inside = f.here ? all.get(n) : undefined, plain = free(f.ref.name || base(n), (x) => x in used); let at = yield* footage.find(f.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const })))
-        if (at.at !== "here" && inside) { if (footage.unpack) yield* footage.unpack(inside, plain, f.ref); else yield* footage.add({ file: new File([inside], plain, { type: f.facts.kind === "picture" ? `image/${/\.jpe?g$/i.test(plain) ? "jpeg" : plain.split(".").pop()}` : "" }) }); at = yield* footage.find(f.ref); if (at.at !== "here") at = { at: "here", file: new File([inside], plain) } }
+        if (at.at !== "here" && inside) {
+          // Its sum says which file it is everywhere from now on, so it has to be that one.
+          if ((yield* Effect.promise(() => sumOf(inside, plain))).sum !== f.ref.sum) return yield* problem(`${file.name} can't be opened`, `${plain} in it isn't the file it says it is.`)
+          if (footage.unpack) yield* footage.unpack(inside, plain, f.ref); else yield* footage.add({ file: new File([inside], plain, { type: f.facts.kind === "picture" ? `image/${/\.jpe?g$/i.test(plain) ? "jpeg" : plain.split(".").pop()}` : "" }) }); at = yield* footage.find(f.ref); if (at.at !== "here") at = { at: "here", file: new File([inside], plain) } }
         const name = footage.srcOf?.(f.ref) ?? plain; names.set(n, name); if (at.at === "here") { const k = yield* bring(name, at.file, f.ref); used[name] = { ref: f.ref, facts: k }; facts.set(name, k) } else { missing.push(name); used[name] = { ref: f.ref, facts: f.facts }; facts.set(name, f.facts) }
       }
-      for (const n of about.texts) { const b = all.get(n); if (!b) continue; const bytes = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())); let name = base(n); if (footage.unpack) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.unpack(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
-      const versions = (about.versions ?? []).map((v) => ({ ...v, text: relabelled(v.text, names) })), done = yield* put(about.name || stem(file.name), relabelled(JSON.stringify(doc), names), used, texts, facts, missing)
+      for (const n of about.texts) { const b = all.get(n); if (!b) continue; if (b.size > 60e6) return yield* bad; const bytes = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())); let name = base(n); if (footage.unpack) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.unpack(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
+      const versions = about.versions.slice(0, MANY).map((v) => ({ ...v, text: relabelled(v.text, names) })), done = yield* put(about.name || stem(file.name), relabelled(JSON.stringify(doc), names), used, texts, facts, missing)
       if ("open" in done && versions.length) yield* projects.keepVersions(done.open, versions).pipe(Effect.ignore); return done
-    })
+    }, (e, file) => e.pipe(Effect.catchDefect((x) => { console.error(x); return Effect.fail(problem(`${file.name} can't be opened`, "It isn't a project that Scar saved, or it's damaged.")) })))
     const collect = Effect.fnUntraced(function* (o: Open, files: ReadonlyArray<Brought>, bin: string) {
       const together = `pool ${++groups}`, bad: Array<{ name: string; p: Problem }> = []
       for (const { chosen: c, folders = [] } of files) {
@@ -435,7 +457,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       return yield* bad.length === 1 ? first.p : problem(`${bad.length} files can't be used`, `${bad.slice(0, 6).map((b) => b.name).join(", ")}${bad.length > 6 ? " and others" : ""}. ${first.p.title}. ${first.p.words}`)
     })
     const pool: Shape["pool"] = (say) => {
-      const go = (e: (o: Open) => Effect.Effect<unknown, Problem>) => { const o = open; if (o) void Effect.runPromise(e(o).pipe(Effect.catch((p) => Effect.sync(() => say(p))))) }
+      const go = (e: (o: Open) => Effect.Effect<unknown, Problem>) => { const o = open; if (o) void Effect.runPromise(during(o, e(o)).pipe(Effect.catch((p) => Effect.sync(() => say(p))))) }
       return {
         known: (n) => open?.project.files[n], state: (n) => { const o = open; return !o ? "gone" : o.gone.has(n) || !(n in o.project.files) ? o.asks.some((r) => r.sum === o.project.files[n]?.ref.sum) ? "asks" : "gone" : broken.has(n) ? "broken" : stand.has(n) && !lights.has(n) ? "making" : "here" },
         held: (n) => { const o = open, file = here.get(n), u = o?.project.files[n]; return file && u && !broken.has(n) && !(stand.has(n) && !lights.has(n)) ? { file: stand.has(n) ? lights.get(n)! : file, copy: stand.has(n), sound: file, light: stand.has(n) ? undefined : lights.get(n), facts: u.facts } : undefined },
@@ -447,23 +469,31 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const foldersOf = (c: Chosen) => "pc" in c ? [] : (c.folders ?? c.file.webkitRelativePath.split("/").slice(0, -1))
     /** Files the browser has given its yes for. */
     const allowed = Effect.fnUntraced(function* (o: Open) { for (const n of [...o.gone]) { const u = o.project.files[n]; if (!u) continue; const f = yield* footage.find(u.ref); if (f.at === "here") yield* back(o, n, f.file); else if (f.at === "gone") o.asks = o.asks.filter((r) => r.sum !== u.ref.sum) } after(o) })
+    /** The video as it is now. That's what's exported, whatever happens to it before the export's turn comes. */
     const order = (height: number, draft?: boolean): Order | undefined => {
-      const o = open, a = o?.desk.core.answer; if (!o || !a) return undefined; const h = Math.min(height, a.height), text = o.desk.core.text(); let n = 5381; for (let i = 0; i < text.length; i++) n = (n * 33 ^ text.charCodeAt(i)) >>> 0
-      return { projectId: o.project.id, name: `${o.project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "video"}.mp4`, height: h, width: Math.round(a.width * h / a.height), fps: a.fps, seconds: a.seconds, print: `${n} ${text.length} ${h} ${Object.values(o.project.files).map((u) => u.ref.sum).join(" ")}`, ...(draft ? { draft } : {}) }
+      const o = open, a = o?.desk.core.answer; if (!o || !a) return undefined; const h = Math.min(height, a.height), text = o.desk.core.text(), texts = o.project.texts; let n = 5381; for (let i = 0; i < text.length; i++) n = (n * 33 ^ text.charCodeAt(i)) >>> 0
+      return { projectId: o.project.id, name: `${o.project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "video"}.mp4`, store: storeOf(o.project.id), text, texts, height: h, width: Math.round(a.width * h / a.height), fps: a.fps, seconds: a.seconds, print: `${n} ${text.length} ${h} ${Object.values(o.project.files).map((u) => u.ref.sum).join(" ")} ${Object.values(texts).map((b) => b.length).join(" ")}`, ...(draft ? { draft } : {}) }
     }
-    /** One of the queue: the timeline as it is now goes to whoever renders here. Only one runs at a time, also when the Export button asks. */
-    const turns = yield* Semaphore.make(1)
-    const rendering = (name: string, how: How, on: (part: number) => void, signal: AbortSignal) => Effect.runPromise(turns.withPermits(1)(Effect.gen(function* () {
-      const o = order(Infinity); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find")
-      yield* save; footage.rest?.(true); const seconds = Math.max(0, Math.min(o.seconds, how.to ?? o.seconds) - (how.from ?? 0)); return yield* exporter.run({ ...o, name: `${name}.${how.kind}`, height: how.height, width: how.width, fps: how.fps, seconds, print: `${o.print} ${JSON.stringify(how)}`, how }, (p) => on(p.part)).pipe(Effect.ensuring(Effect.sync(() => footage.rest?.(false))))
-    })).pipe(Effect.scoped), { signal })
+    /** Only one export runs at a time, whether the queue or the Export button asks. No copies are made meanwhile, nor while something plays. */
+    const turns = yield* Semaphore.make(1); let writing = false
+    const quiet = () => footage.rest?.(writing || !!open?.desk.player.on)
+    const inOrder = (o: Order, on: (p: ExportProgress) => void) => turns.withPermits(1)(Effect.suspend(() => { writing = true; quiet(); return exporter.run(o, on) }).pipe(Effect.ensuring(Effect.sync(() => { writing = false; quiet() }))))
+    /** The files that a timeline needs and that aren't here. */
+    const lacking = (o: Open, text: string) => { const need = usedIn(JSON.parse(text)); return [...o.gone].filter((n) => need.has(n)) }
+    const isLacking = (names: ReadonlyArray<string>) => problem(`${names.join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find")
+    const rendering: Rendering = {
+      order: (id, name, how) => { const o = order(Infinity); return o && { ...o, name: `${name}.${how.kind}`, store: `${id}.${how.kind}`, height: how.height, width: how.width, fps: how.fps, seconds: Math.max(0, Math.min(o.seconds, how.to ?? o.seconds) - (how.from ?? 0)), print: `${o.print} ${JSON.stringify(how)}`, how } },
+      run: (order, on, signal) => Effect.runPromise(Effect.suspend(() => { const o = open, lost = o ? lacking(o, order.text) : []; return lost.length ? Effect.fail(isLacking(lost)) : inOrder(order, (p) => on(p.part)) }), { signal }),
+      save: (r) => void Effect.runPromise(exporter.save(r)), keep: (j) => { if (exporter.kept) void Effect.runPromise(exporter.kept.put(j)) }, forget: (j) => { if (exporter.kept) void Effect.runPromise(exporter.kept.forget(j)) },
+    }
+    if (exporter.kept) yield* Effect.forkDetach(exporter.kept.tidy)
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
-      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, table, keep, open: openIt, order,
-      gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
-      close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
-      found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* finding(o, files) }),
-      allow: Effect.gen(function* () { const o = open; if (!o) return; yield* footage.allow(o.asks); yield* allowed(o) }), pool, queue: () => open?.queue, can: (w, h, fps) => Effect.runPromise(exporter.can(w, h, fps)),
+      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start: (files) => enter(start(files)), add: (files) => during(open, add(files)), table, keep, open: openIt, order,
+      gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }, enter),
+      close: enter(Effect.gen(function* () { yield* closeNow; letGo() })).pipe(Effect.orDie),
+      found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* during(o, finding(o, files)) }),
+      allow: Effect.gen(function* () { const o = open; if (!o) return; yield* footage.allow(o.asks); yield* during(o, allowed(o)) }), pool, queue: () => open?.queue, can: (w, h, fps) => Effect.runPromise(exporter.can(w, h, fps)),
       write: (model) => Stream.unwrap(Effect.gen(function* () {
         const o = open, talk = o && talkOf(o), file = talk && here.get(talk); if (!o || !talk || !file) return Stream.fail(problem("There's nothing to listen to", "Open a video with sound first."))
         // The small pictures wait, so that the speech model has the memory and the processor.
@@ -474,7 +504,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const n = name.trim(), o = open?.project.id === id ? open : undefined; if (!n) return id; if (!o) return yield* projects.rename(id, n)
         yield* save; if (!projects.watch) { o.project = { ...o.project, name: n }; tell(); later(true); return id }
         // On a computer the name is the file's. It's closed for the moment that takes.
-        yield* closeNow; unlock?.(); unlock = undefined; return yield* projects.rename(id, n).pipe(Effect.tapError(() => openIt(id).pipe(Effect.ignore)))
+        yield* closeNow; letGo(); return yield* projects.rename(id, n).pipe(Effect.tapError(() => openIt(id).pipe(Effect.ignore)))
       }),
       duplicate: Effect.fn("Studio.duplicate")(function* (id, name) { if (open?.project.id === id) yield* save; return yield* projects.duplicate(id, name) }),
       versions: Effect.gen(function* () { const o = open; return o ? [...yield* projects.versions(o.project.id)].sort((a, b) => b.at - a.at) : [] }),
@@ -485,7 +515,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         o.desk.refresh(); o.desk.count(); o.desk.select(null); o.desk.now = Math.min(o.desk.time, o.desk.view.seconds); o.desk.again(); o.desk.tell("open"); o.desk.tell("edit")
       }),
       pack: (footage_, write, on) => Effect.suspend(() => { const o = open; return o ? packing(o, footage_, write, on) : Effect.void }),
-      export: Effect.fn("Studio.export")(function* (height, on, draft) { const o = order(height, draft); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find"); open.desk.halt(); yield* save; return yield* turns.withPermits(1)(exporter.run(o, on)) }),
+      export: Effect.fn("Studio.export")(function* (height, on, draft) { const o = order(height, draft); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); const lost = lacking(open, o.text); if (lost.length) return yield* isLacking(lost); open.desk.halt(); yield* save; return yield* inOrder(o, on) }),
     })
   }))
 }

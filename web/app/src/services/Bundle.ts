@@ -1,6 +1,7 @@
 // A project as one file: a zip that any computer can open, with nothing pressed, so footage lies in it as it is and can be read in place. Inside are
 // `timeline.json`, which `scar render` takes once it's unpacked, the footage in `media/`, small files such as transcripts in `files/`, and `project.json`, which
 // says what's what.
+import { Schema } from "effect"
 import type { Facts } from "../../../core/core.ts"
 import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import type { Ref } from "./Footage.ts"
@@ -8,6 +9,18 @@ import type { Version } from "./Projects.ts"
 
 export interface About { readonly scar: 1; readonly name: string; readonly files: Readonly<Record<string, { readonly ref: Ref; readonly facts: Facts; /** Whether the footage came along. */ readonly here: boolean }>>; readonly texts: ReadonlyArray<string>; readonly versions: ReadonlyArray<Version> }
 export interface Entry { readonly name: string; readonly body: Blob | MediaFile; readonly size: number }
+
+const Amount = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2 ** 53 })), Size = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 65536 })), Text = Schema.String, { optionalKey } = Schema
+const Said = Schema.Struct({
+  scar: Schema.Literal(1), name: Text, texts: Schema.Array(Text),
+  files: Schema.Record(Text, Schema.Struct({
+    here: Schema.Boolean, ref: Schema.Struct({ sum: Text.check(Schema.isPattern(/^([0-9a-f]{32})?$/)), size: Amount, name: Text }),
+    facts: Schema.Struct({ kind: Schema.Literals(["video", "picture", "sound"]), width: optionalKey(Size), height: optionalKey(Size), rotation: optionalKey(Schema.Finite), codec: optionalKey(Text), alpha: optionalKey(Schema.Boolean), hdr: optionalKey(Schema.Boolean), seconds: optionalKey(Amount), fps: optionalKey(Size), offset: optionalKey(Schema.Finite), sound: optionalKey(Schema.NullOr(Schema.Struct({ codec: Text, channels: Size, rate: Amount, seconds: Amount }))) }),
+  })),
+  versions: Schema.Array(Schema.Struct({ at: Amount, name: Text, text: Text, seconds: Amount })),
+})
+/** What `project.json` says, when it's what one of ours would. Anybody can write such a file. */
+export const aboutOf = (said: unknown): About | undefined => { try { return Schema.decodeUnknownSync(Said)({ versions: [], ...said as object }) as About } catch { return undefined } }
 
 const TABLE = (() => { const all = Array.from({ length: 8 }, () => new Uint32Array(256)); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ c >>> 1 : c >>> 1; all[0]![i] = c } for (let i = 0; i < 256; i++) for (let k = 1; k < 8; k++) all[k]![i] = all[0]![all[k - 1]![i]! & 255]! ^ all[k - 1]![i]! >>> 8; return all })()
 /** The sum that a zip has for each file, eight bytes at a time. */
@@ -44,12 +57,14 @@ export const unpack = async (f: Blob): Promise<ReadonlyMap<string, Blob>> => {
   const bad = () => new Error("It isn't a project that Scar saved, or it's damaged."), tail = await read(f, Math.max(0, f.size - 65600), f.size), v = new DataView(tail.buffer, tail.byteOffset, tail.length); let e = tail.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw bad()
   let count = v.getUint16(e + 10, true), long = v.getUint32(e + 12, true), at = v.getUint32(e + 16, true)
   if (e >= 20 && v.getUint32(e - 20, true) === 0x07064b50) { const where = Number(v.getBigUint64(e - 12, true)); if (where + 56 > f.size) throw bad(); const b = await read(f, where, where + 56), w = new DataView(b.buffer, b.byteOffset, b.length); if (w.getUint32(0, true) !== 0x06064b50) throw bad(); count = Number(w.getBigUint64(32, true)); long = Number(w.getBigUint64(40, true)); at = Number(w.getBigUint64(48, true)) }
-  if (at + long > f.size || long > 64 << 20 || count > 20000) throw bad(); const list = await read(f, at, at + long), l = new DataView(list.buffer, list.byteOffset, list.length), all = new Map<string, Blob>(); let k = 0
+  if (at + long > f.size || long > 64 << 20 || count > 20000) throw bad(); const list = await read(f, at, at + long), l = new DataView(list.buffer, list.byteOffset, list.length), all = new Map<string, Blob>(); let k = 0, sum = 0
   for (let i = 0; i < count; i++) {
     if (k + 46 > list.length || l.getUint32(k, true) !== 0x02014b50) throw bad(); const how = l.getUint16(k + 10, true), n = l.getUint16(k + 28, true), x = l.getUint16(k + 30, true), c = l.getUint16(k + 32, true), name = new TextDecoder().decode(list.subarray(k + 46, k + 46 + n)); let size = l.getUint32(k + 24, true), pressed = l.getUint32(k + 20, true), start = l.getUint32(k + 42, true)
     for (let q = k + 46 + n, end = q + x; q + 4 <= end;) { const id = l.getUint16(q, true), m = l.getUint16(q + 2, true); if (id === 1) { let r = q + 4; const big = () => { const b = Number(l.getBigUint64(r, true)); r += 8; return b }; if (size === 0xffffffff) size = big(); if (pressed === 0xffffffff) pressed = big(); if (start === 0xffffffff) start = big() } q += 4 + m }
     k += 46 + n + x + c; if (name.endsWith("/")) continue; if (how !== 0 || size !== pressed) throw new Error("It was packed again by another program. Unpack it, and open its timeline with the files beside it.")
-    const head = await read(f, start, start + 30), h = new DataView(head.buffer, head.byteOffset, head.length); if (head.length < 30 || h.getUint32(0, true) !== 0x04034b50) throw bad(); const from = start + 30 + h.getUint16(26, true) + h.getUint16(28, true); if (from + size > f.size) throw bad(); all.set(name, f.slice(from, from + size))
+    const head = await read(f, start, start + 30), h = new DataView(head.buffer, head.byteOffset, head.length); if (head.length < 30 || h.getUint32(0, true) !== 0x04034b50) throw bad(); const from = start + 30 + h.getUint16(26, true) + h.getUint16(28, true); if (from + size > f.size) throw bad()
+    // Files that lie on top of each other could be far more than there is.
+    if ((sum += size) > f.size) throw bad(); all.set(name, f.slice(from, from + size))
   }
   return all
 }

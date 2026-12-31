@@ -19,7 +19,7 @@ export class Samples {
   /** One core for all of them. Making it again is only for another size, for more files, and for the first one with a page in it. */
   private async ready(text: string, width: number) {
     const doc = JSON.parse(text) as { size: [number, number] }, scale = width / doc.size[0], full = /"type"\s*:\s*"html"/.test(text), { whole, facts } = this.around.files(), k = this.kept
-    if (k && (k.full || !full) && k.scale === scale && k.known === whole.size + facts.size) return k
+    if (k && !k.draw.gl.isContextLost() && (k.full || !full) && k.scale === scale && k.known === whole.size + facts.size) return k
     let m = this.modules.get(full); if (!m) this.modules.set(full, m = WebAssembly.compileStreaming(fetch(new URL(full ? "core.wasm" : "core-small.wasm", self.location.href))))
     const core = new Core(await WebAssembly.instantiate(await m, {}), scale); for (const [n, b] of whole) core.file(n, b); for (const [n, f] of facts) core.facts(n, f)
     k?.draw.close(); const canvas = new OffscreenCanvas(2, 2)
