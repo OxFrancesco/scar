@@ -41,7 +41,7 @@ export const effects: Fill = (room, node) => {
     name: w.name, also: w.also, sample: () => sampleWay(w), use: () => { const p = cutNear(d, d.time); chose(w.type); return !!p && addTransition(d, p, w.type) },
     over: (u) => {
       if (!u?.piece) return undefined; const v = d.view, all = cuts(v), i = v.pieces.indexOf(u.piece), mid = (u.piece.start + u.piece.end) / 2, near = u.t < mid ? all.find((p) => p === u.piece) ?? all.find((p) => v.pieces.indexOf(p) > i) : all.find((p) => v.pieces.indexOf(p) > i) ?? all.findLast((p) => v.pieces.indexOf(p) <= i)
-      const long = near ? Math.min(1, roomAt(v, near)) : 0; return near && long > 0 ? { box: u.box(near.start - long / 2, near.start + long / 2), put: () => { chose(w.type); return addTransition(d, near, w.type) } } : undefined
+      const long = near ? Math.min(1, roomAt(v, near)) : 0, cut = near ? v.pieces[v.pieces.indexOf(near) - 1]?.end ?? near.start : 0; return near && long > 0 ? { box: u.box(cut - long, cut), put: () => { chose(w.type); return addTransition(d, near, w.type) } } : undefined
     },
   })
   return tiles(room, node, "Search Effects", [["Effects", [...EFFECTS.map(effect), screen, adjust]], ["Transitions", TRANSITIONS.map(transition)]], () => { const p = footageOf(room), c = cutNear(d, d.time); return `${p?.clip.src} ${p?.key} ${c?.key} ${d.facts.size}` })
