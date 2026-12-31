@@ -194,6 +194,19 @@ void main() {
   o_color = c * a;
 }`
 
+/** What `Frame.smear` in `scar/cutout.blood` does. */
+export const SMEAR = `${HEAD}
+uniform sampler2D u_a;
+uniform vec2 u_size;
+uniform vec3 u_ways[64];
+uniform int u_many;
+void main() {
+  vec4 sum = vec4(0);
+  vec3 p = vec3(gl_FragCoord.xy, 1);
+  for (int i = 0; i < u_many; i++) sum += texture(u_a, vec2(dot(u_ways[i * 2], p), dot(u_ways[i * 2 + 1], p)) / u_size);
+  o_color = sum / float(u_many);
+}`
+
 /** As it is, stretched over the target. */
 export const COPY = `${HEAD}
 uniform sampler2D u_a;

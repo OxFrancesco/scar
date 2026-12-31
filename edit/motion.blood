@@ -12,7 +12,7 @@ const RESTS: [f64; 14] = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.5, 0.5, 1.0, 0.0, 0.0,
 /// A shape in parts of the box it belongs to. `kind` counts as `scar.Cutout` does.
 struct Mask { kind: u64, x: f64, y: f64, w: f64, h: f64, round: f64, turn: f64, soft: f64, invert: bool, points: Vec<(f64, f64)> }
 /// `on` is false when nothing here changes the picture, and then the rest is empty.
-struct Moves { on: bool = false, dials: Vec<Vec<Beat>> = [], across: bool = false, down: bool = false, mask: Option<Mask> = .None, blend: scar.Blend = .Normal }
+struct Moves { on: bool = false, dials: Vec<Vec<Beat>> = [], across: bool = false, down: bool = false, mask: Option<Mask> = .None, blend: scar.Blend = .Normal, blur: f64 = 0.0 }
 
 // ---- reading
 
@@ -21,7 +21,7 @@ fn Desk.moves(mut d: Desk, v: std.json.Value, path: str) -> Moves {
     if v.get_view("move") is .Some(m) {
         let all: Vec<Vec<Beat>> = []
         for i in 0..14u64 { let b = d.dial(m, DIALS[i], "$path.move.${DIALS[i]}"); if b.len() > 0 { o.on = true }; all.push(move b) }
-        if o.on { o.dials = move all }
+        if o.on { o.dials = move all; o.blur = std.num.clamp(num(m, "blur") ?? 0.0, 0.0, 1.0) }
     }
     let f = text(v, "flip")
     o.across = f == "across" || f == "both"
@@ -136,6 +136,28 @@ fn Moves.cutout(m: Moves, p: Pose, box: scar.Place, seen: scar.Place, radius: f6
     o
 }
 
+// ---- motion blur
+
+/// The ways back to where something was, for as many moments as it takes while the shutter is open around this one. None when it hardly moves.
+fn Stage.ways(s: Stage, m: Moves, box: scar.Place, t: f64, e: Motion) -> Vec<scar.Matrix> {
+    let o: Vec<scar.Matrix> = []
+    if m.blur <= 0.0 { return o }
+    let open = m.blur / s.t.fps.to_f64()
+    let now = s.pose(m, box, t, e).matrix()
+    let far: f64 = 0.0
+    for q in [-0.5f64, 0.5] {
+        let k = s.pose(m, box, t + q * open, e).matrix()
+        for c in [(box.x, box.y), (box.x + box.w, box.y), (box.x, box.y + box.h), (box.x + box.w, box.y + box.h)] { let (a, b) = (now.at(c.0, c.1), k.at(c.0, c.1)); far = std.num.max(far, std.f64.hypot(a.0 - b.0, a.1 - b.1)) }
+    }
+    if far < 0.25 { return o }
+    // One for every pixel and a half of the way.
+    let many = std.num.clamp(std.f64.ceil(far * 2.0 / 1.5), 2.0, scar.MOMENTS.to_f64())
+    for i in 0..many.to_u64() { if s.pose(m, box, t + ((i.to_f64() + 0.5) / many - 0.5) * open, e).matrix().back() is .Some(k) { o.push(k.then(now)) } }
+    o
+}
+/// The same without what's done once it's blurred.
+fn Moves.solid(m: Moves) -> Moves { let o = m.clone(); o.blur = 0.0; o.blend = .Normal; if o.dials.len() > 8 { o.dials[8].clear() }; o }
+
 // ---- drawing
 
 /// Which part of the canvas a picture fills before it's moved: its box, or less where the picture ends sooner. `win` is the part of the file in the box.
@@ -150,6 +172,14 @@ fn Stage.lay_moved(s: Stage, mut f: scar.Frame, file: u64, pic: Option<u64>, sho
     let m = shot.moves
     let p = s.pose(m, shot.box, t, e)
     if !p.shows() { return }
+    let ways = s.ways(m, shot.box, t, e)
+    if ways.len() > 0 {
+        let g = f.open()
+        s.lay_moved(mut g, file, pic, Shot { moves: m.solid(), ..shot.clone() }, at, t, Motion { opacity: 1.0, ..e }, grade, lut)?
+        g.smear(ways.view_of())
+        f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
+        return
+    }
     // Its box as large as it's shown, counted from the anchor. Only turning, flipping and moving are left to the matrix, so pictures are read as sharp as without one.
     let b = scar.Place { x: (shot.box.x - p.ax) * p.sx, y: (shot.box.y - p.ay) * p.sy, w: shot.box.w * p.sx, h: shot.box.h * p.sy }
     let straight = p.turn % 360.0 == 0.0 && !m.across && !m.down
@@ -212,6 +242,8 @@ fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, t: f64) needs {
     g.rect(c.shot.box, scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }), scar.Look { matrix: .Some(p.matrix()), radius: c.shot.radius })
     s.graded(mut g, c.grade, s.clip_luts[i])
     if c.shot.moves.cuts(p) { g.cut_out(c.shot.moves.cutout(p, c.shot.box, c.shot.box, 0.0, [true, true, true, true])) }
+    let ways = s.ways(c.shot.moves, c.shot.box, t, still)
+    if ways.len() > 0 { g.smear(ways.view_of()) }
     f.close(move g, scar.Look { opacity: p.opacity })
 }
 
@@ -234,7 +266,8 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
     if !p.shows() { return }
     let to = m.flipped(home).then(p.matrix())
     let cut = m.cuts(p)
-    if kind == "text" && !cut && p.opacity >= 1.0 && m.blend is .Normal { s.words_moved(mut f, i, to); return }
+    let ways = s.ways(m, home, e.t, e)
+    if kind == "text" && !cut && ways.len() == 0 && p.opacity >= 1.0 && m.blend is .Normal { s.words_moved(mut f, i, to); return }
     let g = f.open()
     if kind == "text" { s.words_moved(mut g, i, to) }
     else if kind == "html" { s.page(mut g, i, e.t, false, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(to)) })? }
@@ -249,6 +282,7 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
         }
     }
     if cut { g.cut_out(m.cutout(p, home, home, 0.0, [true, true, true, true])) }
+    if ways.len() > 0 { g.smear(ways.view_of()) }
     f.close(move g, scar.Look { opacity: p.opacity, blend: m.blend })
 }
 /// The same as `Stage.words`, laid by a matrix from the canvas.

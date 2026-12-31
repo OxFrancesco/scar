@@ -6,7 +6,7 @@ import { type Control, button, el, follow, hand, menu, nothing, number, toggle }
 import type { Fill } from "../../room.ts"
 import { handles } from "../handles.ts"
 import { type Row, dial, fold } from "./dial.ts"
-import { type Chosen, type Dial, type Ease, chosenOf, goKey, keyHere, keyed, mode, movesOf, resetting, touched } from "./moving.ts"
+import { type Chosen, type Dial, type Ease, chosenOf, goKey, keyHere, keyed, mode, movesOf, resetting, touched, writes } from "./moving.ts"
 import { loop } from "../../../page/feel.ts"
 
 const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["add", "Add"], ["darken", "Darken"], ["lighten", "Lighten"], ["difference", "Difference"], ["color-dodge", "Colour dodge"], ["color-burn", "Colour burn"]] as const
@@ -25,9 +25,10 @@ export const transform: Fill = (room, node) => {
   // Flipping stays as it is all the time, so it has no keys.
   const flip = (way: "across" | "down") => { const b = button(way === "across" ? "Flip across" : "Flip down", () => now((c) => { const f = c.json.flip as Flip | undefined, on = f === way || f === "both", other = way === "across" ? "down" : "across", has = f === other || f === "both"; d.edit([step.set(`${c.address}.flip`, on ? has ? other : null : has ? "both" : way)]) }), { icon: way, only: true }); return b }
   const across = flip("across"), down = flip("down")
+  const blur = number("Motion blur", { min: 0, max: 1, step: 0.01, digits: 2, per: 0.004, rest: 0 }, hand(d, (v) => { const c = chosenOf(d); return c ? [writes(c, { ...movesOf(c), blur: v })] : [] }))
   const move = fold("Transform", true, { desk: d, on: (c) => PLACE.some((k) => movesOf(c)[k] !== undefined) || c.json.flip !== undefined, steps: (c) => [...resetting(c, PLACE), step.set(`${c.address}.flip`, null)] },
     add(dial(d, "scale", times)), add(dial(d, "scaleX", times)), add(dial(d, "scaleY", times)), add(dial(d, "x", px)), add(dial(d, "y", px)), add(dial(d, "rotation", { min: -20000, max: 20000, step: 0.1, digits: 1, per: 0.5, unit: "°" })), add(dial(d, "anchorX", part)), add(dial(d, "anchorY", part)),
-    el("div", "row", el("span", "", "Flip"), el("div", "pair", across, down)))
+    el("div", "row", el("span", "", "Flip"), el("div", "pair", across, down)), blur.el)
   const crop = fold("Cropping", false, { desk: d, on: (c) => CROP.some((k) => movesOf(c)[k] !== undefined), steps: (c) => resetting(c, CROP) }, add(dial(d, "cropLeft", cut)), add(dial(d, "cropRight", cut)), add(dial(d, "cropTop", cut)), add(dial(d, "cropBottom", cut)), add(dial(d, "cropSoft", { ...px, min: -2000, max: 2000 }, { name: "Softness" })))
   const blend = menu("Blend mode", BLENDS, hand(d, (v) => { const c = chosenOf(d); return c ? [step.set(`${c.address}.blend`, v === "normal" ? null : v)] : [] }))
   const mix = fold("Composite", true, { desk: d, on: (c) => c.json.blend !== undefined || movesOf(c).opacity !== undefined, steps: (c) => [...resetting(c, ["opacity"]), ...(c.list === "layers" ? [step.set(`${c.address}.blend`, null)] : [])] }, blend.el, add(dial(d, "opacity", { min: 0, max: 1, step: 0.01, digits: 2, per: 0.004 })))
@@ -64,6 +65,8 @@ export const transform: Fill = (room, node) => {
     for (const r of rows) r.show(c); for (const x of all) x.show(c)
     const f = c.json.flip as Flip | undefined; across.ariaPressed = String(f === "across" || f === "both"); down.ariaPressed = String(f === "down" || f === "both")
     blend.el.hidden = c.list === "clips"; blend.set((c.json.blend as string | undefined ?? "normal") as typeof BLENDS[number][0])
+    // Only what moves can be blurred by it.
+    blur.set(movesOf(c).blur ?? 0); blur.el.hidden = !Object.values(movesOf(c)).some((v) => Array.isArray(v) && v.length > 1)
     const m = maskOf(c); shape.set(m?.shape ?? "none"); invert.set(!!m?.invert); invert.el.hidden = !m
     for (const x of masks) { x.c.el.hidden = !m || m.shape === "polygon" && x.k !== "soft" || x.k === "radius" && m.shape !== "rectangle"; if (m) x.c.set(m[x.k] ?? x.rest) }
     const can = !!c.json.src && (c.kind === "clip" || c.kind === "image" || c.kind === "video"), z = zoomOf(c); zoom.el.hidden = !can; zooming.set(!!z); ease.el.hidden = swap.hidden = !z; if (z) ease.set(typeof z[1].ease === "string" ? z[1].ease : "in-out")

@@ -128,3 +128,51 @@ fn polygon_depth(n: [f64], x: f32, y: f32) -> f32 {
     let d = std.f32.sqrt(best)
     if inside { d } else { 0.0 - d }
 }
+
+// ---- motion blur
+
+/// The most moments that are added up.
+pub const MOMENTS: u64 = 32
+
+/// Blurs a group along its way: the average of it seen through each of these matrices, which lead from a pixel of the frame to the one of the group that was
+/// there at that moment. Past the frame lies its last pixel.
+pub fn Frame.smear(mut f: Frame, back: [Matrix]) {
+    let n: Vec<f64> = []
+    for m in back { for v in [m.a, m.b, m.c, m.d, m.e, m.f] { n.push(v) } }
+    if f.noted(46, n.view_of()) { return }
+    let .Some(b) = f.drawn() else { return }
+    if back.len == 0 { return }
+    // Where any of it can come to lie.
+    let (x0, y0, x1, y1) = (f.w.to_f64(), f.h.to_f64(), 0.0f64, 0.0f64)
+    for m in back { let .Some(k) = m.back() else { return }; for c in [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)] { let (x, y) = k.at(c.0, c.1); x0 = low(x0, x); y0 = low(y0, y); x1 = high(x1, x); y1 = high(y1, y) } }
+    // What touches the edge goes on past it.
+    if b.x < 1.0 { x0 = 0.0 }
+    if b.y < 1.0 { y0 = 0.0 }
+    if b.x + b.w > f.w.to_f64() - 1.0 { x1 = f.w.to_f64() }
+    if b.y + b.h > f.h.to_f64() - 1.0 { y1 = f.h.to_f64() }
+    let (cx0, cy0) = (high(x0 - 2.0, 0.0).to_u64() / 2, high(y0 - 2.0, 0.0).to_u64() / 2)
+    let (cx1, cy1) = (std.num.min(high(x1 + 4.0, 0.0).to_u64() / 2, f.w / 2), std.num.min(high(y1 + 4.0, 0.0).to_u64() / 2, f.h / 2))
+    if cx1 <= cx0 || cy1 <= cy0 { return }
+    let (px, al) = (f.px.clone(), f.alpha.clone())
+    let (u, v, end, w, h) = (f.at_u(), f.at_v(), f.px.len(), f.w, f.h)
+    moment_plane(px.view_of()[0..u], mut f.px.items.slice_mut(0, u), w, h, back, 1.0, 0.5, 0.5, cx0 * 2, cy0 * 2, cx1 * 2, cy1 * 2)
+    moment_plane(al.view_of(), mut f.alpha.items.slice_mut(0, u), w, h, back, 1.0, 0.5, 0.5, cx0 * 2, cy0 * 2, cx1 * 2, cy1 * 2)
+    moment_plane(px.view_of()[u..v], mut f.px.items.slice_mut(u, v), w / 2, h / 2, back, 2.0, 0.5, 1.0, cx0, cy0, cx1, cy1)
+    moment_plane(px.view_of()[v..end], mut f.px.items.slice_mut(v, end), w / 2, h / 2, back, 2.0, 0.5, 1.0, cx0, cy0, cx1, cy1)
+}
+/// One plane, whose sample `i` lies `i * size + ax` across the frame and `ay` down in the same way.
+fn moment_plane(s: [u8], mut d: [u8], w: u64, h: u64, back: [Matrix], size: f64, ax: f64, ay: f64, x0: u64, y0: u64, x1: u64, y1: u64) requires s.len == w * h && d.len == w * h {
+    let sum: Vec<f32> = Vec.filled<f32>(x1 - x0, 0.0f32)
+    let part = 1.0 / back.len.to_f32()
+    for y in y0..y1 {
+        for x in mut sum { x = 0.0 }
+        let py = y.to_f64() * size + ay
+        for m in back {
+            let (ka, kd) = (m.a.to_f32(), (m.d).to_f32())
+            // From one sample to the next both places go on by the same step.
+            let (bx, by) = (((m.b * py + m.c + m.a * ax - ax) / size).to_f32(), ((m.e * py + m.f + m.d * ax - ay) / size).to_f32())
+            for i in 0..sum.len() { let q = (x0 + i).to_u32().to_f32(); sum[i] += peek_at(s, spot(w, h, ka * q + bx, kd * q + by)) }
+        }
+        for i in 0..sum.len() { d[y * w + x0 + i] = byte(sum[i] * part) }
+    }
+}

@@ -5,7 +5,7 @@ import type { Json } from "../../../page/view.ts"
 
 export type Ease = "linear" | "in" | "out" | "in-out" | readonly [number, number, number, number]
 export interface Beat { readonly t: number; readonly v: number; readonly ease?: Ease }
-export type Moves = Partial<Record<Dial, number | ReadonlyArray<Beat>>>
+export type Moves = Partial<Record<Dial, number | ReadonlyArray<Beat>>> & { readonly blur?: number }
 /** The chosen clip or layer. `n` is the frame it's looked at: the playhead's, or its nearest one when the playhead is elsewhere, and then `on` is false. */
 export interface Chosen { readonly list: "clips" | "layers"; readonly index: number; readonly id: string; readonly address: string; readonly json: Json; readonly kind: string; readonly pose: Pose; readonly on: boolean; readonly n: number }
 
@@ -45,6 +45,8 @@ export const keyHere = (d: Desk, c: Chosen, dial: Dial) => keysOf(c, dial).findI
 export const writes = (c: Chosen, next: Moves): Step => {
   const all: Record<string, unknown> = {}
   for (const dial of DIALS) { const v = next[dial]; if (v === undefined || (typeof v === "number" ? v === RESTS[dial] : !v.length)) continue; all[dial] = v }
+  // It blurs what the others move, so by itself it says nothing.
+  if (next.blur && Object.keys(all).length) all.blur = next.blur
   return step.set(`${c.address}.move`, Object.keys(all).length ? all : null)
 }
 const put = (d: Desk, keys: ReadonlyArray<Beat>, t: number, v: number): ReadonlyArray<Beat> => {
@@ -53,7 +55,7 @@ const put = (d: Desk, keys: ReadonlyArray<Beat>, t: number, v: number): Readonly
 }
 /** Sets values at the playhead. One that has keys gets another key there, as in Resolve. */
 export const setting = (d: Desk, c: Chosen, values: Partial<Record<Dial, number>>): ReadonlyArray<Step> => {
-  const next: Moves = { ...movesOf(c) }
+  const next: Partial<Record<Dial, number | ReadonlyArray<Beat>>> = { ...movesOf(c) }
   for (const [k, v] of Object.entries(values) as Array<[Dial, number]>) { const keys = keysOf(c, k), x = round(v); next[k] = keys.length ? put(d, keys, c.pose.t, x) : x }
   return [writes(c, next)]
 }
@@ -63,7 +65,7 @@ export const keyed = (d: Desk, c: Chosen, dial: Dial, to?: boolean): ReadonlyArr
   if (i < 0) return [writes(c, { ...movesOf(c), [dial]: put(d, keys, c.pose.t, round(c.pose.values[dial])) })]
   return [writes(c, { ...movesOf(c), [dial]: keys.length === 1 ? keys[0]!.v : keys.filter((_, j) => j !== i) })]
 }
-export const resetting = (c: Chosen, dials: ReadonlyArray<Dial>): ReadonlyArray<Step> => { const next = { ...movesOf(c) }; for (const k of dials) delete next[k]; return [writes(c, next)] }
+export const resetting = (c: Chosen, dials: ReadonlyArray<Dial>): ReadonlyArray<Step> => { const next: Partial<Record<Dial, number | ReadonlyArray<Beat>>> = { ...movesOf(c) }; for (const k of dials) delete next[k]; return [writes(c, next)] }
 
 /** When a second on the clock of its keys comes in the video. What's struck comes where the clip goes on. */
 export const whenOf = (d: Desk, c: Chosen, t: number) => {

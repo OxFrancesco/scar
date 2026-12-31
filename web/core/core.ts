@@ -180,7 +180,7 @@ export class Text {
 }
 
 /** What the entries of a draw list are. `web/core/core.blood` has their numbers. */
-export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, CUT = 25
+export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, CUT = 25, SMEAR = 26
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()

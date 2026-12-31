@@ -1,5 +1,5 @@
 // Draws a frame's list from the core with WebGL2. It keeps textures of what's drawn often and gives back what hasn't been used for a while.
-import { BLUR, CLEAR, CLOSE, type Core, CUT, DRAWING, HTML, JOIN, LOOK, OPEN, RECT, SOURCE, STAMP, TONE } from "../core/core"
+import { BLUR, CLEAR, CLOSE, type Core, CUT, DRAWING, HTML, JOIN, LOOK, OPEN, RECT, SMEAR, SOURCE, STAMP, TONE } from "../core/core"
 import * as shaders from "./shaders"
 
 /** Planes as a decoder gives them: light, then two colours at half size, or both in one plane. */
@@ -280,6 +280,14 @@ export class Draw {
     this.give(t)
     return o
   }
+  /** The average of a group at several moments, for motion blur. */
+  private smear(t: Target, n: Float64Array): Target {
+    const { gl } = this, o = this.take(t.w, t.h, true), many = Math.min(n.length / 6, 32), ways = new Float32Array(32 * 6); ways.set(n.subarray(0, many * 6))
+    this.bind(t.texture)
+    this.whole("smear", shaders.SMEAR, o, (p) => { gl.uniform3fv(this.at(p, "u_ways"), ways); gl.uniform1i(this.at(p, "u_many"), many) })
+    this.give(t)
+    return o
+  }
   /** Both scenes become one. */
   private join(a: Target, b: Target, p: number, kind: number, dx: number, dy: number): Target {
     const { gl } = this
@@ -373,6 +381,7 @@ export class Draw {
       else if (kind === OPEN) { const g = this.take(w, h, l[a] === 1); this.into(g); gl.clearColor(0, 0, 0, l[a] === 1 ? 0 : 1); gl.clear(gl.COLOR_BUFFER_BIT); stack.push(g) }
       else if (kind === CLOSE && top > 0 && l[a + 15]! > 0) { stack.pop(); stack[top - 1] = this.blend(stack[top - 1]!, t, l[a + 15]!, l[a]!) }
       else if (kind === CUT) stack[top] = this.cut(t, l.subarray(a, a + l[i + 1]!))
+      else if (kind === SMEAR) stack[top] = this.smear(t, l.subarray(a, a + l[i + 1]!))
       else if (kind === CLOSE && top > 0) { stack.pop(); this.lay({ kind: 2, textures: [t.texture], bytes: 0, used: 0, key: "" }, undefined, [0, 0, w, h], l, a, stack[top - 1]!, [w, h]); this.give(t) }
       else if (kind === JOIN && top > 0) { stack.pop(); stack[top - 1] = this.join(stack[top - 1]!, t, l[a]!, l[a + 1]!, l[a + 2]!, l[a + 3]!) }
       else if (kind === BLUR) stack[top] = this.blur(t, l[a]!)

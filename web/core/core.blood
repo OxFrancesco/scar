@@ -101,6 +101,7 @@ const LOOK: f64 = 10.0        // key, side, amount
 const JOIN: f64 = 11.0        // progress, which transition as `Transition.tag` counts them, which way things move: the group is the scene that comes in
 const HTML: f64 = 12.0        // key, layer, second, x y w h
 const CUT: f64 = 25.0         // the numbers of `scar.Cutout`: keeps only that part of the group
+const SMEAR: f64 = 26.0       // a matrix of 6 numbers for each moment of `Frame.smear`
 
 /// Turns the tape into the list.
 fn Core.tell(mut c: Core, n: u64) {
@@ -141,6 +142,7 @@ fn Core.tell(mut c: Core, n: u64) {
         else if hi == 0.0 && lo == 10.0 && many == 1 { c.add(BLUR, [], t, a, 1) }
         else if hi == 0.0 && lo == 12.0 && many == 16 { c.add(TONE, [], t, a, 16) }
         else if hi == 0.0 && lo == 45.0 { c.add(CUT, [], t, a, many) }
+        else if hi == 0.0 && lo == 46.0 { c.add(SMEAR, [], t, a, many) }
         else if hi == 0.0 && lo == 14.0 && many == 3 { join = .Some((t[a], t[a + 1], deep)) }
         else if hi == 0.0 && lo == 17.0 && many == 6 {
             if page < pages.len() { let l = pages[page]; c.add(HTML, [t[a], t[a + 1], l.to_f64(), (n - c.stage[0].t.layers[l].first).to_f64() / fps], t, a + 2, 4); page += 1 }
