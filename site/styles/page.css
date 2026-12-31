@@ -227,7 +227,7 @@ tbody .bars { width: 42%; padding-left: 32px }
 [data-word].new { background: color-mix(in oklab, var(--primary) 24%, transparent) }
 .try { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 12px }
 .try .button { min-width: 148px }
-.try .button:disabled { color: var(--muted-foreground); cursor: default }
+.try .button[aria-disabled=true] { color: var(--muted-foreground); cursor: default }
 .try .lead { margin: 0; font-variant-numeric: tabular-nums }
 html:not(.js) .try .button { display: none }
 

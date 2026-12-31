@@ -48,7 +48,7 @@ async function through(kind, k, b) {
   await click("[data-cut]"); await wait(150); await click("[data-cut]"); await wait(1900); is("two quick cuts go on by two", ![one, two].includes(await film()));
   if (!k.calm) {
     await click("[data-cut]"); await wait(150); await click("[data-pause]"); await wait(150); await click("[data-pause]"); await wait(1900); is("a video paused and played again during a cut goes on", !(await js(`document.querySelector(".films .on").paused`)));
-    await click("[data-pause]"); await wait(150); is("the pause button stops the videos", await js(`[...document.querySelectorAll(".films video")].every((v) => v.paused)`));
+    await click("[data-pause]"); await wait(150); is("no other video runs", await js(`document.querySelectorAll(".films video:not(.on)").length === 4 && [...document.querySelectorAll(".films video:not(.on)")].every((v) => v.paused)`)); is("the pause button stops the videos", await js(`[...document.querySelectorAll(".films video")].every((v) => v.paused)`));
   }
   if (k.touch) {
     const before = await film(), touch = (type, ...points) => b.c("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
@@ -62,6 +62,9 @@ async function through(kind, k, b) {
   await at(".sheet"); await shot("frame"); is("the frame's number counts", k.calm || await js(`document.querySelector("output").textContent !== "n = 0"`));
   await at("[data-edit]"); await click("[data-change]"); await wait(1700); is(`the edit shows its new video (${await said()})`, /again/.test(await said()) && await js(`getComputedStyle(document.querySelectorAll("[data-edit] video")[1]).visibility === "visible"`));
   is("the changed word is in sight", await js(`(() => { const w = document.querySelector("[data-word]").getBoundingClientRect(), p = document.querySelector("[data-word]").closest("pre").getBoundingClientRect(); return w.right <= p.right && w.left >= p.left; })()`)); await shot("edit");
+  await js(`document.querySelector("[data-change]").focus()`); await click("[data-change]"); await wait(1700); is("the edit button keeps the focus", await js(`document.activeElement === document.querySelector("[data-change]")`));
+  if (!k.calm) { await at(".sheet"); for (let i = 0; i < 3; i++) { await click(".sheet [data-play]"); await wait(370); } await wait(200); await shot("number"); }
+  await js(`scrollTo({ top: 0, behavior: "instant" })`); await wait(300); await click("[data-cut]"); await js(`document.querySelector(".made .on a").focus()`); await wait(900); is("the film's link keeps the focus", await js(`document.activeElement === document.querySelector(".made .on a")`));
   await at("#install"); await shot("install"); is("nothing scrolls sideways", await js(`document.documentElement.scrollWidth <= innerWidth`)); is(`no errors (${b.errors.slice(0, 3)})`, !b.errors.length);
   console.log(bad.length ? `${kind}: ${bad.map((x) => `NOT ${x}`).join(", ")}` : `${kind}: all good`); return bad.length;
 }
@@ -77,7 +80,7 @@ async function without(what, check) {
 
 const only = process.env.ONLY, jobs = [...Object.keys(SCREENS).filter((k) => !only || only.split(",").includes(k)).map((k) => () => use(k)),
   () => without("later.mp4", async (js) => { await js(`document.querySelector("[data-edit]").scrollIntoView()`); await wait(400); await js(`document.querySelector("[data-change]").click()`); await wait(1500);
-    return js(`!document.querySelector("[data-change]").disabled && document.querySelector("[data-word]").textContent === "Out at six" && /first render/.test(document.querySelector("[data-said]").textContent)`); }),
+    return js(`document.querySelector("[data-change]").ariaDisabled !== "true" && document.querySelector("[data-word]").textContent === "Out at six" && /first render/.test(document.querySelector("[data-said]").textContent)`); }),
   () => without(".wasm", (js) => js(`(async () => { const v = document.querySelector(".films video"), b = document.querySelector("[data-pause]"); if (v.paused || b.textContent !== "Pause") return false; b.click(); await new Promise((r) => setTimeout(r, 200)); return v.paused && b.textContent === "Play"; })()`))];
 let failed = 0;
 await Promise.all([0, 1].map(async () => { for (let job; (job = jobs.shift());) failed += await job(); }));
