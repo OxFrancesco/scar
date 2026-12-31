@@ -133,6 +133,7 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
     if !sure { j.kept.unsure = n }
     // Pieces from x264 beside the chip are kept under the same names, so its settings belong in them too. Otherwise two kinds could meet in one file.
     let beside = if name == "h264_chip" { j.side = true; let r = j.recipe(glass); j.side = false; " ${r.2}" } else { "" }
+    if name.ends_with("_chip") { beside.push(" ${Native.chip_mark()}") }
     let head = std.bytes.Bytes.new()
     head.push_str("piece 1 ${j.kept.made_by[0]} ${j.kept.made_by[1]} ${j.video.w}x${j.video.h} ${j.video.fps}/${j.cli.every} ${if whole { 1.0 } else { j.cli.scale }} $glass $name $pix $opts$beside ${j.cli.space} ${j.cli.threads}\n")
     let dir = std.bytes.of_str(j.cli.keep)

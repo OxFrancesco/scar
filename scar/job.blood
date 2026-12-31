@@ -473,6 +473,8 @@ fn Job.pick_encoder(mut j: Job, f: Frame) needs { Native } fails { Refused } {
     let suits = j.cli.hardware == "required" || still * 2 <= j.count() && !j.cli.copying
     // It gets pictures as they are, and only ffmpeg's encoders turn them into other colours first.
     let usual = j.cli.space == "" || j.cli.space == "default" || j.cli.space == "bt709"
+    // With a cache every piece starts the chip again. Should another program take it in between, H.265 couldn't go on with another encoder.
+    if kind == "hevc" && j.kept.on && j.cli.hardware != "required" { suits = false }
     if suits && usual && (kind == "h264" || kind == "hevc") && (j.cli.pixels == "" || j.cli.pixels == "yuv420p") && j.cli.extra == "" && j.lines_up(f) {
         if Native.enc_works(std.bytes.of_str("${kind}_chip").view_of(), std.bytes.of_str("yuv420p").view_of(), j.width(f).to_i32(), j.height(f).to_i32()) > 0 { j.cli.codec = "${kind}_chip"; return }
     }
@@ -638,9 +640,8 @@ fn Job.open_encoder(mut j: Job, w: u64, h: u64, glass: bool) needs { Native } fa
         // Another program got to the chip first.
         if name == "h264_chip" && j.cli.hardware != "required" { j.side = true; j.open_encoder(w, h, glass)?; j.side = false; return }
         // H.265 files hold only one encoder's settings, so there it's x265 for all of the video or none of it.
-        if name == "hevc_chip" && j.cli.hardware != "required" && !j.opened && j.kept.reused == 0 && j.kept.copied == 0 {
+        if name == "hevc_chip" && j.cli.hardware != "required" && !j.opened {
             j.cli.codec = "h265"
-            j.kept.names = []
             j.open_encoder(w, h, glass)?
             return
         }

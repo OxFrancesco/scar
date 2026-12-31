@@ -12,6 +12,7 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <linux/videodev2.h>
 #if defined __aarch64__
@@ -194,6 +195,19 @@ int chip_end(Chip *c, ChipSink sink, void *with) {
   }
   if (c->gone != c->sent) FAIL("the video chip gave back %d of %d pictures", c->gone, c->sent);
   return 0;
+}
+
+// A number for the chip's encoder. It's a part of the kernel, so another version of that may make other pieces of the same video.
+int64_t scar_chip_mark(void) {
+  struct v4l2_capability c = {0}; struct utsname u = {0};
+  int fd = find(V4L2_PIX_FMT_H264);
+  if (fd >= 0) { ask(fd, VIDIOC_QUERYCAP, &c); close(fd); }
+  uname(&u);
+  uint64_t v = 1469598103934665603u;
+  const uint8_t *b[] = {c.driver, c.card, (const uint8_t *)&c.version, (const uint8_t *)u.release, (const uint8_t *)u.version};
+  const size_t n[] = {sizeof c.driver, sizeof c.card, sizeof c.version, sizeof u.release, sizeof u.version};
+  for (int i = 0; i < 5; i++) for (size_t k = 0; k < n[i]; k++) v = (v ^ b[i][k]) * 1099511628211u;
+  return v >> 1;
 }
 
 // Whether there's a chip for it that's free, for as long as this program runs: whoever asks first keeps it, so two renders don't meet later.

@@ -64,20 +64,31 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const wasm = new Map<boolean, Promise<WebAssembly.Module>>()
     const coreFor = (text: string) => Effect.tryPromise({ try: async () => { const full = /"type"\s*:\s*"html"/.test(text); let m = wasm.get(full); if (!m) wasm.set(full, m = WebAssembly.compileStreaming(fetch(full ? "core.wasm" : "core-small.wasm"))); return new Core(await WebAssembly.instantiate(await m, {})) }, catch: (e) => explain(e, "start") })
     let inter: Promise<Uint8Array> | undefined
-    /** Text that names no font gets Inter, under the name the core looks for it. */
+    /** Text that names no font gets the first of these that the computer has, as in edit/files.blood. The native engine takes that one too, and otherwise the
+     *  export would look different. Without a computer, or when it has none of them, it's Inter, under the name the core looks for it. */
     const INTER = "/usr/share/fonts/inter/InterVariable.ttf"
+    const FONTS = ["opentype/inter/Inter-Bold.otf", "truetype/inter/Inter-Bold.ttf", "inter/InterVariable.ttf", "inter/Inter.ttc", "noto/NotoSans-Bold.ttf", "truetype/noto/NotoSans-Bold.ttf", "liberation/LiberationSans-Bold.ttf", "truetype/dejavu/DejaVuSans-Bold.ttf", "TTF/DejaVuSans-Bold.ttf"].map((x) => `/usr/share/fonts/${x}`)
+    type Give = (name: string) => boolean | Promise<boolean>
+    const lettered = new WeakMap<Core, Promise<boolean>>()
+    /** Brings that font with its thinner cuts, once for each core. False when there's none to be had. */
+    const fonts = (core: Core, give: Give): Promise<boolean> => {
+      const had = lettered.get(core); if (had) return had
+      const got = (async () => {
+        for (const f of FONTS) if (await give(f)) { if (f.includes("-Bold.")) for (const w of f.includes("DejaVu") ? ["Sans."] : ["-Regular.", "-Medium."]) await give(f.replace(f.includes("DejaVu") ? "Sans-Bold." : "-Bold.", w)); return true }
+        return letters(core).then(() => true, () => { inter = undefined; return false })
+      })()
+      lettered.set(core, got); void got.then((ok) => { if (!ok) lettered.delete(core) }, () => lettered.delete(core)); return got
+    }
     const letters = async (core: Core) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(INTER, b); stage.pictures.tell("give", { name: INTER, bytes: b }) }
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
-    const load = (core: Core, text: string, give: (name: string) => boolean | Promise<boolean>, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
+    const load = (core: Core, text: string, give: Give, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, by); const done = new Set<string>()
       for (let i = 0; i < 8; i++) {
-        const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false, bold = false
+        const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          if (await give(w)) { any = true; if (/^\/usr\/share\/fonts\/.*bold|^\/usr\/share\/fonts\/.*\/inter/i.test(w)) bold = true }
+          if (FONTS.includes(w) ? await fonts(core, give) : await give(w)) any = true
         }
-        // The computer may have no Inter but another of these fonts. The native engine takes that one, so the page has to as well, or the export looks different.
-        if (!bold && fresh.includes(INTER)) await letters(core).then(() => { any = true }, () => { inter = undefined })
         if (!any) break; a = core.load(text, by)
       }
       return a
@@ -147,7 +158,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       seen.desk = desk; open = { ...o, release: () => { if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
       const mine = open; for (const [n, u] of Object.entries(project.files)) if (!missing.includes(n) && (u.facts.kind === "sound" || u.facts.sound)) yield* Effect.forkDetach(listen(mine, n, u.ref))
       if (projects.watch) watcher = yield* Effect.forkDetach(projects.watch(project.id).pipe(Stream.runForEach((next) => applyExternal(mine, next)), Effect.ignore))
-      desk.letters = () => letters(core).then(() => true, () => { inter = undefined; return false }); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
+      const give = giver(project.id, core, facts, project.texts); desk.letters = () => fonts(core, give); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
     })
 
     // ---- saving, by itself

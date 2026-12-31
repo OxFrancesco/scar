@@ -69,6 +69,11 @@ p, q = shared("p1.mp4", "0-199", "ultrafast"), shared("p2.mp4", "0-299", "veryfa
 said = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", f"{d}/p2.mp4", "-f", "null", "-"], capture_output=True, text=True).stderr
 say("two presets with one cache", p.returncode == q.returncode == 0 and '"reused":0' in q.stdout and not said and len(probe("p2.mp4", "packet=pts")) == 300, (q.stderr + said)[:200])
 
+# With a cache the chip starts again for every piece, and H.265 couldn't go on without it. So it's x265 from the start.
+r = render("k5.mp4", "footage", "0-59", "--codec", "h265", "--hardware-acceleration", "chip", "--cache", d + "/kept5"); q = render("n5.mp4", "footage", "0-59", "--codec", "h265", "--hardware-acceleration", "chip")
+x265 = lambda f: b"x265 (build" in open(f"{d}/{f}", "rb").read()
+say("H.265 with a cache goes to x265, and without one to the chip", not r[0] and not q[0] and x265("k5.mp4") and not x265("n5.mp4"), r[1] or q[1])
+
 # Other colours: only ffmpeg's encoders turn the pixels into them.
 for space in ("bt601", "bt2020-ncl"):
     r = render("space.mp4", "footage", "0-29", "--hardware-acceleration", "if-possible", "--color-space", space); q = render("space2.mp4", "footage", "0-29", "--color-space", space)
