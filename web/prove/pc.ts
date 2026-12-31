@@ -137,7 +137,7 @@ try {
   const stopped = await tab.evaluate(() => pc.stopped())
   // Whoever tidies up after a render needs a moment.
   for (let i = 0; i < 20 && /\.scar/.test(run(["ls", "-A", dir]).out); i++) await Bun.sleep(100)
-  ok("a stopped one leaves nothing", stopped === "stopped" && !/film-3|\.scar/.test(run(["ls", "-A", dir]).out), run(["ls", "-A", dir]).out.split("\n").join(" "))
+  ok("a stopped one leaves nothing", stopped === "stopped" && !/webm|film-3|\.scar/.test(run(["ls", "-A", dir]).out), run(["ls", "-A", dir]).out.split("\n").join(" "))
   await tab.screenshot({ path: `${process.argv[3] ?? root}/pc.png` })
   await browser.close()
 

@@ -50,7 +50,7 @@ const api = {
       return { job: s, words: a.ok ? core.words().length : 0, parts: parts.size, errors: a.errors }
     }
   },
-  async stopped() { const j = await line.export(project.name); await new Promise((r) => setTimeout(r, 400)); await line.stop(j); return (await until(j)).state },
+  async stopped() { const j = await line.export(project.name, { kind: "webm" }); /* an mp4 can be done before anybody stops it */ await new Promise((r) => setTimeout(r, 400)); await line.stop(j); return (await until(j)).state },
 }
 export type PcPage = typeof api
 declare global { var pc: PcPage }
