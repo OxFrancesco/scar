@@ -54,7 +54,7 @@ fn takes(all: Vec<Heard>, step: f64) -> Vec<Take> {
 
 /// ffmpeg's tempo filter takes 0.5 and up, so slower speeds go through it more than once.
 fn tempo(rate: f64) -> str {
-    if rate == 1.0 { return "" }
+    if rate == 1.0 || !(rate > 0.0) { return "" }
     let s = ""
     let r = rate
     while r < 0.5 { s.push("atempo=0.5,"); r = r * 2.0 }

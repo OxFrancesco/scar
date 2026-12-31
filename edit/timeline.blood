@@ -290,7 +290,8 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
         if !d.files[k].sound { d.bad("$path.sound", "$path.sound: $heard has no sound") }
         else { c.sound = .Some(k); let long = d.files[k].sound_seconds; if long + 0.1 < c.to { d.warn("$path.sound", "$path.sound: $heard ends at ${shown(long)} s and the clip goes on to ${shown(c.to)}, so the rest is silent") } }
     } }
-    if c.away { c.sound = .None }
+    // A picture that stands still has no sound of its own, whichever file that would be.
+    if c.away || frozen { c.sound = .None }
     if has(v, "struck") && still { d.bad("$path.struck", "$path.struck is for videos, which have words and moments to leave out") }
     let struck = if still { [] } else { d.struck(v, path) }
     // What's shorter than half a frame has no picture.

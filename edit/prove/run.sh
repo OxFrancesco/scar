@@ -12,4 +12,5 @@ echo "== keep: nothing may be lost"; bash "$here/keep.sh" "$d"
 echo "== reuse: what an edit in one place draws again"; python3 "$here/reuse.py" "$b" "$d"
 echo "== heard: loudness that's kept has to be the right one"; python3 "$here/heard.py" "$b" "$d"
 echo "== words: struck, brought back and moved"; python3 "$here/words.py" "$b" "$d"
+echo "== odd: what's allowed but unusual"; python3 "$here/odd.py" "$b" "$d"
 echo "== broken"; if "$b" check broken.json; then echo "that should have failed"; exit 1; fi

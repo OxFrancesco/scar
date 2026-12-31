@@ -261,9 +261,10 @@ fn Pitch.alike(p: Pitch, s: u64, step: u64) -> f64 {
 /// A whole sound at another pitch.
 fn pitched(x: [f32], tone: f64) -> Vec<f32> {
     let p = Pitch.new(tone, 0)
-    p.give(x)
+    // Two seconds ahead are more than it looks at. With all of it at once, what's left would be copied again for every second.
+    let given: u64 = 0
     let o: Vec<f32> = Vec.filled<f32>(x.len, 0.0f32)
     let done: u64 = 0
-    while done < x.len { let n = std.num.min(48000, x.len - done); p.take(mut o.items.slice_mut(done, done + n)); done += n }
+    while done < x.len { let n = std.num.min(48000, x.len - done); let to = std.num.min(done + n + 192000, x.len); if to > given { p.give(x[given..to]); given = to }; p.take(mut o.items.slice_mut(done, done + n)); done += n }
     o
 }

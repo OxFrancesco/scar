@@ -304,7 +304,7 @@ export const lasting = (c: Cut, keys: Keys, len: number, follows: Follows | unde
 /** The picture at a frame, for as long as the thing was. Its sound goes. */
 export const freeze = (c: Cut, keys: Keys, at: number): Thing[] => {
   const mine = c.things.filter((t) => keys.has(t.key) && video(t) && t.rate), own = new Set(mine.map((t) => t.own)), set = new Set(mine.map((t) => t.key))
-  return c.things.filter((t) => t.kind !== "sound" || !own.has(t.own)).map((t) => { if (!set.has(t.key)) return t; const from = t.from + max(0, min(t.len - 1, at - t.start)) / c.fps * t.rate, { speed: _s, out: _o, struck: _k, volume: _v, ...rest } = t.json; return { ...t, from, to: from, rate: 0, long: Infinity, group: `${t.group}/${++fresh}`, json: { ...rest, freeze: true, ...(t.kind === "clip" ? { duration: 1 } : {}) } } })
+  return c.things.filter((t) => t.kind !== "sound" || !own.has(t.own)).map((t) => { if (!set.has(t.key)) return t; const from = t.from + max(0, min(t.len - 1, at - t.start)) / c.fps * t.rate, { speed: _s, out: _o, struck: _k, volume: _v, sound: _w, ...rest } = t.json; return { ...t, from, to: from, rate: 0, long: Infinity, group: `${t.group}/${++fresh}`, json: { ...rest, freeze: true, ...(t.kind === "clip" ? { duration: 1 } : {}) } } })
 }
 const alike = (j: Json) => { const { id: _i, start: _s, end: _e, clip: _c, track: _t, enter: _n, exit: _x, in: _f, link: _l, duration: _d, transition: _r, fadeIn: _a, fadeOut: _b, fadeInCurve: _g, fadeOutCurve: _h, ...rest } = j; return JSON.stringify(keyed(rest, () => 0)) }
 /** Whether two things are one that was cut: the file goes on from one to the next. */

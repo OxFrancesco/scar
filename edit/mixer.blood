@@ -67,15 +67,17 @@ fn lanes(said: Vec<str>, spans: Vec<(u64, u64)>, letter: str, first: u64, stacke
     }
     o
 }
-/// The number behind a track's letter, or nothing when it's no such track.
-fn lane_number(id: str, letter: str) -> Option<u64> { if !id.starts_with(letter) || id.len() < 2 { return .None }; try { .Some(std.num.parse_u64("${id[1..id.len()]}")?) } catch { _ => .None } }
+/// The number behind a track's letter, or nothing when it's no such track. Every track has one way to be written, so A01 is none.
+fn lane_number(id: str, letter: str) -> Option<u64> { if !id.starts_with(letter) || id.len() < 2 || id.len() > 7 || id[1..2] == "0" && id.len() > 2 { return .None }; try { .Some(std.num.parse_u64("${id[1..id.len()]}")?) } catch { _ => .None } }
 
+/// Whether a timeline may name this track. 999 are plenty, and leave room to find free ones above.
+fn is_lane(id: str, letter: str, first: u64) -> bool { let n = lane_number(id, letter) ?? 0; n >= first && n <= 999 }
 /// Puts every sound on its track, and reads how each of those is set. The clips' own sound comes first, then the video layers' from V2 up, then A1 and up.
 fn Desk.mixer(mut d: Desk, mut t: Timeline, v: std.json.Value) {
     let layers = [text(nth(v, "layers", i), "track") for i in 0..many(v, "layers")]
     let sounds = [text(nth(v, "audio", i), "track") for i in 0..many(v, "audio")]
-    for i in 0..layers.len() { if layers[i] != "" && (lane_number(layers[i], "V") ?? 0) < 2 { d.bad("layers[$i].track", "layers[$i].track is \"${layers[i]}\" but takes V2, V3 and so on"); layers[i] = "" } }
-    for i in 0..sounds.len() { if sounds[i] != "" && lane_number(sounds[i], "A") is .None { d.bad("audio[$i].track", "audio[$i].track is \"${sounds[i]}\" but takes A1, A2 and so on"); sounds[i] = "" } }
+    for i in 0..layers.len() { if layers[i] != "" && !is_lane(layers[i], "V", 2) { d.bad("layers[$i].track", "layers[$i].track is \"${layers[i]}\" but takes V2, V3 and so on"); layers[i] = "" } }
+    for i in 0..sounds.len() { if sounds[i] != "" && !is_lane(sounds[i], "A", 1) { d.bad("audio[$i].track", "audio[$i].track is \"${sounds[i]}\" but takes A1, A2 and so on"); sounds[i] = "" } }
     let ids: Vec<str> = ["clips"]
     let numbers: Vec<u64> = []
     // With a mistake among them, the lists don't match, and nothing is rendered either way.
@@ -106,7 +108,7 @@ fn Desk.mixer(mut d: Desk, mut t: Timeline, v: std.json.Value) {
         let path = "tracks[$i]"
         if seen.contains(id) { d.bad("$path.id", "$path.id is \"$id\", which another one has already") }
         seen.push(id.clone())
-        if id != "clips" && id != "main" && lane_number(id, "V") is .None && lane_number(id, "A") is .None { d.bad("$path.id", "$path.id is \"$id\" but takes clips, V2 and up, A1 and up, or main"); continue }
+        if id != "clips" && id != "main" && !is_lane(id, "V", 1) && !is_lane(id, "A", 1) { d.bad("$path.id", "$path.id is \"$id\" but takes clips, V2 and up, A1 and up, or main"); continue }
         if has(q, "limiter") && id != "main" { d.bad("$path.limiter", "$path.limiter is only for the track main") }
         let n = d.strip(q, path)
         for k in 0..ids.len() { if ids[k] == id { strips[k] = n.clone(); if flag(q, "solo") && id != "main" { alone = true } } }

@@ -24,8 +24,9 @@ fn Core.lay_pose(mut c: Core, clip: bool, item: u64, n: u64) {
             if x.place != item || n < x.first || n >= x.first + x.frames || o.len() > 0 { continue }
             let w = s.t.wholes[item]
             let t = (n - x.first).to_f64() / fps
-            // Keys count as if nothing were struck.
-            o = s.posed(x.shot, x.file, x.shot.box, t, (x.from - w.from) / w.speed + t, (w.to - w.from) / w.speed, Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 })
+            // Keys count as if nothing were struck. A picture that stands still lasts as long as its clip.
+            let (own, long) = if w.speed > 0.0 { ((x.from - w.from) / w.speed + t, (w.to - w.from) / w.speed) } else { (t, x.len) }
+            o = s.posed(x.shot, x.file, x.shot.box, t, own, long, Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 })
         }
     } else if item < s.t.layers.len() {
         let l = s.t.layers[item]

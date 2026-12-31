@@ -138,8 +138,11 @@ pub fn Grading.notes(g: Grading, at: Place) -> Vec<f64> {
 struct Smooth { p: Vec<[f64; 2]>, m: Vec<f64> }
 /// `around` is where it starts over, 360 for hues, or 0.
 fn Smooth.of(points: Vec<[f64; 2]>, around: f64) -> Smooth {
-    let a = points.clone()
-    a.sort_by { p, q => if p[0] < q[0] { .Less } else if p[0] > q[0] { .Greater } else { .Equal } }
+    let all = points.clone()
+    all.sort_by { p, q => if p[0] < q[0] { .Less } else if p[0] > q[0] { .Greater } else { .Equal } }
+    // Of two at the same place the first counts.
+    let a: Vec<[f64; 2]> = []
+    for q in all { if a.len() == 0 || q[0] > a[a.len() - 1][0] + 1.0e-6 { a.push(q) } }
     let p: Vec<[f64; 2]> = []
     if around > 0.0 && a.len() > 0 { for q in a { p.push([q[0] - around, q[1]]) } }
     for q in a { if p.len() == 0 || q[0] > p[p.len() - 1][0] + 1.0e-6 { p.push(q) } }
