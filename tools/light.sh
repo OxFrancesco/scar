@@ -2,7 +2,7 @@
 # light.sh VIDEO OUT [KEEP...]: a smaller copy of a video that the browser editor shows while somebody edits, because 4K takes a browser long to decode. The
 # short side has 1080 pixels at most, every picture keeps its moment, and there's a whole picture every 4, so jumps are quick. Exports never read it.
 # Copies are kept in OUT's folder, SCAR_LIGHT_SIZE megabytes of them at most (10000), and the ones used longest ago go first,
-# but never those in KEEP. OUT is a whole path that ends in 32 hexadecimal digits and -1.mp4. Nothing with another name is ever deleted.
+# but never those in KEEP, which go by their names, since a folder can have several. OUT is a whole path that ends in 32 hexadecimal digits and -1.mp4. Nothing with another name is ever deleted.
 set -euo pipefail
 die() { echo "scar: $*" >&2; exit 1; }
 in=${1:?which video?}; out=${2:?where to?}; shift 2; most=${SCAR_LIGHT_SIZE:-10000}
@@ -15,7 +15,7 @@ q() { ffprobe -v error -select_streams v:0 -show_entries "stream=$1" -of default
 # 3 MB a second at most, and with little grain far less. The disk keeps 5 GB for everybody else.
 seconds=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$in" | cut -d. -f1); [[ $seconds =~ ^[0-9]+$ ]] || seconds=600; need=$((seconds * 3 + 50))
 [ "$need" -le "$most" ] || die "a copy of this video would take $need MB, and $most are for all of them"
-all=0; old=(); while IFS=$'\t' read -r -d '' _ size name; do [[ $name =~ $ours ]] || continue; all=$((all + size / 1000000 + 1)); keep=; for x in "$@"; do [ "$x" != "$dir/$name" ] || keep=1; done; [ -n "$keep" ] || old+=("$size" "$name"); done < <(find "$dir" -maxdepth 1 -type f -name '*.mp4' -printf '%T@\t%s\t%f\0' | sort -zn)
+all=0; old=(); while IFS=$'\t' read -r -d '' _ size name; do [[ $name =~ $ours ]] || continue; all=$((all + size / 1000000 + 1)); keep=; for x in "$@"; do [ "${x##*/}" != "$name" ] || keep=1; done; [ -n "$keep" ] || old+=("$size" "$name"); done < <(find "$dir" -maxdepth 1 -type f -name '*.mp4' -printf '%T@\t%s\t%f\0' | sort -zn)
 gone=(); for ((i = 0; i < ${#old[@]} && all + need > most; i += 2)); do all=$((all - old[i] / 1000000 - 1)); gone+=("$dir/${old[i + 1]}"); done
 [ "$((all + need))" -le "$most" ] || die "the copies in use leave no room for another"
 [ ${#gone[@]} = 0 ] || rm -f -- "${gone[@]}"

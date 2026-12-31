@@ -127,8 +127,8 @@ const near = async (v: Video, t: number) => {
 // ---- playing
 
 /** One stretch of one file: a piece of a clip, or a video that lies over it. */
-interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; readonly playing: Playing; /** What it reads. */ readonly eye: Source; shown: VideoFrame | undefined; next: VideoFrame | undefined; /** The last picture that went to the graphics chip ahead of time. */ sent: number; failed: boolean }
-type Stretch = Omit<Lane, "playing" | "eye" | "shown" | "next" | "sent" | "failed">
+interface Lane { readonly id: string; readonly file: string; readonly from: number; readonly start: number; readonly end: number; readonly rate: number; readonly playing: Playing; /** What it reads. */ readonly eye: Source; /** What `shown` was read from, which is something else for a moment when the copy went away. */ seen: Source; /** Whether its first picture came. */ began: boolean; shown: VideoFrame | undefined; next: VideoFrame | undefined; /** The last picture that went to the graphics chip ahead of time. */ sent: number; failed: boolean }
+type Stretch = Omit<Lane, "playing" | "eye" | "seen" | "began" | "shown" | "next" | "sent" | "failed">
 /** Seconds before it's needed that the next decoder starts. A jump to the last picture of a long group takes the longest. */
 const READY = 3
 
@@ -149,16 +149,19 @@ class Player {
   constructor(private readonly core: Core, private readonly draw: Draw, private readonly from: number) { this.all = stretches(core) }
   private lane(s: Stretch, t: number) {
     const v = files.get(s.file); if (v?.kind !== "video") return undefined
-    const e = eye(v), l: Lane = { ...s, playing: e.play(Math.max(0, t)), eye: e, shown: undefined, next: undefined, sent: -1, failed: false }; this.lanes.set(s.id, l)
+    const e = eye(v), l: Lane = { ...s, playing: e.play(Math.max(0, t)), eye: e, seen: e, began: false, shown: undefined, next: undefined, sent: -1, failed: false }; this.lanes.set(s.id, l)
     return l
   }
   /** Goes on with the video itself where its copy can't be read any more. */
   private async instead(l: Lane) {
     const v = files.get(l.file); if (this.stopped || v?.kind !== "video" || l.eye === v.source || this.lanes.get(l.id) !== l) return false
-    dim(v, l.eye); this.end(l); const next = this.lane(l, l.from + Math.max(0, this.now() - l.start) * l.rate); if (next) await this.start(next)
+    // The last picture stays until the video's own is there.
+    const { shown, seen } = l; l.shown = undefined; dim(v, l.eye); this.end(l)
+    const next = this.lane(l, l.from + Math.max(0, this.now() - l.start) * l.rate); if (!next) { drop(shown); return true }
+    next.shown = shown; next.seen = seen; await this.start(next)
     return true
   }
-  private async start(l: Lane): Promise<void> { try { const f = await l.playing.first(); if (this.lanes.get(l.id) === l) l.shown = f; else drop(f) } catch (e) { if (await this.instead(l)) return; l.failed = true; if (!this.stopped) tell({ trouble: e instanceof Error ? e.message : String(e) }) } }
+  private async start(l: Lane): Promise<void> { try { const f = await l.playing.first(); if (this.lanes.get(l.id) === l) { drop(l.shown); l.shown = f; l.seen = l.eye; l.began = true } else drop(f) } catch (e) { if (await this.instead(l)) return; l.failed = true; if (!this.stopped) tell({ trouble: e instanceof Error ? e.message : String(e) }) } }
   private end(l: Lane) { this.lanes.delete(l.id); drop(l.shown); drop(l.next); l.playing.close() }
   /** Decodes the first pictures. Sound starts after this. */
   async ready() { const now = this.from; await Promise.all(this.all.filter((s) => now >= s.start && now < s.end).map((s) => { const l = this.lane(s, s.from + (now - s.start) * s.rate); return l && this.start(l) })) }
@@ -177,13 +180,13 @@ class Player {
     for (const s of Draw.sources(list)) {
       const l = laneFor(this.lanes.values(), nameOf(c, s.file), s.t, now); if (!l) continue
       const us = s.t * 1e6 + 100
-      while (l.shown && (l.next ??= l.playing.take(us / 1e6)) && l.next.timestamp <= us) { drop(l.shown); l.shown = l.next; l.next = undefined }
+      while (l.shown && l.began && (l.next ??= l.playing.take(us / 1e6)) && l.next.timestamp <= us) { drop(l.shown); l.shown = l.next; l.next = undefined }
       if (!l.shown || !l.playing.ended() && us - l.shown.timestamp - (l.shown.duration ?? 33e3) > 2000) late = true
     }
     if (late) this.late++
     // The graphics chip is still at an earlier frame. The decoders went on, so the next one is on time.
     if (this.draw.behind) return void this.late++
-    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown, l.eye) : undefined })
+    this.draw.draw(list, (file, t) => { const h = files.get(nameOf(c, file)); if (h?.kind === "picture") return photoOf(h); const l = laneFor(this.lanes.values(), nameOf(c, file), t, now); return h?.kind === "video" && l?.shown ? pictureOf(h, l.shown, l.seen) : undefined })
     this.shown++; this.ahead(now)
   }
   /** Sends the pictures that come next to the graphics chip, while there's nothing to draw. Then a picture is there when its moment comes, and a slow one
@@ -191,7 +194,7 @@ class Player {
   private ahead(now: number) {
     if (this.draw.behind) return
     for (const l of this.lanes.values()) {
-      if (!l.shown) continue
+      if (!l.shown || !l.began) continue
       // A clip that starts soon shows its first picture.
       const f = now < l.start ? l.shown : l.next ??= l.playing.take(l.from + (now - l.start) * l.rate), h = files.get(l.file), i = this.core.answer!.files.indexOf(l.file)
       if (!f || l.sent === f.timestamp || h?.kind !== "video" || i < 0) continue
@@ -325,7 +328,11 @@ const { tell } = answer<StageCalls>({
   sides: async ({ a, b, width }, signal) => {
     const one = async (s: { file: string; t: number } | null, side: "a" | "b") => {
       const v = s && files.get(s.file); if (!s || v?.kind !== "video") return null
-      const read = async (): Promise<{ f: VideoFrame; from: Source }> => { const from = eye(v); try { return { f: await (v.pair[side] ??= from.single()).at(Math.max(0, s.t), signal), from } } catch (e) { if (signal.aborted || from === v.source) throw e; dim(v, from); return read() } }
+      const read = async (): Promise<{ f: VideoFrame; from: Source }> => {
+        const from = eye(v), own = v.pair[side] ??= from.single()
+        // `rest` can close it in the middle, and then nothing is wrong with the copy.
+        try { return { f: await own.at(Math.max(0, s.t), signal), from } } catch (e) { if (signal.aborted) throw e; if (v.pair[side] !== own) return read(); if (from === v.source) throw e; dim(v, from); return read() }
+      }
       const { f, from } = await read(), { rotation: r, width: w, height: h } = from.facts, k = Math.min(1, width / w), c = new OffscreenCanvas(Math.round(w * k), Math.round(h * k)), g = c.getContext("2d")!
       g.translate(c.width / 2, c.height / 2); g.rotate(r * Math.PI / 180); const [x, y] = r % 180 ? [c.height, c.width] : [c.width, c.height]; g.drawImage(f, -x / 2, -y / 2, x, y); drop(f)
       return c.transferToImageBitmap()

@@ -226,7 +226,7 @@ static void *follow(void *x) {
   pthread_mutex_lock(&lock); j->code = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code); j->state = j->stopped ? 3 : 2; j->pid = 0; pthread_mutex_unlock(&lock);
   return NULL;
 }
-// Starts a program with these words, a line each. Gives its number, or -1. With `whole`, stopping it stops everything it started too. A render isn't stopped
+// Starts a program with these words, a zero behind each. Gives its number, or -1. With `whole`, stopping it stops everything it started too. A render isn't stopped
 // like that: it leaves somebody behind who tidies up.
 int32_t edit_run(const uint8_t *words, size_t n, int32_t whole) {
   // The words have a zero behind each, the one thing a file's name can't hold.

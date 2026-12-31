@@ -4,7 +4,7 @@
 // odd names lead nowhere else. ONLY=plain,gone runs some of the parts, so several can run at once: plain turned uneven little export broken room halfway hdr
 // gone cut names.
 import { execFileSync, spawn } from "node:child_process"
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 const root = realpathSync(new URL("../../..", import.meta.url)), { chromium } = createRequire(`${root}/web/prove/`)("playwright-core"), scar = `${root}/edit/scar`, dist = realpathSync(process.argv[2])
@@ -50,7 +50,10 @@ try {
     for (const x of [0.4, 2.9, 1.37, 3.71, 2.03]) { const v = await s.jump(x, 2500); if (v[0]?.w === 1920) first++; if (v.length > 1 && v.at(-1).w > 1920) sharp++; if (v.length > 1 && v.every((q) => q.at === v[0].at)) same++; said.push(v.map((q) => `${q.w}@${q.at}`).join(">")) }
     ok(`${name}: the copy comes first, the video itself at rest, and both have the same moment`, first === 5 && sharp === 5 && same === 5, first + sharp + same === 15 ? "" : said.join(" "))
     // The copy's picture, taken in the moment before the video's own comes in, against that one.
-    await s.t.evaluate(() => { window.scar({ seek: 1.1 }) }); await wait(240); const a = `${shots}/light-${name}-copy.png`, b = `${shots}/light-${name}-video.png`; await s.t.screenshot({ path: a }); const early = await s.seen(); await wait(2500); await s.t.screenshot({ path: b })
+    // On a busy computer the screenshot can come too late for the copy. Then another moment has to do.
+    const a = `${shots}/light-${name}-copy.png`, b = `${shots}/light-${name}-video.png`; let early = []
+    for (const x of [1.1, 2.6, 0.7, 3.3, 1.8]) { await s.seen(); await s.t.evaluate((x) => { window.scar({ seek: x }) }, x); await wait(200); await s.t.screenshot({ path: a }); early = await s.seen(); await wait(2500); if (early.length && early.every((q) => q.w === 1920)) break }
+    await s.t.screenshot({ path: b })
     const d = apart(pixels(a), pixels(b)); ok(`${name}: they look the same`, d < 4 && early.every((q) => q.w === 1920), `${d.toFixed(2)} of 255 apart`)
     await s.seen(); await s.t.getByRole("button", { name: /^play$/i }).click(); await wait(1500); await s.t.getByRole("button", { name: /^(pause|stop)$/i }).click(); const v = await s.seen(); ok(`${name}: playing reads the copy alone`, v.length > 2 && v.slice(0, -1).every((q) => q.w === 1920), `${v.length} pictures`)
     ok(`${name}: no errors in the page`, !s.wrong.length, s.wrong.join(" ")); await s.end()
@@ -63,6 +66,9 @@ try {
   if (part("broken")) { await copyOf(film("plain")); for (const f of made()) writeFileSync(`${copies}/${f}`, readFileSync(`${copies}/${f}`).subarray(0, 5000)); const s = await open(`${dir}/plain.json`); await wait(3000); const v = await s.jump(2, 2500); ok("a broken copy leaves the video", v.length > 0 && v.every((q) => q.w === 3840) && !s.wrong.length, s.wrong.join(" ")); await s.end() }
   // No room for one.
   if (part("room")) { film("plain"); rmSync(copies, { recursive: true, force: true }); env.SCAR_LIGHT_SIZE = "10"; const s = await open(`${dir}/plain.json`); await wait(3000); const v = await s.jump(2, 2500); ok("no room for a copy leaves the video", made().length === 0 && v.length > 0 && v.every((q) => q.w === 3840)); await s.end(); delete env.SCAR_LIGHT_SIZE }
+  // Making room: those in use stay, also when the folder is reached through a link, and so does everything with another name.
+  if (part("room")) { const real = `${work}/real/light`, link = `${work}/link`, id = (k) => `${String(k).repeat(32)}-1.mp4`; mkdirSync(real, { recursive: true }); symlinkSync(`${work}/real`, link); for (const k of [1, 2]) { writeFileSync(`${real}/${id(k)}`, Buffer.alloc(40e6)); utimesSync(`${real}/${id(k)}`, k, k) } writeFileSync(`${real}/holiday.mp4`, "mine")
+    execFileSync("bash", [`${root}/tools/light.sh`, `${dir}/plain.mp4`, `${link}/light/${id(3)}`, `${real}/${id(1)}`], { env: { ...env, SCAR_LIGHT_SIZE: "120" } }); ok("making room keeps what's in use", readdirSync(real).filter((f) => f !== ".lock").sort().join() === [id(1), id(3), "holiday.mp4"].join(), readdirSync(real).join(" ")) }
   // Ended while a copy is being made.
   if (part("halfway")) { rmSync(copies, { recursive: true, force: true }); ff("-stream_loop", "20", "-i", `${dir}/plain.mp4`, "-c", "copy", `${dir}/long.mp4`); const s = await open(film("long")), began = await until(() => existsSync(copies) && readdirSync(copies).some((f) => f.startsWith(".part")), 15000); await s.end(); await wait(700)
     const left = readdirSync(copies).filter((f) => f !== ".lock"); let on = ""; try { on = execFileSync("pgrep", ["-f", copies], { encoding: "utf8" }).trim() } catch { /* none */ } ok("nothing stays behind when the editor ends halfway", began && !left.length && !on, `${left.join(" ")} ${on}`) }
