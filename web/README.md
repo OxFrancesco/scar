@@ -107,7 +107,7 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 
 ### The export by several hands
 
-`web/media/src/deliver.ts` writes what the page exports. It cuts the film into stretches, and helpers, each another one of `stage.js`, decode, draw and encode a stretch by themselves. It joins what comes back in order, copies what can be copied, and mixes the sound beside it. Two helpers keep a video chip busy, up to six work where the processor encodes, and one where it has to draw too, because there all of them wait for the same one. `Packed` in `web/draw/packed.ts` hands an encoder without a chip light and colour as it wants them. An MP4 goes on after a stop. `write.ts` stays for the proofs. `node web/app/tools/speed-export.mjs DIST` measures it.
+`web/media/src/deliver.ts` writes what the page exports. It cuts the film into stretches, and helpers, each another one of `stage.js`, decode, draw and encode a stretch by themselves. It joins what comes back in order, copies what can be copied, and mixes the sound beside it. Two helpers keep a video chip busy, up to six work where the processor encodes, and where it has to draw too, the writer does it all itself, because several would wait for the same graphics. `slowUploads` in `web/draw/uploads.ts` tries with one picture whether pictures get to the graphics side sooner plane by plane. An MP4 goes on after a stop. `write.ts` stays for the proofs. `node web/app/tools/speed-export.mjs DIST` measures it.
 
 ### Smaller copies without a computer behind the page
 
