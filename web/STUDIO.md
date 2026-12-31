@@ -1,38 +1,62 @@
-# The studio: a cutting room in the browser
+# Studio guide
 
-The goal is an editor with the reach of DaVinci Resolve, on the web. Several people build it at once, each with files of their own. This is what they share.
+How the browser editor's pages, slots, commands, draw pipeline, and tests fit together.
 
-## What has to hold
+## Architecture and invariants
 
-- **One film, two engines.** The page draws with WebGL2 (`web/draw`) and mixes sound in a worker. `scar render` draws with Blood (`scar/`, `edit/draw.blood`) and mixes in `edit/sound.blood`. Both read the same timeline through the same core (`edit/*.blood`, compiled to WebAssembly by `web/core/build.sh`). A setting counts as done when it's in the schema, looks or sounds the same in both, and both exports have it. Work out numbers once, in Blood, and hand the result to the page (a colour table, a matrix, filter coefficients), rather than writing the same sums twice.
-- **It works in a plain browser** without `scar edit`, exports included.
-- **Old timelines stay as they are.** Settings are optional, and a film without them renders bit for bit as before. The render cache has to notice every new setting.
-- **Smooth.** What a hand turns follows at 60 pictures a second in Full HD. Nothing on the page's thread takes longer than 8 ms.
-- **Every change is one undo**, through `Desk` (`begin`, `live`, `commit`, or `edit`).
-- **Quiet design.** Load the design-system skill and use the tokens in `ttheme.tokens.css` and the controls in `pages/kit.ts`. No slogans, counts, badges, explaining footers or labels that say what's plain to see. Dark and light. Names in the page are plain English.
+- **One timeline, two engines.** The browser draws frames in WebGL2 (`web/draw/`) and mixes audio in an AudioWorklet (`web/app/src/stage/speaker.ts`) backed by `mixer.wasm`. `scar render` draws in Blood (`scar/`, `edit/draw.blood`) and mixes in `edit/sound.blood` and `scar/mixer.blood`. Both read the same JSON timeline through `edit/*.blood`, which `web/core/build.sh` compiles to WebAssembly. Compute tables, matrices, and filter coefficients once in Blood and pass them to the browser rather than duplicating the math in TypeScript.
+- **Standalone browser support.** Every page, preview, and export works in a plain browser without `scar edit`.
+- **Backward compatibility and cache invalidation.** New timeline fields are optional so existing timelines render bit for bit as before. Every new visual or audio field must invalidate the render cache.
+- **Frame budget.** Interactive edits target 60 fps in Full HD, keeping main-thread work under 8 ms per frame.
+- **Single-undo edits.** Every user change goes through `Desk` (`edit`, or `begin`, `live`, and `commit` while dragging) so it collapses into one undo step.
+- **Design tokens.** UI components use the tokens in `web/app/src/ui/ttheme.tokens.css` and shared controls in `web/app/src/pages/kit.ts` in both light and dark modes.
 
-- **Resolve's keys, one to one.** `pages/commands.ts` has DaVinci Resolve's own default shortcuts. A page says what it can do with `command(id, run)` and never listens for keys itself. When a key isn't right or is missing, look it up in Blackmagic's manual, which lies on the cloud machine as text (`~/manual/m.txt`), and correct the table there. What a key does has to be what Resolve does with it, also in the details, such as whether a gap stays. Buttons show their key in their title with `written(id)`.
+## Pages and slots
 
-## Where things go
+`web/app/src/pages/room.ts` defines the page contract:
 
-`web/app/src/pages/` has a folder for each page of the studio. `room.ts` says what a page is and gets, `kit.ts` has the controls. The Edit page's inspector is a list of parts (`edit/parts/index.ts`), and its left side a list of tabs (`edit/tabs/index.ts`). New Blood goes in a file of its own, with as few lines as possible in `schema.blood`, `timeline.blood`, `draw.blood` and `core.blood`. The same for `web/draw/draw.ts` and `shaders.ts`.
+- `Page`: `{ id, name, left?, source?, side?, below? }` where `id` is `"edit" | "colour" | "sound" | "deliver"`.
+- `Fill`: `(room: Room, node: HTMLElement) => () => void`. A slot mounts into `node`, subscribes to `room.desk.on`, and returns a teardown function.
+- `Room`: bundles `desk`, the `pictures` and `ears` worker clients, `pool`, `smalls`, `queue`, `can`, `table` (for importing `.cube` LUTs), `go` (page switch), `bring`, `say`, `keep`, and `order`.
 
-| Who | Pages and files of their own | Settings in the timeline | Numbers in the draw list (`web/core/core.blood`) |
+`web/app/src/pages/index.ts` registers the four pages in order: `Edit`, `Colour`, `Sound`, and `Deliver`. `web/app/src/ui/App.ts` mounts a page's slots around the viewer on wide screens. Omitting `left`, `source`, or `side` gives that space to the viewer. Omitting `below` keeps the shared Edit timeline in place. On smaller screens, `App.ts` renders only the `Edit` page.
+
+- **Edit** (`web/app/src/pages/edit/index.ts`): `left` renders a tab strip from `pages/edit/tabs/index.ts` (`Media`, `Effects`, `Titles`, plus `Text` when the timeline has a transcript). `source` mounts the source viewer (`pages/edit/source.ts`). `side` mounts every inspector section in `pages/edit/parts/index.ts` (`titles`, `letters`, `transition`, `key`, `effects`, `transform`, `keys`, `sound`), and each section hides itself when it does not apply to the current selection. `below` is omitted so the multi-track timeline stays mounted.
+- **Colour** (`web/app/src/pages/colour/index.ts`): `left` holds `Stills` and `Looks` tabs (`gallery.ts`), `side` holds the node graph (`nodes.ts`), and `below` holds the clip strip, wheels, curves, qualifier, windows, and scopes.
+- **Sound** (`web/app/src/pages/sound/index.ts`): `side` holds the loudness meter (`loud.ts`), and `below` holds the track lanes (`lanes.ts`), recording controls (`record.ts`), mixer strips (`strips.ts`), and floating EQ and dynamics window (`window.ts`).
+- **Deliver** (`web/app/src/pages/deliver/index.ts`): `left` holds presets and export settings (`settings.ts`), and `side` holds the render queue (`list.ts`).
+
+## Commands and shortcuts
+
+`web/app/src/pages/commands.ts` defines every keyboard shortcut in `KEYS`, matching DaVinci Resolve's default bindings.
+
+- Pages and components register handlers with `command(id, run)` and do not attach their own keydown listeners. The most recently registered handler runs first; returning `false` passes the command to the previous handler.
+- Entries with `on` apply only on the listed pages. Entries with `browser: true` are shortcuts browsers reserve in normal tabs, so they work in installed app windows or from menus and the shortcut list.
+- `written(id)` formats a shortcut for tooltips using the host OS modifier labels.
+- `listen(page)` runs while a studio page is open and ignores keystrokes inside text inputs. `web/app/src/page/keys.ts` renders the searchable shortcut dialog opened with `Ctrl+Alt+K` (`Cmd+Option+K` on macOS).
+
+## Code layout and draw-list opcodes
+
+Keep new Blood code in its own file under `edit/` and limit changes in `edit/schema.blood`, `edit/timeline.blood`, `edit/draw.blood`, `web/core/core.blood`, `web/draw/draw.ts`, and `web/draw/shaders.ts`.
+
+`web/core/core.blood` emits flat numeric draw lists consumed by `web/draw/draw.ts` (constants exported from `web/core/core.ts` and `web/draw/effects.ts`): base draw operations use opcodes `1` to `12`, grading uses `20` (`GRADE`), motion uses `25` (`CUT`) and `26` (`SMEAR`), and effects use `30` (`FX`), `31` (`KEYED`), and `32` (`AS_BELOW`).
+
+| Area | Files | Timeline fields | Draw opcodes |
 |---|---|---|---|
-| colour | `pages/colour/`, `edit/grade.blood`, `web/draw/grade.ts`, scopes | `grade` on clips, image and video layers | 20 to 24 |
-| motion | `edit/parts/transform.ts`, `edit/parts/keys.ts`, handles on the picture, `edit/motion.blood` | `move` with keys, `blend`, `mask`, `flip` | 25 to 29 |
-| effects | `edit/parts/effects.ts`, `edit/tabs/effects.ts`, `edit/tabs/titles.ts`, `edit/effects.blood`, `web/draw/effects.ts` | `effects` list, `key` for green screens | 30 to 39 |
-| timeline | `web/app/src/page/` with `cut.ts` (what cuts do), `cutter.ts` (`desk.cutter`), `tracks.ts` (the timeline), `keys.ts` (what the keys do), `asks.ts`, and `timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`; `pages/commands.ts` | `track`, `tracks` (name, lock, hide), `markers`, `off`, `link`, `freeze`, `speed` of sounds | none |
-| sound | `pages/sound/`, `edit/parts/sound.ts`, `edit/mixer.blood`, the sound worker | `tracks` (volume, pan, mute, solo), `eq`, `compressor`, `gate`, volume keys | none |
-| media | `edit/tabs/media.ts`, `pages/deliver/`, `services/Export.ts`, `web/media/src/write.ts`, smaller copies in a plain browser | `bins` | none |
+| Colour | `web/app/src/pages/colour/`, `edit/grade.blood`, `web/draw/grade.ts` | `grade` on clips, image and video layers, and adjustment layers | `20` (`GRADE`) |
+| Motion | `web/app/src/pages/edit/parts/transform.ts`, `parts/keys.ts`, `web/app/src/pages/edit/handles.ts`, `edit/motion.blood` | `move`, `blend`, `mask`, `flip` | `25` (`CUT`), `26` (`SMEAR`) |
+| Effects | `web/app/src/pages/edit/parts/effects.ts`, `parts/key.ts`, `tabs/effects.ts`, `tabs/titles.ts`, `edit/effects.blood`, `web/draw/effects.ts` | `effects`, `key` | `30` (`FX`), `31` (`KEYED`), `32` (`AS_BELOW`) |
+| Timeline | `web/app/src/page/` (`cut.ts`, `cutter.ts`, `tracks.ts`, `keys.ts`, `asks.ts`, `timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`), `web/app/src/pages/commands.ts` | `track`, `tracks` (`name`, `lock`, `hide`), `markers`, `off`, `link`, `freeze`, audio `speed` | none |
+| Sound | `web/app/src/pages/sound/`, `web/app/src/pages/edit/parts/sound.ts`, `edit/mixer.blood`, `scar/mixer.blood`, `web/app/src/stage/speaker.ts`, `web/app/src/stage/sounds.ts` | `tracks` (`volume`, `pan`, `mute`, `solo`, `eq`, `gate`, `deesser`, `compressor`, `limiter`), `pan`, `levels`, `pitch`, `denoise`, `fadeInCurve`, `fadeOutCurve` | none |
+| Media | `web/app/src/pages/edit/tabs/media.ts`, `web/app/src/pages/deliver/`, `web/app/src/services/Export.ts`, `web/app/src/services/Lighter.ts`, `web/app/src/services/Bundle.ts`, `web/media/src/deliver.ts`, `web/media/src/write.ts` | `bins` | none |
 
-Somebody else's file may be changed when there's no other way, by a few lines, and is named in the report.
+## Building and testing
 
-## Building and trying
+`web/core/build.sh` requires x86-64 Linux because it downloads the x86-64 `wasi-sdk`. On another architecture or OS, run the builds on an x86-64 Linux machine.
 
-The laptop is small and has an ARM processor, and the core builds on x86 only. So everything that builds, renders or opens a browser runs on the cloud machine: `scar-box NAME 'commands'` copies this worktree there and runs them (see the script). `scar-box NAME --get out/shots/x.png DIR` brings files back.
-
-- `web/core/build.sh --no-html` and `web/core/build.sh` after a change in Blood that the page needs.
-- `bash web/prove/films/studio.sh out/film out/clips` makes a film to try things on, and `node web/app/tools/pages.mjs out/film/film.json out/shots` takes pictures of the pages. Import `studio` from it for a test of your own, `web/app/tools/try-NAME.mjs`, which works in the real page as a person would and compares the page's picture or sound with `scar still` or `scar render`.
-- `out/prove` has footage for `cd web/prove && bun pc.ts ../../out/prove ../../out/shots`.
-- `blood test scar`, `web/prove/pc.ts`, `bench/cache/check.py` and `edit/prove/run.sh` have to pass still.
+- Rebuild WebAssembly after Blood changes: `./web/core/build.sh --no-html` (produces `web/build/core-small.wasm` and `web/build/mixer.wasm`) and `./web/core/build.sh` (produces `web/build/core.wasm` and `web/build/mixer.wasm`).
+- Build the browser app: `cd web/app && bun install && bun run build` (use `bun build.ts --dev` to expose `window.scar` for tools that inspect state).
+- Generate sample footage and a studio test timeline: `bash bench/clips.sh out/clips` and `bash web/prove/films/studio.sh out/film out/clips`.
+- Capture screenshots of all four pages: `node web/app/tools/pages.mjs out/film/film.json out/shots`.
+- End-to-end browser tests live in `web/app/tools/try-*.mjs` (`try-colour.mjs`, `try-effects.mjs`, `try-keys.mjs`, `try-media.mjs`, `try-motion.mjs`, `try-sound.mjs`, `try-timeline.mjs`, `try-undo.mjs`). They import `studio` from `web/app/tools/pages.mjs`, drive the real UI, and compare output frames or audio against `scar still` and `scar render`.
+- Core and server proofs: `cd web/prove && bun pc.ts ../../out/prove ../../out/shots` (requires footage from `web/prove/footage.sh`), `python3 edit/prove/odd.py edit/scar out/prove`, `blood test scar`, `bench/cache/check.py`, `edit/prove/run.sh`, `edit/prove/desk.py`, `edit/prove/desk_cache.py`, and `web/prove/films/effects-check.py`.
