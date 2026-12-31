@@ -8,5 +8,5 @@ import { titles } from "./titles.ts"
 import { transform } from "./transform.ts"
 import { transition } from "./transition.ts"
 
-/** The parts of the inspector, from top to bottom. Each has a file here. */
-export const PARTS: ReadonlyArray<Fill> = [titles, letters, transform, keys, transition, sound, key, effects]
+/** The parts of the inspector, from top to bottom. Each has a file here. What somebody added comes before what every clip has, so it's in sight right away. */
+export const PARTS: ReadonlyArray<Fill> = [titles, letters, transition, key, effects, transform, keys, sound]
