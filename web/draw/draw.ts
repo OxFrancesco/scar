@@ -1,5 +1,6 @@
 // Draws a frame's list from the core with WebGL2. It keeps textures of what's drawn often and gives back what hasn't been used for a while.
 import { BLUR, CLEAR, CLOSE, type Core, DRAWING, HTML, JOIN, LOOK, OPEN, RECT, SOURCE, STAMP, TONE } from "../core/core"
+import { AS_BELOW, FX, type Pen, touch } from "./effects"
 import * as shaders from "./shaders"
 
 /** Planes as a decoder gives them: light, then two colours at half size, or both in one plane. */
@@ -358,6 +359,7 @@ export class Draw {
       else if (kind === CLOSE && top > 0) { stack.pop(); this.lay({ kind: 2, textures: [t.texture], bytes: 0, used: 0, key: "" }, undefined, [0, 0, w, h], l, a, stack[top - 1]!, [w, h]); this.give(t) }
       else if (kind === JOIN && top > 0) { stack.pop(); stack[top - 1] = this.join(stack[top - 1]!, t, l[a]!, l[a + 1]!, l[a + 2]!, l[a + 3]!) }
       else if (kind === BLUR) stack[top] = this.blur(t, l[a]!)
+      else if (kind! >= FX && kind! <= AS_BELOW) stack[top] = touch(this as unknown as Pen, l, i, t, stack[top - 1])
       else if (kind === TONE) {
         const o = this.take(w, h, t.open), b = box(l, a + 12)
         this.bind(t.texture)

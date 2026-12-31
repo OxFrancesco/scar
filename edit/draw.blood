@@ -534,11 +534,11 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
     // Counted in whole frames from the clip's first one, so moving a clip changes none of its numbers and a cache knows its pictures again.
     let t = (n - c.first).to_f64() / fps
     f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
-    if c.file is .Some(k) {
-        let at = s.moment(n - c.first, c.from, c.to, c.speed)
-        s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+    let at = if c.file is .Some(_) { s.moment(n - c.first, c.from, c.to, c.speed) } else { 0.0 }
+    if !c.fx.is_none() { s.touched_clip(mut f, i, n, at, t)? } else {
+        if c.file is .Some(k) { s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)? }
+        s.graded(mut f, c.grade, s.clip_luts[i])
     }
-    s.graded(mut f, c.grade, s.clip_luts[i])
     let show = fades(t + 0.5 / fps, c.len, c.fade_in, c.fade_out)
     if show < 1.0 { f.rect(scar.place(0, 0, s.w, s.h), scar.ink(s.t.back.rgb), scar.Look { opacity: 1.0 - show }) }
 }
@@ -555,7 +555,7 @@ fn Stage.draw(mut s: Stage, mut f: scar.Frame, n: u64) needs { scar.Native, std.
             let p = unit(((n - c.first).to_f64() + 0.5) / fps / c.lap)
             let g = f.open_solid()
             s.clip(mut g, i, n)?
-            let smooth = if c.join == "fade" || c.join == "dissolve" { p } else { scar.ease(.Cubic).in_out().at(p) }
+            let smooth = if c.turn is .Some(e) { e.at(p) } else if c.join == "fade" || c.join == "dissolve" { p } else { scar.ease(.Cubic).in_out().at(p) }
             let _ = f.transition_named(move g, c.join, s.sides[i], smooth)
         } else { s.clip(mut f, i, n)? }
         any = true
@@ -587,13 +587,14 @@ fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Nat
     let fps = s.t.fps.to_f64()
     let m = s.motion(i, n)
     let (t, opacity, dx, dy, k) = (m.t, m.opacity, m.dx, m.dy, m.k)
+    if s.t.layers[i].kind == "adjustment" { s.adjusted(mut f, i, n, m); return }
     if s.t.layers[i].kind == "image" || s.t.layers[i].kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
         let o = l.shot.box
         let box = scar.Place { x: o.x + dx + o.w * (1.0 - k) / 2.0, y: o.y + dy + o.h * (1.0 - k) / 2.0, w: o.w * k, h: o.h * k }
         let at = if l.kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }
-        if l.grade is .Some(_) {
+        if !l.fx.is_none() { s.touched_layer(mut f, i, n, q, at, m)? } else if l.grade is .Some(_) {
             let g = f.open()
             s.lay(mut g, q, s.arts[i].pic, l.shot, at, t, box, 1.0)?
             s.graded(mut g, l.grade, s.arts[i].lut)

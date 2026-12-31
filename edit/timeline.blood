@@ -17,7 +17,7 @@ struct Move { kind: u64, seconds: f64 }
 /// `at` is where it starts, on frame `first`: there its picture and its sound begin with `from`. `from` and `to` are seconds of the file. `join` is the
 /// transition it comes in with, and `lap` how long that takes. A clip with struck parts is read as one of these for every piece that's left, all with
 /// the same `place` in the list.
-struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
+struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64, fx: Touch = Touch { key: .None, all: [] }, turn: Option<scar.Ease> = .None }
 
 /// A clip as it's written, before anything is struck: its pieces are `parts` clips from `head` on. `sound` is the file it's heard from, `shift` how
 /// much later that starts, and `long` how long the recording is.
@@ -29,7 +29,7 @@ struct Type { font: str, weight: f64, size: f64, tracking: f64, line: f64, color
 struct Spot { name: str, x: f64, y: f64 }
 
 /// Something over the clips. Fields that its kind has no use for stay empty.
-struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str> }
+struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str>, fx: Touch = Touch { key: .None, all: [] } }
 
 struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool }
 
@@ -245,6 +245,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
     let c = Clip { id: d.name(v, path, mut ids), place: i, src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
+    c.fx = d.touch(v, path)
     let still = src == ""
     if f is .Some(k) { d.flat(k, "$path.src") }
     if f is .Some(k) {
@@ -282,6 +283,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     if v.get_view("transition") is .Some(q) {
         c.join = if q is .Str { value } { value.clone() } else { text(q, "type") }
         c.side = text(q, "direction")
+        if has(q, "ease") { c.turn = .Some(ease_of(q)) }
         c.lap = std.num.max(num(q, "duration") ?? 0.5, 0.0)
         if i == 0 { d.bad("$path.transition", "$path.transition has no clip before it. Use fadeIn on the first clip"); c.lap = 0.0; c.join = "" }
         // Everything before it is struck.
@@ -405,7 +407,7 @@ fn Desk.span(mut d: Desk, t: Timeline, v: std.json.Value, path: str, natural: f6
 
 fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _i: u64, fonts: std.json.Value, mut ids: Vec<str>) needs { Probe, std.sys.Fs, std.sys.Process } {
     let kind = text(v, "type")
-    if !["text", "image", "video", "html", "captions"].to_vec().contains(kind) { return }
+    if !["text", "image", "video", "html", "captions", "adjustment"].to_vec().contains(kind) { return }
     let all = scar.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
     let src = text(v, "src")
     let media = kind == "image" || kind == "video"
@@ -431,6 +433,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
     let l = Layer { id: d.name(v, path, mut ids), kind: kind.clone(), start: a, end: b, first: std.f64.floor(a * fps + 0.5).to_u64(), last: std.f64.floor(std.num.max(b, 0.0) * fps + 0.5).to_u64(), enter: move_of(v, "enter"), exit: move_of(v, "exit"), opacity: num(v, "opacity") ?? 1.0, src: src.clone(), file: f, shot: d.shot(v, path, f, all), from, speed, gain: d.gain(v, "volume", path, 0.0), grade: d.grade(v, path), words: "", type: if words { d.type_of(v, path, fonts, t.w, t.h) } else { move empty }, spot: move spot, width: 0.0, align: if text(v, "align") == "left" { 0.0 } else if text(v, "align") == "right" { 1.0 } else { 0.5 }, plate: d.colour(v, "background", path), pad: 0.0, round: std.num.max(num(v, "radius") ?? 0.0, 0.0), of: text(v, "of"), active: d.colour(v, "active", path), mark: d.colour(v, "plate", path), pop: num(v, "pop") ?? 0.0, lines: std.num.max(num(v, "lines") ?? 1.0, 1.0).to_u64(), hold: std.num.max(num(v, "hold") ?? 2.5, 0.05), hide: if v.get_view("hide") is .Some(h) { texts(h) } else { [] } }
     l.width = if v.get_view("width") is .Some(x) { d.length(x, "$path.width", t.w) } else if words { column(t.w, t.h, l.spot.name) } else { 0.0 }
     if has(v, "width") && l.width <= 0.0 { d.bad("$path.width", "$path.width has to be more than 0") }
+    l.fx = d.touch(v, path)
     if kind == "text" { l.words = text(v, "text"); l.pad = num(v, "padding") ?? (if l.plate is .Some(_) { l.type.size * 0.35 } else { 0.0 }) }
     if kind == "html" {
         l.words = text(v, "html")
