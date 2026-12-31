@@ -149,7 +149,7 @@ const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLE
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
   Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
     const go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
-    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id)))]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
+    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("undo", () => void Queue.offerUnsafe(queue, says(Act.Undo()))), command("redo", () => void Queue.offerUnsafe(queue, says(Act.Redo())))]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
 const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
@@ -318,7 +318,7 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     Subscription.make("facts", Stream.unwrap(Effect.map(Studio, (s) => s.facts)).pipe(Stream.map((facts) => Message.ChangedFacts({ facts })))),
     HtmlSubscription.onWindow("resize", () => Message.ChangedSize({ size: sizeNow() })),
     ...(model.screen === "editor" ? [HtmlSubscription.shortcuts([
-      { key: "z", mod: true, message: says(Act.Undo()) }, { key: "z", mod: true, shift: true, message: says(Act.Redo()) }, { key: " ", message: says(Act.Play()) }, { key: "s", message: says(Act.Split()) }, { key: "Delete", message: says(Act.Erase()) }, { key: "Backspace", message: says(Act.Erase()) }, ...(model.panel ? [] : [{ key: "Escape", message: says(Act.Done()) }]),
+      { key: "z", mod: true, message: says(Act.Undo()) }, { key: "z", mod: true, shift: true, message: says(Act.Redo()) }, { key: "Z", mod: true, shift: true, message: says(Act.Redo()) }, { key: " ", message: says(Act.Play()) }, { key: "s", message: says(Act.Split()) }, { key: "Delete", message: says(Act.Erase()) }, { key: "Backspace", message: says(Act.Erase()) }, ...(model.panel ? [] : [{ key: "Escape", message: says(Act.Done()) }]),
       { key: "ArrowLeft", message: says(Act.Step({ by: -1 / 30 })) }, { key: "ArrowRight", message: says(Act.Step({ by: 1 / 30 })) }, { key: "ArrowLeft", shift: true, message: says(Act.Step({ by: -1 })) }, { key: "ArrowRight", shift: true, message: says(Act.Step({ by: 1 })) }, { key: "ArrowUp", message: says(Act.Jump({ to: "before" })) }, { key: "ArrowDown", message: says(Act.Jump({ to: "after" })) }, { key: "Home", message: says(Act.Back()) },
     ])] : []),
   ],
