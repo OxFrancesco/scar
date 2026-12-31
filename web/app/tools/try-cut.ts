@@ -11,7 +11,7 @@ const doc = { size: [1920, 1080], fps: 30, clips: [{ id: "a", src: "a.mp4", in: 
   audio: [{ id: "music", src: "m.wav", volume: 0.4, fadeOut: 1 }, { id: "fx", src: "m.wav", in: 4, start: 3, end: 6 }, { id: "slow", src: "b.mp4", in: 2, start: 7, end: 12, speed: 0.5 }] }
 const first = core.load(JSON.stringify(doc)); if (!first.ok) { console.log(first.errors); process.exit(1) }
 let seed = Number(process.env.SEED ?? 7); const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1)), pick = <A>(a: ReadonlyArray<A>) => a[int(0, a.length - 1)]!
-const look = () => C.read(viewOf(core, (s) => facts[s]?.seconds ?? 0), (s) => facts[s])
+const look = () => C.read(viewOf(core, (s) => facts[s]?.seconds ?? 0), (s) => facts[s], core.desk())
 // What's on: track for track, but a sound may have found itself another one, and a thing without room another track.
 // A transition needs something right before it, and no more of that than there is.
 const over = (all: ReadonlyArray<C.Thing>, t: C.Thing) => { const p = t.lead && t.kind === "clip" ? all.find((q) => q.kind === "clip" && C.end(q) === t.start) : undefined; return p ? ` after ${Math.min(t.lead, p.len)}` : "" }

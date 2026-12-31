@@ -5,9 +5,10 @@ import * as C from "./cut.ts"
 import type { Cut, Edge, Side, Thing, Track } from "./cut.ts"
 import type { Desk, Sel } from "./desk.ts"
 import { clamp, loop } from "./feel.ts"
+import { crossfade, itemsOf, tableOf } from "./sounding.ts"
 import type { Json, View } from "./view.ts"
 
-export type Tool = "select" | "trim" | "blade"
+export type Tool = "select" | "trim" | "blade" | "range"
 /** A file on its way into the timeline. `in` and `out` are seconds of the file. Without them it's all of it, and with only an `out` it's laid down backwards from there. */
 export interface Bring {
   readonly src: string
@@ -45,6 +46,8 @@ export class Cutter {
   edges: ReadonlyArray<Edge> = []
   /** An empty stretch that's chosen. */
   gap: { readonly track: string; readonly start: number; readonly end: number } | undefined
+  /** A stretch of some sound tracks, taken with the Range tool of the Sound page. */
+  range: { readonly tracks: ReadonlyArray<string>; readonly a: number; readonly b: number } | undefined
   /** Frames of the video. Out is the last one that counts. */
   in: number | undefined; out: number | undefined
   /** Tracks that the keyboard and rippling leave alone. */
@@ -67,9 +70,9 @@ export class Cutter {
       if (k === "files" || k === "open") this.files++
       if (k === "open") { this.held = undefined; this.base = undefined }
       // Something else on the page chose a clip or a layer.
-      const same = d.sel && this.mine && d.sel.kind === this.mine.kind && ("id" in d.sel ? d.sel.id : "") === ("id" in this.mine ? this.mine.id : "") && this.picked.size > 0
+      const name = (s: Sel) => s && "id" in s ? s.id : "", same = d.sel && this.mine && d.sel.kind === this.mine.kind && name(d.sel) === name(this.mine) && this.picked.size > 0
       if (same) this.mine = d.sel
-      else if (d.sel !== this.mine) { this.mine = d.sel; const s = d.sel; this.edges = []; this.gap = undefined; this.picked = !s || s.kind === "words" || s.kind === "cut" ? none : new Set(this.cut.things.filter((t) => s.kind === "clip" ? t.index === d.clip(s.id)?.index && (t.kind === "clip" || t.kind === "sound") : s.kind === "music" ? t.kind === "audio" && d.view.sounds[t.index]?.address === d.view.music?.address : "id" in s && t.key === s.id).map((t) => t.key)) }
+      else if (d.sel !== this.mine) { this.mine = d.sel; const s = d.sel; this.edges = []; this.gap = undefined; this.picked = !s || s.kind === "words" || s.kind === "cut" ? none : new Set(this.cut.things.filter((t) => s.kind === "clip" ? t.index === d.clip(s.id)?.index && (t.kind === "clip" || t.kind === "sound") : s.kind === "music" ? t.kind === "audio" && d.view.sounds[t.index]?.address === (s.id ?? d.view.music?.address) : "id" in s && t.key === s.id).map((t) => t.key)) }
       if (k === "edit" && !this.base) this.check()
     }))
   }
@@ -78,7 +81,7 @@ export class Cutter {
   // ---- what there is
   get cut(): Cut { return this.now().cut }
   get tracks() { return this.now().tracks }
-  private now() { const v = this.d.view; let m = this.made; if (!m || m.view !== v || m.files !== this.files) { const cut = C.read(v, (s) => this.d.facts.get(s)); this.made = m = { view: v, files: this.files, cut, tracks: C.tracksOf(cut) } } return m }
+  private now() { const v = this.d.view; let m = this.made; if (!m || m.view !== v || m.files !== this.files) { const cut = C.read(v, (s) => this.d.facts.get(s), tableOf(this.d)); this.made = m = { view: v, files: this.files, cut, tracks: C.tracksOf(cut) } } return m }
   /** What to draw: the timeline, or how it will be when what's held is let go. */
   get things(): ReadonlyArray<Thing> { return this.held ?? this.cut.things }
   get fps() { return this.d.view.fps }
@@ -105,7 +108,7 @@ export class Cutter {
   private set(next: ReadonlySet<string>) {
     this.picked = next; const all = this.cut.things.filter((t) => next.has(t.key)), t = all.find((t) => !C.heard(t)) ?? all[0], v = this.d.view
     // Panels beside the timeline show one thing. With several of a kind that aren't one clip, they show the first.
-    const sel: Sel = !t ? null : t.kind === "clip" || t.kind === "sound" ? { kind: "clip", id: v.clips[t.index]!.id } : t.kind === "layer" ? { kind: "layer", id: t.key } : v.sounds[t.index]?.address === v.music?.address ? { kind: "music" } : { kind: "audio", id: t.key }
+    const sel: Sel = !t ? null : t.kind === "clip" || t.kind === "sound" ? { kind: "clip", id: v.clips[t.index]!.id } : t.kind === "layer" ? { kind: "layer", id: t.key } : v.sounds[t.index]?.address === v.music?.address ? { kind: "music" } : { kind: "music", id: v.sounds[t.index]!.address }
     this.mine = sel; this.d.select(sel)
   }
   pickEdges(edges: ReadonlyArray<Edge>, o: { readonly more?: boolean; readonly alone?: boolean } = {}) {
@@ -120,10 +123,18 @@ export class Cutter {
     return [...o.values()]
   }
   pickGap(gap: Cutter["gap"]) { this.gap = gap; this.edges = []; this.picked = none; this.mine = null; this.d.select(null) }
-  clear() { this.edges = []; this.gap = undefined; this.set(none) }
+  clear() { this.edges = []; this.gap = undefined; this.range = undefined; this.set(none) }
   private check() { const has = new Set(this.cut.things.map((t) => t.key)); if ([...this.picked].some((k) => !has.has(k))) this.picked = new Set([...this.picked].filter((k) => has.has(k))); this.edges = this.edges.filter((e) => has.has(e.key)); const g = this.gap; if (g && this.cut.things.some((t) => t.track === g.track && t.start < g.end && C.end(t) > g.start)) this.gap = undefined }
   private changed() { this.d.tell("sel") }
-  use(tool: Tool) { this.tool = tool; this.changed() }
+  use(tool: Tool) { this.tool = tool; if (tool !== "range") this.range = undefined; this.changed() }
+  pickRange(r: Cutter["range"]) { if (this.picked.size || this.edges.length) this.clear(); this.range = r && r.b > r.a ? r : undefined; this.changed() }
+  private readonly ranged = (track: string) => !!this.range?.tracks.includes(track) && !this.isLocked(track)
+  /** Everything the range touches loses what's outside of it. */
+  trimToRange(): boolean {
+    const r = this.range; if (!r) return false; const mine = this.cut.things.filter((t) => this.ranged(t.track) && t.start < r.b && C.end(t) > r.a); let c = this.cut
+    for (const t of mine) { if (t.start < r.a) c = { ...c, things: C.trim(c, [{ key: t.key, side: "in" }], r.a - t.start, "resize", this.follows).things }; if (C.end(t) > r.b) c = { ...c, things: C.trim(c, [{ key: t.key, side: "out" }], r.b - C.end(t), "resize", this.follows).things } }
+    return mine.length > 0 && this.apply(c.things)
+  }
   set_(o: Partial<Pick<Cutter, "snap" | "linking" | "looping" | "slides" | "dynamic" | "ask">>) { Object.assign(this, o); this.changed() }
 
   // ---- making it so
@@ -202,7 +213,8 @@ export class Cutter {
   // ---- deleting, copying
   /** Without `ripple` it leaves a gap. */
   remove(ripple: boolean): boolean {
-    const g = this.gap, on = this.follows
+    const g = this.gap, on = this.follows, r = this.range
+    if (r && !this.picked.size) { const good = this.apply(C.extract(this.cut, r.a, r.b, this.ranged, ripple)); this.pickRange(undefined); return good }
     if (this.picked.size) return this.apply(C.remove(this.cut, this.keys(), ripple ? on : undefined), { drop: true })
     // A gap can only go by closing it.
     if (g) return this.apply(C.extract(this.cut, g.start, g.end, (t) => t === g.track || g.track === "V1" && t === "clips", true).length ? this.closeGap(g) : undefined, { drop: true })
@@ -215,7 +227,7 @@ export class Cutter {
   span(): [number, number] { return [this.in ?? 0, this.out !== undefined ? this.out + 1 : this.total] }
   copy(cut?: "gap" | "ripple"): boolean {
     let mine: ReadonlyArray<Thing> = this.cut.things.filter((t) => this.picked.has(t.key))
-    if (!mine.length && (this.in !== undefined || this.out !== undefined)) { const [a, b] = this.span(), on = (t: Thing) => this.follows(t.track); mine = C.blade({ ...this.cut, things: C.blade(this.cut, a, on) }, b, on).filter((t) => on(t) && t.start >= a && C.end(t) <= b) }
+    if (!mine.length && (this.range || this.in !== undefined || this.out !== undefined)) { const r = this.range, [a, b] = r ? [r.a, r.b] : this.span(), on = (t: Thing) => r ? this.ranged(t.track) : this.follows(t.track); mine = C.blade({ ...this.cut, things: C.blade(this.cut, a, on) }, b, on).filter((t) => on(t) && t.start >= a && C.end(t) <= b) }
     if (!mine.length) return false; const a = Math.min(...mine.map((t) => t.start)); this.board = { things: mine.map((t) => ({ ...t, start: t.start - a })), long: Math.max(...mine.map(C.end)) - a }
     return cut ? this.remove(cut === "ripple") : true
   }
@@ -253,7 +265,7 @@ export class Cutter {
     if (!tied) { if (mine.length < 2) return false; const name = `${(mine.find((t) => t.src)?.src ?? "link").replace(/^.*\//, "").replace(/\.\w+$/, "")}/${C.another()}`; return this.apply(C.changed(this.cut, this.keys(), () => ({ link: name }))) }
     // The sound of a clip becomes one of its own.
     const keys = C.linked(this.cut, mine.map((t) => t.key)), track = (t: Thing) => { let k = 1; while (this.isLocked(`A${k}`) || this.cut.things.some((x) => x.track === `A${k}` && x.start < C.end(t) && C.end(x) > t.start)) k++; return `A${k}` }
-    const out = C.changed(this.cut, keys, (t) => t.kind === "sound" ? { kind: "audio", track: track(t), index: -1, lead: 0, own: `${t.own} alone`, link: "", json: { src: t.json.sound || t.src, ...(t.json.volume !== undefined ? { volume: t.json.volume } : {}), voice: true } } : { link: "" })
+    const out = C.changed(this.cut, keys, (t) => t.kind === "sound" ? { ...C.loose(t), track: track(t), own: `${t.own} alone`, link: "" } : { link: "" })
     return this.apply(out)
   }
   freeze() { const keys = this.keys(); if (!keys.size) for (const t of this.at().slice(0, 1)) for (const k of C.linked(this.cut, [t.key])) keys.add(k); return keys.size > 0 && this.apply(C.freeze(this.cut, keys, this.frame)) }
@@ -275,6 +287,9 @@ export class Cutter {
   /** Lets one thing go over into the next, or in and out where it stands alone. A second long, or as much as there's room for. */
   transition(only?: "video" | "audio", how: Json = { type: "fade" }): boolean {
     const c = this.cut, fps = c.fps, long = Math.round(fps), at = this.edges.length ? this.edges : this.picked.size ? this.chosen.flatMap((t) => [{ key: t.key, side: "in" as const }, { key: t.key, side: "out" as const }]) : this.nearest()?.edges ?? []; let things: ReadonlyArray<Thing> = c.things, any = false
+    // Two sounds cross as they do on the Sound page: each goes on under the other as far as its file has more.
+    const heard = at.flatMap((e) => { const t = this.thing(e.key); return t?.kind === "audio" && !this.isLocked(t.track) ? [{ t, f: e.side === "in" ? t.start - t.lead : C.end(t) }] : [] })
+    if (heard.length && only !== "video" && at.every((e) => this.thing(e.key)?.kind === "audio")) { const done = new Set<string>(), items = itemsOf(this.d), all = heard.flatMap(({ t, f }) => { const at = `${t.track} ${f}`; if (done.has(at)) return []; done.add(at); return crossfade(this.d, f / fps, items.find((i) => i.kind === "audio" && i.index === t.index)) }); return all.length > 0 && this.d.edit(all, { at: this.d.time }) }
     const seen = new Set<string>(), fade = { type: "fade", duration: 1 }
     for (const e of at) {
       const t = things.find((x) => x.key === e.key); if (!t || this.isLocked(t.track) || only && (only === "video") === C.heard(t)) continue; const here = { ...c, things }, next = e.side === "in" ? t : C.after(here, t), prev = e.side === "in" ? C.before(here, t) : t
@@ -429,15 +444,14 @@ export class Cutter {
 
   // ---- tracks
   private setTracks(all: ReadonlyArray<Json>, more: ReadonlyArray<Step> = []) { return this.d.edit([...more, step.set("tracks", all.length ? all : null)], { at: this.d.time }) }
-  /** Changes how a whole track is set: its name, `lock`, `hide`, `mute`, `solo`, and what the mixer has. What lies on it is told so, because the film goes by that. */
+  /** Changes how a whole track is set: its name, `lock`, `hide`, `mute`, `solo`, and what the mixer has. */
   setTrack(ids: string | ReadonlyArray<string>, o: Json, together?: string) {
-    const list = [...(this.d.view.doc.tracks ?? [])], own = typeof ids === "string" ? [ids] : ids, more: Step[] = []
+    const list = [...(this.d.view.doc.tracks ?? [])], own = typeof ids === "string" ? [ids] : ids
     for (const id of own) {
       const i = list.findIndex((t) => t.id === id), next: Record<string, unknown> = { ...(list[i] ?? { id }), ...o }; for (const [k, v] of Object.entries(next)) if (v === undefined || v === false || v === "") delete next[k]
       if (Object.keys(next).length > 1 || this.needs(id)) { if (i < 0) list.push(next); else list[i] = next } else if (i >= 0) list.splice(i, 1)
-      if (!Object.keys(o).every((k) => ["name", "lock"].includes(k))) for (const t of this.cut.things) if (t.track === id && (t.kind === "layer" || t.kind === "audio") && t.json.track !== id) more.push(step.set(`${t.kind === "layer" ? "layers" : "audio"}[${t.index}].track`, id))
     }
-    return this.d.edit([...more, step.set("tracks", list.length ? list : null)], { at: this.d.time, ...(together ? { together } : {}) })
+    return this.d.edit([step.set("tracks", list.length ? list : null)], { at: this.d.time, ...(together ? { together } : {}) })
   }
   /** Whether an empty track is only there because the file names it. */
   private needs(id: string) { const n = C.place(id), l = id[0]!; return id !== "clips" && id !== "V1" && id !== "A1" && !this.cut.things.some((t) => t.track[0] === l && C.place(t.track) >= n) }

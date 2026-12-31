@@ -10,10 +10,10 @@ import type { Tracks } from "./tracks.ts"
 
 declare const DEV: boolean
 export const dev = typeof DEV !== "undefined" && DEV
-export const seen: { desk?: Desk; line?: Timeline; tracks?: Tracks; loud: number; played: { shown: number; late: number } | undefined } = { loud: 0, played: undefined }
+export const seen: { desk?: Desk; line?: Timeline; tracks?: Tracks; loud: number; played: { shown: number; late: number } | undefined; /** What the speaker played, once somebody asks for it, and how often it had to wait. */ kept?: { readonly kept: Float32Array; readonly at: number }[]; late?: number } = { loud: 0, played: undefined }
 export const looking = (pictures: Line<StageCalls>) => {
   if (!dev) return
-  Object.assign(window, { scar: async (ask?: { seek?: number; tracks?: boolean; meter?: boolean; place?: Parameters<Desk["cutter"]["place"]>; carry?: Desk["cutter"]["carried"]; time?: "cut" | "undo" | "split" | "trim" | "sel"; row?: number }) => {
+  Object.assign(window, { scarSeen: Object.assign(seen, { ask: (l: Line<never>, what: never, args: never) => Effect.runPromise(l.ask(what, args)) }), scar: async (ask?: { seek?: number; tracks?: boolean; meter?: boolean; place?: Parameters<Desk["cutter"]["place"]>; carry?: Desk["cutter"]["carried"]; time?: "cut" | "undo" | "split" | "trim" | "sel"; row?: number }) => {
     const d = seen.desk; if (!d) return undefined; if (ask?.time) {
       // How long one change takes: in the core, and with everything on the page redrawn up to the next frame.
       const parts: Record<string, number> = {}, own = d.core.do.bind(d.core); d.core.do = (s, b) => { const a = performance.now(), r = own(s, b); parts.core = performance.now() - a; return r }

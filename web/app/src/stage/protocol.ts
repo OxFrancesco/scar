@@ -1,5 +1,6 @@
 // What the page and its two workers say to each other. Every question has a number and gets one answer, or an error in words.
 import type { Facts, Play } from "../../../core/core.ts"
+import type { Loudness } from "../../../core/mixer.ts"
 import type { Footage } from "../../../media/src/bytes.ts"
 import type { Part } from "../../../words/src/make.ts"
 import type { ModelId } from "../../../words/src/models.ts"
@@ -45,12 +46,21 @@ export interface StageCalls {
   /** An export that was stopped and can go on. */
   unfinished: { args: { name: string; print: string }; done: boolean }
 }
+/** All that's heard in a timeline, and how the desk mixes it. */
+export interface Plays { readonly plays: ReadonlyArray<Play>; readonly files: ReadonlyArray<string>; readonly fps: number; readonly numbers: Float64Array }
 /** The worker for sound. */
 export interface EarsCalls {
   add: { args: { name: string; file: Footage }; done: Known }
   drop: { args: { name: string }; done: void }
   levels: { args: { name: string }; done: Float32Array; say: number }
-  plays: { args: { plays: ReadonlyArray<Play>; files: ReadonlyArray<string>; fps: number }; done: void }
+  plays: { args: Plays; done: void }
+  /** Every track by itself, before the mixing desk: one after another, both sides in turn. */
+  dry: { args: { first: number; count: number; rate: number }; done: Float32Array }
+  /** How loud a clip, a layer or a piece of audio is by itself between two seconds of the video, before its track. */
+  loudness: { args: { plays: Plays; of: Play["of"]; item: number; from: number; to: number }; done: Loudness; say: number }
+  /** How loud the whole video is. */
+  whole: { args: { plays: Plays; seconds: number }; done: Loudness; say: number }
+  /** The finished mix, as an export has it. */
   block: { args: { first: number; count: number; rate: number }; done: { left: Float32Array; right: Float32Array } }
 }
 /** The worker that writes down what's said. It lives only while it does. */

@@ -148,16 +148,45 @@ Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `s
 
 `speed` works as for clips.
 
+Clips, video layers and audio also take these:
+
+| Setting | Meaning |
+|---|---|
+| `pan` | -1 is left, 1 is right |
+| `levels` | Volume over time, on top of `volume`: `[{"t": 2, "volume": 1}, {"t": 3, "volume": "-14dB"}]`, in seconds from its start. It goes from key to key in dB |
+| `fadeInCurve`, `fadeOutCurve` | 0 is a straight fade, 1 is loud early, -1 loud late. 0.5 keeps two sounds that cross equally loud. A video layer has `fadeIn` and `fadeOut` for its sound too |
+| `pitch` | Semitones up or down at the same speed |
+| `denoise` | 0 to 1: how much of a steady noise goes, such as a fan. 1 takes 30 dB |
+
+### Tracks
+
+Every sound is on a track: `clips` for the clips' own, `V2` and up for video layers, `A1` and up for audio, and `main` is everything together. Audio says with `track` where it is, or gets the first one with room. `tracks` sets each of them, and `scar set` takes them by name, also when they aren't in the file yet.
+
+```sh
+scar set edit.json tracks[clips].compressor '{"threshold": -20, "ratio": 3}' tracks[A1].volume -6dB tracks[main].limiter '{"ceiling": -1}'
+```
+
+| Setting | Meaning |
+|---|---|
+| `volume`, `pan`, `mute`, `solo` | With a `solo` somewhere, only those tracks are heard. Muted tracks aren't rendered, and don't duck music |
+| `eq` | `{"bands": [{"type": "high-pass", "freq": 80, "slope": 24}, {"type": "bell", "freq": 2500, "gain": 3, "q": 1}]}`, six at most: `bell`, `low-shelf`, `high-shelf`, `notch`, `high-pass`, `low-pass` |
+| `gate` | `threshold`, `range`, `attack`, `hold`, `release`. Levels are dB and times milliseconds |
+| `deesser` | `freq`, `threshold`, `range` |
+| `compressor` | `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` |
+| `limiter` | Only on `main`: `ceiling` in dB true peak, `release` |
+
+Sound goes through gate, de-esser, compressor and equaliser, then volume and pan. `"on": false` switches a part off and keeps its settings. A film without any of this sounds exactly as it did before there were tracks. A render of a part with `--frames` starts its compressors and gates fresh at the first frame.
+
 ## Tracks and markers
 
-The editor in the browser shows the timeline as tracks. The clips are V1. Layers lie on V2 and up, audio on A1 and up, and `"track": "V3"` on a layer or a sound says which one. Without it the editor finds one with room. Which layer is on top follows the order of the list, whatever `track` says.
+The editor in the browser shows the timeline as tracks. The clips are V1, and `"track": "V3"` on a layer works as it does on audio. Which layer is on top follows the order of the list, whatever `track` says.
 
 ```json
 "tracks": [{"id": "V2", "name": "Titles", "hide": true}, {"id": "A1", "name": "Music", "lock": true}],
 "markers": [{"t": 12.4, "color": "red", "name": "Breath", "note": "Cut before this", "duration": 1}]
 ```
 
-- `hide` takes a whole track out of the picture: V1, or the layers that name it with `track`. Its sound stays.
+- `hide` takes a whole track out of the picture: V1, or one of the layers' tracks. Its sound stays, and `mute` is for that.
 - `lock` only keeps hands off it in the editor. Commands can still change it.
 - `off` on a clip, a layer or a sound takes that one out, picture and sound, and it keeps its place.
 - `link` ties things together for the editor, such as a picture on V2 and its sound on A1: `"link": "talk"` on both.

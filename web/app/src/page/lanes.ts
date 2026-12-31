@@ -24,7 +24,7 @@ export class Bench {
   /** Puts one part into its place on the page, and gives back how to take it out. */
   attach(part: Part, node: HTMLElement): () => void {
     const { desk: d, size, speech } = this, folds = size === "phone" && speech, wide = size === "wide"
-    if (part === "all") return overview(d, node, () => this.line?.range() ?? [0, 0])
+    if (part === "all") return overview(d, node, () => d.shows?.() ?? this.line?.range() ?? [0, 0])
     if (part === "roller") return roller(d, node)
     if (part === "track" && wide) { const t = this.line = new Tracks(d, this.smalls, node); return () => t.close() }
     if (part === "track") {

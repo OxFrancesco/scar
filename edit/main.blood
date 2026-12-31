@@ -124,11 +124,12 @@ fn draw_all(mut s: Stage, plays: Vec<Play>, at: Vec<u64>, progress: bool) -> Ori
     let count = if progress { scar.Native.shared() } else { 0 }
     let all = std.num.max(j.wanted().len(), 1)
     let type = std.mem.take(mut s.type)
+    let desk = if plays.len() > 0 { s.t.desk_needed() } else { [] }
     while j.next(mut f)? is .Some(n) {
         let k = if picked { at[n] } else { n }
         s.letter(mut type[0], k, DRAWN)?
         s.draw(mut f, k)?
-        play_all(mut f, plays, n, fps)
+        play_all(mut f, plays, desk, n, fps)
         if progress && !f.plan {
             let k = scar.Native.add(count, 0, 1).to_u64() + 1
             if k * 20 / all != (k - 1) * 20 / all { std.sys.Stdio.eprintln("${k * 20 / all * 5}%") }
@@ -165,7 +166,7 @@ fn film(v: std.json.Value, dir: str, out: str, move options: Vec<str>, verb: str
     spare([out.clone(), apart.clone()], made_from)?
     let scale = asked.scale
     let r = Range { from: asked.from, to: std.num.min(asked.to ?? s.t.frames, s.t.frames) }
-    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r, asked.keep) catch { e => fail no(e) } }
+    let plays: Vec<Play> = if asked.muted { [] } else { s.t.plays(s.files, r, asked.keep, false, .None) catch { e => fail no(e) } }
     let sound = plays.len() > 0
     let origin = finished(try run_job(words, mut s, plays, [], progress), [(out_new, out.clone()), (apart_new, apart.clone())])?
     let from = origin.from
@@ -614,7 +615,8 @@ fn do_set(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
         let x = typed(a[i + 1])
         // Words that JSON would take for something else stay words where the format wants words.
         if !x.is_null() { for k in [".text", ".html", ".id", ".src", ".font", ".color"] { if a[i].ends_with(k) && !(x is .Str { .. }) { x = .Str { value: a[i + 1].clone() } } } }
-        touched.push(written(steps_to(o, a[i])?))
+        let (_, at) = track_named(o, a[i], x.is_null())
+        if at != "" { touched.push(written(steps_to(o, at)?)) }
         o = put(o, a[i], if x.is_null() { .None } else { .Some(x) })?
         ids.push(a[i].clone())
         i += 2
