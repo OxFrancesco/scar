@@ -1,0 +1,475 @@
+namespace scar
+
+// Grading: a list of nodes that change colours one after another. What a node does to a colour depends on nothing but that colour, so neighbours are
+// worked out once as one table: a line for each channel and then a cube. A node that only takes a part of the picture, by colour or by a window, keeps
+// a table of its own, and every pixel gets as much of it as its mask says. The page draws with the same tables, in web/draw/grade.ts.
+
+/// Which colours a node takes. `hue` is its middle and its width in degrees, the other two go from and to, and the third number of each is how far it
+/// fades out on either side. Hue is that of HSV, saturation the distance between the strongest and the weakest channel, and light Rec. 709's.
+@derive(Copy)
+pub struct GradePick { pub hue: [f64; 3] = [0.0, 360.0, 0.0], pub saturation: [f64; 3] = [0.0, 1.0, 0.0], pub light: [f64; 3] = [0.0, 1.0, 0.0], pub invert: bool = false }
+/// Which part of the picture: 1 is round, 2 a box, and 3 a line with everything above it. The middle and half the size are parts of the picture, `turn`
+/// is degrees clockwise, and `soft` how wide its edge is as a part of the picture's height.
+@derive(Copy)
+pub struct GradeWindow { pub shape: u64 = 1, pub x: f64 = 0.5, pub y: f64 = 0.5, pub w: f64 = 0.25, pub h: f64 = 0.25, pub turn: f64 = 0.0, pub soft: f64 = 0.1, pub invert: bool = false }
+
+/// The lines a node can have, in the order of `GradeNode.curves`. The first four go from 0 to 1 both ways. The next three run around the hues and say by how
+/// many degrees a hue turns, how strong it stays, and how much lighter it gets. The last says how strong colours stay by their light.
+pub const CURVES: [str; 8] = ["master", "red", "green", "blue", "hueHue", "hueSaturation", "hueLuminance", "luminanceSaturation"]
+
+/// One node. Every setting starts where it changes nothing. The four of a wheel are red, green, blue and all three. `lut` is a number in the list of
+/// tables that `Grading.bake` gets, and `lut_key` that table's own. `join` is 0 for a node after the one before, 1 for one beside it that adds its
+/// change, and 2 for one that lies over it. `outside` turns its whole mask around. `place` is its number as written.
+pub struct GradeNode {
+    pub place: u64 = 0
+    pub off: bool = false
+    pub amount: f64 = 1.0
+    pub lift: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub gamma: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub gain: [f64; 4] = [1.0, 1.0, 1.0, 1.0]
+    pub offset: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub temperature: f64 = 0.0
+    pub tint: f64 = 0.0
+    pub exposure: f64 = 0.0
+    pub contrast: f64 = 1.0
+    pub pivot: f64 = 0.435
+    pub saturation: f64 = 1.0
+    pub hue: f64 = 0.0
+    pub highlights: f64 = 0.0
+    pub shadows: f64 = 0.0
+    pub curves: Vec<Vec<[f64; 2]>> = []
+    pub lut: Option<u64> = .None
+    pub lut_key: u64 = 0
+    pub pick: Option<GradePick> = .None
+    pub window: Option<GradeWindow> = .None
+    pub join: u64 = 0
+    pub outside: bool = false
+}
+/// Nodes in order. `kept` leaves out those that change nothing, and the rest has to go through it before anything else. `key` names their tables: two gradings with the same key have the same ones.
+pub struct Grading { pub nodes: Vec<GradeNode> = [], pub key: u64 = 0 }
+
+/// How many steps a line has, from -0.5 to 1.5, and how many colours a side a cube has.
+pub const LINE: u64 = 1024
+pub const SIDE: u64 = 33
+const LINE_LOW: f64 = -0.5
+const LINE_LONG: f64 = 2.0
+/// How many numbers `GradePass.notes` gives.
+pub const PASS: u64 = 16
+
+/// Nodes `from` to `to` in one go. `masked` is one node with a mask of its own, and `fresh` whether it starts from what the passes before made. The
+/// others of its group take the same colours it got.
+@derive(Copy)
+struct GradePass { from: u64, to: u64, masked: bool, fresh: bool }
+
+fn GradeNode.is_masked(n: GradeNode) -> bool { n.pick is .Some(_) || n.window is .Some(_) }
+fn GradeNode.has(n: GradeNode, k: u64) -> bool { k < n.curves.len() && n.curves[k].len() > 0 }
+/// Whether it changes a channel by looking at the others too.
+fn GradeNode.crosses(n: GradeNode) -> bool { n.saturation != 1.0 || n.hue != 0.0 || n.highlights != 0.0 || n.shadows != 0.0 || n.lut is .Some(_) || n.has(4) || n.has(5) || n.has(6) || n.has(7) }
+
+/// Without the nodes that are off, or change nothing, but with node `shown` in any case. The next one of a group starts where the one that's gone would have.
+pub fn Grading.kept(g: Grading, shown: Option<u64>) -> Grading {
+    let o = Grading {}
+    let first = true
+    for n in g.nodes {
+        if n.join == 0 { first = true }
+        if n.off || n.amount <= 0.0 || n.is_level() && !n.crosses() { if shown is .Some(k) { if k != n.place { continue } } else { continue } }
+        let q = n.clone()
+        if first { q.join = 0; first = false }
+        o.nodes.push(move q)
+    }
+    o.sealed()
+    o
+}
+/// Gives the tables their name.
+fn Grading.sealed(mut g: Grading) {
+    let k: u64 = 0x6772_6164_6531_0001
+    for n in g.nodes {
+        let m = n.is_masked()
+        // How much of a masked node counts is told with its mask.
+        for x in [if m { 1.0 } else { n.amount }, n.temperature, n.tint, n.exposure, n.contrast, n.pivot, n.saturation, n.hue, n.highlights, n.shadows, n.join.to_f64(), if m { 1.0 } else { 0.0 }] { k = mixed(k, x) }
+        for i in 0..4u64 { k = mixed(mixed(mixed(mixed(k, n.lift[i]), n.gamma[i]), n.gain[i]), n.offset[i]) }
+        for i in 0..n.curves.len() { k = mixed(k, 1000.0 + i.to_f64()); for p in n.curves[i] { k = mixed(mixed(k, p[0]), p[1]) } }
+        k = std.hash.wymix(k ^ n.lut_key, 0x8EBC_6AF0_9C88_C6E3)
+        if n.pick is .Some(p) { for i in 0..3u64 { k = mixed(mixed(mixed(k, p.hue[i]), p.saturation[i]), p.light[i]) } }
+    }
+    g.key = k
+}
+fn mixed(k: u64, x: f64) -> u64 { std.hash.wymix(k ^ 0xA076_1D64_78BD_642F, x.to_bits() ^ 0xE703_7ED1_A0B4_28DB) }
+
+/// Which nodes go together.
+fn Grading.passes(g: Grading) -> Vec<GradePass> {
+    let o: Vec<GradePass> = []
+    let i: u64 = 0
+    while i < g.nodes.len() {
+        // A node and those beside or over it get the same colours.
+        let end = i + 1
+        while end < g.nodes.len() && g.nodes[end].join > 0 { end += 1 }
+        let masked = false
+        for k in i..end { if g.nodes[k].is_masked() { masked = true } }
+        if masked { for k in i..end { o.push(GradePass { from: k, to: k + 1, masked: true, fresh: k == i }) } }
+        else if o.len() > 0 && !o[o.len() - 1].masked { o[o.len() - 1].to = end }
+        else { o.push(GradePass { from: i, to: end, masked: false, fresh: true }) }
+        i = end
+    }
+    o
+}
+/// Whether it takes a cube, or is done with a line for each channel.
+fn Grading.needs_cube(g: Grading, p: GradePass) -> bool { p.to - p.from > 1 || g.nodes[p.from].crosses() }
+
+/// The numbers of every pass for one frame: which node, how it joins, how much of it counts, whether it has a cube, its colours, whether the mask is
+/// turned around, and its window in pixels. `at` is where the whole picture lies on the frame.
+pub fn Grading.notes(g: Grading, at: Place) -> Vec<f64> {
+    let o: Vec<f64> = [(g.key >> 32).to_f64(), (g.key & 0xFFFF_FFFF).to_f64()]
+    for p in g.passes() {
+        let n = g.nodes[p.from]
+        let part: f64 = if n.pick is .Some(q) { 1.0 + (if q.hue[1] >= 360.0 { 2.0 } else { 0.0 }) + (if q.invert { 4.0 } else { 0.0 }) } else { 0.0 }
+        for x in [n.place.to_f64(), if p.fresh { 0.0 } else { n.join.to_f64() }, if p.masked { n.amount } else { 1.0 }, if g.needs_cube(p) { 1.0 } else { 0.0 }, part, if p.masked && n.outside { 1.0 } else { 0.0 }, if p.masked { 1.0 } else { 0.0 }] { o.push(x) }
+        let w = if p.masked { n.window ?? GradeWindow { shape: 0 } } else { GradeWindow { shape: 0 } }
+        if w.shape == 0 { for _ in 7..PASS { o.push(0.0) }; continue }
+        let (s, c) = std.f64.sin_cos(w.turn * PI / 180.0)
+        for x in [w.shape.to_f64(), at.x + w.x * at.w, at.y + w.y * at.h, high(w.w * at.w, 0.5), high(w.h * at.h, 0.5), c, s, high(w.soft * at.h, 1.0), if w.invert { 1.0 } else { 0.0 }] { o.push(x) }
+    }
+    o
+}
+
+// ---- lines through points
+
+/// A smooth line through points that never swings past them: between two of them it stays between their heights.
+struct Smooth { p: Vec<[f64; 2]>, m: Vec<f64> }
+/// `around` is where it starts over, 360 for hues, or 0.
+fn Smooth.of(points: Vec<[f64; 2]>, around: f64) -> Smooth {
+    let a = points.clone()
+    a.sort_by { p, q => if p[0] < q[0] { .Less } else if p[0] > q[0] { .Greater } else { .Equal } }
+    let p: Vec<[f64; 2]> = []
+    if around > 0.0 && a.len() > 0 { for q in a { p.push([q[0] - around, q[1]]) } }
+    for q in a { if p.len() == 0 || q[0] > p[p.len() - 1][0] + 1.0e-6 { p.push(q) } }
+    if around > 0.0 && a.len() > 0 { for q in a { if q[0] + around > p[p.len() - 1][0] + 1.0e-6 { p.push([q[0] + around, q[1]]) } } }
+    let n = p.len()
+    let m: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    if n > 1 {
+        let d: Vec<f64> = [(p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]) for i in 0..n - 1]
+        m[0] = d[0]
+        m[n - 1] = d[n - 2]
+        for i in 1..n - 1 {
+            if d[i - 1] * d[i] <= 0.0 { continue }
+            let (a, b) = (p[i][0] - p[i - 1][0], p[i + 1][0] - p[i][0])
+            m[i] = 3.0 * (a + b) / ((2.0 * b + a) / d[i - 1] + (b + 2.0 * a) / d[i])
+        }
+    }
+    Smooth { p: move p, m: move m }
+}
+fn Smooth.at(b: Smooth, x: f64) -> f64 {
+    let n = b.p.len()
+    if n == 0 { return x }
+    // Brighter than white and darker than black go on as they were when the line ends there, and stop where it stops before.
+    if x <= b.p[0][0] { return b.p[0][1] + (if b.p[0][0] <= 0.0 { x - b.p[0][0] } else { 0.0 }) }
+    if x >= b.p[n - 1][0] { return b.p[n - 1][1] + (if b.p[n - 1][0] >= 1.0 { x - b.p[n - 1][0] } else { 0.0 }) }
+    let i: u64 = 0
+    while x > b.p[i + 1][0] { i += 1 }
+    let h = b.p[i + 1][0] - b.p[i][0]
+    let t = (x - b.p[i][0]) / h
+    let (t2, t3) = (t * t, t * t * t)
+    (2.0 * t3 - 3.0 * t2 + 1.0) * b.p[i][1] + (t3 - 2.0 * t2 + t) * h * b.m[i] + (3.0 * t2 - 2.0 * t3) * b.p[i + 1][1] + (t3 - t2) * h * b.m[i + 1]
+}
+/// The same line as `count` heights from 0 to `long`, for whoever draws it.
+pub fn bend_through(points: Vec<[f64; 2]>, around: f64, count: u64) -> Vec<f64> {
+    let b = Smooth.of(points, around)
+    let long = if around > 0.0 { around } else { 1.0 }
+    [b.at(i.to_f64() / (count - 1).to_f64() * long) for i in 0..count]
+}
+
+// ---- what a node does
+
+/// How much more of red, green and blue there is in warmer or more magenta light, the brightness staying as it is.
+fn GradeNode.balance(n: GradeNode) -> [f64; 3] {
+    let k = std.f64.exp2(n.exposure)
+    if n.temperature == 0.0 && n.tint == 0.0 { return [k, k, k] }
+    let (t, m) = (n.temperature / 100.0, n.tint / 100.0)
+    let v = [std.f64.exp2(t * 0.7 + m * 0.25), std.f64.exp2(0.0 - m * 0.5), std.f64.exp2(m * 0.25 - t * 0.9)]
+    let l = k / (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2])
+    [v[0] * l, v[1] * l, v[2] * l]
+}
+/// Steeper around `p`, black and white staying where they are. Less contrast is a straight line.
+fn steeper(x: f64, c: f64, p: f64) -> f64 {
+    if c <= 1.0 { return p + (x - p) * c }
+    if x <= 0.0 || x >= 1.0 { return x }
+    if x < p { p * std.f64.pow(x / p, c) } else { 1.0 - (1.0 - p) * std.f64.pow((1.0 - x) / (1.0 - p), c) }
+}
+/// A line for channel `c`: everything that looks at one channel alone, in the order light, offset, lift and gain, gamma, contrast, curves.
+fn GradeNode.channel(n: GradeNode, c: u64, low: f64, long: f64, count: u64) -> Vec<f32> {
+    let light = n.balance()[c]
+    let (offset, lift, gain) = (n.offset[c] + n.offset[3], n.lift[c] + n.lift[3], n.gain[c] * n.gain[3])
+    let gamma = std.f64.exp2(-2.0 * (n.gamma[c] + n.gamma[3]))
+    let p = std.num.clamp(n.pivot, 0.01, 0.99)
+    let (all, own) = (Smooth.of(if n.has(0) { n.curves[0].clone() } else { [] }, 0.0), Smooth.of(if n.has(c + 1) { n.curves[c + 1].clone() } else { [] }, 0.0))
+    let o: Vec<f32> = Vec.with_capacity<f32>(count)
+    for i in 0..count {
+        let x = low + long * i.to_f64() / (count - 1).to_f64()
+        if light != 1.0 { x = bend(unbend(x) * light) }
+        x = x + offset
+        x = x * gain + lift * (1.0 - x)
+        if gamma != 1.0 && x > 0.0 { x = std.f64.pow(x, gamma) }
+        if n.contrast != 1.0 { x = steeper(x, n.contrast, p) }
+        o.push(own.at(all.at(x)).to_f32())
+    }
+    o
+}
+fn GradeNode.same_channels(n: GradeNode, a: u64, b: u64) -> bool { n.temperature == 0.0 && n.tint == 0.0 && n.offset[a] == n.offset[b] && n.lift[a] == n.lift[b] && n.gain[a] == n.gain[b] && n.gamma[a] == n.gamma[b] && !n.has(a + 1) && !n.has(b + 1) }
+fn GradeNode.is_level(n: GradeNode) -> bool {
+    if n.temperature != 0.0 || n.tint != 0.0 || n.exposure != 0.0 || n.contrast != 1.0 { return false }
+    for i in 0..4u64 { if n.lift[i] != 0.0 || n.gamma[i] != 0.0 || n.gain[i] != 1.0 || n.offset[i] != 0.0 || n.has(i) { return false } }
+    true
+}
+
+/// A node made ready for thousands of colours. The lines cover -1 to 3. `turns` has for every degree of hue the cosine and the sine it's turned by, how
+/// strong it stays and how much lighter it gets, and `strong` how strong colours stay by their light.
+struct GradeReady { level: bool, lines: Vec<Vec<f32>>, spins: bool, turns: Vec<[f32; 4]>, strong: Vec<f32>, sat: f32, high: f32, low: f32, amount: f32, lut: Option<u64>, join: u64 }
+const READY: u64 = 2048
+fn GradeNode.ready(n: GradeNode, level: bool) -> GradeReady {
+    let r = GradeReady { level: level || n.is_level(), lines: [], spins: n.hue != 0.0 || n.has(4) || n.has(5) || n.has(6), turns: [], strong: [], sat: n.saturation.to_f32(), high: (n.highlights / 100.0).to_f32(), low: (n.shadows / 100.0).to_f32(), amount: n.amount.to_f32(), lut: n.lut, join: n.join }
+    if !r.level { for c in 0..3u64 { r.lines.push(if c > 0 && n.same_channels(c - 1, c) { r.lines[c - 1].clone() } else { n.channel(c, -1.0, 4.0, READY) }) } }
+    if r.spins {
+        let none = [[0.0f64, 0.0]].to_vec()
+        let full = [[0.0f64, 1.0]].to_vec()
+        let (h, s, l) = (Smooth.of(if n.has(4) { n.curves[4].clone() } else { none.clone() }, 360.0), Smooth.of(if n.has(5) { n.curves[5].clone() } else { full }, 360.0), Smooth.of(if n.has(6) { n.curves[6].clone() } else { none }, 360.0))
+        for i in 0..361u64 { let x = i.to_f64(); let (sn, cs) = std.f64.sin_cos((n.hue + h.at(x)) * PI / 180.0); r.turns.push([cs.to_f32(), sn.to_f32(), high(s.at(x), 0.0).to_f32(), l.at(x).to_f32()]) }
+    }
+    if n.has(7) { let b = Smooth.of(n.curves[7].clone(), 0.0); for i in 0..257u64 { let v = b.p[0][1]; let x = i.to_f64() / 256.0; if x > b.p[0][0] { v = if x >= b.p[b.p.len() - 1][0] { b.p[b.p.len() - 1][1] } else { b.at(x) } }; r.strong.push(high(v, 0.0).to_f32()) } }
+    r
+}
+@inline(always)
+fn between32(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+/// A line's height at `x`, the line going from `low` over `long`.
+@inline(always)
+fn height_at(l: [f32], x: f32, low: f32, long: f32) -> f32 {
+    let last = (l.len - 1).to_f32()
+    let v = between32((x - low) / long * last, 0.0, last - 0.001)
+    let k = floor32(v).0.to_u64()
+    let f = v - k.to_f32()
+    l[k] + (l[k + 1] - l[k]) * f
+}
+/// Hue in degrees and how far the strongest channel is from the weakest.
+@inline(always)
+fn hue32(c: Rgb) -> (f32, f32) {
+    let hi = most(c.r, most(c.g, c.b))
+    let lo = least(c.r, least(c.g, c.b))
+    let d = hi - lo
+    if d < 0.00001 { return (0.0, 0.0) }
+    let h = if hi == c.r { (c.g - c.b) / d } else if hi == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 }
+    (if h < 0.0 { h * 60.0 + 360.0 } else { h * 60.0 }, d)
+}
+/// What becomes of one colour. Nothing is cut off, so a later node can bring back what this one makes brighter than white.
+fn GradeReady.of(r: GradeReady, c: Rgb, luts: Vec<(str, Lut)>) -> Rgb {
+    let o = c
+    if !r.level { o = Rgb { r: height_at(r.lines[0].view_of(), o.r, -1.0, 4.0), g: height_at(r.lines[1].view_of(), o.g, -1.0, 4.0), b: height_at(r.lines[2].view_of(), o.b, -1.0, 4.0) } }
+    let l = 0.2126 * o.r + 0.7152 * o.g + 0.0722 * o.b
+    if r.high != 0.0 || r.low != 0.0 {
+        let x = between32(l, 0.0, 1.0)
+        let t = between32((x - 0.35) / 0.65, 0.0, 1.0)
+        let d = r.high * 0.28 * t * t * (3.0 - 2.0 * t) + r.low * (if r.low > 0.0 { 2.0 } else { 0.95 }) * x * (1.0 - x) * (1.0 - x) * (1.0 - x)
+        let k = if l > 0.001 { (l + d) / l } else { 1.0 + r.low * (if r.low > 0.0 { 2.0 } else { 0.95 }) }
+        o = Rgb { r: o.r * k, g: o.g * k, b: o.b * k }
+        l = l * k
+    }
+    let s = r.sat
+    if r.strong.len() > 0 { s = s * height_at(r.strong.view_of(), l, 0.0, 1.0) }
+    if r.spins {
+        let (h, much) = hue32(o)
+        // What's nearly grey has a hue by chance, so it's left alone.
+        let w = between32(much * 12.0, 0.0, 1.0)
+        let k = std.num.min(floor32(h).0.to_u64(), 359)
+        let f = h - k.to_f32()
+        let (a, b) = (r.turns[k], r.turns[k + 1])
+        let (cs, sn) = (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+        s = s * (1.0 + (a[2] + (b[2] - a[2]) * f - 1.0) * w)
+        let light = l * (1.0 + (a[3] + (b[3] - a[3]) * f) * w)
+        let (u, v) = ((o.b - l) / 1.8556 * s, (o.r - l) / 1.5748 * s)
+        let (p, q) = (u * cs - v * sn, u * sn + v * cs)
+        o = Rgb { r: light + 1.5748 * q, g: light - 0.187324 * p - 0.468124 * q, b: light + 1.8556 * p }
+    } else if s != 1.0 { o = Rgb { r: l + (o.r - l) * s, g: l + (o.g - l) * s, b: l + (o.b - l) * s } }
+    if r.lut is .Some(i) { if i < luts.len() { o = luts[i].1.at(o) } }
+    o
+}
+
+/// The tables of a grading, pass by pass: a line of `LINE` colours, as many again that say how much of a hue, a saturation and a light is taken, and a
+/// cube of `SIDE` a side with red first. A pass without a cube has none here.
+pub struct Baked { pub lines: Vec<Vec<f32>>, pub picks: Vec<Vec<f32>>, pub cubes: Vec<Vec<f32>> }
+
+/// Works the tables out. `luts` is the list that `GradeNode.lut` counts in.
+pub fn Grading.bake(g: Grading, luts: Vec<(str, Lut)>) -> Baked {
+    let o = Baked { lines: [], picks: [], cubes: [] }
+    for p in g.passes() {
+        let cube = g.needs_cube(p)
+        let first = g.nodes[p.from]
+        // The first node's own lines come before the cube, at full precision. Not when only a part of it counts or others start where it does: they need
+        // the colour as it was.
+        let part = if p.masked { 1.0 } else { first.amount }
+        let beside = p.to - p.from > 1 && g.nodes[p.from + 1].join > 0
+        let ahead = !cube || part == 1.0 && !beside
+        let own: Vec<Vec<f32>> = []
+        for c in 0..3u64 { own.push(if !ahead || first.is_level() { [(LINE_LOW + LINE_LONG * i.to_f64() / (LINE - 1).to_f64()).to_f32() for i in 0..LINE] } else if c > 0 && first.same_channels(c - 1, c) { own[c - 1].clone() } else { first.channel(c, LINE_LOW, LINE_LONG, LINE) }) }
+        if !cube && part < 1.0 { for c in 0..3u64 { for i in 0..LINE { let x = (LINE_LOW + LINE_LONG * i.to_f64() / (LINE - 1).to_f64()).to_f32(); own[c][i] = x + (own[c][i] - x) * part.to_f32() } } }
+        // The cube reaches as far as the lines do, within reason.
+        let (lo, hi): (f32, f32) = (0.0, 1.0)
+        if cube {
+            // Colours of the first pass lie between black and white.
+            let (a, b) = if p.from == 0 { (LINE / 4, LINE * 3 / 4 + 1) } else { (0u64, LINE) }
+            for c in 0..3u64 { for i in a..b { lo = least(lo, own[c][i]); hi = most(hi, own[c][i]) } }
+            lo = most(lo, -0.5)
+            hi = least(hi, 2.0)
+        }
+        let line: Vec<f32> = Vec.with_capacity<f32>(LINE * 3)
+        for i in 0..LINE { for c in 0..3u64 { line.push(if cube { between32((own[c][i] - lo) / (hi - lo), 0.0, 1.0) } else { own[c][i] }) } }
+        o.lines.push(move line)
+        o.picks.push(if first.pick is .Some(q) { if p.masked { q.lines() } else { [] } } else { [] })
+        let all: Vec<f32> = []
+        if cube {
+            let nodes: Vec<GradeReady> = [g.nodes[k].ready(k == p.from && ahead) for k in p.from..p.to]
+            if p.masked { nodes[0].amount = 1.0; nodes[0].join = 0 }
+            all = Vec.with_capacity<f32>(SIDE * SIDE * SIDE * 3 + 1)
+            let step = (hi - lo) / (SIDE - 1).to_f32()
+            for z in 0..SIDE { for y in 0..SIDE { for x in 0..SIDE {
+                let c = Rgb { r: lo + step * x.to_f32(), g: lo + step * y.to_f32(), b: lo + step * z.to_f32() }
+                let from = c
+                for r in nodes {
+                    if r.join == 0 { from = c }
+                    let v = r.of(from, luts)
+                    c = if r.join == 1 { Rgb { r: c.r + (v.r - from.r) * r.amount, g: c.g + (v.g - from.g) * r.amount, b: c.b + (v.b - from.b) * r.amount } } else if r.amount == 1.0 { v } else { between(c, v, r.amount) }
+                }
+                all.push(c.r)
+                all.push(c.g)
+                all.push(c.b)
+            } } }
+            // One number to spare, for reading four at a time.
+            all.push(0.0)
+        }
+        o.cubes.push(move all)
+    }
+    o
+}
+/// How much of each hue, each saturation and each light is taken, side by side.
+fn GradePick.lines(p: GradePick) -> Vec<f32> {
+    let o: Vec<f32> = Vec.with_capacity<f32>(LINE * 3)
+    for i in 0..LINE {
+        let x = i.to_f64() / (LINE - 1).to_f64()
+        let far = std.f64.abs(x * 360.0 - p.hue[0]) % 360.0
+        if far > 180.0 { far = 360.0 - far }
+        o.push((if p.hue[1] >= 360.0 { 1.0 } else { fading(far - p.hue[1] / 2.0, p.hue[2]) }).to_f32())
+        o.push(fading(high(p.saturation[0] - x, x - p.saturation[1]), p.saturation[2]).to_f32())
+        o.push(fading(high(p.light[0] - x, x - p.light[1]), p.light[2]).to_f32())
+    }
+    o
+}
+/// 1 inside, and less and less up to `soft` outside.
+fn fading(out: f64, soft: f64) -> f64 { if out <= 0.0 { 1.0 } else if out >= soft { 0.0 } else { let t = 1.0 - out / soft; t * t * (3.0 - 2.0 * t) } }
+
+// ---- on a frame
+
+/// How far a point is from a window's edge, in pixels. Less than nothing is inside. `w` starts with the shape, as in `Grading.notes`.
+@inline(always)
+fn edge_away(w: [f32; 9], x: f32, y: f32) -> f32 {
+    let (dx, dy) = (x - w[1], y - w[2])
+    let (u, v) = (dx * w[5] + dy * w[6], dy * w[5] - dx * w[6])
+    if w[0] == 3.0 { return v }
+    if w[0] == 2.0 {
+        let (a, b) = (std.f32.abs(u) - w[3], std.f32.abs(v) - w[4])
+        let (p, q) = (most(a, 0.0), most(b, 0.0))
+        return std.f32.sqrt(p * p + q * q) + least(most(a, b), 0.0)
+    }
+    let (a, b) = (u / w[3], v / w[4])
+    let (c, d) = (a / w[3], b / w[4])
+    let k = std.f32.sqrt(a * a + b * b)
+    k * (k - 1.0) / most(std.f32.sqrt(c * c + d * d), 0.000001)
+}
+/// The cube's colour, as `Lut.cube` mixes it.
+@inline(always)
+@overflow(wrap)
+fn in_cube(t: [f32], r: f32, g: f32, b: f32) -> Rgb {
+    let m = (SIDE - 1).to_f32()
+    let (x, y, z) = (r * m, g * m, b * m)
+    let (fx, fy, fz) = (least(std.f32.floor(x), m - 1.0), least(std.f32.floor(y), m - 1.0), least(std.f32.floor(z), m - 1.0))
+    let i = ((floor32(fz).0.to_u64() * SIDE + floor32(fy).0.to_u64()) * SIDE + floor32(fx).0.to_u64()) * 3
+    let (a, b, c) = (x - fx, y - fy, z - fz)
+    let (p, q, r) = (1.0 - a, 1.0 - b, 1.0 - c)
+    let (down, deep) = (SIDE * 3, SIDE * SIDE * 3)
+    let s = part_of_cube(t, i, p * q * r) + part_of_cube(t, i + 3, a * q * r) + part_of_cube(t, i + down, p * b * r) + part_of_cube(t, i + down + 3, a * b * r)
+    let o = std.simd.f32x4.to_array(s + part_of_cube(t, i + deep, p * q * c) + part_of_cube(t, i + deep + 3, a * q * c) + part_of_cube(t, i + deep + down, p * b * c) + part_of_cube(t, i + deep + down + 3, a * b * c))
+    Rgb { r: o[0], g: o[1], b: o[2] }
+}
+@inline(always)
+@overflow(wrap)
+fn part_of_cube(t: [f32], i: u64, k: f32) -> simd<f32, 4> { std.simd.f32x4.load_slice(t[i..i + 4], 0) * std.simd.f32x4.splat(k) }
+/// A line's colour. All three channels lie side by side.
+@inline(always)
+fn in_line(t: [f32], c: Rgb) -> Rgb {
+    let last = (LINE - 1).to_f32()
+    let v: [f32; 3] = [c.r, c.g, c.b]
+    for i in 0..3u64 {
+        let x = between32((v[i] + 0.5) / 2.0 * last, 0.0, last - 0.001)
+        let k = floor32(x).0.to_u64()
+        let (a, b) = (t[k * 3 + i], t[k * 3 + 3 + i])
+        v[i] = a + (b - a) * (x - k.to_f32())
+    }
+    Rgb { r: v[0], g: v[1], b: v[2] }
+}
+
+/// Grades the frame. `at` is where the whole picture lies on it, which is what windows count from. `t` is what `bake` gave, and nothing on a dry run.
+pub fn Frame.grade(mut f: Frame, g: Grading, t: Option<view Baked>, at: Place) {
+    let notes = g.notes(at)
+    if f.noted(50, notes.view_of()) { return }
+    let .Some(b) = t else { return }
+    let w = f.w
+    let many = b.lines.len()
+    let n: Vec<f32> = [x.to_f32() for x in notes]
+    // What the first node of a group got.
+    let base: Vec<Rgb> = Vec.filled<Rgb>(w, Rgb { r: 0.0, g: 0.0, b: 0.0 })
+    f.by_rows(true, { row, r, g, b2 => {
+        for p in 0..many {
+            let q = 2 + p * PASS
+            let (join, amount, cube, pick, around, masked) = (n[q + 1], n[q + 2], n[q + 3] > 0.0, n[q + 4], n[q + 5] > 0.0, n[q + 6] > 0.0)
+            let win: [f32; 9] = [0.0; 9]
+            for i in 0..9u64 { win[i] = n[q + 7 + i] }
+            let (line, taken, colours) = (b.lines[p].view_of(), b.picks[p].view_of(), b.cubes[p].view_of())
+            for x in 0..r.len {
+                let now = Rgb { r: r[x], g: g[x], b: b2[x] }
+                if join == 0.0 { base[x] = now }
+                let c = base[x]
+                let k: f32 = amount
+                if masked {
+                    k = 1.0
+                    if win[0] > 0.0 {
+                        let e = between32(0.5 - edge_away(win, x.to_f32() + 0.5, row.to_f32() + 0.5) / win[7], 0.0, 1.0)
+                        k = e * e * (3.0 - 2.0 * e)
+                        if win[8] > 0.0 { k = 1.0 - k }
+                    }
+                    if pick > 0.0 { k = k * picked(taken, c, pick) }
+                    if around { k = 1.0 - k }
+                    k = k * amount
+                }
+                if k > 0.0 {
+                    let v = in_line(line, c)
+                    if cube { v = in_cube(colours, v.r, v.g, v.b) }
+                    let o = if join == 1.0 { Rgb { r: now.r + (v.r - c.r) * k, g: now.g + (v.g - c.g) * k, b: now.b + (v.b - c.b) * k } } else { between(now, v, k) }
+                    r[x] = o.r
+                    g[x] = o.g
+                    b2[x] = o.b
+                }
+            }
+        }
+        for x in 0..r.len { r[x] = clip1(r[x]); g[x] = clip1(g[x]); b2[x] = clip1(b2[x]) }
+    } })
+}
+/// How much of a colour is taken. `how` is 1, with 2 more when every hue is and 4 more when it's the other way around.
+@inline(always)
+fn picked(t: [f32], c: Rgb, how: f32) -> f32 {
+    let (h, s) = hue32(c)
+    let last = (LINE - 1).to_f32()
+    let l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+    let (turned, all) = (how >= 4.0, how == 3.0 || how == 7.0)
+    // Greys have no hue to be picked by.
+    let k = if all { 1.0 } else { step_of_line(t, h / 360.0 * last, 0) * between32(s * 25.0, 0.0, 1.0) }
+    k = k * step_of_line(t, between32(s, 0.0, 1.0) * last, 1) * step_of_line(t, between32(l, 0.0, 1.0) * last, 2)
+    if turned { 1.0 - k } else { k }
+}
+@inline(always)
+fn step_of_line(t: [f32], x: f32, i: u64) -> f32 { let v = least(x, (LINE - 1).to_f32() - 0.001); let k = floor32(v).0.to_u64(); let (a, b) = (t[k * 3 + i], t[k * 3 + 3 + i]); a + (b - a) * (v - k.to_f32()) }

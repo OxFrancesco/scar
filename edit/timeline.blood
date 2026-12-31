@@ -17,7 +17,7 @@ struct Move { kind: u64, seconds: f64 }
 /// `at` is where it starts, on frame `first`: there its picture and its sound begin with `from`. `from` and `to` are seconds of the file. `join` is the
 /// transition it comes in with, and `lap` how long that takes. A clip with struck parts is read as one of these for every piece that's left, all with
 /// the same `place` in the list.
-struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64 }
+struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64, nodes: Option<Nodes> = .None }
 
 /// A clip as it's written, before anything is struck: its pieces are `parts` clips from `head` on. `sound` is the file it's heard from, `shift` how
 /// much later that starts, and `long` how long the recording is.
@@ -29,7 +29,7 @@ struct Type { font: str, weight: f64, size: f64, tracking: f64, line: f64, color
 struct Spot { name: str, x: f64, y: f64 }
 
 /// Something over the clips. Fields that its kind has no use for stay empty.
-struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str> }
+struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str>, nodes: Option<Nodes> = .None }
 
 struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool }
 
@@ -245,6 +245,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
     let c = Clip { id: d.name(v, path, mut ids), place: i, src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
+    c.nodes = d.nodes(v, path)
     let still = src == ""
     if f is .Some(k) { d.flat(k, "$path.src") }
     if f is .Some(k) {
@@ -454,6 +455,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
         let (x, y) = l.spot.corner(t.w, t.h, w, h)
         l.shot.box = scar.Place { x, y, w, h }
     } }
+    l.nodes = d.nodes(v, path)
     let long = b - a
     if l.enter.seconds + l.exit.seconds > long + 0.0001 && long > 0.0 { let k = long / (l.enter.seconds + l.exit.seconds); l.enter.seconds = l.enter.seconds * k; l.exit.seconds = l.exit.seconds * k }
     t.layers.push(move l)
