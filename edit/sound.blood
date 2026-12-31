@@ -5,7 +5,7 @@ namespace edit
 /// One stretch of a sound: from frame `first`, starting `at` seconds into its file. `gains` has a value for each frame, and one more
 /// when the sound runs on under what follows. `exact` is how many seconds it lasts when it ends at a word that was struck: pictures come in whole
 /// frames, but a word mustn't lose its end to that. It fades from second `out` on.
-struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool, exact: Option<f64> = .None, out: f64 = 0.0 }
+struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool, exact: Option<f64> = .None, out: f64 = 0.0, route: scar.Route = scar.plain_route() }
 
 /// How long two sounds overlap where one takes over from the other, in seconds. Long enough to hide the step, too short to hear a word.
 const SEAM: f64 = 0.012
@@ -18,8 +18,8 @@ fn unit(x: f64) -> f64 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x }
 /// A straight way up at the start and down at the end.
 fn fades(t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { unit(t / up) } else { 1.0 }) * (if down > 0.0 { unit((long - t) / down) } else { 1.0 }) }
 
-/// `keep` is the folder of the cache, or empty.
-fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Play> needs { scar.Native, Probe } fails { scar.Refused } {
+/// `keep` is the folder of the cache, or empty. With `all`, sounds on tracks that are muted are there too, because a page lets them be heard again at once.
+fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool) -> Vec<Play> needs { scar.Native, Probe } fails { scar.Refused } {
     let o: Vec<Play> = []
     let fps = t.fps.to_f64()
     for i in 0..t.clips.len() {
@@ -28,14 +28,14 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Pla
         let next: f64 = if i + 1 < t.clips.len() { t.clips[i + 1].lap } else { 0.0 }
         // The clip's own sound may start apart from its pictures. Another file is taken to start with them.
         let shift = if c.file is .Some(q) { if q == k { files[k].offset } else { 0.0 } } else { 0.0 }
-        let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true }
+        let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true, route: c.voice.route(0) }
         let w = t.wholes[c.place]
         if i + 1 < w.head + w.parts || c.to < w.to { p.exact = .Some((c.to - c.from) / c.speed) }
         // Sound leaves on the frame where the next clip's transition is over.
         for n in 0..c.frames + 1 {
             let s = n.to_f64() / fps
             let over = (if c.lap > 0.0 { std.f64.sin(unit(s / c.lap) * scar.PI / 2.0) } else { 1.0 }) * (if next > 0.0 { std.f64.sin(unit((c.len - s) / next) * scar.PI / 2.0) } else { 1.0 })
-            p.gains.push(c.gain * over * fades(s, c.len, c.fade_in, c.fade_out))
+            p.gains.push(c.gain * over * c.voice.fades(s, c.len, c.fade_in, c.fade_out) * c.voice.level(s))
         }
         if o.len() > 0 && c.lap == 0.0 { if o[o.len() - 1].goes_on(p, fps) {
             let last = o.len() - 1
@@ -49,13 +49,16 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Pla
     }
     for l in t.layers {
         let .Some(k) = l.file else { continue }
-        if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first { continue }
-        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false }
-        for n in 0..p.frames + 1 { p.gains.push(l.gain * fades(n.to_f64() / fps, l.end - l.start, l.enter.seconds, l.exit.seconds)) }
+        if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first || !all && !t.hears(l.strip) { continue }
+        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false, route: l.voice.route(l.strip) }
+        // Its own fades take the place of those that come with the picture.
+        let (up, down) = (if l.voice.up >= 0.0 { l.voice.up } else { l.enter.seconds }, if l.voice.down >= 0.0 { l.voice.down } else { l.exit.seconds })
+        for n in 0..p.frames + 1 { p.gains.push(l.gain * l.voice.fades(n.to_f64() / fps, l.end - l.start, up, down) * l.voice.level(n.to_f64() / fps)) }
         o.push(move p)
     }
     let speech = t.speech(files, o, keep)?
     for q in t.tracks {
+        if !all && !t.hears(q.strip) { continue }
         let first = std.f64.floor(q.start * fps + 0.5).to_u64()
         let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
         let f = files[q.file]
@@ -63,10 +66,10 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Pla
         let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) * fps).to_u64(), 1) } else { t.frames + 1 }
         let n = first
         while n < last {
-            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false }
+            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false, route: q.how.route(q.strip) }
             for i in 0..p.frames + 1 {
                 let s = (n + i).to_f64() / fps
-                let g = q.gain * fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out)
+                let g = q.gain * q.how.fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out) * q.how.level(s - q.start)
                 if q.duck is .Some(d) { g = g * std.f64.pow(std.num.max(d, 0.0001), loudest(speech, s)) }
                 p.gains.push(g)
             }
@@ -75,11 +78,13 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str) -> Vec<Pla
         }
     }
     let kept: Vec<Play> = []
-    for p in o { if p.within(r, fps) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
+    for p in o {
+        if !all && !t.hears(p.route.track) { continue }
+        if p.within(r, fps) is .Some(q) { q.finish(fps, r); kept.push(move q) } }
     kept
 }
 /// Whether `q` is simply more of the same recording, as after a split.
-fn Play.goes_on(p: Play, q: Play, fps: f64) -> bool { p.clip && p.path == q.path && p.rate == q.rate && p.first + p.frames == q.first && std.f64.abs(p.at + p.frames.to_f64() / fps * p.rate - q.at) < 0.0015 }
+fn Play.goes_on(p: Play, q: Play, fps: f64) -> bool { p.clip && p.path == q.path && p.route.pan == q.route.pan && p.route.clean == q.route.clean && p.route.tone == q.route.tone && p.rate == q.rate && p.first + p.frames == q.first && std.f64.abs(p.at + p.frames.to_f64() / fps * p.rate - q.at) < 0.0015 }
 
 /// The part that falls on frames that are rendered.
 fn Play.within(p: Play, r: Range, fps: f64) -> Option<Play> {
@@ -87,12 +92,10 @@ fn Play.within(p: Play, r: Range, fps: f64) -> Option<Play> {
     let b = std.num.min(p.first + p.frames, r.to)
     if b <= a { return .None }
     let exact: Option<f64> = if b < p.first + p.frames { .None } else if p.exact is .Some(x) { .Some(x - (a - p.first).to_f64() / fps) } else { .None }
-    .Some(Play { exact, first: a, frames: b - a, at: p.at, gains: p.gains.slice(a - p.first, b - p.first + 1), path: p.path.clone(), filter: "", ..p.clone() })
+    .Some(Play { exact, first: a, frames: b - a, at: p.at + (a - p.first).to_f64() / fps * p.rate, gains: p.gains.slice(a - p.first, b - p.first + 1), path: p.path.clone(), filter: "", ..p.clone() })
 }
 /// Works out where it fades. Its start comes in over `SEAM` seconds, and its end runs on for as long under whatever follows.
 fn Play.finish(mut p: Play, fps: f64, r: Range) {
-    let skipped = p.gains.len() - 1 - p.frames
-    let _ = skipped
     let long = p.frames.to_f64() / fps
     let end = p.at + long * p.rate
     let on = p.first + p.frames < r.to && end + SEAM * p.rate < p.long
@@ -100,17 +103,19 @@ fn Play.finish(mut p: Play, fps: f64, r: Range) {
     let up = if p.at > 0.005 { "afade=t=in:d=$SEAM," } else { "" }
     p.out = if on { long } else { std.num.max(long - SEAM, 0.0) }
     if on { if p.exact is .Some(x) { p.out = std.num.max(std.num.min(x - SEAM / 2.0, long + 1.0 / fps - SEAM), 0.0) } }
+    if p.route.clean > 0.0 || p.route.tone != 1.0 { p.route.up = up != ""; p.route.out = p.out; p.route.seam = SEAM }
     p.filter = "${up}afade=t=out:st=${p.out}:d=$SEAM"
     p.at = std.num.max(p.at, 0.0)
 }
 
 /// Notes the sounds of frame `n`. Only the dry run listens.
-fn play_all(mut f: scar.Frame, all: Vec<Play>, n: u64, fps: f64) {
+fn play_all(mut f: scar.Frame, all: Vec<Play>, desk: Vec<f64>, n: u64, fps: f64) {
     if !f.plan { return }
+    if n == 0 || desk.len() > 0 { f.mix(desk) }
     for p in all {
         if n < p.first || n >= p.first + p.gains.len() { continue }
         let i = n - p.first
-        f.sound(p.path, p.at + i.to_f64() / fps * p.rate, scar.Sound { volume: p.gains[i], rate: p.rate, filter: p.filter.clone() })
+        f.sound(p.path, p.at + i.to_f64() / fps * p.rate, scar.Sound { volume: p.gains[i], rate: p.rate, filter: if p.route.seam > 0.0 { "" } else { p.filter.clone() }, route: if desk.len() > 0 { p.route } else { scar.Route { track: 0, ..p.route } } })
     }
 }
 
@@ -153,8 +158,8 @@ fn Timeline.speech(t: Timeline, files: Vec<File>, plays: Vec<Play>, keep: str) -
     if !any { return [] }
     let fps = t.fps.to_f64()
     let all: Vec<f64> = Vec.filled<f64>((t.seconds * 100.0).to_u64() + 2, 0.0f64)
-    for p in plays { if p.clip { hear(mut all, levels_kept(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate, keep)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } }
-    for q in t.tracks { if q.voice { hear(mut all, levels_kept(files[q.file].path, q.from, q.end - q.start, keep)?, q.start, 1.0, [q.gain], fps) } }
+    if t.hears(0) { for p in plays { if p.clip { hear(mut all, levels_kept(p.path, std.num.max(p.at, 0.0), p.frames.to_f64() / fps * p.rate, keep)?, p.first.to_f64() / fps, p.rate, p.gains, fps) } } }
+    for q in t.tracks { if q.voice && t.hears(q.strip) { hear(mut all, levels_kept(files[q.file].path, q.from, q.end - q.start, keep)?, q.start, 1.0, [q.gain], fps) } }
     loud_parts(all, quiet_under(all), 0.6)
 }
 /// `levels`, or what an earlier render put into the cache `keep` when it listened to the same stretch of the same file.
