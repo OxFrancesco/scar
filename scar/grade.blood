@@ -365,21 +365,31 @@ fn fading(out: f64, soft: f64) -> f64 { if out <= 0.0 { 1.0 } else if out >= sof
 
 // ---- on a frame
 
-/// How far a point is from a window's edge, in pixels. Less than nothing is inside. `w` starts with the shape, as in `Grading.notes`.
-@inline(always)
-fn edge_away(w: [f32; 9], x: f32, y: f32) -> f32 {
-    let (dx, dy) = (x - w[1], y - w[2])
-    let (u, v) = (dx * w[5] + dy * w[6], dy * w[5] - dx * w[6])
-    if w[0] == 3.0 { return v }
-    if w[0] == 2.0 {
-        let (a, b) = (std.f32.abs(u) - w[3], std.f32.abs(v) - w[4])
-        let (p, q) = (most(a, 0.0), most(b, 0.0))
-        return std.f32.sqrt(p * p + q * q) + least(most(a, b), 0.0)
+/// How much of a row lies in a window: `w` starts with the shape, as in `Grading.notes`, and `y` is the middle of the row.
+@overflow(wrap)
+fn in_window(w: [f32; 9], y: f32, mut k: [f32]) {
+    let dy = y - w[2]
+    let (cs, sn, soft) = (w[5], w[6], w[7])
+    if w[0] == 3.0 { for x in 0..k.len { let dx = side32(x) + 0.5 - w[1]; k[x] = dy * cs - dx * sn } }
+    else if w[0] == 2.0 {
+        for x in 0..k.len {
+            let dx = side32(x) + 0.5 - w[1]
+            let (a, b) = (std.f32.abs(dx * cs + dy * sn) - w[3], std.f32.abs(dy * cs - dx * sn) - w[4])
+            let (p, q) = (most(a, 0.0), most(b, 0.0))
+            k[x] = std.f32.sqrt(p * p + q * q) + least(most(a, b), 0.0)
+        }
+    } else {
+        for x in 0..k.len {
+            let dx = side32(x) + 0.5 - w[1]
+            let (a, b) = ((dx * cs + dy * sn) / w[3], (dy * cs - dx * sn) / w[4])
+            let (c, d) = (a / w[3], b / w[4])
+            let r = std.f32.sqrt(a * a + b * b)
+            k[x] = r * (r - 1.0) / most(std.f32.sqrt(c * c + d * d), 0.000001)
+        }
     }
-    let (a, b) = (u / w[3], v / w[4])
-    let (c, d) = (a / w[3], b / w[4])
-    let k = std.f32.sqrt(a * a + b * b)
-    k * (k - 1.0) / most(std.f32.sqrt(c * c + d * d), 0.000001)
+    // So far it's how far away the edge is, in pixels, less than nothing being inside.
+    let (from, turned): (f32, f32) = if w[8] > 0.0 { (1.0, -1.0) } else { (0.0, 1.0) }
+    for x in 0..k.len { let e = most(least(0.5 - k[x] / soft, 1.0), 0.0); k[x] = from + turned * e * e * (3.0 - 2.0 * e) }
 }
 /// The cube's colour, as `Lut.cube` mixes it.
 @inline(always)
@@ -399,19 +409,21 @@ fn in_cube(t: [f32], r: f32, g: f32, b: f32) -> Rgb {
 @inline(always)
 @overflow(wrap)
 fn part_of_cube(t: [f32], i: u64, k: f32) -> simd<f32, 4> { std.simd.f32x4.load_slice(t[i..i + 4], 0) * std.simd.f32x4.splat(k) }
-/// A line's colour. All three channels lie side by side.
-@inline(always)
-fn in_line(t: [f32], c: Rgb) -> Rgb {
+/// Channel `i` of a row through its line. All three lie side by side in `t`.
+@overflow(wrap)
+fn through_line(t: [f32], i: u64, from: [f32], mut to: [f32]) requires t.len == LINE * 3 && i < 3 && from.len == to.len {
     let last = (LINE - 1).to_f32()
-    let v: [f32; 3] = [c.r, c.g, c.b]
-    for i in 0..3u64 {
-        let x = between32((v[i] + 0.5) / 2.0 * last, 0.0, last - 0.001)
-        let k = floor32(x).0.to_u64()
-        let (a, b) = (t[k * 3 + i], t[k * 3 + 3 + i])
-        v[i] = a + (b - a) * (x - k.to_f32())
+    let (scale, rest) = (last / 2.0, last / 4.0)
+    for x in 0..to.len {
+        let v = most(least(from[x] * scale + rest, last - 0.001), 0.0)
+        let (k, whole) = floor32(v)
+        let q = k.to_u64() * 3 + i
+        let a = t[q]
+        to[x] = a + (t[q + 3] - a) * (v - whole)
     }
-    Rgb { r: v[0], g: v[1], b: v[2] }
 }
+/// A row through a cube.
+fn through_cube(t: [f32], mut r: [f32], mut g: [f32], mut b: [f32]) requires g.len == r.len && b.len == r.len { for x in 0..r.len { let c = in_cube(t, r[x], g[x], b[x]); r[x] = c.r; g[x] = c.g; b[x] = c.b } }
 
 /// Grades the frame. `at` is where the whole picture lies on it, which is what windows count from. `t` is what `bake` gave, and nothing on a dry run.
 pub fn Frame.grade(mut f: Frame, g: Grading, t: Option<view Baked>, at: Place) {
@@ -421,44 +433,53 @@ pub fn Frame.grade(mut f: Frame, g: Grading, t: Option<view Baked>, at: Place) {
     let w = f.w
     let many = b.lines.len()
     let n: Vec<f32> = [x.to_f32() for x in notes]
-    // What the first node of a group got.
-    let base: Vec<Rgb> = Vec.filled<Rgb>(w, Rgb { r: 0.0, g: 0.0, b: 0.0 })
+    // What the first node of a group got, what becomes of it, and how much of that counts.
+    let base = [Vec.filled<f32>(w, 0.0f32), Vec.filled<f32>(w, 0.0f32), Vec.filled<f32>(w, 0.0f32)].to_vec()
+    let new = base.clone()
+    let ks: Vec<f32> = Vec.filled<f32>(w, 1.0f32)
     f.by_rows(true, { row, r, g, b2 => {
         for p in 0..many {
             let q = 2 + p * PASS
-            let (join, amount, cube, pick, around, masked) = (n[q + 1], n[q + 2], n[q + 3] > 0.0, n[q + 4], n[q + 5] > 0.0, n[q + 6] > 0.0)
-            let win: [f32; 9] = [0.0; 9]
-            for i in 0..9u64 { win[i] = n[q + 7 + i] }
-            let (line, taken, colours) = (b.lines[p].view_of(), b.picks[p].view_of(), b.cubes[p].view_of())
-            for x in 0..r.len {
-                let now = Rgb { r: r[x], g: g[x], b: b2[x] }
-                if join == 0.0 { base[x] = now }
-                let c = base[x]
-                let k: f32 = amount
-                if masked {
-                    k = 1.0
-                    if win[0] > 0.0 {
-                        let e = between32(0.5 - edge_away(win, x.to_f32() + 0.5, row.to_f32() + 0.5) / win[7], 0.0, 1.0)
-                        k = e * e * (3.0 - 2.0 * e)
-                        if win[8] > 0.0 { k = 1.0 - k }
-                    }
-                    if pick > 0.0 { k = k * picked(taken, c, pick) }
-                    if around { k = 1.0 - k }
-                    k = k * amount
-                }
-                if k > 0.0 {
-                    let v = in_line(line, c)
-                    if cube { v = in_cube(colours, v.r, v.g, v.b) }
-                    let o = if join == 1.0 { Rgb { r: now.r + (v.r - c.r) * k, g: now.g + (v.g - c.g) * k, b: now.b + (v.b - c.b) * k } } else { between(now, v, k) }
-                    r[x] = o.r
-                    g[x] = o.g
-                    b2[x] = o.b
-                }
+            let (line, colours) = (b.lines[p].view_of(), b.cubes[p].view_of())
+            if n[q + 1] == 0.0 && n[q + 6] == 0.0 {
+                copy_floats(mut new[0].items.slice_mut(0, w), r); through_line(line, 0, new[0].view_of(), mut r)
+                copy_floats(mut new[0].items.slice_mut(0, w), g); through_line(line, 1, new[0].view_of(), mut g)
+                copy_floats(mut new[0].items.slice_mut(0, w), b2); through_line(line, 2, new[0].view_of(), mut b2)
+                if n[q + 3] > 0.0 { through_cube(colours, mut r, mut g, mut b2) }
+                continue
             }
+            if n[q + 1] == 0.0 { copy_floats(mut base[0].items.slice_mut(0, w), r); copy_floats(mut base[1].items.slice_mut(0, w), g); copy_floats(mut base[2].items.slice_mut(0, w), b2) }
+            let k = ks.items.slice_mut(0, w)
+            if n[q + 7] > 0.0 {
+                let win: [f32; 9] = [0.0; 9]
+                for i in 0..9u64 { win[i] = n[q + 7 + i] }
+                in_window(win, row.to_f32() + 0.5, mut k)
+            } else { for x in mut k { x = 1.0 } }
+            if n[q + 4] > 0.0 { taken_of_row(b.picks[p].view_of(), n[q + 4], base[0].view_of(), base[1].view_of(), base[2].view_of(), mut k) }
+            let amount = n[q + 2]
+            if n[q + 5] > 0.0 { for x in 0..w { k[x] = (1.0 - k[x]) * amount } } else if amount != 1.0 { for x in 0..w { k[x] = k[x] * amount } }
+            let any = false
+            for x in 0..w { if k[x] > 0.0 { any = true; break } }
+            if !any { continue }
+            for i in 0..3u64 { through_line(line, i, base[i].view_of(), mut new[i].items.slice_mut(0, w)) }
+            if n[q + 3] > 0.0 { for x in 0..w { if k[x] > 0.0 { let c = in_cube(colours, new[0][x], new[1][x], new[2][x]); new[0][x] = c.r; new[1][x] = c.g; new[2][x] = c.b } } }
+            let beside = n[q + 1] == 1.0
+            lay_part(new[0].view_of(), base[0].view_of(), beside, k, mut r)
+            lay_part(new[1].view_of(), base[1].view_of(), beside, k, mut g)
+            lay_part(new[2].view_of(), base[2].view_of(), beside, k, mut b2)
         }
-        for x in 0..r.len { r[x] = clip1(r[x]); g[x] = clip1(g[x]); b2[x] = clip1(b2[x]) }
+        for x in mut r { x = clip1(x) }
+        for x in mut g { x = clip1(x) }
+        for x in mut b2 { x = clip1(x) }
     } })
 }
+fn copy_floats(mut to: [f32], from: [f32]) requires to.len == from.len { for x in 0..to.len { to[x] = from[x] } }
+/// `k` of the way to what a node made, or its change added when it works beside another.
+fn lay_part(new: [f32], base: [f32], beside: bool, k: [f32], mut to: [f32]) requires new.len == to.len && base.len == to.len && k.len == to.len {
+    if beside { for x in 0..to.len { to[x] = to[x] + (new[x] - base[x]) * k[x] } } else { for x in 0..to.len { to[x] = to[x] + (new[x] - to[x]) * k[x] } }
+}
+/// Leaves of `k` as much as the colours of a row are taken.
+fn taken_of_row(t: [f32], how: f32, r: [f32], g: [f32], b: [f32], mut k: [f32]) requires r.len == k.len && g.len == k.len && b.len == k.len { for x in 0..k.len { if k[x] > 0.0 { k[x] = k[x] * picked(t, Rgb { r: r[x], g: g[x], b: b[x] }, how) } } }
 /// How much of a colour is taken. `how` is 1, with 2 more when every hue is and 4 more when it's the other way around.
 @inline(always)
 fn picked(t: [f32], c: Rgb, how: f32) -> f32 {
