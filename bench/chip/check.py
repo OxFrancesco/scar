@@ -63,6 +63,18 @@ def kept(out, *o):
 a, b = kept("k1.mp4"), kept("k2.mp4"); render("soft.mp4", "footage", "0-299")
 say("the cache", a["reused"] == 0 and b["reused"] == 300 and like("k1.mp4", "k2.mp4")[0] == 99.0 and like("k1.mp4", "soft.mp4")[0] > 38, f"{a['reused']}, then {b['reused']} of 300 pictures reused")
 
+# x264's pieces beside the chip are in the cache too, so its settings have to count. Pieces of two presets in one file would break it.
+def shared(out, frames, preset): return subprocess.run([prog, "render", f"{d}/{out}", "--comp", "dots", "--frames", frames, "--crf", "18", "--load", "full", *CHIP, "--preset", preset, "--cache", d + "/shared", "--", clips], capture_output=True, text=True)
+p, q = shared("p1.mp4", "0-199", "ultrafast"), shared("p2.mp4", "0-299", "veryfast")
+said = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", f"{d}/p2.mp4", "-f", "null", "-"], capture_output=True, text=True).stderr
+say("two presets with one cache", p.returncode == q.returncode == 0 and '"reused":0' in q.stdout and not said and len(probe("p2.mp4", "packet=pts")) == 300, (q.stderr + said)[:200])
+
+# Other colours: only ffmpeg's encoders turn the pixels into them.
+for space in ("bt601", "bt2020-ncl"):
+    r = render("space.mp4", "footage", "0-29", "--hardware-acceleration", "if-possible", "--color-space", space); q = render("space2.mp4", "footage", "0-29", "--color-space", space)
+    say(f"{space} goes to x264", not r[0] and not q[0] and made_by("space.mp4") == "x264" and like("space.mp4", "space2.mp4")[0] == 99.0, r[1])
+r = render("space.mp4", "footage", "0-9", *CHIP, "--color-space", "bt601"); say("bt601, and the chip is required", r[0] != 0, r[1])
+
 # Two at once: the chip takes one video at a time.
 long = subprocess.Popen(cmd("long.mp4", "footage", "0-599", *CHIP, *one, "--width", "3840", "--height", "2160"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True); time.sleep(1.5)
 r, q = render("beside.mp4", "credits", "200-259", "--hardware-acceleration", "if-possible"), render("no.mp4", "credits", "200-229", *CHIP)

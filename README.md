@@ -274,13 +274,32 @@ Run a built program without arguments to see every option. `./scar.sh font "Inte
 
 What's left is mostly H.264. In the credits video, encoding takes 76 % of the processor time. Going much faster means changing the output, for example `--preset ultrafast` for larger files.
 
+## Hardware encoding
+
+`--hardware-acceleration if-possible` uses the video chip in Apple M1 and later computers on Linux when the kernel has the `apple-ave` driver. It works for `scar render` and `scar.sh render`, for H.264 and H.265. We tested it on one M1 Pro. `--hardware-acceleration required` fails when no chip can be used. Exports from the browser editor started with `scar edit` use the chip by themselves, except drafts.
+
+The chip takes one video at a time. With H.264, x264 encodes other parts of the same video at the same time when the processor has room, and the file holds both. `--encoders 1` uses the chip alone. Because timing decides which encoder handles each part, two renders of the same video may differ slightly unless you pass `--encoders 1`. With `if-possible`, x264 does the work when another render uses the chip, when the video is smaller than 320 by 240, or when most of the video stands still.
+
+Quality is about the same as x264 at the same `--crf`. The files were 0.8 to 1.3 times the size in most tests. The weak spot is a grainy photo that stands still, where the file was 1.9 times the size, so `if-possible` leaves such a video to x264.
+
+Scar draws blurs with a radius of 32 or more on a smaller copy. In a model test they were at most 2 steps of 255 away from the exact curve, where the earlier method was up to 10 away on a grainy photo.
+
+| 3840 × 2160 video, CRF 18 | Before | After |
+|---|---|---|
+| Scrolling text | 88.6 | 102.9 |
+| 1,200 moving dots | 40.9 | 64.5 |
+| Full HD footage enlarged with a title | 42.6 | 58.8 |
+| Full-screen blur and colour effects | 8.5 | 25.9 |
+
+Numbers are frames per second on an M1 Pro laptop with other programs running, before and after both changes. Each is the median of three renders of 1.5 to 6 seconds of video. The last row gains mostly from the blur.
+
 ## Tests
 
 `blood test scar`. Springs, easings, paths, shapes, noise and captions are checked against numbers recorded from Remotion 4.0.550. `react/test/run.sh` checks the JavaScript half the same way, in its own engine, with 245 checks and a few scenes. It ends with `react/test/holes.sh`, where a project tries to reach what isn't its own in 31 ways.
 
 [`bench/react`](bench/react/stills.mjs) draws moments of whole React projects with Remotion and with Scar and scores them. `lab` holds a small scene for each library and feature.
 
-[`edit/prove/run.sh`](edit/prove/run.sh) renders timelines from made footage and measures cuts, sync and ducking in the finished videos. [`bench/cache/check.py`](bench/cache/check.py) changes one thing after another and compares each cached render with one that starts from an empty cache. [`bench/cache/copy.py`](bench/cache/copy.py) compares copied footage with its source, picture by picture. [`bench/cache/sound.py`](bench/cache/sound.py) tries in 47 steps to get a wrong sound out of the cache.
+[`edit/prove/run.sh`](edit/prove/run.sh) renders timelines from made footage and measures cuts, sync and ducking in the finished videos. [`bench/cache/check.py`](bench/cache/check.py) changes one thing after another and compares each cached render with one that starts from an empty cache. [`bench/cache/copy.py`](bench/cache/copy.py) compares copied footage with its source, picture by picture. [`bench/cache/sound.py`](bench/cache/sound.py) tries in 47 steps to get a wrong sound out of the cache. [`bench/chip/check.py PROGRAM CLIPS`](bench/chip/check.py) checks the chip end to end. It compares every picture with a lossless render and tries odd sizes, H.265, bitrates, the cache, two renders at once and a killed render.
 
 [`bench/match`](bench/match/match.sh) draws 482 effects, transitions and HTML pages with both and scores how alike they are. 415 reach 0.98, where 1 is identical. Most of the others are noise textures in Remotion's own effects, such as paper and snow, whose specks fall in other places. SVG's `feTurbulence` now puts its specks where Chrome does. [What's ported](PORTING.md) has the scores for each group.
 

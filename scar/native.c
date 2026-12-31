@@ -1017,8 +1017,17 @@ int64_t scar_sound(const uint8_t *part, size_t tn, const uint8_t *out, size_t on
   return samples;
 }
 
-// Adds the parameter sets of `x` (H.264 with start codes) that `o` doesn't have yet.
-static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
+// The number a parameter set goes by: the first in a picture's, and behind three bytes in a sequence's. They're small, so no byte is ever escaped.
+static int set_number(const uint8_t *b, size_t n) {
+  size_t at = ((b[0] & 31) == 7 ? 4 : 1) * 8, end = n * 8; int z = 0, v = 1;
+  while (at < end && !(b[at >> 3] >> (7 - (at & 7)) & 1)) z++, at++;
+  if (z > 12) return -1;
+  for (at++; z-- > 0 && at < end; at++) v = v << 1 | (b[at >> 3] >> (7 - (at & 7)) & 1);
+  return v - 1;
+}
+// Adds the parameter sets of `x` (H.264 with start codes) that `o` doesn't have yet. -1 when one goes by a number that another has: players would
+// take the one for the other.
+static int add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
   for (size_t i = 0; i + 4 < len;) {
     if (x[i] || x[i + 1] || x[i + 2] != 1) { i++; continue; }
     size_t from = i + 3, to = from;
@@ -1026,6 +1035,10 @@ static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
     size_t k = to - from; int kind = x[from] & 31, had = 0;
     for (size_t q = 0; q + 4 + k <= *n && !had; q++) had = !memcmp(*o + q, "\0\0\0\1", 4) && !memcmp(*o + q + 4, x + from, k) && (q + 4 + k == *n || !memcmp(*o + q + 4 + k, "\0\0\0\1", 4));
     if ((kind == 7 || kind == 8) && !had) {
+      for (size_t q = 0; q + 5 < *n; q++) if (!memcmp(*o + q, "\0\0\0\1", 4) && ((*o)[q + 4] & 31) == kind) {
+        size_t e = q + 5; while (e < *n && !(e + 4 <= *n && !memcmp(*o + e, "\0\0\0\1", 4))) e++;
+        if (set_number(*o + q + 4, e - q - 4) == set_number(x + from, k)) return -1;
+      }
       // The set that asks most of a player goes first, because that one names the file's level.
       int first = kind == 7 && *n > 8 && k > 3 && x[from + 3] > (*o)[7];
       *o = av_realloc(*o, *n + 4 + k + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -1036,6 +1049,7 @@ static void add_sets(uint8_t **o, size_t *n, const uint8_t *x, size_t len) {
     }
     i = to;
   }
+  return 0;
 }
 // The list of parts: for each the frame it begins at, a tab, its path and a zero, because a path can hold anything else. Goes past the number.
 static int64_t part_from(char **one) { char *end; int64_t n = strtoll(*one, &end, 10); if (*end == '\t') *one = end + 1; return n; }
@@ -1068,7 +1082,7 @@ int64_t scar_join(const uint8_t *out, size_t on, const uint8_t *parts, size_t pn
       fclose(in);
       if (bytes >= 0 && back != hold) uneven = 1;
       if (back > hold) hold = back;
-      if (m[0] == AV_CODEC_ID_H264 && (bytes < 0 || bytes != m[6] || memcmp(was, x, bytes))) add_sets(&sets, &set_bytes, x, m[6]);
+      if (m[0] == AV_CODEC_ID_H264 && (bytes < 0 || bytes != m[6] || memcmp(was, x, bytes)) && add_sets(&sets, &set_bytes, x, m[6]) < 0) FAIL("parts of the video were encoded with different settings");
       if (bytes < 0) was = x, bytes = m[6];
       else { if (m[0] != AV_CODEC_ID_H264 || (bytes == m[6] && !memcmp(was, x, bytes))) {} else uneven = 1; av_free(x); }
     }

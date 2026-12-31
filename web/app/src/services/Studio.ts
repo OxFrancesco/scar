@@ -71,12 +71,13 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const load = (core: Core, text: string, give: (name: string) => boolean | Promise<boolean>, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, by); const done = new Set<string>()
       for (let i = 0; i < 8; i++) {
-        const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
+        const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false, bold = false
         for (const w of fresh) {
           done.add(w)
-          if (await give(w)) any = true
-          else if (w === INTER) { await letters(core).then(() => { any = true }, () => { inter = undefined }) }
+          if (await give(w)) { any = true; if (/^\/usr\/share\/fonts\/.*bold|^\/usr\/share\/fonts\/.*\/inter/i.test(w)) bold = true }
         }
+        // The computer may have no Inter but another of these fonts. The native engine takes that one, so the page has to as well, or the export looks different.
+        if (!bold && fresh.includes(INTER)) await letters(core).then(() => { any = true }, () => { inter = undefined })
         if (!any) break; a = core.load(text, by)
       }
       return a

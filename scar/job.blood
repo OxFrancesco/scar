@@ -17,7 +17,7 @@ pub struct Load { pub waited: f64, pub cut: bool }
 pub fn Job.load(j: Job) -> Load { j.load }
 
 /// Asks for one frame after another until the video is done. Behind it is a dry run, then workers that draw, one encoder and one reader.
-pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, side: bool, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
+pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, side: bool, opened: bool, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
 
 /// Starts one of several videos that a program holds: the one `--comp` names, or the first. `Job.video.name` says which.
 /// `info` lists them all. Remotion's `<Composition>`s in one project.
@@ -57,7 +57,7 @@ pub fn Cli.start(move c: Cli, move v: Video) -> Job needs { Native, std.sys.Stdi
     if !c.full && (c.verb == "render" || c.verb == "sequence" || c.verb == "still") { Native.load_gentle() }
     let kept = Kept.start(c)?
     if kept.problem != "" { c.keep = "" }
-    Job { video: move v, cli: move c, mode: move mode, n: first, first, last, going: false, keys: [], cues: [], cue_at: [0], sounds: [], plan: [], kept, turn: 0, load: Load { waited: 0.0, cut: false }, watch: [0, 0], shared: 0, enc: 0, side: false, lined: false, dir: "", small: [], desk: Desk { asked: .None, sound: [], ready: false } }
+    Job { video: move v, cli: move c, mode: move mode, n: first, first, last, going: false, keys: [], cues: [], cue_at: [0], sounds: [], plan: [], kept, turn: 0, load: Load { waited: 0.0, cut: false }, watch: [0, 0], shared: 0, enc: 0, side: false, opened: false, lined: false, dir: "", small: [], desk: Desk { asked: .None, sound: [], ready: false } }
 }
 
 /// The numbers of the frames that will be asked for, so a program can get them ready first. All of them for a preview, none for `info`.
@@ -458,7 +458,8 @@ fn Job.pick_encoder(mut j: Job, f: Frame) needs { Native } fails { Refused } {
     let c = codec_for(j.cli.codec, j.cli.out)
     if j.cli.hardware == "" || j.cli.hardware == "disable" || j.cli.verb == "sequence" { return }
     let kind = if c == "h264" { "h264" } else if c == "h265" { "hevc" } else if c == "av1" { "av1" } else { "" }
-    if kind != "" { for maker in ["nvenc", "qsv", "amf"] {
+    // `chip` means only the computer's own video chip. Graphics cards take no `--crf`, or read it differently.
+    if kind != "" && j.cli.hardware != "chip" { for maker in ["nvenc", "qsv", "amf"] {
         let name = "${kind}_$maker"
         let b = std.bytes.of_str(name)
         // Tried with the pixels it will be given.
@@ -469,8 +470,10 @@ fn Job.pick_encoder(mut j: Job, f: Frame) needs { Native } fails { Refused } {
     // Pictures that stand still cost x264 next to nothing, and the chip as much as any other. A video of mostly those is quicker and smaller without it.
     let still: u64 = 0
     for i in 1..j.count() { if j.keys[i] == j.keys[i - 1] { still += 1 } }
-    let suits = j.cli.hardware == "required" || still * 2 <= j.count()
-    if suits && (kind == "h264" || kind == "hevc") && (j.cli.pixels == "" || j.cli.pixels == "yuv420p") && j.cli.extra == "" && j.lines_up(f) {
+    let suits = j.cli.hardware == "required" || still * 2 <= j.count() && !j.cli.copying
+    // It gets pictures as they are, and only ffmpeg's encoders turn them into other colours first.
+    let usual = j.cli.space == "" || j.cli.space == "default" || j.cli.space == "bt709"
+    if suits && usual && (kind == "h264" || kind == "hevc") && (j.cli.pixels == "" || j.cli.pixels == "yuv420p") && j.cli.extra == "" && j.lines_up(f) {
         if Native.enc_works(std.bytes.of_str("${kind}_chip").view_of(), std.bytes.of_str("yuv420p").view_of(), j.width(f).to_i32(), j.height(f).to_i32()) > 0 { j.cli.codec = "${kind}_chip"; return }
     }
     if j.cli.hardware == "required" { fail Refused { why: "no graphics card here can encode $c" } }
@@ -634,8 +637,16 @@ fn Job.open_encoder(mut j: Job, w: u64, h: u64, glass: bool) needs { Native } fa
     if e < 0 {
         // Another program got to the chip first.
         if name == "h264_chip" && j.cli.hardware != "required" { j.side = true; j.open_encoder(w, h, glass)?; j.side = false; return }
+        // H.265 files hold only one encoder's settings, so there it's x265 for all of the video or none of it.
+        if name == "hevc_chip" && j.cli.hardware != "required" && !j.opened && j.kept.reused == 0 && j.kept.copied == 0 {
+            j.cli.codec = "h265"
+            j.kept.names = []
+            j.open_encoder(w, h, glass)?
+            return
+        }
         fail refused()
     }
+    j.opened = true
     j.enc = e
 }
 

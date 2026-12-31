@@ -131,8 +131,10 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
     let files: Vec<u64> = [{ let b: [u8] = q.path; Native.file_mark(b) } for q in f.feeds]
     let sure = f.is_untouched()
     if !sure { j.kept.unsure = n }
+    // Pieces from x264 beside the chip are kept under the same names, so its settings belong in them too. Otherwise two kinds could meet in one file.
+    let beside = if name == "h264_chip" { j.side = true; let r = j.recipe(glass); j.side = false; " ${r.2}" } else { "" }
     let head = std.bytes.Bytes.new()
-    head.push_str("piece 1 ${j.kept.made_by[0]} ${j.kept.made_by[1]} ${j.video.w}x${j.video.h} ${j.video.fps}/${j.cli.every} ${if whole { 1.0 } else { j.cli.scale }} $glass $name $pix $opts ${j.cli.space} ${j.cli.threads}\n")
+    head.push_str("piece 1 ${j.kept.made_by[0]} ${j.kept.made_by[1]} ${j.video.w}x${j.video.h} ${j.video.fps}/${j.cli.every} ${if whole { 1.0 } else { j.cli.scale }} $glass $name $pix $opts$beside ${j.cli.space} ${j.cli.threads}\n")
     let dir = std.bytes.of_str(j.cli.keep)
     let made: Vec<Stretch> = []
     for i in 0..j.plan.len() {
@@ -280,7 +282,7 @@ fn Job.end_piece(j: Job, s: Stretch) needs { Native } fails { Refused } {
 /// Takes footage over as it was filmed wherever nothing lies over it.
 fn Job.copy_footage(mut j: Job, f: Frame, name: str, pix: str) needs { Native } {
     let kind = ending(j.cli.out)
-    j.kept.why_not = if name != "libx264" { "the video isn't H.264" } else if pix != "yuv420p" { "the video's pixels aren't yuv420p" } else if j.cli.scale != 1.0 { "--scale changes the size" }
+    j.kept.why_not = if name == "h264_chip" { "the video chip encodes it" } else if name != "libx264" { "the video isn't H.264" } else if pix != "yuv420p" { "the video's pixels aren't yuv420p" } else if j.cli.scale != 1.0 { "--scale changes the size" }
         else if j.cli.space != "" && j.cli.space != "bt709" && j.cli.space != "default" { "the video's colours aren't BT.709" } else if kind != "mp4" && kind != "mov" && kind != "mkv" { "only mp4, mov and mkv can hold it" } else { "" }
     if j.kept.why_not != "" { return }
     let i: u64 = 0

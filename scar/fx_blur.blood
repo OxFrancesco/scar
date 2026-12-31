@@ -91,7 +91,7 @@ fn wipe_floats(mut t: [f32]) { for i in 0..t.len { t[i] = 0.0 } }
 fn Sheet.smear(mut s: Sheet, r: f64, across: bool, down: bool) { let n = s.px.len(); smear_plane(mut s.px.items.slice_mut(0, n), s.w * 4, s.h, 4, r, across, down) }
 /// The same for rows of `row` bytes, `each` of them a pixel.
 fn smear_plane(mut px: [u8], row: u64, h: u64, each: u64, r: f64, across: bool, down: bool) {
-    if across && down && r >= WIDE && row >= each * 2 && h >= 2 { smear_wide(mut px, row, h, each, r) } else { smear_rows_by(mut px, row, h, each, [r.to_f32()], across, down) }
+    if across && down && r >= WIDE && r <= most_of(row / each, h).to_f64() && row >= each * 2 && h >= 2 { smear_wide(mut px, row, h, each, r) } else { smear_rows_by(mut px, row, h, each, [r.to_f32()], across, down) }
 }
 
 /// From this radius on a blur leaves nothing that a picture of half the size couldn't hold. So that one is blurred, by half as much, and enlarged again.

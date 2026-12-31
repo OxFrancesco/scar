@@ -171,7 +171,8 @@ static void side_by_side(uint8_t *d, const uint8_t *u, const uint8_t *v, int n) 
 
 int chip_frame(Chip *c, const uint8_t *px, int64_t pts, ChipSink sink, void *with) {
   if (turn(c, 0, sink, with) < 0) return -1;
-  while (!c->frees) if (turn(c, 1, sink, with) < 0) return -1;
+  while (!c->frees && !c->over) if (turn(c, 1, sink, with) < 0) return -1;
+  if (c->over) FAIL("the video chip stopped too early");
   int k = c->free_in[--c->frees], w = c->w, h = c->h;
   uint8_t *d = c->in[k];
   const uint8_t *u = px + (size_t)w * h, *v = u + (size_t)w * h / 4;

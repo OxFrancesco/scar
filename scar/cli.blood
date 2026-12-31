@@ -47,7 +47,7 @@ pub struct Cli {
     full: bool
 }
 
-const HELP: str = "render OUT | still FRAME OUT | sequence FOLDER | studio | info   [--frames A-B] [--props JSON|FILE] [--comp NAME] [--codec h264|h265|vp8|vp9|av1|prores] [--crf N] [--preset NAME] [--pixel-format NAME] [--encoder-options k=v:k=v] [--jobs N] [--threads N] [--encoders N] [--every-nth-frame N] [--scale N] [--quality N] [--image-format png|jpeg|webp] [--transparent] [--width N] [--height N] [--fps N] [--duration FRAMES] [--video-bitrate N] [--max-rate N] [--buffer-size N] [--gop N] [--prores-profile NAME] [--color-space bt709|bt601|bt2020-ncl] [--hardware-acceleration disable|if-possible|required] [--image-sequence-pattern element-[frame].[ext]] [--metadata key=value] [--separate-audio-to FILE] [--sample-rate N] [--enforce-audio-track] [--muted] [--audio FILE] [--audio-codec NAME] [--audio-bitrate N] [--port N] [--cache FOLDER | --try-cache FOLDER] [--cache-size 2G] [--copy-footage] [--load gentle|full] [-- PROGRAM'S OWN ARGUMENTS]"
+const HELP: str = "render OUT | still FRAME OUT | sequence FOLDER | studio | info   [--frames A-B] [--props JSON|FILE] [--comp NAME] [--codec h264|h265|vp8|vp9|av1|prores] [--crf N] [--preset NAME] [--pixel-format NAME] [--encoder-options k=v:k=v] [--jobs N] [--threads N] [--encoders N] [--every-nth-frame N] [--scale N] [--quality N] [--image-format png|jpeg|webp] [--transparent] [--width N] [--height N] [--fps N] [--duration FRAMES] [--video-bitrate N] [--max-rate N] [--buffer-size N] [--gop N] [--prores-profile NAME] [--color-space bt709|bt601|bt2020-ncl] [--hardware-acceleration disable|if-possible|chip|required] [--image-sequence-pattern element-[frame].[ext]] [--metadata key=value] [--separate-audio-to FILE] [--sample-rate N] [--enforce-audio-track] [--muted] [--audio FILE] [--audio-codec NAME] [--audio-bitrate N] [--port N] [--cache FOLDER | --try-cache FOLDER] [--cache-size 2G] [--copy-footage] [--load gentle|full] [-- PROGRAM'S OWN ARGUMENTS]"
 
 fn number(s: str, what: str) -> u64 fails { Refused } { std.num.parse_u64(s) catch { _ => fail Refused { why: "$what needs a whole number, not $s" } } }
 
@@ -121,7 +121,7 @@ pub fn cli() -> Cli needs { std.sys.Env, std.sys.Fs } fails { Refused } {
         else if k == "--gop" { c.more("g=$v") }
         else if k == "--prores-profile" { c.preset = if v == "4444-xq" { "4444xq" } else if v == "light" { "lt" } else { v.clone() } }
         else if k == "--color-space" { if v != "bt709" && v != "bt601" && v != "bt2020-ncl" && v != "default" { fail Refused { why: "--color-space takes bt709, bt601 or bt2020-ncl, not $v" } }; c.space = v.clone() }
-        else if k == "--hardware-acceleration" { if v != "disable" && v != "if-possible" && v != "required" { fail Refused { why: "--hardware-acceleration takes disable, if-possible or required, not $v" } }; c.hardware = v.clone() }
+        else if k == "--hardware-acceleration" { if v != "disable" && v != "if-possible" && v != "chip" && v != "required" { fail Refused { why: "--hardware-acceleration takes disable, if-possible, chip or required, not $v" } }; c.hardware = v.clone() }
         else if k == "--image-sequence-pattern" { if !v.contains("[frame]") { fail Refused { why: "--image-sequence-pattern needs [frame] in it" } }; c.pattern = v.clone() }
         else if k == "--metadata" { if !v.contains("=") || v.starts_with("-") { fail Refused { why: "--metadata takes key=value, not $v" } }; c.notes = "${c.notes}${v.replace("\n", " ")}\n" }
         else if k == "--separate-audio-to" { c.apart = v.clone() }
