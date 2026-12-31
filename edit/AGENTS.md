@@ -183,6 +183,7 @@ Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exi
 - A key is `{"t", "v", "ease"}`. `t` is seconds from the start of the clip or layer, as in `zoom`, and `ease` how it gets there from the key before.
 - `crop` picks the part of the file that fills the box. The crops in `move` cut the sides off and leave the rest where it is. A `cropSoft` below 0 fades inside of the cut, above 0 outside.
 - With `effects`, a picture is made at the size of its box and then moved, so a `scale` far above 1 gets soft. Make the `box` larger instead. A green screen alone stays sharp. Captions and pages are enlarged like pictures too. A `text` layer is drawn at the size it shows, so it stays sharp.
+- The windows of a `grade` move, grow and turn with their picture.
 - On an adjustment layer, `move` and `mask` say which part of the video it counts for. The picture below stays where it is.
 - For a slow zoom over a whole clip, use two keys in `zoom`, on its first and its last second.
 

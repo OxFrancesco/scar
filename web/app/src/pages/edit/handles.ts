@@ -175,7 +175,9 @@ export const handles = (d: Desk, node: HTMLElement) => {
     const spot = (n: number): P | undefined => { const p = d.core.pose(c.list, c.index, n); return p && on(p.matrix, [p.box[0] + p.box[2] * p.values.anchorX, p.box[1] + p.box[3] * p.values.anchorY]) }
     const frame = (t: number) => Math.round(whenOf(d, c, t) * d.view.fps), a = frame(times[0]!), b = frame(times[times.length - 1]!), by = Math.max(1, Math.ceil((b - a) / 150)), dots: P[] = []; for (let n = a; n <= b; n += by) { const p = spot(n); if (p) dots.push(p) }
     kept = { key, dots, keys: times.flatMap((t) => { const p = spot(frame(t)); return p ? [[p, t] as const] : [] }) }
-    trail.replaceChildren(...dots.map((p) => { const e = svg("circle", "dot"); e.setAttribute("cx", String(p[0] * k)); e.setAttribute("cy", String(p[1] * k)); e.setAttribute("r", "1.25"); return e }), ...kept.keys.map(([p, t]) => {
+    // Every dot is a stretch without length, whose round ends make it one: a path is drawn at once, and fifty circles aren't.
+    const way = dots.map((p) => `M${(p[0] * k).toFixed(1)} ${(p[1] * k).toFixed(1)}h0`).join(""), dotted = (cls: string) => { const e = svg("path", cls); e.setAttribute("d", way); return e }
+    trail.replaceChildren(dotted("dots rim"), dotted("dots"), ...kept.keys.map(([p, t]) => {
       const e = svg("rect", "stop"), x = p[0] * k, y = p[1] * k; for (const [q, v] of [["x", x - 5], ["y", y - 5], ["width", 10], ["height", 10], ["rx", 1.5], ["transform", `rotate(45 ${x} ${y})`]] as const) e.setAttribute(q, String(v))
       const was = (dial: "x" | "y") => keysOf(c, dial).find((b) => b.t === t)?.v
       e.addEventListener("pointerdown", (ev) => { const vx = was("x"), vy = was("y"); begin(ev, [0, 0], (q, m) => {
