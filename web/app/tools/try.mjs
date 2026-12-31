@@ -9,7 +9,7 @@ for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide
   console.log(`-- ${size}`); const profile = `${OUT}/profile-${size}`; rmSync(profile, { recursive: true, force: true }); mkdirSync(profile, { recursive: true })
   let s = await open(size, { profile }), { p } = s; const wide = size === "wide", tap = (l) => wide ? l.click() : l.tap()
   const until = async (f, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const x = await f().catch(() => undefined); if (x) return x; await wait(60) } return undefined }
-  const total = async () => secs(await p.locator(".clock span").innerText()), now = async () => secs(await p.locator(".clock b").innerText()), press = async (name) => tap(s.button(name).first()), state = () => p.evaluate(() => window.scar?.())
+  const total = async () => secs(await p.locator(".clock span").innerText()), now = async () => secs(await p.locator(".clock b").innerText()), press = async (name) => tap((name === "Sound" && wide ? p.locator("#tool-sound").getByRole("button") : s.button(name)).first()), state = () => p.evaluate(() => window.scar?.())
   const picture = async () => { const b = await p.locator(".picture").screenshot({ type: "png" }); const { createHash } = await import("node:crypto"); return createHash("md5").update(b).digest("hex") }
   const mid = async (l) => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
   /** A finger or a mouse that goes down, along the points, and up. */
