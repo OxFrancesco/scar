@@ -158,7 +158,7 @@ const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: S
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
     const stage = yield* Stage, studio = yield* Studio, now = studio.now(), fill = pageOf(page)[slot]; if (!now || !fill) return
     const tell = (m: Message) => void Queue.offerUnsafe(queue, m)
-    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft) }
+    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft), keep: (file) => Effect.runPromise(studio.keep(file).pipe(Effect.catch((p) => Effect.sync(() => { tell(failed(p)); return undefined })))) }
     yield* Effect.acquireRelease(Effect.sync(() => fill(room, node)), (off) => Effect.sync(() => { off(); node.replaceChildren() })); yield* Effect.never
   })))
 /** A button with everything that can be done with a whole project. */

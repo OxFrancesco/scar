@@ -23,7 +23,7 @@ fn steps_to(v: std.json.Value, address: str) -> Vec<Step> fails { Stop } {
         let cut = p.find("[") catch { _ => p.len() }
         if cut < p.len() { name = "${p[0..cut]}"; rest = "${p[cut..p.len()]}" }
         if name == "" { fail misuse("$address isn't an address. Write an id and a setting, such as hook.out") }
-        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "words", "files", "bins", "clips", "layers", "audio"].to_vec().contains(name)) {
+        if i == 0 && !(["$$schema", "size", "fps", "background", "look", "fonts", "words", "files", "bins", "clips", "layers", "audio", "tracks"].to_vec().contains(name)) {
             let known: Vec<str> = []
             let found = false
             for l in LISTS { if v.get_view(l) is .Some(q) { if q is .List { items } { for k in 0..items.len() {
@@ -67,7 +67,7 @@ fn changed(v: std.json.Value, path: Vec<Step>, from: u64, new: Option<std.json.V
     }
 }
 fn list_of(move all: Vec<std.json.Value>) -> std.json.Value { match move all { Vec { items } => .List { items } } }
-fn put(v: std.json.Value, address: str, new: Option<std.json.Value>) -> std.json.Value fails { Stop } { changed(v, steps_to(v, address)?, 0, new)? }
+fn put(v: std.json.Value, address: str, new: Option<std.json.Value>) -> std.json.Value fails { Stop } { let (o, at) = track_named(v, address, new is .None); if at == "" { return o }; changed(o, steps_to(o, at)?, 0, new)? }
 
 /// A value as somebody types it: JSON when it is some, or else plain words.
 fn typed(s: str) -> std.json.Value { std.json.Value.parse(s) catch { _ => .Str { value: s.clone() } } }
@@ -145,6 +145,7 @@ fn divide(v: std.json.Value, t: Timeline, c: Whole, d: f64, m: f64) -> (std.json
     a = put(a, "$here.fadeOut", .None)?
     // Both halves keep the whole movement. The second one is further along in it.
     if item(v, "clips", k).get_view("zoom") is .Some(z) { if z is .List { items } { for i in 0..items.len() { b = put(b, "$here.zoom[$i].t", .Some(number((num(items.get(i), "t") ?? 0.0) - d)))? } } }
+    if item(v, "clips", k).get_view("levels") is .Some(z) { if z is .List { items } { for i in 0..items.len() { b = put(b, "$here.levels[$i].t", .Some(number((num(items.get(i), "t") ?? 0.0) - d)))? } } }
     let all: Vec<std.json.Value> = []
     if v.get_view("clips") is .Some(q) { if q is .List { items } { for i in 0..items.len() { if i == k { all.push(item(a, "clips", k)); all.push(item(b, "clips", k)) } else { all.push(items.get(i).clone()) } } } }
     let o = put(a, "clips", .Some(list_of(move all)))?

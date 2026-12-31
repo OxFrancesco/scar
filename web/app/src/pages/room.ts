@@ -1,5 +1,6 @@
 // What a page of the studio is, and what it gets to work with. The editor has several, as a cutting room has: Edit, Colour, Sound and Deliver. Each has a
 // folder of its own here and fills slots around the picture. `ui/App.ts` puts them in place on wide screens; smaller ones have the Edit page alone.
+import type { Step } from "../../../core/core.ts"
 import type { Desk } from "../page/desk.ts"
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
@@ -33,6 +34,8 @@ export interface Room {
   readonly bring?: (names: ReadonlyArray<string>) => Promise<boolean>
   /** Says that something went wrong, in plain words. */
   readonly say: (title: string, words: string) => void
+  /** Takes in something that was made here, such as a recording: what it's called in the timeline, and the step that has to go along with the one that uses it. */
+  readonly keep: (file: File) => Promise<{ readonly src: string; readonly known: Step } | undefined>
   /** What an export of this height would be. */
   readonly order: (height: number, draft?: boolean) => Order | undefined
 }

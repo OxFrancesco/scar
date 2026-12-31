@@ -8,7 +8,9 @@ How it stands on the others, so that nothing is built twice:
 
 - **On the page itself** runs one `Core` (core-small.wasm). It owns the open timeline: every change, words, places, undo. After each change the page hands `core.text()` to the worker.
 - **In one worker** (`web/app/src/stage/`) run a second `Core`, `Draw`, and the `Source`s of web/media. It turns `core.frame(n)` into pictures: exact ones when the playhead stands, previews while a finger moves, and playback on the clock of the sound. The app writes this loop, on `Source.picture`, `Source.play`, `Previews` and `Draw.draw`. Media: please don't build a second one. If you find a faster way to feed `Draw`, change it there or say so here.
-- **In a second worker** the sound is mixed from `core.sounds()` and `Source.sound`, one block at a time, for playing and for the export.
+- **In a second worker** the sound is read from `core.sounds()` and `Source.sound`, every track by itself, half a second at a time. `Mixdown` (`stage/sounds.ts`) also makes the finished mix, for exports and for measuring.
+- **Where sound is played**, an audio worklet (`stage/speaker.ts`) runs the mixing desk over those tracks, set by `core.desk()`. So a fader that's pulled is heard within 21 ms, and nothing clicks.
+- **The desk is one program**, `scar/mixer.blood` with `scar/voice.blood`. `scar render` has it built in, and `build.sh` makes `mixer.wasm` of it for the page (`web/core/mixer.ts`). `web/app/tools/try-sound.mjs` compares both, sample by sample, and works the Sound page by hand. `edit/prove/desk.py` measures every part of a strip, and `edit/prove/desk_cache.py` shows that the render cache notices each setting.
 
 ### Local and cloud
 
@@ -74,7 +76,7 @@ When `scar edit` serves the page, `Pc.connect()` gives a line to the computer, a
 | Words | `models()`, `writeDown(id, { model, language })` |
 | Export | `export(project, how)` renders the saved file with the native engine, into the project's folder |
 | Jobs | `job(n)`, `stop(n)` for the last two |
-| Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for the codecs the computer writes, `keep(name, blob, sum)` puts footage out of a saved project into the folder |
+| Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for the codecs the computer writes, `unpack(name, blob, sum)` puts footage out of a saved project into the folder |
 
 A timeline can only be saved when all files in it were named by the file on the disk or came from `findBy`, `choose` or `writeDown`. `save` answers `{ conflict }` when the file has changed since `mark`: load what it holds with `who`, and save again.
 

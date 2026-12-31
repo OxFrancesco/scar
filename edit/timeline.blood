@@ -17,7 +17,7 @@ struct Move { kind: u64, seconds: f64 }
 /// `at` is where it starts, on frame `first`: there its picture and its sound begin with `from`. `from` and `to` are seconds of the file. `join` is the
 /// transition it comes in with, and `lap` how long that takes. A clip with struck parts is read as one of these for every piece that's left, all with
 /// the same `place` in the list.
-struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64, fx: Touch = Touch { key: .None, all: [] }, turn: Option<scar.Ease> = .None }
+struct Clip { id: str, place: u64, src: str, file: Option<u64>, from: f64, to: f64, speed: f64, gain: f64, sound: Option<u64>, color: Option<Colour>, shot: Shot, grade: Option<Grade>, join: str, side: str, lap: f64, fade_in: f64, fade_out: f64, at: f64, len: f64, first: u64, frames: u64, voice: Voice, fx: Touch = Touch { key: .None, all: [] }, turn: Option<scar.Ease> = .None }
 
 /// A clip as it's written, before anything is struck: its pieces are `parts` clips from `head` on. `sound` is the file it's heard from, `shift` how
 /// much later that starts, and `long` how long the recording is.
@@ -29,11 +29,11 @@ struct Type { font: str, weight: f64, size: f64, tracking: f64, line: f64, color
 struct Spot { name: str, x: f64, y: f64 }
 
 /// Something over the clips. Fields that its kind has no use for stay empty.
-struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str>, fx: Touch = Touch { key: .None, all: [] }, faces: Vec<str> = [], rests: f64 = 1.0e9 }
+struct Layer { id: str, kind: str, start: f64, end: f64, first: u64, last: u64, enter: Move, exit: Move, opacity: f64, src: str, file: Option<u64>, shot: Shot, from: f64, speed: f64, gain: f64, grade: Option<Grade>, words: str, type: Type, spot: Spot, width: f64, align: f64, plate: Option<Colour>, pad: f64, round: f64, of: str, active: Option<Colour>, mark: Option<Colour>, pop: f64, lines: u64, hold: f64, hide: Vec<str>, voice: Voice, on: str = "", strip: u64 = 0, fx: Touch = Touch { key: .None, all: [] }, faces: Vec<str> = [], rests: f64 = 1.0e9 }
 
-struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool }
+struct Track { id: str, file: u64, start: f64, end: f64, from: f64, gain: f64, fade_in: f64, fade_out: f64, loops: bool, duck: Option<f64>, voice: bool, how: Voice, on: str = "", strip: u64 = 0 }
 
-struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Colour, clips: Vec<Clip>, wholes: Vec<Whole>, heard_from: Vec<str>, layers: Vec<Layer>, tracks: Vec<Track> }
+struct Timeline { w: f64, h: f64, fps: u64, frames: u64, seconds: f64, back: Colour, clips: Vec<Clip>, wholes: Vec<Whole>, heard_from: Vec<str>, layers: Vec<Layer>, tracks: Vec<Track>, strips: Vec<str> = [], desk: Vec<f64> = [] }
 
 // ---- the safe zone
 
@@ -226,6 +226,7 @@ fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.
     for i in 0..many(v, "layers") { d.read_layer(mut t, nth(v, "layers", i), "layers[$i]", i, fonts, mut ids) }
     for i in 0..t.layers.len() { for h in t.layers[i].hide { let known: Vec<str> = [l.id.clone() for l in t.layers if l.id != ""]; if !known.contains(h) { d.bad("layers[$i].hide", "layers[$i].hide names \"$h\", which is no layer's id${instead(h, known)}") } } }
     for i in 0..many(v, "audio") { d.read_track(mut t, nth(v, "audio", i), "audio[$i]", mut ids) }
+    d.mixer(mut t, v)
     t
 }
 fn Desk.there(mut d: Desk, name: str, at: str) needs { std.sys.Fs } { let p = full_path(d.dir, name); d.named.push(p.clone()); if !(std.sys.Fs.exists(p) catch { _ => false }) { d.bad(at, "$at: there's no file at $p") } }
@@ -244,7 +245,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
     let src = text(v, "src")
     let all = scar.Place { x: 0.0, y: 0.0, w: t.w, h: t.h }
     let f: Option<u64> = if src == "" { .None } else { d.file(src, "$path.src") }
-    let c = Clip { id: d.name(v, path, mut ids), place: i, src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0 }
+    let c = Clip { id: d.name(v, path, mut ids), place: i, src: src.clone(), file: f, from: std.num.max(num(v, "in") ?? 0.0, 0.0), to: 0.0, speed: std.num.clamp(num(v, "speed") ?? 1.0, 0.05, 20.0), gain: d.gain(v, "volume", path, 1.0), sound: .None, color: d.colour(v, "color", path), shot: d.shot(v, path, f, all), grade: if has(v, "look") { d.grade(v, path) } else { usual.clone() }, join: "", side: "", lap: 0.0, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), at: 0.0, len: 1.0, first: 0, frames: 0, voice: d.voice(v, path) }
     if d.box(v, path, t.w, t.h) is .Some(b) { c.shot.box = b }
     c.fx = d.touch(v, path)
     let still = src == ""
@@ -310,6 +311,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
             let p = c.clone()
             p.from = parts[k].0; p.to = parts[k].1; p.len = (p.to - p.from) / p.speed
             for q in mut p.shot.keys { q.t -= (p.from - c.from) / p.speed }
+            p.voice.later((p.from - c.from) / p.speed)
             if t.clips.len() > whole.head { p.lap = 0.0; p.join = ""; p.fade_in = 0.0 }
             if k + 1 < parts.len() { p.fade_out = 0.0 }
             p.fade_in = std.num.min(p.fade_in, p.len)
@@ -431,7 +433,7 @@ fn Desk.read_layer(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, _
     let words = kind == "text" || kind == "captions"
     let empty = Type { font: "", weight: 0.0, size: 0.0, tracking: 0.0, line: 0.0, color: Colour { rgb: 0, a: 0.0 }, outline: 0.0, edge: Colour { rgb: 0, a: 0.0 }, shadow: 0.0 }
     let spot = d.spot(v, path, t.w, t.h, if kind == "captions" { "bottom" } else { "center" })
-    let l = Layer { id: d.name(v, path, mut ids), kind: kind.clone(), start: a, end: b, first: std.f64.floor(a * fps + 0.5).to_u64(), last: std.f64.floor(std.num.max(b, 0.0) * fps + 0.5).to_u64(), enter: move_of(v, "enter"), exit: move_of(v, "exit"), opacity: num(v, "opacity") ?? 1.0, src: src.clone(), file: f, shot: d.shot(v, path, f, all), from, speed, gain: d.gain(v, "volume", path, 0.0), grade: d.grade(v, path), words: "", type: if words { d.type_of(v, path, fonts, t.w, t.h) } else { move empty }, spot: move spot, width: 0.0, align: if text(v, "align") == "left" { 0.0 } else if text(v, "align") == "right" { 1.0 } else { 0.5 }, plate: d.colour(v, "background", path), pad: 0.0, round: std.num.max(num(v, "radius") ?? 0.0, 0.0), of: text(v, "of"), active: d.colour(v, "active", path), mark: d.colour(v, "plate", path), pop: num(v, "pop") ?? 0.0, lines: std.num.max(num(v, "lines") ?? 1.0, 1.0).to_u64(), hold: std.num.max(num(v, "hold") ?? 2.5, 0.05), hide: if v.get_view("hide") is .Some(h) { texts(h) } else { [] } }
+    let l = Layer { id: d.name(v, path, mut ids), kind: kind.clone(), start: a, end: b, first: std.f64.floor(a * fps + 0.5).to_u64(), last: std.f64.floor(std.num.max(b, 0.0) * fps + 0.5).to_u64(), enter: move_of(v, "enter"), exit: move_of(v, "exit"), opacity: num(v, "opacity") ?? 1.0, src: src.clone(), file: f, shot: d.shot(v, path, f, all), from, speed, gain: d.gain(v, "volume", path, 0.0), grade: d.grade(v, path), words: "", type: if words { d.type_of(v, path, fonts, t.w, t.h) } else { move empty }, spot: move spot, width: 0.0, align: if text(v, "align") == "left" { 0.0 } else if text(v, "align") == "right" { 1.0 } else { 0.5 }, plate: d.colour(v, "background", path), pad: 0.0, round: std.num.max(num(v, "radius") ?? 0.0, 0.0), of: text(v, "of"), active: d.colour(v, "active", path), mark: d.colour(v, "plate", path), pop: num(v, "pop") ?? 0.0, lines: std.num.max(num(v, "lines") ?? 1.0, 1.0).to_u64(), hold: std.num.max(num(v, "hold") ?? 2.5, 0.05), hide: if v.get_view("hide") is .Some(h) { texts(h) } else { [] }, voice: d.voice(v, path) }
     l.width = if v.get_view("width") is .Some(x) { d.length(x, "$path.width", t.w) } else if words { column(t.w, t.h, l.spot.name) } else { 0.0 }
     if has(v, "width") && l.width <= 0.0 { d.bad("$path.width", "$path.width has to be more than 0") }
     l.fx = d.touch(v, path)
@@ -490,5 +492,5 @@ fn Desk.read_track(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, m
     let (a, b) = d.span(t, v, path, if loops { 0.0 } else { long - from })
     let end = if loops { b } else { std.num.min(b, a + long - from) }
     if end + 0.05 < b { d.warn("$path.end", "$path.end: $name has only ${shown(long - from)} s from there, so it stops at ${shown(end)} s of the video. Add loop to go on") }
-    t.tracks.push(Track { id, file: k, start: a, end, from, gain, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), loops, duck, voice: flag(v, "voice") })
+    t.tracks.push(Track { id, file: k, start: a, end, from, gain, fade_in: std.num.max(num(v, "fadeIn") ?? 0.0, 0.0), fade_out: std.num.max(num(v, "fadeOut") ?? 0.0, 0.0), loops, duck, voice: flag(v, "voice"), how: d.voice(v, path) })
 }

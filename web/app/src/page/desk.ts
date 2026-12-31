@@ -3,17 +3,19 @@
 import { Effect } from "effect"
 import { type Answer, type Core, type Facts as FileFacts, type Step, step } from "../../../core/core.ts"
 import type { Line } from "../services/Stage.ts"
-import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
+import type { EarsCalls, Plays, StageCalls } from "../stage/protocol.ts"
 import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel.ts"
 import { Player } from "./player.ts"
 import { type Clip, type Json, type Layer, type Piece, type View, fileTime, pieceAt, spoken, stretchesOf, timeOf, viewOf } from "./view.ts"
 
-export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music" }
+export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music"; /** Its address, when it isn't the first piece of music. */ readonly id?: string }
   /** Rows of the text, first and last. `cut` are struck ones, side by side. */
   | { readonly kind: "words" | "cut"; readonly a: string; readonly b: string } | null
 export type News = "edit" | "live" | "sel" | "files" | "open" | "time"
 export interface Bitmaps { readonly a: ImageBitmap | null; readonly b: ImageBitmap | null; readonly active: 0 | 1 }
 
+/** Which sound a change is about. */
+export interface Only { readonly of: "clips" | "layers" | "audio"; readonly item: number }
 export class Desk {
   view!: View
   sel: Sel = null
@@ -27,6 +29,8 @@ export class Desk {
   /** How loud each file is, every 10 ms. */
   readonly levels = new Map<string, Float32Array>()
   readonly facts = new Map<string, FileFacts>()
+  /** What a page's own timeline shows, in seconds, while there is one. */
+  shows: (() => readonly [number, number]) | undefined
   /** Files the timeline names that aren't here. */
   readonly missing = new Set<string>()
   /** What went wrong with the last change, in the core's words. */
@@ -50,7 +54,7 @@ export class Desk {
         this.now += this.vel * dt; this.vel *= Math.exp(-2.1 * dt)
         if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0 } else if (Math.abs(this.vel) < 0.02) this.vel = 0
       }
-      if (this.dirty) { this.dirty = false; this.send() }
+      if (this.dirty && !(this.hold && this.keeps)) { this.dirty = false; this.send() }
       if (!this.player.on) { if (was !== this.now) this.tick(was); this.picture() }
       return this.player.on || !!this.spring || !!this.vel
     }, true)
@@ -96,8 +100,16 @@ export class Desk {
   play() {
     if (this.player.on) { this.stop(); return this.tell("sel") }
     this.vel = 0; this.spring = null; if (this.now >= this.view.seconds - 0.05) this.now = 0
-    this.player.wake(); this.sound.tell("plays", { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps }); if (this.dirty) { this.dirty = false; this.send() }
-    void this.player.play(this.now, this.view.seconds); this.tell("sel")
+    this.player.wake(); if (this.dirty) { this.dirty = false; this.send() }
+    void this.player.play(this.now, this.view.seconds, this.plays()); this.tell("sel")
+  }
+  /** Everything that's heard, for the worker for sound. */
+  plays(): Plays { return this.sounding = { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps, numbers: this.core.desk().numbers } }
+  private sounding: Plays | undefined
+  /** The same after a change to one sound alone. The others stay as they were, unless they make room for the clips. */
+  private playsOf(only: Only | undefined): Plays {
+    const had = this.sounding; if (!only || !had || only.of === "clips" && (this.view.doc.audio ?? []).some((a) => a.duck) || had.files.join() !== this.core.answer?.files.join()) return this.plays()
+    return this.sounding = { ...had, plays: [...had.plays.filter((p) => p.of !== only.of || only.of !== "clips" && p.item !== only.item), ...this.core.sounds(only)], numbers: this.core.desk().numbers }
   }
   get time() { return clamp(this.now, 0, this.view.seconds) }
 
@@ -105,6 +117,8 @@ export class Desk {
   select(sel: Sel) { this.sel = sel; this.tell("sel") }
   clip(id: string): Clip | undefined { return this.view.clips.find((c) => c.id === id) }
   layer(id: string): Layer | undefined { return this.view.layers.find((l) => l.id === id) }
+  /** Whether there is this piece of audio, or any music without a name. */
+  private sounds(id?: string) { return id === undefined ? !!this.view.music : (this.view.doc.audio ?? []).some((a, i) => a.id === id || `audio[${i}]` === id) }
   get chosen(): Clip | undefined { const s = this.sel; return s?.kind === "clip" ? this.clip(s.id) : undefined }
   /** The rows of the text that are chosen. Those of a clip when a clip is. */
   range(): readonly [number, number] | null {
@@ -114,7 +128,7 @@ export class Desk {
     let a = -1, b = -1; for (let i = 0; i < v.words.length; i++) { const w = v.words[i]!; if (w.clip === c.index && w.at) { if (a < 0) a = i; b = i } }
     return a < 0 ? null : [a, b]
   }
-  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.view.music || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
+  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.sounds(s.id) || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
   /** The words of each recording as they were said. They only change with a transcript, not with an edit. */
   spoken(src: string) { return (this.said ??= spoken(this.view)).get(src) }
 
@@ -140,18 +154,27 @@ export class Desk {
     if (o.sel !== undefined) this.sel = o.sel
     this.check(); this.tell("edit"); return true
   }
-  /** While something is held, all its changes count as one. `live` makes the next one, `commit` lets go. */
-  begin() { this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  /** What changes while it plays on: only the mixing desk, or the sounds too. */
+  private only: Only | undefined; private keeps: "" | "mix" | "sound" = ""; private told = 0; private lately = false
+  /** Lets the change be heard, the newest one some thirty times a second. */
+  private hears() {
+    if (!this.player.on || !this.keeps) return
+    const all = this.keeps === "sound", wait = this.told + (all ? 90 : 25) - performance.now(); if (this.lately) return
+    const go = () => { this.lately = false; this.told = performance.now(); if (this.player.on) this.player.change(all ? this.playsOf(this.only) : { plays: [], files: [], fps: this.view.fps, numbers: this.core.desk().numbers }, all) }
+    if (wait <= 0) go(); else { this.lately = true; setTimeout(go, wait) }
+  }
+  /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on. `live` makes the next one, `commit` lets go. */
+  begin(while_?: "mix" | "sound", only?: Only) { this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
     if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false
-    this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.tell("live"); return true
+    this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.hears(); this.tell("live"); return true
   }
   commit() {
     if (this.changedNow) this.count()
     this.hold = ""; this.changedNow = false; this.pair?.a?.close(); this.pair?.b?.close(); this.pair = null; this.now = clamp(this.now, 0, this.view.seconds); this.asked = undefined; this.check(); this.let(0); this.tell("edit")
   }
-  cancel() { if (this.changedNow) this.taken(this.core.undo()); this.changedNow = false; this.commit() }
+  cancel() { if (this.changedNow) this.taken(this.core.undo()); this.hears(); this.changedNow = false; this.commit() }
   private back(redo: boolean) {
     this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a)) return
     this.count(); this.now = clamp(here ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")

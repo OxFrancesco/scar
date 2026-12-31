@@ -26,6 +26,8 @@ export type Wanted =
 interface Shape {
   readonly choose: (kind: Kind, several: boolean) => Effect.Effect<ReadonlyArray<Chosen>, Problem>
   readonly add: (c: Chosen) => Effect.Effect<Ref, Problem>
+  /** Puts a recording where the project's files are, when served by `scar edit`. Elsewhere it stays with the browser, as a chosen file does. */
+  readonly keep?: (f: File) => Effect.Effect<Chosen, Problem>
   readonly find: (ref: Ref) => Effect.Effect<Found, Problem>
   /** Asks the browser for files it wants a yes for. Has to come from a press. */
   readonly allow: (refs: ReadonlyArray<Ref>) => Effect.Effect<void, Problem>
@@ -33,7 +35,7 @@ interface Shape {
   /** How the computer names this file in a timeline, when served by `scar edit`. */
   readonly srcOf?: (ref: Ref) => string | undefined
   /** Puts a file that came inside of a project where the computer keeps this one's footage. */
-  readonly keep?: (file: Blob, name: string, ref: Ref, on?: (bytes: number) => void) => Effect.Effect<void, Problem>
+  readonly unpack?: (file: Blob, name: string, ref: Ref, on?: (bytes: number) => void) => Effect.Effect<void, Problem>
   /** What the computer says is in it, for a video that this browser can't open. */
   readonly factsOf?: (ref: Ref) => Facts | undefined
   /** Fetches a small file or font the core asked for, when served by `scar edit`. */

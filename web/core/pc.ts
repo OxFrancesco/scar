@@ -87,10 +87,10 @@ export class Pc {
   /** Gives a timeline's file another name. Its past and its versions go along. */
   async rename(name: string, to: string) { return (await this.json<{ mark: string }>("POST", `projects/${encodeURIComponent(name)}/name`, { to })).mark }
   /** Puts footage out of a saved project into the timelines' folder. `known` says what it has to be in the end. */
-  async keep(name: string, file: Blob, known: { readonly sum: string }, on: (bytes: number) => void = () => {}): Promise<PcFile> {
+  async unpack(name: string, file: Blob, known: { readonly sum: string }, on: (bytes: number) => void = () => {}): Promise<PcFile> {
     const PART = 16 << 20
     for (let at = 0;; at += PART) {
-      const last = at + PART >= file.size, r = await fetch(`/api/keep/${encodeURIComponent(name)}?at=${at}${last ? `&sum=${known.sum}` : ""}`, { method: "PUT", headers: { "x-scar-key": this.key }, body: file.slice(at, at + PART) }), a = await r.json()
+      const last = at + PART >= file.size, r = await fetch(`/api/unpack/${encodeURIComponent(name)}?at=${at}${last ? `&sum=${known.sum}` : ""}`, { method: "PUT", headers: { "x-scar-key": this.key }, body: file.slice(at, at + PART) }), a = await r.json()
       if (!r.ok) throw new PcError(r.status, a.errors ?? [])
       on(Math.min(file.size, at + PART)); if (last) return a as PcFile
     }
@@ -103,6 +103,15 @@ export class Pc {
   private none<A>(p: Promise<A>) { return p.catch((e) => { if (e instanceof PcError && e.status === 404) return undefined; throw e }) }
   /** Opens the computer's own dialog. Empty when nothing was chosen. */
   async choose(kind?: "words" | "sound" | "folder") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
+  /** Writes a recording into the project's folder, in parts, under a name that's still free. */
+  async keep(name: string, sound: Blob): Promise<PcFile> {
+    const PART = 24 << 20; let file: PcFile | undefined
+    for (let at = 0; at < sound.size; at += PART) {
+      const r = await fetch(`/api/keep/${file ? file.id : encodeURIComponent(name)}`, { method: "POST", headers: { "x-scar-key": this.key }, body: sound.slice(at, at + PART) }), a = await r.json()
+      if (!r.ok) throw new PcError(r.status, a.errors ?? []); file = a as PcFile
+    }
+    return file!
+  }
   /** Where a file's bytes are, for whoever reads them in parts with `Range`. */
   source(id: number) { return { url: `/api/bytes/${id}`, headers: { "x-scar-key": this.key } } }
   async bytes(id: number) { const r = await this.ask("GET", `bytes/${id}`); if (!r.ok) throw new PcError(r.status, []); return new Uint8Array(await r.arrayBuffer()) }

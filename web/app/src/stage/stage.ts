@@ -12,8 +12,9 @@ import { adopt, drop, Reader } from "../../../media/src/reader.ts"
 import { open, type Playing, type Source } from "../../../media/src/source.ts"
 import type { Hand } from "../../../media/src/deliver.ts"
 import { answer, type Answer, type Codec, type Known, type StageCalls } from "./protocol.ts"
+import { Mixer } from "../../../core/mixer.ts"
 import { Samples } from "./samples.ts"
-import { mix, openSound, type Sound } from "./sounds.ts"
+import { Mixdown, mixerModule, openSound, type Sound } from "./sounds.ts"
 
 interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", ReturnType<Source["single"]>>>; /** A smaller copy with the same pictures. */ light: Source | undefined }
 interface Photo { readonly kind: "picture"; readonly file: Footage; readonly image: ImageBitmap }
@@ -299,7 +300,9 @@ const exportTo: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p: 
       return { name: o.name, bytes: b.size, seconds: 0, copied: 0, frames: 1 }
     }
     const plays = o.muted ? [] : film.core.sounds(); for (const p of plays) { const n = a.files[p.file]!; if (!sounds.has(n)) sounds.set(n, await openSound(files.get(n)!.file)) }
-    const sound = async (from: number, count: number, rate: number): Promise<[Float32Array, Float32Array]> => { const m = await mix(plays, (f) => sounds.get(a.files[f]!), a.fps, Math.round(base / a.fps * rate) + from, count, rate); return [m.left, m.right] }
+    // The mixing desk starts a little before the part that's exported, so its compressors are where they would be.
+    const mixed = plays.length ? new Mixdown(new Mixer(await mixerModule()), plays, film.core.desk().numbers, a.fps, (f) => sounds.get(a.files[f]!)) : undefined
+    const sound = async (from: number, count: number, rate: number): Promise<[Float32Array, Float32Array]> => { if (!mixed) return [new Float32Array(count), new Float32Array(count)]; const m = await mixed.block(Math.round(base / a.fps * rate) + from, count, rate); return [m.left, m.right] }
     if (kind === "wav" || kind === "m4a" || kind === "ogg" || kind === "flac") { data = await disk(o.name); handed = true; const r = await Effect.runPromise(deliverSound(kind, seconds, o.soundBits ?? 192000, sound, data, tell), { signal }); return { name: o.name, bytes: r.bytes, seconds, copied: 0, frames: 0 } }
     const codec = o.codec ?? (kind === "webm" ? "vp9" : "avc"), bitrate = o.bitrate ?? Math.round(width * tall * a.fps * 0.08), config = await pictureSettings(codec, width, tall, a.fps, bitrate); if (!config) throw fail("encoder", `This browser can't write ${codec} at ${width} by ${tall}`)
     // Where the processor draws, everybody waits for the same one, so several only help when most pictures aren't drawn.

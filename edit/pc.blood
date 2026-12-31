@@ -24,7 +24,7 @@ extern service Door {
 struct Request { id: i64, method: str, target: str, host: str, origin: str, key: str, range: str, match_: str, site: str, type: str, long: u64 }
 /// A file the page may read. `real` is where it is with no links left in it, and `src` how a timeline in this folder writes it. `small` is a smaller copy,
 /// which no timeline may name, and `read` when a page last read it.
-struct Allowed { real: str, src: str, small: bool = false, read: f64 = 0.0 }
+struct Allowed { real: str, src: str, small: bool = false, read: f64 = 0.0, grows: bool = false }
 /// Something that runs beside: `kind` is export, words, light or choose. `ask` waits for its end, and `done` is the answer once it's over.
 struct Task { job: i32, kind: str, out: str, src: str, model: str, ask: Option<Request>, done: str }
 /// A page that wants to know when a timeline changes.
@@ -192,9 +192,10 @@ fn Pc.serve(mut p: Pc, a: Request) needs { scar.Native, Probe, Door, std.sys.Hos
     }
     if w[0] == "find" && post { p.find(a, read_ask(a)?)?; return }
     if w[0] == "choose" && post { p.choose(a, read_ask(a)?)?; return }
+    if w[0] == "keep" && w.len() == 2 && post { p.keep(a, w[1])?; return }
     if w[0] == "bytes" && w.len() == 2 && get { p.bytes_of(a, w[1])?; return }
     if w[0] == "can" && get { p.can(a); return }
-    if w[0] == "keep" && w.len() == 2 && a.method == "PUT" { p.keep(a, w[1], query)?; return }
+    if w[0] == "unpack" && w.len() == 2 && a.method == "PUT" { p.unpack(a, w[1], query)?; return }
     if w[0] == "export" && post { p.export(a, read_ask(a)?)?; return }
     if w[0] == "light" && post { p.light(a, read_ask(a)?)?; return }
     if w[0] == "words" && get { p.models(a); return }
@@ -348,7 +349,7 @@ fn Pc.rename(mut p: Pc, a: Request, at: str, to: str) needs { Probe, Door, std.s
 
 /// Footage out of a project that was saved as one file, a part at a time, into the timelines' folder under a name nothing has yet. `at` is where the part goes,
 /// and the last one says with `sum` what the whole has to be. Until then it has a name of its own, and what isn't that is thrown away.
-fn Pc.keep(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, std.sys.Host } fails { Stop } {
+fn Pc.unpack(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, std.sys.Host } fails { Stop } {
     let end = lower(name).split(".")
     if name.contains("/") || name.contains("\\") || name.contains("\n") || name.contains("\0") || name.starts_with(".") || name.len() > 200 || end.len() < 2 || !MEDIA.to_vec().contains(end[end.len() - 1]) { fail stop("$name isn't the name of a video, a picture or a sound") }
     let (from, sum) = (0u64, "")
@@ -440,6 +441,33 @@ fn footage_in(at: str, deep: u64, mut left: u64, mut o: Vec<str>) needs { std.sy
     }
 }
 fn program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d != "" && (std.sys.Fs.exists("$d/$name") catch { _ => false }) { return true } }; false }
+
+/// Something that was recorded in the page goes into the project's folder. The first part comes with a name, `voice.wav`, and gets one that's still free.
+/// The parts after it come with the number of the file, which only grows while it's this page that made it.
+fn Pc.keep(mut p: Pc, a: Request, what: str) needs { Door, Probe, std.sys.Host } fails { Stop } {
+    let b: Vec<u8> = Vec.filled<u8>(a.long, 0u8)
+    Door.body(a.id, mut b.items.slice_mut(0, a.long))
+    let number: Option<u64> = try std.num.parse_u64(what)
+    if number is .Some(i) {
+        if i >= p.files.len() || !p.files[i].grows { sorry(a, "404 Not Found", "there's no such recording"); return }
+        let fd = std.sys.Fs.open(p.files[i].real, .Append) catch { _ => fail stop("the recording can't be written") }
+        let good = try { std.sys.Fs.write_all(fd, b.view_of())?; true } catch { _ => false }
+        std.sys.Fs.close_quiet(move fd)
+        if !good { fail stop("the recording can't be written. The disk may be full") }
+        give_json(a, p.told(i, true))
+        return
+    }
+    let stem = stem_of(what)
+    let safe = lower(what).ends_with(".wav") && stem.len() > 0 && stem.len() <= 80
+    for c in bytes(stem) { let l = low(c); if !(l >= 'a' && l <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') { safe = false } }
+    if !safe { fail stop("a recording needs a name such as voice.wav") }
+    let out = p.free_name(stem, ".wav")
+    let fd = std.sys.Fs.open(out, .ReadWriteCreateNew) catch { _ => fail stop("the recording can't be written to ${p.dir}") }
+    let good = try { std.sys.Fs.write_all(fd, b.view_of())?; true } catch { _ => false }
+    std.sys.Fs.close_quiet(move fd)
+    if !good { std.sys.Fs.remove(out) catch { _ => () }; fail stop("the recording can't be written. The disk may be full") }
+    if p.allow(out, leaf(out)) is .Some(i) { p.files[i].grows = true; give_json(a, p.told(i, true)) } else { fail stop("the recording can't be read back") }
+}
 
 /// A file's bytes, or the part that `Range` asks for.
 fn Pc.bytes_of(mut p: Pc, a: Request, which: str) needs { scar.Native, Door, std.sys.Fs } fails { Stop } {

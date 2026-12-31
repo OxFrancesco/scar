@@ -1,6 +1,6 @@
 // Opens a video and keeps it: brings the files to the workers and the core, saves after every change, and tells the page what it needs to draw.
 import { Context, Effect, Fiber, Layer, PubSub, Semaphore, Stream } from "effect"
-import { type Answer, Core, sumOf, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
+import { type Answer, Core, sumOf, type Facts as FileFacts, type Happened, type Step, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
@@ -51,6 +51,8 @@ interface Shape {
   readonly open: (id: string) => Effect.Effect<Opened, Problem>
   readonly close: Effect.Effect<void>
   readonly add: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
+  /** Takes in a recording without putting it anywhere: its name in the timeline, and the step that says what the file is. */
+  readonly keep: (f: File) => Effect.Effect<{ readonly src: string; readonly known: Step } | undefined, Problem>
   /** The files that are missing, shown again. */
   readonly found: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
   readonly allow: Effect.Effect<void, Problem>
@@ -330,6 +332,11 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const f = same && !o.gone.has(name) ? same[1].facts : yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref).pipe(Effect.tapError(() => same ? Effect.void : footage.remove(ref).pipe(Effect.ignore)))
       o.gone.delete(name); o.desk.facts.set(name, f); o.desk.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }; return { name, ref, f }
     })
+    const keep: Shape["keep"] = Effect.fn("Studio.keep")(function* (file) {
+      const o = open; if (!o) return undefined
+      const { ref, name } = yield* receive(o, footage.keep ? yield* footage.keep(file) : { file })
+      return { src: name, known: step.footage(name, ref) }
+    })
     const add: Shape["add"] = Effect.fn("Studio.add")(function* (files) {
       const o = open; if (!o) return; const d = o.desk
       for (const c of files) {
@@ -398,10 +405,10 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       if (about.scar !== 1 || typeof about.files !== "object" || !Array.isArray((doc as { clips?: unknown }).clips)) return yield* problem(`${file.name} can't be opened`, "It was saved by a newer Scar.")
       for (const [n, f] of Object.entries(about.files)) {
         const inside = f.here ? all.get(n) : undefined, plain = free(f.ref.name || base(n), (x) => x in used); let at = yield* footage.find(f.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const })))
-        if (at.at !== "here" && inside) { if (footage.keep) yield* footage.keep(inside, plain, f.ref); else yield* footage.add({ file: new File([inside], plain, { type: f.facts.kind === "picture" ? `image/${/\.jpe?g$/i.test(plain) ? "jpeg" : plain.split(".").pop()}` : "" }) }); at = yield* footage.find(f.ref); if (at.at !== "here") at = { at: "here", file: new File([inside], plain) } }
+        if (at.at !== "here" && inside) { if (footage.unpack) yield* footage.unpack(inside, plain, f.ref); else yield* footage.add({ file: new File([inside], plain, { type: f.facts.kind === "picture" ? `image/${/\.jpe?g$/i.test(plain) ? "jpeg" : plain.split(".").pop()}` : "" }) }); at = yield* footage.find(f.ref); if (at.at !== "here") at = { at: "here", file: new File([inside], plain) } }
         const name = footage.srcOf?.(f.ref) ?? plain; names.set(n, name); if (at.at === "here") { const k = yield* bring(name, at.file, f.ref); used[name] = { ref: f.ref, facts: k }; facts.set(name, k) } else { missing.push(name); used[name] = { ref: f.ref, facts: f.facts }; facts.set(name, f.facts) }
       }
-      for (const n of about.texts) { const b = all.get(n); if (!b) continue; const bytes = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())); let name = base(n); if (footage.keep) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.keep(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
+      for (const n of about.texts) { const b = all.get(n); if (!b) continue; const bytes = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())); let name = base(n); if (footage.unpack) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.unpack(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
       const versions = (about.versions ?? []).map((v) => ({ ...v, text: relabelled(v.text, names) })), done = yield* put(about.name || stem(file.name), relabelled(JSON.stringify(doc), names), used, texts, facts, missing)
       if ("open" in done && versions.length) yield* projects.keepVersions(done.open, versions).pipe(Effect.ignore); return done
     })
@@ -443,7 +450,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })).pipe(Effect.scoped), { signal })
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
-      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, open: openIt, order,
+      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, keep, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
       close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
       found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* finding(o, files) }),
