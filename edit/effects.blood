@@ -174,11 +174,14 @@ fn Stage.shows(s: Stage, file: Option<u64>, shot: Shot, t: f64) -> Option<scar.P
 /// Whether that's the whole frame, so nothing has to be cut out for it.
 fn Stage.fills(s: Stage, p: scar.Place) -> bool { p.x == 0.0 && p.y == 0.0 && p.w == s.w.to_f64() && p.h == s.h.to_f64() }
 
+/// How long the file has played by its second `from`. One that stands still counts from that second.
+fn since(from: f64, speed: f64) -> f64 { if speed > 0.0 { from / speed } else { from } }
+
 /// A clip with a green screen or effects, over what the frame has already.
 fn Stage.touched_clip(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
     let c = s.t.clips[i]
     let area = s.shows(c.file, c.shot, t)
-    let when = c.from / c.speed + t
+    let when = since(c.from, c.speed) + t
     let (nodes, lies) = (s.grading(c.nodes, c.place), s.lies(c.file, c.shot, t, c.shot.box))
     let straight = if area is .Some(p) { s.fills(p) && c.shot.radius <= 0.0 && c.fx.key is .None } else { false }
     if straight {
@@ -206,7 +209,7 @@ fn Stage.touched_layer(s: Stage, mut f: scar.Frame, i: u64, n: u64, file: u64, a
     s.key(mut g, l.fx.key, area)
     s.grade(mut g, s.grading(l.nodes, LAYERS + i), s.lies(.Some(file), l.shot, m.t, o))
     s.graded(mut g, l.grade, s.arts[i].lut)
-    s.touch(mut g, l.fx, area, l.from / l.speed + m.t, n - l.first)
+    s.touch(mut g, l.fx, area, since(l.from, l.speed) + m.t, n - l.first)
     let still = m.k == 1.0 && m.dx == 0.0 && m.dy == 0.0
     let now = scar.Place { x: o.x + m.dx + o.w * (1.0 - m.k) / 2.0, y: o.y + m.dy + o.h * (1.0 - m.k) / 2.0, w: o.w * m.k, h: o.h * m.k }
     f.close(move g, scar.Look { opacity: m.opacity, inside: .Some(times(now, s.kx, s.ky)), radius: l.shot.radius * s.ky, matrix: if still { .None } else { .Some(scar.Matrix {}.scale(m.k, m.k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(m.dx * s.kx, m.dy * s.ky)) } })
@@ -410,15 +413,15 @@ fn blocky(mut s: scar.Sheet, size: f64) {
     if size < 1.5 { return }
     let (w, h) = (s.w, s.h)
     let across = std.f64.ceil(w.to_f64() / size).to_u64()
-    let sums: Vec<u32> = Vec.filled<u32>(across * 4, 0u32)
+    let sums: Vec<u64> = Vec.filled<u64>(across * 4, 0u64)
     let j: u64 = 0
     while block_edge(j, size, h) < h {
         let (y0, y1) = (block_edge(j, size, h), block_edge(j + 1, size, h))
         for q in mut sums { q = 0 }
-        for y in y0..y1 { for i in 0..across { for x in block_edge(i, size, w)..block_edge(i + 1, size, w) { let at = (y * w + x) * 4; for c in 0..4u64 { sums[i * 4 + c] += s.px[at + c].to_u32() } } } }
+        for y in y0..y1 { for i in 0..across { for x in block_edge(i, size, w)..block_edge(i + 1, size, w) { let at = (y * w + x) * 4; for c in 0..4u64 { sums[i * 4 + c] += s.px[at + c].to_u64() } } } }
         for i in 0..across {
             let (x0, x1) = (block_edge(i, size, w), block_edge(i + 1, size, w))
-            let many = ((x1 - x0) * (y1 - y0)).to_u32()
+            let many = (x1 - x0) * (y1 - y0)
             if many == 0 { continue }
             for c in 0..4u64 { let v = ((sums[i * 4 + c] + many / 2) / many).to_u8(); for y in y0..y1 { for x in x0..x1 { s.px[(y * w + x) * 4 + c] = v } } }
         }

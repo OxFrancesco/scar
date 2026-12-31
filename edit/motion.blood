@@ -292,7 +292,7 @@ fn Stage.lay_file(s: Stage, mut f: scar.Frame, path: str, pic: Option<u64>, at: 
 fn Stage.clip_moved(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
     let c = s.t.clips[i]
     let still = Motion { t, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 }
-    let d = Dress { nodes: s.grading(c.nodes, c.place), grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: c.from / c.speed + t, frame: n - c.first }
+    let d = Dress { nodes: s.grading(c.nodes, c.place), grade: c.grade.clone(), lut: s.clip_luts[i], fx: c.fx.clone(), when: since(c.from, c.speed) + t, frame: n - c.first }
     if c.file is .Some(k) {
         f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
         s.lay_moved(mut f, k, s.clip_pics[i], c.shot, at, t, still, d)?
@@ -329,7 +329,7 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
     if kind == "image" || kind == "video" {
         let l = s.t.layers[i]
         let .Some(q) = l.file else { return }
-        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { nodes: s.grading(l.nodes, LAYERS + i), grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: l.from / l.speed + e.t, frame: n - l.first })?
+        s.lay_moved(mut f, q, s.arts[i].pic, l.shot, if kind == "video" { s.moment(n - l.first, l.from, s.files[q].seconds, l.speed) } else { 0.0 }, e.t, e, Dress { nodes: s.grading(l.nodes, LAYERS + i), grade: l.grade.clone(), lut: s.arts[i].lut, fx: l.fx.clone(), when: since(l.from, l.speed) + e.t, frame: n - l.first })?
         return
     }
     let home = s.home(i)
@@ -355,7 +355,7 @@ fn Stage.layer_moved(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { sc
     if kind == "text" && !cut && ways.len() == 0 && p.opacity >= 1.0 && m.blend is .Normal { s.words_moved(mut f, i, to); return }
     let g = f.open()
     if kind == "text" { s.words_moved(mut g, i, to) }
-    else if kind == "html" { s.page(mut g, i, e.t, false, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(to)) })? }
+    else if kind == "html" { s.page(mut g, i, e.t + s.t.layers[i].from, false, scar.Look { matrix: .Some(scar.Matrix {}.scale(1.0 / s.kx, 1.0 / s.ky).then(to)) })? }
     else {
         let (lo, hi) = s.arts[i].near.at(n)
         for j in lo..hi {

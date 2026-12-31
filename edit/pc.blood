@@ -296,7 +296,7 @@ fn Pc.save_project(p: Pc, a: Request, at: str) needs { scar.Native, Probe, Door,
     defer Probe.let_go()
     let mark = mark_of(at)
     let new = a.match_ == "new"
-    if new && mark != 0 { sorry(a, "409 Conflict", "${leaf(at)} is there already"); return }
+    if new && (mark != 0 || p.is_coming(at)) { sorry(a, "409 Conflict", "${leaf(at)} is there already"); return }
     // Somebody else was quicker. The page gets what's there now, to put both together.
     if !new && "$mark" != a.match_ { reply(a, "409 Conflict", "application/json", "{\"mark\":\"$mark\",\"text\":${quote(std.sys.Fs.read_text(at) catch { _ => "" })},\"errors\":[{\"path\":\"\",\"message\":${quote("${leaf(at)} has been changed by somebody else")}}]}"); return }
     let v = std.json.Value.parse(doc) catch { _ => fail stop("the timeline isn't JSON") }
@@ -337,10 +337,11 @@ fn Pc.rename(mut p: Pc, a: Request, at: str, to: str) needs { Probe, Door, std.s
     defer Probe.let_go()
     if new == at { give_json(a, "{\"mark\":\"${mark_of(at)}\"}"); return }
     let _ = read_json(at)?
-    if std.sys.Fs.exists(new) catch { _ => true } { sorry(a, "409 Conflict", "$to is there already"); return }
+    if (std.sys.Fs.exists(new) catch { _ => true }) || p.is_coming(new) { sorry(a, "409 Conflict", "$to is there already"); return }
     std.sys.Fs.rename(at, new) catch { _ => fail stop("${leaf(at)} can't be renamed") }
     let home = std.sys.Env.var("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.local/state"
-    for what in ["past", "versions"] { std.sys.Fs.rename("$home/scar/$what/${std.hash.wyhash(at, 5)}.json", "$home/scar/$what/${std.hash.wyhash(new, 5)}.json") catch { _ => () } }
+    // Those of a timeline that had this name before and is gone aren't this one's.
+    for what in ["past", "versions"] { std.sys.Fs.remove("$home/scar/$what/${std.hash.wyhash(new, 5)}.json") catch { _ => () }; std.sys.Fs.rename("$home/scar/$what/${std.hash.wyhash(at, 5)}.json", "$home/scar/$what/${std.hash.wyhash(new, 5)}.json") catch { _ => () } }
     if one != "" { p.one = to.clone() }
     give_json(a, "{\"mark\":\"${mark_of(new)}\"}")
 }
@@ -367,9 +368,20 @@ fn Pc.unpack(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, 
     if sum == "" { give_json(a, "{}"); return }
     let (is, _) = sum_of(part) catch { _ => ("", 0u64) }
     if is != sum { std.sys.Fs.remove(part) catch { _ => () }; fail stop("$name came out different from what was saved") }
+    // A timeline can't come this way with files that nobody chose, as it can't be saved with them.
+    if end[end.len() - 1] == "json" && !p.names_its_own(part) { std.sys.Fs.remove(part) catch { _ => () }; fail stop("$name names files that weren't opened here") }
     let out = p.free_name(stem_of(name), ".${name.split(".")[end.len() - 1]}")
     std.sys.Fs.rename(part, out) catch { _ => fail stop("$name can't be put into ${p.dir}") }
     if p.allow(out, named_from(p.dir, out)) is .Some(i) { give_json(a, p.told(i, true)) } else { fail stop("$name is gone") }
+}
+fn Pc.names_its_own(p: Pc, path: str) -> bool needs { Probe, std.sys.Host } {
+    let v = std.json.Value.parse(std.sys.Fs.read_text(path) catch { _ => return false }) catch { _ => return true }
+    if !(has(v, "clips") || has(v, "layers") || has(v, "audio") || has(v, "files") || has(v, "bins")) { return true }
+    let (d, _) = load(v, p.dir)
+    d.pool(v)
+    for x in d.named { if !p.may_name(x, []) { return false } }
+    for f in d.files { if f.path != "" && !p.may_name(f.path, []) { return false } }
+    true
 }
 /// What a page may put into the folder: footage, and the small files that a timeline names.
 const MEDIA: [str; 24] = ["mp4", "mov", "mkv", "webm", "m4v", "png", "jpg", "jpeg", "webp", "avif", "gif", "svg", "mp3", "wav", "m4a", "flac", "ogg", "aac", "json", "srt", "vtt", "cube", "ttf", "otf"]
@@ -494,11 +506,13 @@ fn Pc.bytes_of(mut p: Pc, a: Request, which: str) needs { scar.Native, Door, std
 
 // ---- exports and transcripts, by the commands themselves
 
+/// Whether an export or a transcript that's being made will have this name. Its file only appears at the end, and would take the place of another.
+fn Pc.is_coming(p: Pc, path: str) -> bool { for t in p.tasks { if t.done == "" && t.out == path { return true } }; false }
 /// A name in the project's folder that nothing has yet.
 fn Pc.free_name(p: Pc, stem: str, end: str) -> str needs { std.sys.Fs } {
     let o = "${p.dir}/$stem$end"
     let k: u64 = 2
-    while std.sys.Fs.exists(o) catch { _ => false } { o = "${p.dir}/$stem-$k$end"; k += 1 }
+    while (std.sys.Fs.exists(o) catch { _ => false }) || p.is_coming(o) { o = "${p.dir}/$stem-$k$end"; k += 1 }
     o
 }
 fn stem_of(name: str) -> str { let p = leaf(name).split("."); if p.len() < 2 { p[0].clone() } else { std.text.join(p.slice(0, p.len() - 1), ".") } }

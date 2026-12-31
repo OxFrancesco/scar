@@ -105,12 +105,19 @@ const CUT: f64 = 25.0         // the numbers of `scar.Cutout`: keeps only that p
 const SMEAR: f64 = 26.0       // a matrix of 6 numbers for each moment of `Frame.smear`
 // 30 to 32 are effects, the green screen and a group that starts as what's below, with the numbers edit/effects.blood notes.
 
+/// Whether a page is drawn on this frame. One that's moved out of sight, or made as small as nothing, leaves no note on the tape.
+fn Stage.page_shows(s: Stage, i: u64, n: u64) -> bool {
+    if !s.t.layers[i].shot.moves.on { return true }
+    let e = s.motion(i, n)
+    s.pose(s.t.layers[i].shot.moves, s.home(i), e.t, e).shows()
+}
+
 /// Turns the tape into the list.
 fn Core.tell(mut c: Core, n: u64) {
     c.list.clear()
     let t = std.mem.take(mut c.frame.tape)
     // Pages come in the order of their layers.
-    let pages = [i for i in 0..c.stage[0].t.layers.len() if c.stage[0].t.layers[i].kind == "html" && !c.stage[0].t.layers[i].away && n >= c.stage[0].t.layers[i].first && n < c.stage[0].t.layers[i].last]
+    let pages = [i for i in 0..c.stage[0].t.layers.len() if c.stage[0].t.layers[i].kind == "html" && !c.stage[0].t.layers[i].away && n >= c.stage[0].t.layers[i].first && n < c.stage[0].t.layers[i].last && c.stage[0].page_shows(i, n)]
     let page: u64 = 0
     let fps = c.stage[0].t.fps.to_f64()
     // A transition is told first, then the scene that comes in, then where that goes. Groups inside of the scene have places of their own.
