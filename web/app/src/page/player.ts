@@ -1,19 +1,58 @@
-// Plays the mix. Sound is laid out half a second at a time to the exact sample, and its clock is what the pictures follow.
+// Plays the mix. Every track is laid out half a second at a time to the exact sample, the mixing desk runs right where the sound goes out
+// (stage/speaker.ts), and the sound's clock is what the pictures follow.
 import type { Line } from "../services/Stage.ts"
-import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
+import type { EarsCalls, Plays, StageCalls } from "../stage/protocol.ts"
+import type { Said, Told } from "../stage/speaker.ts"
 import { Effect } from "effect"
+import { Mixer, STRIP } from "../../../core/mixer.ts"
 import { dev, seen } from "./looking.ts"
 
-const BLOCK = 0.5, AHEAD = 3
+/** Seconds in a block, how far ahead they're laid, and how soon after a change the new sound begins. */
+const BLOCK = 0.5, AHEAD = 3, SOON = 0.12
+/** The video is mixed at this rate, and so is what's played. The browser turns it into whatever the speaker takes. */
+export const RATE = 48000
+let program: Promise<WebAssembly.Module> | undefined
+export const mixerProgram = () => program ??= WebAssembly.compileStreaming(fetch("mixer.wasm")).catch((e: unknown) => { program = undefined; throw e })
+
 export class Player {
-  private context: AudioContext | undefined; private nodes = new Set<AudioBufferSourceNode>(); private run = 0
-  private start = 0; private from = 0; private silent = false; private began = 0
+  private context: AudioContext | undefined; private speaker: Promise<AudioWorkletNode> | undefined; private node: AudioWorkletNode | undefined; private spectrum: AnalyserNode | undefined
+  private run = 0; private start = 0; private from = 0; private silent = false; private began = 0; private take = 0; private next = 0; private total = 0; private tapped = -1
+  private began_: ((at: number) => void) | undefined; private readonly eyes = new Set<(looks: Float64Array) => void>()
   /** Whether it's playing, or about to. */
   on = false
-  constructor(private readonly ears: Line<EarsCalls>, private readonly pictures: Line<StageCalls>) {}
+  constructor(private readonly ears: Line<EarsCalls>, private readonly pictures: Line<StageCalls>) { void mixerProgram().catch(() => {}) }
 
   /** Has to be called while a finger is still on the button: browsers let sound begin only then. */
-  wake() { this.context ??= new AudioContext({ latencyHint: "interactive" }); void this.context.resume().catch(() => {}) }
+  wake() { this.context ??= new AudioContext({ latencyHint: "interactive", sampleRate: RATE }); void this.context.resume().catch(() => {}); return this.context }
+  private ready(): Promise<AudioWorkletNode> {
+    const c = this.wake()
+    return this.speaker ??= (async () => {
+      const [module] = await Promise.all([mixerProgram(), c.audioWorklet.addModule("speaker.js")])
+      const n = new AudioWorkletNode(c, "speaker", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1], processorOptions: { module } })
+      n.connect(c.destination); this.spectrum = new AnalyserNode(c, { fftSize: 4096, smoothingTimeConstant: 0.75, minDecibels: -100, maxDecibels: 0 }); n.connect(this.spectrum, 1)
+      n.port.onmessage = ({ data }: MessageEvent<Said>) => { if ("began" in data) { if (data.began.run === this.run) this.began_?.(data.began.at) } else if ("looks" in data) { if (dev) seen.loud = data.looks[data.looks.length - 12]!; if (this.on) for (const f of this.eyes) f(data.looks) } else if ("kept" in data) seen.kept?.push(data); else seen.late = (seen.late ?? 0) + data.late }
+      this.node = n; if (this.tapped >= 0) this.tell({ tap: this.tapped }); return n
+    })().catch((e: unknown) => { this.speaker = undefined; throw e })
+  }
+  tell(t: Told, move: Transferable[] = []) { this.node?.port.postMessage(t, move) }
+  /** Hears how loud every strip is, some 47 times a second while it plays: `LOOKS` numbers for each, then the loudness. */
+  watch(f: (looks: Float64Array) => void) { this.eyes.add(f); return () => void this.eyes.delete(f) }
+  /** Shows one strip's sound to the spectrum, or none with -1. */
+  tap(strip: number) { this.tapped = strip; this.tell({ tap: strip }) }
+  /** How loud each pitch is now, in dB, from 0 to 24 kHz. */
+  pitches(out: Float32Array<ArrayBuffer>) { if (!this.spectrum || !this.on) return false; this.spectrum.getFloatFrequencyData(out); return true }
+  /** Measures the loudness from here on. */
+  fresh() { this.tell({ fresh: true }) }
+  /** Listens to a microphone on the clock that plays, and gives back how to stop. `hear` gets its samples with the context's second of the first. */
+  async listen(stream: MediaStream, hear: (x: Float32Array, time: number) => void) {
+    await this.ready(); const c = this.context!, from = c.createMediaStreamSource(stream), n = new AudioWorkletNode(c, "listener", { numberOfInputs: 1, numberOfOutputs: 0 })
+    n.port.onmessage = ({ data }: MessageEvent<{ x: Float32Array; at: number }>) => hear(data.x, data.at); from.connect(n)
+    return () => { from.disconnect(); n.port.onmessage = null }
+  }
+  /** How much later than the clock says it's heard. */
+  get late() { const c = this.context; return c ? c.outputLatency || c.baseLatency || 0 : 0 }
+  get sound() { return this.context }
+  get begun() { return this.start > 0 }
 
   /** The moment that's heard now. What's been handed over takes a while to the speaker. */
   now() {
@@ -22,26 +61,48 @@ export class Player {
     const o = c.getOutputTimestamp?.(), heard = o?.performanceTime && o.contextTime ? o.contextTime + (performance.now() - o.performanceTime) / 1000 : c.currentTime - (c.outputLatency || c.baseLatency || 0)
     return Math.max(this.from, this.from + heard - this.start)
   }
-  async play(from: number, seconds: number) {
-    this.wake(); const c = this.context!, run = ++this.run; this.on = true; this.from = from; this.start = 0; this.silent = false
+  /** The second of the video that a moment of the context's own clock belongs to, whenever that's heard. */
+  at(time: number) { return this.from + time - this.start }
+  async play(from: number, seconds: number, plays: Plays) {
+    const c = this.wake(), run = ++this.run; this.on = true; this.from = from; this.start = 0; this.silent = false; this.take = 0; this.total = Math.ceil(seconds * RATE)
+    this.ears.tell("plays", plays)
     // Without a way to play sound, such as no speaker, the pictures follow the page's own clock.
-    await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 700))]).catch(() => {})
+    const [node, module] = await Promise.race([Promise.all([this.ready(), mixerProgram(), c.resume()]), new Promise<[undefined, undefined]>((r) => setTimeout(() => r([undefined, undefined]), 1500))]).catch(() => [undefined, undefined] as const)
     if (run !== this.run) return
-    const rate = c.sampleRate, first = Math.round(from * rate), total = Math.ceil(seconds * rate); let next = first
-    const lay = async () => { const at = next, count = Math.min(Math.round(BLOCK * rate), total - at); next += count; if (count <= 0) return undefined; const { left, right } = await Effect.runPromise(this.ears.ask("block", { first: at, count, rate })); if (dev) seen.loud = Math.sqrt(left.reduce((n, x) => n + x * x, 0) / count); const b = c.createBuffer(2, count, rate); b.copyToChannel(left as Float32Array<ArrayBuffer>, 0); b.copyToChannel(right as Float32Array<ArrayBuffer>, 1); return { b, at } }
-    const put = (x: { b: AudioBuffer; at: number } | undefined) => { if (!x) return; const n = c.createBufferSource(), at = this.start + (x.at - first) / rate; n.buffer = x.b; n.connect(c.destination); if (at >= c.currentTime) n.start(at); else if (c.currentTime - at < x.b.duration) n.start(c.currentTime, c.currentTime - at); this.nodes.add(n); n.onended = () => this.nodes.delete(n) }
-    const none = () => undefined
-    const [a, b] = await Promise.all([lay().catch(none), lay().catch(none), Effect.runPromise(this.pictures.ask("play", { from })).catch(none)])
+    const first = Math.round(from * RATE), none = () => undefined
+    this.silent = !node || c.state !== "running"
+    const warm = module && plays.numbers.length ? Math.min(first, new Mixer(module).runIn(plays.numbers, RATE)) : 0; this.next = first - warm
+    if (!this.silent) this.tell({ play: { run, from: first, warm, strips: Math.max(1, plays.numbers.length / STRIP - 1), numbers: plays.numbers } })
+    const heard = new Promise<number>((r) => { this.began_ = r }), begin = Effect.runPromise(this.pictures.ask("play", { from })).catch(none)
+    if (this.silent) await begin; else {
+      // All that's wanted ahead is asked for right away, so a page that's held up for a moment doesn't leave the speaker without sound.
+      const first = this.lay(run, warm + BLOCK * RATE).catch(none); this.ahead(run, from); await Promise.all([first, begin]); const at = await Promise.race([heard, new Promise<undefined>((r) => setTimeout(r, 2000))]); if (at === undefined) this.silent = true; else this.start = at
+    }
     if (run !== this.run) return
-    this.silent = c.state !== "running"; this.began = performance.now(); this.start = c.currentTime + 0.06
-    if (!this.silent) { put(a); put(b) }
+    this.began = performance.now()
     const beat = () => { if (run !== this.run) return; this.pictures.aside({ clock: { audible: this.now(), now: performance.timeOrigin + performance.now() } }); setTimeout(beat, 250) }
     beat()
-    while (run === this.run && !this.silent && next < total) {
-      if ((next - first) / rate - (c.currentTime - this.start) > AHEAD) { await new Promise((r) => setTimeout(r, 150)); continue }
-      const x = await lay().catch(none); if (run === this.run) put(x)
+    while (run === this.run && !this.silent) {
+      this.ahead(run, this.at(c.currentTime)); await new Promise((r) => setTimeout(r, 60))
     }
   }
-  stop() { this.run++; if (!this.on) return; this.on = false; for (const n of this.nodes) { n.onended = null; try { n.stop() } catch { /* it hasn't started */ } } this.nodes.clear(); if (dev) void Effect.runPromise(this.pictures.ask("stop", null)).then((r) => { seen.played = r }, () => {}); else this.pictures.tell("stop", null) }
+  /** Asks for every block up to `AHEAD` seconds after second `now` of the video. */
+  private ahead(run: number, now: number) { while (this.next < this.total + RATE / 10 && this.next / RATE - now <= AHEAD) void this.lay(run, BLOCK * RATE).catch(() => undefined) }
+  /** Lays the next block. After a change meanwhile it's no longer the next one. */
+  private async lay(run: number, many: number) {
+    const at = this.next, take = this.take, count = Math.round(many); this.next += count
+    const x = await Effect.runPromise(this.ears.ask("dry", { first: at, count, rate: RATE })); if (run !== this.run || take !== this.take) return
+    this.tell({ block: { run, take, at, count, x } }, [x.buffer as ArrayBuffer])
+  }
+  /** Turns the desk, which is heard at once. */
+  turn(numbers: Float64Array) { if (this.on) this.tell({ numbers }) }
+  /** Something about the sound changed while it plays. A desk that's turned is heard at once, and with `all` the sounds themselves are laid out anew. */
+  change(plays: Plays, all: boolean) {
+    if (!this.on) return
+    this.tell({ numbers: plays.numbers }); if (!all) return
+    this.ears.tell("plays", plays)
+    if (this.start) { this.take++; this.next = Math.max(0, Math.round((this.at(this.context!.currentTime) + SOON) * RATE)) }
+  }
+  stop() { this.run++; if (!this.on) return; this.on = false; this.tell({ stop: true }); if (dev) void Effect.runPromise(this.pictures.ask("stop", null)).then((r) => { seen.played = r }, () => {}); else this.pictures.tell("stop", null) }
   close() { this.stop(); void this.context?.close() }
 }

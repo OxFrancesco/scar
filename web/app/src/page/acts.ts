@@ -23,7 +23,7 @@ export const act = (d: Desk, a: Act) => {
     Erase: () => {
       const c = d.chosen; if (!s) return
       if (c) { if (v.clips.length > 1) d.edit(d.removing(c), { sel: null }) } else if (s.kind === "words" && r) d.edit(d.striking(r[0], r[1]), { sel: null }); else if (s.kind === "cut" && r) d.edit(d.restoring(r[0], r[1]), { sel: null })
-      else if (layer) d.edit([step.remove(layer.address)], { sel: null }); else if (s.kind === "music" && v.music) d.edit([step.remove(v.music.address)], { sel: null })
+      else if (layer) d.edit([step.remove(layer.address)], { sel: null }); else if (s.kind === "music" && (s.id || v.music)) d.edit([step.remove(s.id ?? v.music!.address)], { sel: null })
     },
     Closer: () => { const c = d.chosen; if (!c) return; const next = c.zoom < 1.05 ? 1.2 : c.zoom < 1.28 ? 1.4 : null; d.edit([step.set(`${c.address}.zoom`, next)]) },
     Hear: () => { if (!r) return; const w = v.words[r[0]]!, t = w.at?.start ?? v.words.slice(0, r[0]).reverse().find((x) => x.at)?.at?.end ?? d.time; d.seek(Math.max(0, t - (s?.kind === "cut" ? 1.2 : 0.05))); d.play() },

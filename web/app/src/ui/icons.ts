@@ -27,6 +27,8 @@ const ICONS = {
   words: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "lines": [["path", {"d": "M7.5 9.5h9M7.5 14.5h3"}]], "detail": [["path", {"d": "M13.5 14.5h3"}]]},
   video: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["path", {"d": "M10.5 9.25v5.5l4.5-2.75Z"}]]},
   music: {"body": [["circle", {"cx": "7.25", "cy": "16.75", "r": "2.5"}], ["circle", {"cx": "16.75", "cy": "14.75", "r": "2.5"}]], "lines": [["path", {"d": "M9.75 16.75V7l9.5-2v9.75"}]], "detail": [["path", {"d": "M9.75 10.25l9.5-2"}]]},
+  record: {"body": [["circle", {"cx": "12", "cy": "12", "r": "7.75"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "3.25", "fill": "currentColor", "stroke": "none"}]]},
+  stop: {"body": [["rect", {"x": "6.25", "y": "6.25", "width": "11.5", "height": "11.5", "rx": "2.25"}]]},
   share: {"body": [["path", {"d": "M8 10.5H6.75A2 2 0 0 0 4.75 12.5v5.25a2 2 0 0 0 2 2h10.5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2H16"}]], "detail": [["path", {"d": "M12 14.5V4M8.5 7.25 12 4l3.5 3.25"}]]},
   eye: {"body": [["path", {"d": "M3.5 12S6.75 6.25 12 6.25 20.5 12 20.5 12 17.25 17.75 12 17.75 3.5 12 3.5 12Z"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "2.25"}]]},
   mask: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "3.75", "fill": "currentColor", "stroke": "none"}]]},

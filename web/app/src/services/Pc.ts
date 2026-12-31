@@ -143,6 +143,7 @@ export const PcLayers = (pc: Pc) => {
       },
       catch: (e) => e instanceof Error && "_tag" in e && (e as { _tag: string })._tag === "Problem" ? e as Problem : err(e, "Couldn't add that file", "find"),
     }),
+    keep: (f) => tryPc(async (): Promise<Chosen> => { const got = await pc.keep(f.name, f); return { pc: got, media: remember(got) } }, "The recording wasn't saved"),
     find: (ref) => Effect.tryPromise({
       try: async (): Promise<Found> => {
         const hit = (ref.sum && bySum.get(ref.sum)) || (ref.sum ? await pc.findBy(ref) : undefined)

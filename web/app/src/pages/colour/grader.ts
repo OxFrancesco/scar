@@ -111,7 +111,7 @@ export class Grader {
   /** Ties a control to the open node. Every value while it's held counts as one change. */
   hand<A>(change: (n: Node, v: A) => Node): Hand<A> {
     return {
-      live: (v) => { const t = this.target; if (!t) return; if (!this.desk.busy) this.desk.begin(true); const i = this.index; this.desk.live(this.steps(t, { ...this.gradeOf(t), nodes: this.nodes.map((n, k) => k === i ? change(n, v) : n) })) },
+      live: (v) => { const t = this.target; if (!t) return; if (!this.desk.busy) this.desk.begin("picture"); const i = this.index; this.desk.live(this.steps(t, { ...this.gradeOf(t), nodes: this.nodes.map((n, k) => k === i ? change(n, v) : n) })) },
       done: () => { if (this.desk.busy) this.desk.commit() },
     }
   }
@@ -119,7 +119,7 @@ export class Grader {
   /** Other nodes, and which one is open then. */
   put(nodes: ReadonlyArray<Node>, at: number, t = this.target) { if (!t) return; this.give([t], { ...this.gradeOf(t), nodes }); this.at = Math.max(0, Math.min(nodes.length - 1, at)); this.tell() }
   /** One grade for several clips. */
-  give(to: ReadonlyArray<Target>, g: Grade) { const all = to.flatMap((t) => this.steps(t, g)); if (!all.length) return; this.desk.begin(true); this.desk.live(all); this.desk.commit() }
+  give(to: ReadonlyArray<Target>, g: Grade) { const all = to.flatMap((t) => this.steps(t, g)); if (!all.length) return; this.desk.begin("picture"); this.desk.live(all); this.desk.commit() }
   add(n: Node, where: "after" | "before" | "end") { const i = where === "after" ? this.index + 1 : where === "before" ? this.index : this.nodes.length; if (this.nodes.length < 32) this.put([...this.nodes.slice(0, i), n, ...this.nodes.slice(i)], i) }
   /** A node for everything that this one leaves alone: the same colours and the same window, turned around, side by side with it. */
   outside() { const { pick, window, outside } = this.node; this.add({ join: "parallel", ...(pick ? { pick } : {}), ...(window ? { window } : {}), outside: !outside }, "after") }

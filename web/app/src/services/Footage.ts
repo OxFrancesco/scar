@@ -25,6 +25,8 @@ export type Wanted =
 interface Shape {
   readonly choose: (kind: Kind, several: boolean) => Effect.Effect<ReadonlyArray<Chosen>, Problem>
   readonly add: (c: Chosen) => Effect.Effect<Ref, Problem>
+  /** Puts a recording where the project's files are, when served by `scar edit`. Elsewhere it stays with the browser, as a chosen file does. */
+  readonly keep?: (f: File) => Effect.Effect<Chosen, Problem>
   readonly find: (ref: Ref) => Effect.Effect<Found, Problem>
   /** Asks the browser for files it wants a yes for. Has to come from a press. */
   readonly allow: (refs: ReadonlyArray<Ref>) => Effect.Effect<void, Problem>

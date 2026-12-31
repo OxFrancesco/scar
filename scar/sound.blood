@@ -1,7 +1,7 @@
 namespace scar
 
 /// Sound heard on one frame, noted on the dry run.
-struct Heard { n: u64, path: str, at: f64, volume: f64, rate: f64, filter: str }
+struct Heard { n: u64, path: str, at: f64, volume: f64, rate: f64, filter: str, how: Route = plain_route() }
 
 /// Raises or lowers the pitch without changing the speed. `toneFrequency`: 2 is an octave up, 0.5 an octave down. Use it as a `filter`.
 pub fn pitch(tone: f64) -> str requires tone > 0.0 {
@@ -11,17 +11,27 @@ pub fn pitch(tone: f64) -> str requires tone > 0.0 {
 }
 
 /// How a sound plays. `filter` is any ffmpeg audio filter, such as `lowpass=f=800`.
-pub struct Sound { pub volume: f64 = 1.0, pub rate: f64 = 1.0, pub filter: str = "" }
+pub struct Sound { pub volume: f64 = 1.0, pub rate: f64 = 1.0, pub filter: str = "", pub route: Route = plain_route() }
+/// What the mixing desk does with a sound: which of its tracks it's on, `pan` from -1 on the left to 1, how much steady noise is taken out, from 0 to 1, and its
+/// pitch, 2 being an octave up. A sound with either of the last two is faded here instead of in its filter, because that would come too early: in from its start
+/// with `up`, and out from second `out` on, both over `seam` seconds.
+@derive(Copy)
+pub struct Route { pub track: u64 = 0, pub pan: f64 = 0.0, pub clean: f64 = 0.0, pub tone: f64 = 1.0, pub up: bool = false, pub out: f64 = 0.0, pub seam: f64 = 0.0 }
+pub fn plain_route() -> Route { Route {} }
+fn Route.is(a: Route, b: Route) -> bool { a.track == b.track && a.pan == b.pan && a.clean == b.clean && a.tone == b.tone && a.up == b.up && a.out == b.out && a.seam == b.seam }
+
+/// Sets the mixing desk of the video: `STRIP` numbers for every track and for the main output, which comes last. mixer.blood says what they are.
+pub fn Frame.mix(mut f: Frame, desk: Vec<f64>) { if f.plan { f.desk = desk.clone() } }
 
 /// Plays `path` on this frame, from `at` seconds into it. Call it on every frame it should be heard, and change the volume as you like.
 /// Remotion's `<Audio>`: following frames that carry on where the last one ended join into one sound.
 pub fn Frame.sound(mut f: Frame, path: str, at: f64, how: Sound) {
     if !f.plan { return }
-    f.sounds.push(Heard { n: 0, path: path.clone(), at, volume: how.volume, rate: how.rate, filter: how.filter.clone() })
+    f.sounds.push(Heard { n: 0, path: path.clone(), at, volume: how.volume, rate: how.rate, filter: how.filter.clone(), how: how.route })
 }
 
 /// One uninterrupted piece of a sound, with a volume for every frame.
-struct Take { path: str, from: u64, at: f64, rate: f64, filter: str, volumes: Vec<f64>, open: bool }
+struct Take { path: str, from: u64, at: f64, rate: f64, filter: str, volumes: Vec<f64>, open: bool, how: Route }
 
 fn takes(all: Vec<Heard>, step: f64) -> Vec<Take> {
     let out: Vec<Take> = []
@@ -30,13 +40,13 @@ fn takes(all: Vec<Heard>, step: f64) -> Vec<Take> {
         let found = false
         for i in first_open..out.len() {
             let len = out[i].volumes.len()
-            if out[i].from + len != h.n || out[i].rate != h.rate || out[i].path != h.path || out[i].filter != h.filter { continue }
+            if out[i].from + len != h.n || out[i].rate != h.rate || out[i].path != h.path || out[i].filter != h.filter || !out[i].how.is(h.how) { continue }
             if std.f64.abs(out[i].at + len.to_f64() * step * h.rate - h.at) > 0.5 * step { continue }
             out[i].volumes.push(h.volume)
             found = true
             break
         }
-        if !found { out.push(Take { path: h.path.clone(), from: h.n, at: h.at, rate: h.rate, filter: h.filter.clone(), volumes: [h.volume], open: true }) }
+        if !found { out.push(Take { path: h.path.clone(), from: h.n, at: h.at, rate: h.rate, filter: h.filter.clone(), volumes: [h.volume], open: true, how: h.how }) }
         while first_open < out.len() && out[first_open].from + out[first_open].volumes.len() + 1 < h.n { first_open += 1 }
     }
     out
@@ -78,10 +88,11 @@ fn sound_mark(path: str) -> u64 needs { Native } {
 }
 /// All that `mix_sounds` makes its sound from, so two that are the same here sound the same. `.None` when that can't be told without listening.
 /// Raise the number in front whenever the mixing itself changes in a way that can be heard. The program is part of the name as well.
-fn sound_recipe(all: Vec<Heard>, track: str, frames: u64, every: u64, fps: f64) -> Option<std.bytes.Bytes> needs { Native } {
+fn sound_recipe(all: Vec<Heard>, desk: Vec<f64>, track: str, frames: u64, every: u64, fps: f64) -> Option<std.bytes.Bytes> needs { Native } {
     let b = std.bytes.Bytes.new()
-    let whole: [u64; 5] = [2, frames, every, fps.to_bits(), if track == "" { 0 } else { 1 }]
+    let whole: [u64; 6] = [3, frames, every, fps.to_bits(), if track == "" { 0 } else { 1 }, desk.len()]
     for x in whole { b.push_u64_le(x) }
+    for x in desk { b.push_u64_le(x.to_bits()) }
     if track != "" { let m = sound_mark(track); if m == 0 { return .None }; b.push_u64_le(m) }
     for t in takes(all, every.to_f64() / fps) {
         if !t.is_loud() { continue }
@@ -90,31 +101,63 @@ fn sound_recipe(all: Vec<Heard>, track: str, frames: u64, every: u64, fps: f64) 
         let one: [u64; 5] = [m, t.from, t.at.to_bits(), t.rate.to_bits(), t.filter.len()]
         for x in one { b.push_u64_le(x) }
         b.push_str(t.filter)
+        let route: [u64; 7] = [t.how.track, t.how.pan.to_bits(), t.how.clean.to_bits(), t.how.tone.to_bits(), if t.how.up { 1 } else { 0 }, t.how.out.to_bits(), t.how.seam.to_bits()]
+        for x in route { b.push_u64_le(x) }
         b.push_u64_le(t.volumes.len())
         for v in t.volumes { b.push_u64_le(v.to_bits()) }
     }
     .Some(b)
 }
 
-/// Every sound of the video as one stereo track at 48 kHz.
-fn mix_sounds(all: Vec<Heard>, track: str, frames: u64, every: u64, fps: f64) -> Vec<f32> needs { Native } fails { Refused } {
+/// Every sound of the video as one stereo track at 48 kHz. With a `desk`, each track goes through its strip and their sum through the main one.
+fn mix_sounds(all: Vec<Heard>, desk: Vec<f64>, track: str, frames: u64, every: u64, fps: f64) -> Vec<f32> needs { Native } fails { Refused } {
     if all.len() == 0 && track == "" { return [] }
     let per = 48000.0 / fps * every.to_f64()
     let total = samples_in(frames, every, fps)
     let out: Vec<f32> = Vec.filled<f32>(total * 2, 0.0f32)
-    if track != "" { add_take(mut out, load_sound(track, "", 0.0, frames.to_f64() * every.to_f64() / fps)?.view_of(), 0, [1.0], total.to_f64()) }
-    for t in takes(all, every.to_f64() / fps) {
-        if !t.is_loud() { continue }
-        let f = tempo(t.rate)
-        if t.filter != "" { if f != "" { f.push(",") }; f.push(t.filter) }
-        let s = load_sound(t.path, f, t.at, t.volumes.len().to_f64() * every.to_f64() / fps * t.rate)?
-        add_take(mut out, s.view_of(), (t.from.to_f64() * per + 0.5).to_u64(), t.volumes.view_of(), per)
+    if track != "" { add_take(mut out, load_sound(track, "", 0.0, frames.to_f64() * every.to_f64() / fps)?.view_of(), 0, [1.0], total.to_f64(), 0.0) }
+    let every_one = takes(all, every.to_f64() / fps)
+    if desk.len() < 2 * STRIP {
+        for t in every_one { if t.is_loud() { t.lay(mut out, per)? } }
+        return out
     }
+    // One track after another, so an hour of eight tracks takes the room of two.
+    let m = Board.new(desk.view_of(), 48000.0, false)
+    for i in 0..m.many() {
+        if desk[i * STRIP + 2] == 0.0 { continue }
+        let any = false
+        for t in every_one { if t.how.track == i && t.is_loud() { any = true } }
+        if !any { continue }
+        let one: Vec<f32> = Vec.filled<f32>(total * 2, 0.0f32)
+        for t in every_one { if t.how.track == i && t.is_loud() { t.lay(mut one, per)? } }
+        m.strip(i, mut one.items.slice_mut(0, one.len()))
+        for k in 0..one.len() { out[k] = out[k] + one[k] }
+    }
+    m.finish(mut out.items.slice_mut(0, out.len()))
+    let end: Vec<f32> = Vec.filled<f32>(LATE * 2, 0.0f32)
+    m.finish(mut end.items.slice_mut(0, end.len()))
+    let late = LATE * 2
+    for k in 0..out.len() { out[k] = if k + late < out.len() { out[k + late] } else { end[k + late - out.len()] } }
     out
+}
+/// Reads a take and adds it to a track.
+fn Take.lay(t: Take, mut out: Vec<f32>, per: f64) needs { Native } fails { Refused } {
+    let f = tempo(t.rate)
+    if t.filter != "" { if f != "" { f.push(",") }; f.push(t.filter) }
+    let s = load_sound(t.path, f, t.at, t.volumes.len().to_f64() * per / 48000.0 * t.rate)?
+    if t.how.clean > 0.0 { s = cleaned(s.view_of(), t.how.clean) }
+    if t.how.tone != 1.0 { s = pitched(s.view_of(), t.how.tone) }
+    if t.how.seam > 0.0 { for i in 0..s.len() / 2 {
+        let x = i.to_f64() / 48000.0
+        let g = ((if t.how.up { std.num.min(x / t.how.seam, 1.0) } else { 1.0 }) * std.num.clamp((t.how.out + t.how.seam - x) / t.how.seam, 0.0, 1.0)).to_f32()
+        if g < 1.0 { s[i * 2] = s[i * 2] * g; s[i * 2 + 1] = s[i * 2 + 1] * g }
+    } }
+    add_take(mut out, s.view_of(), (t.from.to_f64() * per + 0.5).to_u64(), t.volumes.view_of(), per, t.how.pan)
 }
 
 /// Adds a take, its volume gliding from frame to frame.
-fn add_take(mut out: Vec<f32>, s: [f32], from: u64, volumes: [f64], per: f64) {
+fn add_take(mut out: Vec<f32>, s: [f32], from: u64, volumes: [f64], per: f64, pan: f64) {
+    let (left, right) = sides_of(pan)
     let n = std.num.min(s.len / 2, out.len() / 2 - std.num.min(from, out.len() / 2))
     n = std.num.min(n, (volumes.len.to_f64() * per + 0.5).to_u64())
     let same = true
@@ -127,8 +170,13 @@ fn add_take(mut out: Vec<f32>, s: [f32], from: u64, volumes: [f64], per: f64) {
             let m = std.num.min(k + 1, volumes.len - 1)
             g = (volumes[k] + (volumes[m] - volumes[k]) * (x - k.to_f64())).to_f32()
         }
-        out[(from + i) * 2] += s[i * 2] * g
-        out[(from + i) * 2 + 1] += s[i * 2 + 1] * g
+        if pan == 0.0 {
+            out[(from + i) * 2] += s[i * 2] * g
+            out[(from + i) * 2 + 1] += s[i * 2 + 1] * g
+        } else {
+            out[(from + i) * 2] += s[i * 2] * (g.to_f64() * left).to_f32()
+            out[(from + i) * 2 + 1] += s[i * 2 + 1] * (g.to_f64() * right).to_f32()
+        }
     }
 }
 
