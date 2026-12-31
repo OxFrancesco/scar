@@ -195,7 +195,7 @@ export const handles = (d: Desk, node: HTMLElement) => {
     const { w: fw, h: fh } = film(); guides.replaceChildren(...lines.map(([a, v]) => { const l = svg("line"); for (const [n, x] of a === "x" ? [["x1", v], ["x2", v], ["y1", 0], ["y2", fh]] as const : [["x1", 0], ["x2", fw], ["y1", v], ["y2", v]] as const) l.setAttribute(n, String(x * k)); return l }))
   }
   // The wheel makes room around the film, for what lies outside of it.
-  let view = 1; const wheel = (e: WheelEvent) => { e.preventDefault(); view = clamp(view * Math.exp(-e.deltaY * 0.0015), 0.25, 1); stage!.style.setProperty("--view", view.toFixed(3)); wake() }; stage?.addEventListener("wheel", wheel, { passive: false })
+  stage?.style.setProperty("--around", "68px"); let view = 1; const wheel = (e: WheelEvent) => { e.preventDefault(); view = clamp(view * Math.exp(-e.deltaY * 0.0015), 0.25, 1); stage!.style.setProperty("--view", view.toFixed(3)); wake() }; stage?.addEventListener("wheel", wheel, { passive: false })
   const offs = [loop(() => { draw(); return !!latest }, true), d.on(() => wake()), command("view.handles", () => { visible = !visible; wake() }), command("view.fit", () => { if (view === 1) return false; view = 1; stage?.style.removeProperty("--view"); wake(); return undefined })]
-  return () => { for (const off of offs) off(); removeEventListener("keydown", esc, true); stage?.removeEventListener("wheel", wheel); stage?.style.removeProperty("--view"); root.parentElement?.parentElement?.classList.remove("handled"); root.remove() }
+  return () => { for (const off of offs) off(); removeEventListener("keydown", esc, true); stage?.removeEventListener("wheel", wheel); stage?.style.removeProperty("--view"); stage?.style.removeProperty("--around"); root.parentElement?.parentElement?.classList.remove("handled"); root.remove() }
 }

@@ -407,8 +407,9 @@ export class Core {
   /** Draws from now on what one node of a grade picks, or the picture it gets, and without `how` the finished one again. `who` is a clip's place in the
    *  list, or a layer's after `LAYERS`. */
   peek(who: number, node: number, how?: "node" | "before") { this.wasm.core_peek(this.h, who, node, how === "node" ? 1 : how === "before" ? 2 : 0) }
-  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off. */
-  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const [x, y, w, h] = this.list(k) as unknown as [number, number, number, number]; return { x, y, w, h } }
+  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off, and as if it weren't turned.
+   *  `matrix` goes there from a place on the picture in parts of it, as in `Pose`, and an angle on it becomes `turn[0] + turn[1] * angle`. */
+  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const b = [...this.list(k)]; return { x: b[0]!, y: b[1]!, w: b[2]!, h: b[3]!, matrix: b.slice(4, 10) as unknown as Pose["matrix"], turn: [b[10]!, b[11]!] as const } }
   /** The line a curve draws through points, as `count` heights. `around` is 360 for one that goes around the hues, and otherwise 0. */
   bend(points: ReadonlyArray<readonly [number, number]>, around: number, count: number) {
     const at = this.scratch((points.length * 2 + count) * 8), out = at + points.length * 16

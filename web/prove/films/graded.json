@@ -70,15 +70,27 @@
     ]
    },
    "move": {
-    "scale": 0.7,
-    "rotation": -20
+    "scale": [
+     {
+      "t": 0,
+      "v": 0.6
+     },
+     {
+      "t": 2,
+      "v": 0.9
+     }
+    ],
+    "rotation": -20,
+    "cropLeft": 150,
+    "cropSoft": -40
    },
    "flip": "down",
    "mask": {
     "shape": "ellipse",
     "width": 0.9,
     "height": 0.9
-   }
+   },
+   "zoom": 1.3
   },
   {
    "id": "c",
@@ -119,6 +131,20 @@
    "move": {
     "rotation": 40,
     "scale": 1.2
+   },
+   "key": {
+    "color": "#00ff00"
+   },
+   "effects": [
+    {
+     "type": "vignette"
+    }
+   ],
+   "mask": {
+    "shape": "ellipse",
+    "width": 0.95,
+    "height": 0.95,
+    "soft": 20
    }
   },
   {

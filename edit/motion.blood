@@ -171,16 +171,19 @@ fn ends(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.02 }
 /// What's done to a picture besides moving it: the green screen, its colours and its effects. `when` and `frame` are the clock of the effects.
 struct Dress { nodes: Option<scar.Grading>, grade: Option<Grade>, lut: Option<u64>, fx: Touch, when: f64, frame: u64 }
 fn Dress.is_none(d: Dress) -> bool { d.nodes is .None && d.grade is .None && d.fx.is_none() }
+/// Where something would lie on the frame if it weren't turned.
+fn Pose.upright(p: Pose, b: scar.Place) -> scar.Place { scar.Place { x: p.ox + (b.x - p.ax) * p.sx, y: p.oy + (b.y - p.ay) * p.sy, w: b.w * p.sx, h: b.h * p.sy } }
+/// How far something on a picture is turned once that is flipped and turned.
+fn Moves.turned(m: Moves, p: Pose, deg: f64) -> f64 { let a = if m.across { 0.0 - deg } else { deg }; (if m.down { 180.0 - a } else { a }) + p.turn }
 /// Lays a grade on something that's moved. Its windows go, grow and turn with the picture. `whole` is where all of the picture would lie on the canvas.
 fn Stage.grade_moved(s: Stage, mut f: scar.Frame, nodes: Option<scar.Grading>, m: Moves, p: Pose, box: scar.Place, whole: scar.Place) {
     let .Some(g) = nodes else { return }
-    let at = scar.Place { x: p.ox + (whole.x - p.ax) * p.sx, y: p.oy + (whole.y - p.ay) * p.sy, w: whole.w * p.sx, h: whole.h * p.sy }
+    let at = p.upright(whole)
     let to = m.flipped(box).then(p.matrix())
     let q = g.clone()
     for n in mut q.nodes { if n.window is .Some(w) {
         let (x, y) = to.at(whole.x + w.x * whole.w, whole.y + w.y * whole.h)
-        let turn = if m.across { 0.0 - w.turn } else { w.turn }
-        n.window = .Some(scar.GradeWindow { x: (x - at.x) / at.w, y: (y - at.y) / at.h, turn: (if m.down { 180.0 - turn } else { turn }) + p.turn, ..w })
+        n.window = .Some(scar.GradeWindow { x: (x - at.x) / at.w, y: (y - at.y) / at.h, turn: m.turned(p, w.turn), ..w })
     } }
     s.grade(mut f, .Some(move q), at)
 }

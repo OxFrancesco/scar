@@ -1,6 +1,6 @@
 // node try-motion.mjs DIST FILMS SHOTS: moves, turns, crops, blends and masks things in the real page with the mouse and the keys, and compares what the page shows with
 // `scar still` of the file it saved. DIST is web/app built with --dev, FILMS the folder that web/prove/films/studio.sh made. ONLY=inspector,handles runs some of
-// the parts, so several can run at once: inspector handles text effects keys mask zoom alone. THEME=dark for the other colours.
+// the parts, so several can run at once: inspector handles text effects keys mask zoom colour alone. THEME=dark for the other colours.
 import { execFileSync, spawn } from "node:child_process"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -121,6 +121,14 @@ if (!only || only.includes("alone")) all.push((async () => {
     const v = +/All:([\d.]+)/.exec(execFileSync("bash", ["-c", `ffmpeg -nostdin -hide_banner -i '${shots}/alone-export.png' -i '${shots}/alone-still.png' -lavfi "[0]scale=640:360:flags=area,format=yuv420p[a];[1]scale=640:360:flags=area,format=yuv420p[c];[a][c]ssim" -f null - 2>&1`]).toString())[1]; ok("alone: the browser's own export looks like the native picture", v > 0.96, `SSIM ${v.toFixed(4)}`)
   } catch (e) { bad++; console.log(`BAD  alone stopped: ${e.message.split("\n").slice(0, 4).join(" ")}`); await t.screenshot({ path: `${shots}/alone-stopped.png` }).catch(() => {}) } finally { await b.close(); own.kill(); rmSync(dir, { recursive: true, force: true }) }
 })())
+// A graded picture that's moved: the window's handles on the Colour page lie where the window is.
+all.push(part("colour", async ({ t, s, seek, of, spot, scale, type, drag, shot, same, doc }) => {
+  await seek(1.5); await t.mouse.click(...await spot(1440, 335)); await wait(200); await type("Scale", 2); await type("Rotation", 90); await type("Position X", -500); await type("Position Y", 200); await t.getByRole("button", { name: "Flip Across" }).click(); await wait(200); await s.page("Colour"); await wait(600)
+  // Its middle is at 940, 535, and what was right of it on the picture is now above, because it's flipped and turned a quarter.
+  await t.locator(".slot.below").getByText("Window", { exact: true }).first().click(); await wait(200); await t.getByRole("radio", { name: "Round" }).first().click(); await wait(500); const at = async () => { const b = await t.locator(".hands ellipse.edge").boundingBox(), f = await t.locator(".canvas").boundingBox(), k = f.width / 1920; return [(b.x + b.width / 2 - f.x) / k, (b.y + b.height / 2 - f.y) / k] }
+  const node = async () => { const d = await doc(); return [...d.layers, ...d.clips].find((x) => x.grade)?.grade.nodes.find((n) => n.window)?.window }, owner = [...(await doc()).layers, ...(await doc()).clips].find((x) => x.grade)?.id; ok("colour: the window is on the moved layer", owner === "inset", String(owner)); const a = await at(); ok("colour: its handles are in the middle of the picture", near(a[0], 940, 12) && near(a[1], 535, 12), a.map(Math.round).join())
+  const f = await t.locator(".canvas").boundingBox(), k = f.width / 1920, p = [f.x + a[0] * k + 5, f.y + a[1] * k + 5]; await drag(p, [p[0], p[1] - 192 * k]); const w = await node(), b = await at(); ok("colour: dragging it goes along with the pointer", near(b[1], a[1] - 192, 14) && near(b[0], a[0], 14), b.map(Math.round).join()); ok("colour: and it's saved in parts of the turned picture", near(w.x, 0.7, 0.03) && near(w.y, 0.5, 0.03), JSON.stringify(w)); await shot("window")
+}))
 // How long the page's own thread works for each picture of the screen while something is dragged. By itself: ONLY=speed.
 if (only?.includes("speed")) all.push(part("speed", async ({ t, seek, spot, knob, drag, type }) => {
   await t.evaluate(() => { const own = window.requestAnimationFrame.bind(window); window.took = []; window.requestAnimationFrame = (f) => own((x) => { const a = performance.now(); f(x); window.took.push(performance.now() - a) }) })
