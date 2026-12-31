@@ -1,0 +1,25 @@
+namespace edit
+
+// Exports in another size and at another frame rate than the timeline's own.
+
+/// Takes `--rate N` and `--resize WxH` out of the options. The timeline comes back at that rate, with how many times its size to draw. Everything is drawn
+/// at the new size, so letters and large footage gain by it, and the shape stays the same.
+fn delivered(mut options: Vec<str>, v: std.json.Value, dir: str) -> (std.json.Value, f64) needs { Probe, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let o = v.clone()
+    if value(mut options, "--rate")? is .Some(r) {
+        let n = typed_number(r, "--rate takes a whole number of frames a second")?
+        if n < 1.0 || n > 120.0 || n != std.f64.floor(n) { fail misuse("--rate takes a whole number from 1 to 120, not $r") }
+        o = put(o, "fps", .Some(number(n)))?
+    }
+    let .Some(s) = value(mut options, "--resize")? else { return (o, 1.0) }
+    let p = lower(s).split("x")
+    if p.len() != 2 { fail misuse("--resize takes width and height, such as 1920x1080, not $s") }
+    let w = typed_number(p[0], "--resize takes width and height")?
+    let h = typed_number(p[1], "--resize takes width and height")?
+    if w < 16.0 || h < 16.0 || w > 8192.0 || h > 8192.0 { fail misuse("--resize takes 16 to 8192 pixels, not $s") }
+    let (_, t) = load(o, dir)
+    let k = w / t.w
+    // Even numbers alone can make a small difference.
+    if std.f64.abs(h - t.h * k) > 3.0 { fail misuse("--resize $s has another shape than the video, which is ${shown(t.w)}x${shown(t.h)}. ${shown(w)}x${even(t.h * k)} has its own") }
+    (o, k)
+}

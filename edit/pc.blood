@@ -187,12 +187,15 @@ fn Pc.serve(mut p: Pc, a: Request) needs { scar.Native, Probe, Door, std.sys.Hos
             p.waits.push(Wait { ask: a.clone(), path: at, mark: m, until: scar.Native.clock() + 25.0 })
             return
         }
-        if w.len() == 3 && w[2] == "past" { p.past(a, at)?; return }
+        if w.len() == 3 && (w[2] == "past" || w[2] == "versions") { p.past(a, at, w[2])?; return }
+        if w.len() == 3 && w[2] == "name" && post { p.rename(a, at, text(read_ask(a)?, "to"))?; return }
     }
     if w[0] == "find" && post { p.find(a, read_ask(a)?)?; return }
     if w[0] == "choose" && post { p.choose(a, read_ask(a)?)?; return }
     if w[0] == "keep" && w.len() == 2 && post { p.keep(a, w[1])?; return }
     if w[0] == "bytes" && w.len() == 2 && get { p.bytes_of(a, w[1])?; return }
+    if w[0] == "can" && get { p.can(a); return }
+    if w[0] == "unpack" && w.len() == 2 && a.method == "PUT" { p.unpack(a, w[1], query)?; return }
     if w[0] == "export" && post { p.export(a, read_ask(a)?)?; return }
     if w[0] == "light" && post { p.light(a, read_ask(a)?)?; return }
     if w[0] == "words" && get { p.models(a); return }
@@ -268,6 +271,7 @@ fn Pc.open_project(mut p: Pc, a: Request, at: str) needs { Probe, Door, std.sys.
     let doc = std.sys.Fs.read_text(at) catch { _ => fail stop("there's no timeline called ${leaf(at)}") }
     let v = read_json(at)?
     let (d, _) = load(v, p.dir)
+    d.pool(v)
     let list = ""
     for f in d.files {
         if list != "" { list.push(",") }
@@ -307,10 +311,11 @@ fn Pc.save_project(p: Pc, a: Request, at: str) needs { scar.Native, Probe, Door,
     save(at, v)?
     give_json(a, "{\"mark\":\"${mark_of(at)}\",\"warnings\":[${listed(d.warnings)}]}")
 }
-/// What was done to a timeline before, so undo works after opening it again. It isn't part of it, so it lies with this program's own things.
-fn Pc.past(p: Pc, a: Request, at: str) needs { Door, std.sys.Host } fails { Stop } {
+/// What was done to a timeline before, so undo works after opening it again, or with `versions` how it was at times worth keeping. It isn't part of the
+/// timeline, so it lies with this program's own things.
+fn Pc.past(p: Pc, a: Request, at: str, what: str) needs { Door, std.sys.Host } fails { Stop } {
     let home = std.sys.Env.var("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.local/state"
-    let dir = "$home/scar/past"
+    let dir = "$home/scar/$what"
     let file = "$dir/${std.hash.wyhash(at, 5)}.json"
     if a.method == "GET" { give_json(a, std.sys.Fs.read_text(file) catch { _ => "[]" }); return }
     if a.method != "PUT" { sorry(a, "405 Method Not Allowed", "the past can be read and written"); return }
@@ -322,7 +327,52 @@ fn Pc.past(p: Pc, a: Request, at: str) needs { Door, std.sys.Host } fails { Stop
     give_json(a, "{}")
 }
 
+/// Gives a timeline another name in the same folder. What was done to it before goes along.
+fn Pc.rename(mut p: Pc, a: Request, at: str, to: str) needs { Probe, Door, std.sys.Host } fails { Stop } {
+    let one = p.one.clone()
+    p.one = ""
+    let new = p.project(to) catch { e => { p.one = one; fail e } }
+    p.one = one.clone()
+    hold(at)?
+    defer Probe.let_go()
+    if new == at { give_json(a, "{\"mark\":\"${mark_of(at)}\"}"); return }
+    let _ = read_json(at)?
+    if std.sys.Fs.exists(new) catch { _ => true } { sorry(a, "409 Conflict", "$to is there already"); return }
+    std.sys.Fs.rename(at, new) catch { _ => fail stop("${leaf(at)} can't be renamed") }
+    let home = std.sys.Env.var("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.local/state"
+    for what in ["past", "versions"] { std.sys.Fs.rename("$home/scar/$what/${std.hash.wyhash(at, 5)}.json", "$home/scar/$what/${std.hash.wyhash(new, 5)}.json") catch { _ => () } }
+    if one != "" { p.one = to.clone() }
+    give_json(a, "{\"mark\":\"${mark_of(new)}\"}")
+}
+
 // ---- footage
+
+/// Footage out of a project that was saved as one file, a part at a time, into the timelines' folder under a name nothing has yet. `at` is where the part goes,
+/// and the last one says with `sum` what the whole has to be. Until then it has a name of its own, and what isn't that is thrown away.
+fn Pc.unpack(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, std.sys.Host } fails { Stop } {
+    let end = lower(name).split(".")
+    if name.contains("/") || name.contains("\\") || name.contains("\n") || name.contains("\0") || name.starts_with(".") || name.len() > 200 || end.len() < 2 || !MEDIA.to_vec().contains(end[end.len() - 1]) { fail stop("$name isn't the name of a video, a picture or a sound") }
+    let (from, sum) = (0u64, "")
+    for q in query.split("&") { if q.starts_with("at=") { from = std.num.parse_u64("${q[3..]}") catch { _ => fail stop("at takes a number") } } else if q.starts_with("sum=") { sum = "${q[4..]}" } }
+    let part = "${p.dir}/.scar-${std.hash.wyhash("${p.key} $name", 5)}.part"
+    let there = if (try std.sys.Fs.stat(part)) is .Ok(x) { x.len } else { 0 }
+    if from > there { fail stop("a part of $name is missing") }
+    let b: Vec<u8> = Vec.filled<u8>(a.long, 0u8)
+    Door.body(a.id, mut b.items.slice_mut(0, a.long))
+    if from == 0 { std.sys.Fs.remove(part) catch { _ => () } }
+    let fd = std.sys.Fs.open(part, if from == 0 { std.sys.OpenHow.ReadWriteCreateNew } else { std.sys.OpenHow.ReadWrite }) catch { _ => fail stop("${p.dir} can't be written to") }
+    let wrote = std.sys.Fs.write_at(fd, from, b.view_of()) catch { _ => 0u64 }
+    std.sys.Fs.close_quiet(move fd)
+    if wrote != b.len() { std.sys.Fs.remove(part) catch { _ => () }; fail stop("there's no room for $name in ${p.dir}") }
+    if sum == "" { give_json(a, "{}"); return }
+    let (is, _) = sum_of(part) catch { _ => ("", 0u64) }
+    if is != sum { std.sys.Fs.remove(part) catch { _ => () }; fail stop("$name came out different from what was saved") }
+    let out = p.free_name(stem_of(name), ".${name.split(".")[end.len() - 1]}")
+    std.sys.Fs.rename(part, out) catch { _ => fail stop("$name can't be put into ${p.dir}") }
+    if p.allow(out, named_from(p.dir, out)) is .Some(i) { give_json(a, p.told(i, true)) } else { fail stop("$name is gone") }
+}
+/// What a page may put into the folder: footage, and the small files that a timeline names.
+const MEDIA: [str; 24] = ["mp4", "mov", "mkv", "webm", "m4v", "png", "jpg", "jpeg", "webp", "avif", "gif", "svg", "mp3", "wav", "m4a", "flac", "ogg", "aac", "json", "srt", "vtt", "cube", "ttf", "otf"]
 
 /// Finds a file for the page. By the name that a timeline uses, or `fc-match …` for a font, as the core asks for them. Or by its content, for one that
 /// somebody chose in the browser, which tells no paths: then it has to lie in the project's folder or in one where videos usually are.
@@ -366,12 +416,29 @@ fn Pc.choose(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     let words: Vec<str> = []
     let kind = text(v, "kind")
     let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "table" { "*.cube" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
-    if program("zenity") { words = ["zenity", "--file-selection", "--multiple", "--separator=\t", "--title=$title", "--filename=${p.dir}/", "--file-filter=$ends"] }
+    if kind == "folder" {
+        if program("zenity") { words = ["zenity", "--file-selection", "--directory", "--title=$title", "--filename=${p.dir}/"] }
+        else if program("kdialog") { words = ["kdialog", "--title", title.clone(), "--getexistingdirectory", p.dir.clone()] }
+        else { sorry(a, "501 Not Implemented", "this computer has no dialog for folders that Scar knows"); return }
+    }
+    else if program("zenity") { words = ["zenity", "--file-selection", "--multiple", "--separator=\t", "--title=$title", "--filename=${p.dir}/", "--file-filter=$ends"] }
     else if program("kdialog") { words = ["kdialog", "--title", title.clone(), "--multiple", "--separate-output", "--getopenfilename", p.dir.clone(), ends.clone()] }
     else { sorry(a, "501 Not Implemented", "this computer has no dialog for files that Scar knows. Install zenity or kdialog, or choose the file in the browser"); return }
     let j = start(words, true)
     if j < 0 { fail stop("the dialog can't be opened") }
     p.tasks.push(Task { job: j, kind: "choose", out: "", src: "", model: "", ask: .Some(a.clone()), done: "" })
+}
+/// A file as it is, or all footage in a folder and those inside it.
+fn footage_in(at: str, deep: u64, mut left: u64, mut o: Vec<str>) needs { std.sys.Fs } {
+    let there = std.sys.Fs.stat(at) catch { _ => return }
+    if there.kind is .File { o.push(at.clone()); return }
+    for e in std.sys.Fs.list(at) catch { _ => [] } {
+        if left == 0 { return }
+        left -= 1
+        if e.name.starts_with(".") { continue }
+        let end = lower(e.name).split(".")
+        if e.kind is .File { if MEDIA.to_vec().contains(end[end.len() - 1]) && !["json", "srt", "vtt", "cube", "ttf", "otf"].to_vec().contains(end[end.len() - 1]) { o.push("$at/${e.name}") } } else if e.kind is .Dir { if deep > 0 { footage_in("$at/${e.name}", deep - 1, mut left, mut o) } }
+    }
 }
 fn program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d != "" && (std.sys.Fs.exists("$d/$name") catch { _ => false }) { return true } }; false }
 
@@ -435,17 +502,50 @@ fn Pc.free_name(p: Pc, stem: str, end: str) -> str needs { std.sys.Fs } {
     o
 }
 fn stem_of(name: str) -> str { let p = leaf(name).split("."); if p.len() < 2 { p[0].clone() } else { std.text.join(p.slice(0, p.len() - 1), ".") } }
+/// Which encoders this computer has, tried with a small picture.
+fn Pc.can(p: Pc, a: Request) needs { scar.Native, Door } {
+    let o = ""
+    for q in [("h264", "libx264", "yuv420p"), ("h265", "libx265", "yuv420p"), ("av1", "libsvtav1", "yuv420p"), ("vp9", "libvpx-vp9", "yuv420p"), ("prores", "prores_ks", "yuv422p10le")] {
+        if scar.Native.enc_works(bytes(q.1).view_of(), bytes(q.2).view_of(), 640, 360) != 0 { if o != "" { o.push(",") }; o.push(quote(q.0)) }
+    }
+    give_json(a, "{\"codecs\":[$o]}")
+}
+fn whole_in(v: std.json.Value, k: str, least: f64, most: f64) -> Option<str> fails { Stop } {
+    let .Some(x) = num(v, k) else { return .None }
+    if !(x >= least && x <= most) || x != std.f64.floor(x) { fail stop("$k takes a whole number from ${shown(least)} to ${shown(most)}") }
+    .Some("${x.to_u64()}")
+}
+/// What the page may ask of an export besides its kind. All of it goes to the command as words of its own, and only numbers and names from here do.
+fn ordered(v: std.json.Value, mut words: Vec<str>) fails { Stop } {
+    let codec = text(v, "codec")
+    if codec != "" { if !["h264", "h265", "av1", "vp9", "prores"].to_vec().contains(codec) { fail stop("there's no codec called $codec") }; words.push("--codec"); words.push(codec) }
+    let profile = text(v, "profile")
+    if profile != "" { if !["proxy", "lt", "standard", "hq", "4444"].to_vec().contains(profile) { fail stop("ProRes has no kind called $profile") }; words.push("--prores-profile"); words.push(profile) }
+    if whole_in(v, "crf", 0.0, 63.0)? is .Some(x) { words.push("--crf"); words.push(x) }
+    if whole_in(v, "bitrate", 50000.0, 2000000000.0)? is .Some(x) { words.push("--video-bitrate"); words.push(x) }
+    if whole_in(v, "audioBitrate", 32000.0, 512000.0)? is .Some(x) { words.push("--audio-bitrate"); words.push(x) }
+    if whole_in(v, "fps", 1.0, 120.0)? is .Some(x) { words.push("--rate"); words.push(x) }
+    if whole_in(v, "width", 16.0, 8192.0)? is .Some(x) { if whole_in(v, "height", 16.0, 8192.0)? is .Some(y) { words.push("--resize"); words.push("${x}x$y") } }
+    if whole_in(v, "from", 0.0, 11000000.0)? is .Some(x) { if whole_in(v, "to", 0.0, 11000000.0)? is .Some(y) { words.push("--frames"); words.push("$x-$y") } }
+    if flag(v, "muted") { words.push("--muted") }
+}
 fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Host } fails { Stop } {
     let at = p.project(text(v, "project"))?
     let end = text(v, "kind")
     if end == "" { end = "mp4" }
-    if !["mp4", "mov", "webm", "mkv", "wav", "mp3"].to_vec().contains(end) { fail stop("exports are mp4, mov, webm, mkv, wav or mp3, not $end") }
+    if !["mp4", "mov", "webm", "mkv", "wav", "mp3", "m4a", "flac", "png", "jpg", "webp"].to_vec().contains(end) { fail stop("exports are mp4, mov, webm, mkv, wav, mp3, m4a, flac, png, jpg or webp, not $end") }
     for t in p.tasks { if t.kind == "export" && t.done == "" { fail stop("an export is running already") } }
-    let out = p.free_name(stem_of(at), ".$end")
-    let words: Vec<str> = [if p.root != "" { "${p.root}/edit/scar" } else { "scar" }, "render", at, out.clone(), "--progress", "--json"]
+    let called = text(v, "name")
+    if called == "" { called = stem_of(at) }
+    for c in bytes(called) { if c < 32 || c == '/' || c == '\\' || c == 127 { fail stop("a file's name has no line breaks and no slashes") } }
+    if called.starts_with(".") || called.starts_with("-") || called.len() > 150 { fail stop("$called isn't a name for a file") }
+    let out = p.free_name(called, ".$end")
+    let me = if p.root != "" { "${p.root}/edit/scar" } else { "scar" }
+    let words: Vec<str> = [me.clone(), "render", at.clone(), out.clone(), "--progress", "--json"]
+    if end == "png" || end == "jpg" || end == "webp" { words = [me, "still", at, shown(std.num.max(num(v, "at") ?? 0.0, 0.0)), out.clone(), "--json"] }
     // The computer's video chip helps where it can. Drafts are half as large and quicker without it.
-    if flag(v, "draft") { words.push("--draft") } else { words.push("--hardware-acceleration"); words.push("chip") }
-    if num(v, "crf") is .Some(x) { if x >= 0.0 && x <= 51.0 { words.push("--crf"); words.push(shown(std.f64.floor(x))) } }
+    else if flag(v, "draft") { words.push("--draft") } else { words.push("--hardware-acceleration"); words.push("chip") }
+    ordered(v, mut words)?
     let j = start(words, false)
     if j < 0 { fail stop("the export can't be started") }
     p.tasks.push(Task { job: j, kind: "export", out, src: "", model: "", ask: .None, done: "" })
@@ -509,7 +609,9 @@ fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { scar.Native, Door, Pr
     let tail = std.text.from_utf8_lossy(k.view_of()[0..n]).trim()
     if t.kind == "choose" {
         let o = ""
-        for x in said.replace("\t", "\n").split("\n") { let f = x.trim(); if f.starts_with("/") { if p.allow(f, named_from(p.dir, std.sys.Fs.resolve(f) catch { _ => f.clone() })) is .Some(i) { if o != "" { o.push(",") }; o.push(p.told(i, true)) } } }
+        let all: Vec<str> = []
+        for x in said.replace("\t", "\n").split("\n") { let f = x.trim(); let left: u64 = 2000; if f.starts_with("/") { footage_in("$f", 4, mut left, mut all) } }
+        for f in all { if f.starts_with("/") { if p.allow(f, named_from(p.dir, std.sys.Fs.resolve(f) catch { _ => f.clone() })) is .Some(i) { if o != "" { o.push(",") }; o.push(p.told(i, true)) } } }
         return "{\"files\":[$o]}"
     }
     if t.kind == "export" {

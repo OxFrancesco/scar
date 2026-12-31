@@ -4,11 +4,15 @@ import type { Step } from "../../../core/core.ts"
 import type { Desk } from "../page/desk.ts"
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
-import type { Order } from "../services/Export.ts"
+import type { Can, Order } from "../services/Export.ts"
+import type { Queue } from "../services/Queue.ts"
+import type { Pool } from "../services/Pool.ts"
+import type { Smalls } from "../page/smalls.ts"
 
 export type PageId = "edit" | "colour" | "sound" | "deliver"
-/** `left` stands beside the picture, `side` on its right, and `below` takes the place of the timeline. */
-export type SlotId = "left" | "side" | "below"
+/** `left` stands beside the picture, `side` on its right, and `below` takes the place of the timeline. `source` is a second picture before the first one,
+ *  as wide as it, while the element has the class `open`. */
+export type SlotId = "left" | "source" | "side" | "below"
 
 export interface Room {
   /** The open video: its timeline (`view`), the playhead, what's chosen, and every change (`edit`, or `begin`, `live` and `commit` while something is held). */
@@ -18,6 +22,12 @@ export interface Room {
   readonly ears: Line<EarsCalls>
   /** Lets the person choose files and adds them to the timeline, as the Add panel does. */
   readonly add: (kind: "video" | "music" | "picture" | "transcript" | "any") => void
+  /** Every file of the project, also what the video doesn't show, and small pictures of them. */
+  readonly pool: Pool
+  readonly smalls: Smalls
+  /** Exports, one after the other, and what can be exported here at a size. */
+  readonly queue: Queue
+  readonly can: (width: number, height: number, fps: number) => Promise<Can>
   /** Lets the person choose a colour table, a .cube file, and keeps it with the video. Gives its name in the timeline, or nothing. */
   readonly table: () => Promise<string | undefined>
   /** Goes to another page. */
@@ -33,4 +43,4 @@ export interface Room {
 }
 /** Fills an element and gives back what empties it again. It draws itself and listens to `room.desk.on`. */
 export type Fill = (room: Room, node: HTMLElement) => () => void
-export interface Page { readonly id: PageId; readonly name: string; readonly left?: Fill; readonly side?: Fill; readonly below?: Fill }
+export interface Page { readonly id: PageId; readonly name: string; readonly left?: Fill; readonly source?: Fill; readonly side?: Fill; readonly below?: Fill }

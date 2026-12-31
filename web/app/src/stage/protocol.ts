@@ -2,6 +2,7 @@
 import type { Facts, Play } from "../../../core/core.ts"
 import type { Loudness } from "../../../core/mixer.ts"
 import type { Footage } from "../../../media/src/bytes.ts"
+import type { Made } from "../../../media/src/deliver.ts"
 import type { Part } from "../../../words/src/make.ts"
 import type { ModelId } from "../../../words/src/models.ts"
 
@@ -10,7 +11,15 @@ export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full
 /** What's in a file somebody chose, and whether this browser can show it. */
 export interface Known { readonly facts: Facts; readonly playable: boolean; readonly codec: string }
 export interface Side { readonly file: string; readonly t: number }
-export interface ExportOptions { readonly name: string; readonly height: number; readonly print: string }
+export type Codec = "avc" | "hevc" | "av1" | "vp9" | "vp8"
+/** The finished video. Without the rest it's an MP4 in H.264 at the timeline's own rate, all of it. `from` and `to` are frames at the rate `fps`, the last one
+ *  not included, and `bitrate` is bits a second. For a picture `kind` says its form, and `from` which frame. */
+export interface ExportOptions {
+  readonly name: string; readonly height: number; readonly print: string; readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "m4a" | "ogg" | "flac" | "png" | "jpg" | "webp"; readonly codec?: Codec; readonly fps?: number; readonly from?: number; readonly to?: number
+  readonly bitrate?: number; readonly muted?: boolean; readonly soundBits?: number; /** How many work at once. As many as this device is good for when left out. */ readonly lanes?: number
+}
+/** What a helper needs to draw a film by itself. */
+export interface Helping { readonly text: string; readonly height: number; readonly fps?: number | undefined; readonly base: number; readonly config: VideoEncoderConfig; readonly first: number; readonly count: number }
 export interface ExportProgress { readonly part: number; readonly bytes: number; readonly speed: number }
 export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number; /** Pictures taken over as they were filmed, of how many. */ readonly copied: number; readonly frames: number }
 
@@ -22,7 +31,8 @@ export interface NodeAt { readonly who: number; readonly node: number }
 export interface StageCalls {
   screen: { args: { canvas: OffscreenCanvas; height: number }; done: void }
   size: { args: { height: number }; done: void }
-  add: { args: { name: string; file: Footage }; done: Known }
+  /** `as` says what the video is that this file is only a smaller copy of, when that one can't be shown itself. */
+  add: { args: { name: string; file: Footage; as?: Facts; /** Only to be looked at by itself: no small pictures of it are made. */ alone?: boolean }; done: Known }
   drop: { args: { name: string }; done: void }
   /** A smaller copy of a video that was added, with the same pictures at the same moments. It takes the video's place everywhere but in exports. */
   light: { args: { name: string; file: Footage }; done: boolean }
@@ -55,6 +65,10 @@ export interface StageCalls {
   play: { args: { from: number }; done: void }
   stop: { args: null; done: { shown: number; late: number } }
   export: { args: ExportOptions; done: Exported; say: ExportProgress }
+  /** Encodes a stretch of a film for the worker that writes it. */
+  make: { args: Helping; done: void; say: Made }
+  /** What this browser can encode at a size, and which sound it can write. */
+  can: { args: { width: number; height: number; fps: number }; done: { readonly codecs: ReadonlyArray<Codec>; readonly sounds: ReadonlyArray<"wav" | "m4a" | "ogg" | "flac"> } }
   /** An export that was stopped and can go on. */
   unfinished: { args: { name: string; print: string }; done: boolean }
 }
@@ -79,6 +93,11 @@ export interface EarsCalls {
 export interface ScribeCalls {
   /** Goes on after the last of `parts`. */
   write: { args: { file: Blob; model: ModelId; parts: ReadonlyArray<Part> }; done: { length: number }; say: { readonly loading: { readonly bytes: number; readonly of: number } } | { readonly part: Part; readonly length: number } }
+}
+/** The worker that makes smaller copies. It says how far it is, from 0 to 1. */
+export interface CopierCalls {
+  copy: { args: { file: Footage; name: string }; done: { bytes: number }; say: number }
+  rest: { args: { on: boolean }; done: void }
 }
 /** Said without being asked. `clock` is the moment that's heard at `now`, on the clock both sides share. */
 export type Aside = { readonly clock: { readonly audible: number; readonly now: number } } | { readonly cancel: number }
