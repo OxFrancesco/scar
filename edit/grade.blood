@@ -1,0 +1,95 @@
+namespace edit
+
+// `grade` of a clip or a layer: read from the timeline, its tables made, and laid on a frame. What the numbers do to a colour is in scar/grade.blood.
+
+fn numbers(v: std.json.Value, k: str) -> Vec<f64> { let o: Vec<f64> = []; if v.get_view(k) is .Some(l) { if l is .List { items } { for i in 0..items.len() { o.push(as_num(items.get(i)) ?? 0.0) } } }; o }
+fn four_of(v: std.json.Value, k: str, rest: f64) -> [f64; 4] { let o: [f64; 4] = [rest; 4]; let l = numbers(v, k); if l.len() == 4 { for i in 0..4u64 { o[i] = l[i] } }; o }
+fn three_of(v: std.json.Value, k: str, rest: [f64; 3]) -> [f64; 3] { let o = rest; let l = numbers(v, k); for i in 0..std.num.min(l.len(), 3) { o[i] = l[i] }; if l.len() == 2 { o[2] = 0.0 }; o }
+
+/// Every node as it's written, the names of their tables, which `Stage.graded_as` looks up, and in `on` what's left of them to draw.
+struct Nodes { all: scar.Grading, on: scar.Grading, tables: Vec<str> }
+fn Desk.nodes(mut d: Desk, v: std.json.Value, path: str) -> Option<Nodes> needs { std.sys.Fs } {
+    let .Some(g) = v.get_view("grade") else { return .None }
+    let o = Nodes { all: scar.Grading {}, on: scar.Grading {}, tables: [] }
+    for i in 0..many(g, "nodes") {
+        let n = nth(g, "nodes", i)
+        let at = "$path.grade.nodes[$i]"
+        let table = text(n, "lut")
+        if lower(table).ends_with(".cube") {
+            let name = table.clone()
+            table = full_path(d.dir, name)
+            d.named.push(table.clone())
+            if !(std.sys.Fs.exists(table) catch { _ => false }) { d.bad("$at.lut", "$at.lut: there's no file at $table") }
+        } else if table != "" && !scar.LOOKS.to_vec().contains(table) { d.bad("$at.lut", "$at.lut is \"$table\"${instead(table, scar.LOOKS.to_vec())}") }
+        let how = text(n, "join")
+        let q = scar.GradeNode { place: i, off: flag(n, "off"), amount: num(n, "amount") ?? 1.0, lift: four_of(n, "lift", 0.0), gamma: four_of(n, "gamma", 0.0), gain: four_of(n, "gain", 1.0), offset: four_of(n, "offset", 0.0), temperature: num(n, "temperature") ?? 0.0, tint: num(n, "tint") ?? 0.0, exposure: num(n, "exposure") ?? 0.0, contrast: num(n, "contrast") ?? 1.0, pivot: num(n, "pivot") ?? 0.435, saturation: num(n, "saturation") ?? 1.0, hue: num(n, "hue") ?? 0.0, highlights: num(n, "highlights") ?? 0.0, shadows: num(n, "shadows") ?? 0.0, join: if how == "parallel" { 1 } else if how == "layer" { 2 } else { 0 }, outside: flag(n, "outside") }
+        if n.get_view("curves") is .Some(c) { for k in scar.CURVES {
+            let line: Vec<[f64; 2]> = []
+            for j in 0..many(c, k) { let p = nth(c, k, j); if p is .List { items } { if items.len() == 2 { line.push([as_num(items.get(0)) ?? 0.0, as_num(items.get(1)) ?? 0.0]) } } }
+            q.curves.push(line)
+        } }
+        if n.get_view("pick") is .Some(p) {
+            let r = scar.GradePick { hue: three_of(p, "hue", [0.0, 360.0, 0.0]), saturation: three_of(p, "saturation", [0.0, 1.0, 0.0]), light: three_of(p, "luminance", [0.0, 1.0, 0.0]), invert: flag(p, "invert") }
+            if r.saturation[1] < r.saturation[0] { d.bad("$at.pick.saturation", "$at.pick.saturation goes from ${shown(r.saturation[0])} to ${shown(r.saturation[1])}. The first number is the lower one") }
+            if r.light[1] < r.light[0] { d.bad("$at.pick.luminance", "$at.pick.luminance goes from ${shown(r.light[0])} to ${shown(r.light[1])}. The first number is the lower one") }
+            q.pick = .Some(r)
+        }
+        if n.get_view("window") is .Some(w) {
+            let shape = text(w, "shape")
+            q.window = .Some(scar.GradeWindow { shape: if shape == "box" { 2 } else if shape == "gradient" { 3 } else { 1 }, x: num(w, "x") ?? 0.5, y: num(w, "y") ?? 0.5, w: num(w, "width") ?? 0.25, h: num(w, "height") ?? 0.25, turn: num(w, "turn") ?? 0.0, soft: num(w, "soft") ?? 0.1, invert: flag(w, "invert") })
+        }
+        o.all.nodes.push(move q)
+        o.tables.push(table)
+    }
+    if flag(g, "off") || o.all.nodes.len() == 0 { .None } else { .Some(o) }
+}
+
+/// Finds the files a grade names and gives its tables their name.
+fn Stage.graded_as(mut s: Stage, o: Option<Nodes>) -> Option<Nodes> needs { std.sys.Fs } fails { scar.Refused } {
+    let .Some(q) = o else { return .None }
+    let g = q.clone()
+    for i in 0..g.tables.len() {
+        if g.tables[i] == "" { continue }
+        g.all.nodes[i].lut = s.lut_of(.Some(Grade { name: g.tables[i].clone(), amount: 1.0, tone: .None }))?
+        if g.all.nodes[i].lut is .Some(k) { g.all.nodes[i].lut_key = s.luts[k].1.key }
+    }
+    g.on = g.all.kept(.None)
+    .Some(move g)
+}
+/// Works out the tables of every grade. A page asks for them one at a time instead, when it needs one.
+fn Stage.bake(mut s: Stage) {
+    for c in s.t.clips { if c.nodes is .Some(q) { if q.on.nodes.len() > 0 && !s.baked.contains(q.on.key) { s.baked.insert(q.on.key, q.on.bake(s.luts)) } } }
+    for l in s.t.layers { if l.nodes is .Some(q) { if q.on.nodes.len() > 0 && !s.baked.contains(q.on.key) { s.baked.insert(q.on.key, q.on.bake(s.luts)) } } }
+}
+/// What a page looks at in place of the finished picture: clip or layer `who` as `Stage.grade` counts them, and one of its nodes. `before` stops ahead of
+/// that node, which shows the colours it gets. Otherwise the node is there even when it changes nothing yet.
+@derive(Copy)
+struct Peek { who: u64, node: u64, before: bool }
+/// What's to be drawn of a grade, or `.None` when it changes nothing.
+fn Stage.grading(s: Stage, nodes: Option<Nodes>, who: u64) -> Option<scar.Grading> {
+    let .Some(q) = nodes else { return .None }
+    let o = q.on.clone()
+    if s.peek is .Some(p) { if p.who == who { o = if p.before { scar.Grading { nodes: [n.clone() for n in q.all.nodes if n.place < p.node] }.kept(.None) } else { q.all.kept(.Some(p.node)) } } }
+    if o.nodes.len() == 0 { .None } else { .Some(move o) }
+}
+
+/// Where the whole picture of a clip or a layer lies on the frame at `t` seconds, however little of it shows. `box` is where it's laid.
+fn Stage.lies(s: Stage, file: Option<u64>, shot: Shot, t: f64, box: scar.Place) -> scar.Place {
+    let b = times(box, s.kx, s.ky)
+    let .Some(k) = file else { return b }
+    let i = s.files[k]
+    let win = shot.seen(shot.source(i), t)
+    let (kx, ky) = (b.w / win.w, b.h / win.h)
+    scar.Place { x: b.x - win.x * kx, y: b.y - win.y * ky, w: i.w.to_f64() * kx, h: i.h.to_f64() * ky }
+}
+/// Lays a grade on what's drawn so far.
+fn Stage.grade(s: Stage, mut f: scar.Frame, g: Option<scar.Grading>, at: scar.Place) { if g is .Some(q) { f.grade(q, s.baked.get_view(q.key), at) } }
+/// `who` in `Stage.grading` is a clip's place in the list, or a layer's after this many.
+const LAYERS: u64 = 1000000
+/// Whether a clip leaves some of the frame free. Then its grade has to stay on the picture.
+fn Clip.is_apart(c: Clip, w: f64, h: f64, f: Option<(f64, f64)>) -> bool {
+    let b = c.shot.box
+    if b.x > 0.0 || b.y > 0.0 || b.x + b.w < w || b.y + b.h < h || c.shot.radius > 0.0 { return true }
+    if !c.shot.contain || c.shot.blurred { return false }
+    if f is .Some(q) { std.f64.abs(q.0 / q.1 - b.w / b.h) > 0.001 } else { false }
+}

@@ -1,0 +1,79 @@
+namespace edit
+
+// What the page's Colour page asks for: the tables of a grade, a look at one of its nodes, and the shape of a curve.
+
+const GRADE: f64 = 20.0       // key, then `scar.PASS` numbers for every pass, as `Grading.notes` gives them
+
+/// The tables of a grade, four numbers a colour: for each pass a line of `scar.LINE` colours and one that says what's picked, and then a cube for each
+/// pass that has one, `scar.SIDE` a side with red first.
+@export("core_grade")
+pub fn core_grade(h: u64, hi: u32, lo: u32, mut out: [f32]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    let found: u32 = 0
+    if c.stage.len() > 0 { if c.stage[0].grade_called(hi, lo) is .Some(g) {
+        let b = g.bake(c.stage[0].luts)
+        let size = b.lines.len() * scar.LINE * 8
+        for t in b.cubes { size += t.len() / 3 * 4 }
+        if size == out.len {
+            let at: u64 = 0
+            for i in 0..b.lines.len() { at = in_fours(b.lines[i], scar.LINE, mut out, at); at = in_fours(b.picks[i], scar.LINE, mut out, at) }
+            for t in b.cubes { at = in_fours(t, t.len() / 3, mut out, at) }
+            found = 1
+        }
+    } }
+    std.hot.box_put<Core>(h, move c)
+    found
+}
+/// `count` colours of three numbers each. Where there are none, zeros.
+fn in_fours(t: Vec<f32>, count: u64, mut out: [f32], from: u64) -> u64 {
+    let at = from
+    for i in 0..count {
+        for k in 0..3u64 { out[at + k] = if i * 3 + k < t.len() { t[i * 3 + k] } else { 0.0 } }
+        out[at + 3] = 1.0
+        at += 4
+    }
+    at
+}
+fn Stage.grade_called(s: Stage, hi: u32, lo: u32) -> Option<scar.Grading> {
+    for c in s.t.clips { if s.grading(c.nodes, c.place) is .Some(g) { if is_key(g.key, hi, lo) { return .Some(g.clone()) } } }
+    for i in 0..s.t.layers.len() { if s.grading(s.t.layers[i].nodes, LAYERS + i) is .Some(g) { if is_key(g.key, hi, lo) { return .Some(g.clone()) } } }
+    .None
+}
+/// Looks at one node from now on: `how` is 1 for its mask, 2 for the picture it gets, and 0 for the finished picture again. A layer counts from `LAYERS`.
+@export("core_peek")
+pub fn core_peek(h: u64, who: u32, node: u32, how: u32) {
+    let c = std.hot.box_take<Core>(h)
+    c.peek = if how == 0 { .None } else { .Some(Peek { who: who.to_u64(), node: node.to_u64(), before: how == 2 }) }
+    if c.stage.len() > 0 { c.stage[0].peek = c.peek }
+    std.hot.box_put<Core>(h, move c)
+}
+/// The heights of a curve through points, each two numbers, as a grade reads it. `around` is 360 for one that goes around the hues.
+@export("core_bend")
+pub fn core_bend(points: [f64], around: f64, mut out: [f64]) {
+    let p: Vec<[f64; 2]> = [[points[i * 2], points[i * 2 + 1]] for i in 0..points.len / 2]
+    let line = scar.bend_through(p, around, out.len)
+    for i in 0..out.len { out[i] = line[i] }
+}
+/// Where the whole picture of clip or layer `who` lies on frame `n`, in pixels of the finished video: left, top, width and height. Nothing when it isn't on.
+@export("core_lies")
+pub fn core_lies(h: u64, who: u32, n: u32) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    if c.stage.len() > 0 { if c.stage[0].on_frame(who.to_u64(), n.to_u64()) is .Some(p) { let (kx, ky) = (c.stage[0].kx, c.stage[0].ky); for x in [p.x / kx, p.y / ky, p.w / kx, p.h / ky] { c.list.push(x) } } }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+fn Stage.on_frame(s: Stage, who: u64, n: u64) -> Option<scar.Place> {
+    let fps = s.t.fps.to_f64()
+    if who >= LAYERS {
+        let i = who - LAYERS
+        if i >= s.t.layers.len() { return .None }
+        let l = s.t.layers[i]
+        if n < l.first || n >= l.last { return .None }
+        return .Some(s.lies(l.file, l.shot, (n - l.first).to_f64() / fps, l.shot.box))
+    }
+    for c in s.t.clips { if c.place == who && n >= c.first && n < c.first + c.frames { return .Some(s.lies(c.file, c.shot, (n - c.first).to_f64() / fps, c.shot.box)) } }
+    .None
+}

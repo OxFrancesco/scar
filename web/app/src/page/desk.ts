@@ -62,7 +62,7 @@ export class Desk {
         this.now += this.vel * dt; this.vel *= Math.exp(-2.1 * dt)
         if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0 } else if (Math.abs(this.vel) < 0.02) this.vel = 0
       }
-      if (this.dirty && !(this.hold && this.keeps)) { this.dirty = false; this.send() }
+      if (this.dirty && (!this.hold || !this.keeps || this.keeps === "picture")) { this.dirty = false; this.send() }
       if (!this.player.on) { if (was !== this.now) this.tick(was); this.picture() } else if (this.player.rate !== 1) this.picture()
       return this.player.on || !!this.spring || !!this.vel
     }, true)
@@ -170,16 +170,16 @@ export class Desk {
     this.check(); this.tell("edit"); return true
   }
   /** What changes while it plays on: only the mixing desk, or the sounds too. */
-  private only: Only | undefined; private keeps: "" | "mix" | "sound" = ""; private told = 0; private lately = false
+  private only: Only | undefined; private keeps: "" | "mix" | "sound" | "picture" = ""; private told = 0; private lately = false
   /** Lets the change be heard, the newest one some thirty times a second. */
   private hears() {
-    if (!this.player.on || !this.keeps) return
+    if (!this.player.on || !this.keeps || this.keeps === "picture") return
     const all = this.keeps === "sound", wait = this.told + (all ? 90 : 25) - performance.now(); if (this.lately) return
     const go = () => { this.lately = false; this.told = performance.now(); if (this.player.on) this.player.change(all ? this.playsOf(this.only) : { plays: [], files: [], fps: this.view.fps, numbers: this.core.desk().numbers }, all) }
     if (wait <= 0) go(); else { this.lately = true; setTimeout(go, wait) }
   }
-  /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on. `live` makes the next one, `commit` lets go. */
-  begin(while_?: "mix" | "sound", only?: Only) { this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on, and with `picture` too, for colours. `live` makes the next one, `commit` lets go. */
+  begin(while_?: "mix" | "sound" | "picture", only?: Only) { this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
     if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false

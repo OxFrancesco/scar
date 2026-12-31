@@ -14,6 +14,10 @@ export interface ExportOptions { readonly name: string; readonly height: number;
 export interface ExportProgress { readonly part: number; readonly bytes: number; readonly speed: number }
 export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number; /** Pictures taken over as they were filmed, of how many. */ readonly copied: number; readonly frames: number }
 
+export type ScopeId = "waveform" | "parade" | "vectorscope" | "histogram"
+/** Which node of which clip or layer somebody looks at. `who` counts as `Core.peek` does. */
+export interface NodeAt { readonly who: number; readonly node: number }
+
 /** The worker for pictures. */
 export interface StageCalls {
   screen: { args: { canvas: OffscreenCanvas; height: number }; done: void }
@@ -39,6 +43,14 @@ export interface StageCalls {
   colour: { args: { x: number; y: number }; done: readonly [number, number, number] | null }
   /** While something else needs the memory: no pictures are made ahead. */
   rest: { args: { on: boolean }; done: void }
+  /** What the picture shows until it's told otherwise: everything, nothing graded, or what one node picks. */
+  view: { args: { plain: boolean; mask: (NodeAt & { how: "grey" | "mask" }) | null }; done: void }
+  /** The colour a node gets at a spot of the picture, 0 to 1 across and down, a few pixels averaged. */
+  taste: { args: NodeAt & { t: number; x: number; y: number }; done: readonly [number, number, number] | null }
+  /** The picture at `t`, `width` pixels wide. A quick one may come from the previews. `with` draws it with another timeline. */
+  still: { args: { t: number; width: number; quick?: boolean; with?: string }; done: ImageBitmap | null }
+  /** Draws a scope of the picture on a canvas from now on. Without a canvas it changes its kind or its size, and without a kind it goes. */
+  scope: { args: { id: number; kind: ScopeId | null; width: number; height: number; dark: boolean; canvas?: OffscreenCanvas }; done: void }
   poster: { args: { width: number }; done: Blob | null }
   play: { args: { from: number }; done: void }
   stop: { args: null; done: { shown: number; late: number } }

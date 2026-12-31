@@ -45,7 +45,7 @@ layer Named: std.sys.Process needs { std.sys.Process, Shelf } {
 const FEW: u64 = 24
 
 /// A timeline and everything made from it. `stage` is empty until a timeline without mistakes came in.
-struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, past: Past, made: Vec<str>, list: Vec<f64>, head: u64, reply: str }
+struct Core { schema: std.json.Value, v: std.json.Value, scale: f64, stage: Vec<Stage>, type: Letters, frame: scar.Frame, names: Vec<f64>, past: Past, made: Vec<str>, list: Vec<f64>, head: u64, reply: str, peek: Option<Peek> = .None }
 
 fn Core.new(scale: f64) -> Core {
     let f = scar.Frame.new(2, 2)
@@ -70,6 +70,7 @@ fn Core.take(mut c: Core, v: std.json.Value, doubts: Vec<str>) -> bool needs { s
     c.names = [std.hash.wyhash(f.path, 6).to_f64() for f in s.files]
     let files = std.text.join([quote(f.name) for f in s.files], ",")
     c.say([], d.warnings, ",${facts(s.t)},\"files\":[$files],\"made\":[${std.text.join([quote(x) for x in c.made], ",")}]")
+    s.peek = c.peek
     c.stage.clear()
     c.stage.push(move s)
     c.v = v.clone()
@@ -141,6 +142,7 @@ fn Core.tell(mut c: Core, n: u64) {
         }
         else if hi == 0.0 && lo == 10.0 && many == 1 { c.add(BLUR, [], t, a, 1) }
         else if hi == 0.0 && lo == 12.0 && many == 16 { c.add(TONE, [], t, a, 16) }
+        else if hi == 0.0 && lo == 50.0 { c.add(GRADE, [], t, a, many) }
         else if hi == 0.0 && lo == 14.0 && many == 3 { join = .Some((t[a], t[a + 1], deep)) }
         else if hi == 0.0 && lo == 17.0 && many == 6 {
             if page < pages.len() { let l = pages[page]; c.add(HTML, [t[a], t[a + 1], l.to_f64(), (n - c.stage[0].t.layers[l].first).to_f64() / fps + c.stage[0].t.layers[l].from], t, a + 2, 4); page += 1 }

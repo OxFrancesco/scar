@@ -1,5 +1,6 @@
 // Effects and the green screen with WebGL2. The numbers come from the core, worked out in `edit/effects.blood`, and the same file does these sums for renders,
 // so a change to one is a change to both. Each works on a part of the frame as if it were all of it.
+import { GRADE } from "../core/core"
 
 interface Target { readonly texture: WebGLTexture; readonly frame: WebGLFramebuffer; readonly w: number; readonly h: number; open: boolean }
 interface Program { readonly program: WebGLProgram; readonly at: Map<string, WebGLUniformLocation | null> }
@@ -19,7 +20,7 @@ export const FX = 30, KEYED = 31, AS_BELOW = 32
 /** A list without them, for picking a colour from the picture as it was filmed. */
 export const bareOf = (list: Float64Array) => {
   const o: Array<number> = []
-  for (let i = 0; i < list.length; i += 2 + list[i + 1]!) if (list[i] !== FX && list[i] !== KEYED) for (let k = i; k < i + 2 + list[i + 1]!; k++) o.push(list[k]!)
+  for (let i = 0; i < list.length; i += 2 + list[i + 1]!) if (list[i] !== FX && list[i] !== KEYED && list[i] !== GRADE) for (let k = i; k < i + 2 + list[i + 1]!; k++) o.push(list[k]!)
   return Float64Array.from(o)
 }
 
