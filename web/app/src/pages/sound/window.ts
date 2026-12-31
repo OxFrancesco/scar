@@ -14,7 +14,7 @@ type Kind = "bell" | "low-shelf" | "high-shelf" | "notch" | "high-pass" | "low-p
 interface Band { readonly on?: boolean; readonly type: Kind; readonly freq: number; readonly gain?: number; readonly q?: number; readonly slope?: number }
 /** How the six stand before anybody touches them, as in Resolve: the outer two are off. */
 const START: ReadonlyArray<Band> = [{ on: false, type: "high-pass", freq: 80, slope: 12 }, { type: "low-shelf", freq: 120, gain: 0 }, { type: "bell", freq: 500, gain: 0, q: 1 }, { type: "bell", freq: 2000, gain: 0, q: 1 }, { type: "high-shelf", freq: 8000, gain: 0 }, { on: false, type: "low-pass", freq: 16000, slope: 12 }]
-const KINDS: ReadonlyArray<readonly [Kind, string]> = [["bell", "Bell"], ["low-shelf", "Low shelf"], ["high-shelf", "High shelf"], ["notch", "Notch"], ["high-pass", "High pass"], ["low-pass", "Low pass"]]
+const KINDS: ReadonlyArray<readonly [Kind, string]> = [["bell", "Bell"], ["low-shelf", "Low Shelf"], ["high-shelf", "High Shelf"], ["notch", "Notch"], ["high-pass", "High Pass"], ["low-pass", "Low Pass"]]
 const passes = (k: Kind) => k === "high-pass" || k === "low-pass", lifts = (k: Kind) => k === "bell" || k.endsWith("shelf"), narrows = (k: Kind) => k === "bell" || k === "notch"
 const SPAN = 24, LOW = 20, WIDE = Math.log(1000), xOf = (hz: number) => Math.log(hz / LOW) / WIDE, hzAt = (x: number) => LOW * Math.exp(clamp(x, 0, 1) * WIDE)
 const bandsOf = (j: Json): ReadonlyArray<Band> => { const b = ((j.eq as Json | undefined)?.bands ?? []) as ReadonlyArray<Band>; return START.map((s, i) => b[i] ?? (b.length ? { ...s, on: false } : s)) }
@@ -33,7 +33,7 @@ const equaliser = (d: Desk, id: string, mixer: () => Mixer | undefined, body: HT
   cv.ondblclick = (e) => { const n = near(e); if (n >= 0) { const b = bands()[n]!; one.live([n, lifts(b.type) ? { gain: 0 } : { on: b.on === false }]); one.done() } }
 
   const cells = START.map((_, n) => {
-    const h = <A>(k: string) => ({ live: (v: A) => one.live([n, { [k]: v }]), done: one.done }), num = el("button", "letter", String(n + 1)); num.type = "button"; num.title = "On or off"; num.onclick = () => { one.live([n, { on: bands()[n]!.on === false }]); one.done() }
+    const h = <A>(k: string) => ({ live: (v: A) => one.live([n, { [k]: v }]), done: one.done }), num = el("button", "letter", String(n + 1)); num.type = "button"; num.title = "On or Off"; num.onclick = () => { one.live([n, { on: bands()[n]!.on === false }]); one.done() }
     const kind = menu<Kind>(`Kind of band ${n + 1}`, KINDS, h("type")), freq = number("Hz", { min: 20, max: 20000, step: 1, digits: 0, rest: START[n]!.freq }, h("freq")), gain = number("dB", { min: -20, max: 20, step: 0.1, digits: 1, rest: 0 }, h("gain")), q = number("Q", { min: 0.3, max: 10.3, step: 0.01, digits: 2, rest: 1 }, h("q")), slope = menu<string>("Slope", [["6", "6 dB"], ["12", "12 dB"], ["18", "18 dB"], ["24", "24 dB"]], { live: (v) => one.live([n, { slope: +v }]), done: one.done })
     for (const c of [freq, gain, q]) { const i = c.el.querySelector("input")!; i.ariaLabel = `${i.ariaLabel} of band ${n + 1}` }
     const node = el("div", "band", el("div", "row", num, kind.el), freq.el, gain.el, q.el, slope.el)

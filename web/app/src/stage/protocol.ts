@@ -30,6 +30,13 @@ export interface StageCalls {
   show: { args: { t: number; moving: boolean }; done: void }
   sides: { args: { a: Side | null; b: Side | null; width: number }; done: { a: ImageBitmap | null; b: ImageBitmap | null } | null }
   small: { args: { file: string; t: number }; done: { picture: ImageBitmap; time: number } | null }
+  /** A few moments of another timeline that shows the same files, side by side in one picture, for the samples of effects and titles. `times` are its seconds.
+   *  Nothing when there's more important work. */
+  sample: { args: { text: string; times: ReadonlyArray<number>; width: number }; done: ImageBitmap | null }
+  /** The picture as it was filmed, without green screens and effects, while somebody picks a colour from it. */
+  bare: { args: { on: boolean }; done: void }
+  /** The colour around a place of the picture that's shown, 0 to 1 across and down. */
+  colour: { args: { x: number; y: number }; done: readonly [number, number, number] | null }
   /** While something else needs the memory: no pictures are made ahead. */
   rest: { args: { on: boolean }; done: void }
   poster: { args: { width: number }; done: Blob | null }

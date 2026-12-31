@@ -100,6 +100,7 @@ const TONE: f64 = 9.0         // 12 numbers of the filter, x y w h
 const LOOK: f64 = 10.0        // key, side, amount
 const JOIN: f64 = 11.0        // progress, which transition as `Transition.tag` counts them, which way things move: the group is the scene that comes in
 const HTML: f64 = 12.0        // key, layer, second, x y w h
+// 30 to 32 are effects, the green screen and a group that starts as what's below, with the numbers edit/effects.blood notes.
 
 /// Turns the tape into the list.
 fn Core.tell(mut c: Core, n: u64) {
@@ -123,6 +124,7 @@ fn Core.tell(mut c: Core, n: u64) {
         let looks = look + 20 <= t.len() && t[next] == 0.0 && t[next + 2] == 20.0
         if hi == 0.0 && lo == scar.TOLD_OPEN { c.add(OPEN, [t[a]], t, 0, 0); deep += 1 }
         else if hi == 0.0 && lo == scar.TOLD_CLOSE { deep -= 1 }
+        else if hi == 0.0 && lo >= FX.to_f64() && lo <= AS_BELOW.to_f64() { c.add(lo - 100.0, [], t, a, many) }
         else if hi == 0.0 && lo == 2.0 && many == 3 { c.add(CLEAR, [], t, a, 3) }
         else if hi == 0.0 && lo == 3.0 && many == 7 { c.add(RECT, [], t, a, 7); if looks { c.more(t, look); i = look + 20 } }
         else if hi == 0.0 && lo == 6.0 && many == 6 {

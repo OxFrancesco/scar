@@ -6,7 +6,7 @@ namespace edit
 /// `look` is how it's laid when it isn't drawn straight onto the frame.
 fn Stage.page(mut s: Stage, mut f: scar.Frame, i: u64, t: f64, whole: bool, look: scar.Look) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     let o = s.t.layers[i].shot.box
-    s.web.time = .Some(t)
+    s.web.time = .Some(std.num.min(t, s.t.layers[i].rests))
     // Taken out and put back, so no copy of the page is made for every frame.
     let words = std.mem.take(mut s.t.layers[i].words)
     defer s.t.layers[i].words = words

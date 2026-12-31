@@ -85,6 +85,12 @@ export class Timeline {
   pos(t: number) { return this.W / 2 + (t - this.d.now) * this.pps.x; }
   at(p: number) { return this.d.now + (p - this.W / 2) / this.pps.x; }
   get scale() { return this.pps.x; }
+  /** What lies under a place on the screen, for something that's dropped there: the moment, a layer or a piece of a clip, and their boxes on the screen. */
+  under(cx: number, cy: number) {
+    const b = this.cv.getBoundingClientRect(), x = cx - b.left, y = cy - b.top; if (x < 0 || y < 0 || x > b.width || y > b.height) return undefined;
+    const on = (r: Rect) => new DOMRect(b.left + r.x, b.top + r.y, r.w, r.h), bar = [...this.bars].reverse().find((r) => x >= r.x && x <= r.x + r.w && y >= r.y - 1 && y <= r.y + r.h + 1), t = this.at(x), [la, lh] = this.lane(), piece = y >= la ? this.d.view.pieces.find((p) => t >= p.start && t < p.end) : undefined;
+    return { t, layer: bar && { id: bar.id, box: on(bar) }, piece, box: (from: number, to: number) => on({ x: this.pos(from), y: la, w: this.pos(to) - this.pos(from), h: lh }) };
+  }
   /** What the timeline shows, in seconds. */
   range(): [number, number] { return [this.at(0), this.at(this.W)]; }
 

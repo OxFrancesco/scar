@@ -121,3 +121,20 @@ export const drawLine = (g: CanvasRenderingContext2D, i: Item, x: (t: number) =>
   if (keys) for (const k of i.levels) { const t = k.t + i.zero; if (t < i.start - 0.001 || t > i.end + 0.001) continue; g.beginPath(); g.arc(x(t), y(t), 4, 0, 7); g.fillStyle = back; g.fill(); g.stroke() }
 }
 export const lineY = (i: Item, t: number, top: number, tall: number) => top + tall * (1 - heightOf((i.db === -Infinity ? HUSH : i.db) + levelAt(i, t)))
+
+/** Seconds of a transition for sound, when there's room for it. */
+const CROSS = 1
+/** Resolve's own transition for sound on the end or the start of a piece of audio that's nearest to a second of the video: of `only` when that's one, or of any.
+ *  Where two pieces meet, each goes on under the other as far as its file has more, and they cross equally loud. Without more of the file, one goes out before the
+ *  other comes in, and so does an end by itself. */
+export const crossfade = (d: Desk, t: number, only?: Item): ReadonlyArray<Step> => {
+  const all = itemsOf(d).filter((i) => i.kind === "audio"), mine = only?.kind === "audio" ? all.filter((i) => i.key === only.key) : all, frame = 1 / d.view.fps, set = (i: Item, k: string, v: unknown) => step.set(`${i.address}.${k}`, v)
+  let at: { item: Item; end: boolean; off: number } | undefined; for (const item of mine) for (const end of [false, true]) { const off = Math.abs((end ? item.end : item.start) - t); if (!at || off < at.off) at = { item, end, off } } if (!at) return []
+  const { item, end } = at, other = all.find((i) => i !== item && i.track === item.track && Math.abs(end ? i.start - item.end : i.end - item.start) < frame), into = (i: Item, long: number) => [set(i, "fadeIn", round(Math.min(long, i.long - i.down))), set(i, "fadeInCurve", 0.5)], out = (i: Item, long: number) => [set(i, "fadeOut", round(Math.min(long, i.long - i.up))), set(i, "fadeOutCurve", 0.5)]
+  if (!other) return end ? out(item, Math.min(CROSS, item.long / 2)) : into(item, Math.min(CROSS, item.long / 2))
+  const [a, b] = end ? [item, other] : [other, item], more = a.loops ? CROSS : (d.facts.get(a.src)?.seconds ?? 0) - a.from - a.long, half = Math.floor(Math.min(CROSS / 2, more, b.from, a.long / 2, b.long / 2) * d.view.fps + 1e-6) / d.view.fps
+  if (half < frame) return [...out(a, Math.min(CROSS / 2, a.long / 2)), ...into(b, Math.min(CROSS / 2, b.long / 2))]
+  // Both stay on their track, or the one that begins earlier now would go to another with room.
+  const start = (i: Item) => num(i.json.start, 0), until = round(start(a) + a.long + half), from = round(start(b) - half)
+  return [set(a, "track", a.track), set(b, "track", b.track), set(a, "end", until), ...out(a, half * 2), set(b, "start", from), set(b, "in", round(b.from - half)), ...(typeof b.json.end === "number" ? [] : [set(b, "end", round(start(b) + b.long))]), ...into(b, half * 2), ...(b.levels.length ? [levels(b, b.levels.map((k) => ({ ...k, t: k.t + half })))] : [])]
+}

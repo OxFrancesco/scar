@@ -20,7 +20,7 @@ export class Lanes {
   constructor(private readonly d: Desk, private readonly s: State, private readonly recorder: Recorder) {
     this.cv.className = "waves"; this.ruler.className = "ruler"; const press = button("Record", () => void recorder.toggle(), { icon: "record", only: true })
     this.el.append(el("div", "corner", press), this.ruler, this.heads, this.cv)
-    const show = () => { const on = recorder.state !== "off"; press.ariaPressed = String(on); press.ariaLabel = press.title = on ? "Stop recording" : "Record"; press.replaceChildren(icon(on ? "stop" : "record")); press.classList.toggle("del", on) }
+    const show = () => { const on = recorder.state !== "off"; press.ariaPressed = String(on); press.ariaLabel = press.title = on ? "Stop Recording" : "Record"; press.replaceChildren(icon(on ? "stop" : "record")); press.classList.toggle("del", on) }
     this.ends.push(recorder.on(() => { show(); wake() }), s.on(() => this.head()), d.on((k) => { if (k !== "time") this.head() })); show(); this.head(); this.touch(); d.shows = () => [this.at(0), this.at(this.W)]
     const size = new ResizeObserver(() => wake()); size.observe(this.el); this.ends.push(() => size.disconnect())
     this.ends.push(loop((dt) => { const busy = this.pps.step(dt); this.draw(); return busy || recorder.state === "on" }))
@@ -45,7 +45,7 @@ export class Lanes {
     const d = this.d, s = this.s, key = JSON.stringify([this.strips.map((id) => [id, nameOf(d, id), !!jsonOf(d, id).mute, !!jsonOf(d, id).solo]), s.track, s.armed, s.tall]); this.el.style.setProperty("--tall", `${s.tall}px`); wake(); if (key === this.said) return; this.said = key
     this.heads.replaceChildren(...this.strips.map((id) => {
       const j = jsonOf(d, id), name = nameOf(d, id), row = el("div", "head", el("span", "name", name)), letter = (text: string, label: string, on: boolean, press: () => void) => { const b = el("button", "letter", text); b.type = "button"; b.ariaLabel = `${label} ${name}`; b.title = label; b.ariaPressed = String(on); b.onclick = (e) => { e.stopPropagation(); press() }; return b }
-      row.append(el("div", "letters", id.startsWith("A") && letter("R", "Record on", s.armed === id, () => { s.armed = s.armed === id ? "" : id; s.tell() }), letter("S", "Solo", !!j.solo, () => mix(d, set(id, "solo", j.solo ? null : true))), letter("M", "Mute", !!j.mute, () => mix(d, set(id, "mute", j.mute ? null : true)))))
+      row.append(el("div", "letters", id.startsWith("A") && letter("R", "Record On", s.armed === id, () => { s.armed = s.armed === id ? "" : id; s.tell() }), letter("S", "Solo", !!j.solo, () => mix(d, set(id, "solo", j.solo ? null : true))), letter("M", "Mute", !!j.mute, () => mix(d, set(id, "mute", j.mute ? null : true)))))
       row.dataset.track = id; row.ariaCurrent = String(s.track === id); row.onclick = () => { s.track = s.track === id ? "" : id; s.tell() }; return row
     }))
   }

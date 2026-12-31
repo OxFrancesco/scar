@@ -103,7 +103,8 @@ They play in order with hard cuts.
 | `crop`, `box`, `radius` | The part of the file to use, where it goes, round corners |
 | `zoom` | `1.12`, or `{"scale", "x", "y"}`, or keys with `t` in seconds from the clip's start. `x` and `y` are 0 to 1 across the picture |
 | `look` | A name such as `golden-hour`, a `.cube` file, or `{"name", "amount", "brightness", "contrast", "saturation"}` |
-| `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right"}`. The clips overlap, so the video gets shorter |
+| `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right", "ease": "out"}`. The clips overlap, so the video gets shorter |
+| `key`, `effects` | A green screen, and what's done to the picture. See below |
 | `fadeIn`, `fadeOut` | From and to the background and silence |
 
 A split screen is a clip with `"box": "right"` and a video layer with `"box": "left"`. A cutaway is a video layer over the whole frame. Layers are silent unless they have a `volume`, so the clip keeps talking.
@@ -115,8 +116,9 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 | Type | Its own settings |
 |---|---|
 | `text` | `text`, `at`, `width`, `size`, `font`, `weight`, `color`, `align`, `background`, `padding`, `radius`, `outline`, `shadow` |
-| `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`. Videos: `in`, `speed`, `volume`, `look` |
-| `html` | `html` or `src`, and `box`. CSS animations start with the layer. Files it names count from the timeline's folder. No scripts |
+| `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`, `key`, `effects`. Videos: `in`, `speed`, `volume`, `look` |
+| `html` | `html` or `src`, and `box`. CSS animations start with the layer. Files it names count from the timeline's folder. No scripts. `font` is for text that names none. `var(--layer)` in its CSS is how long the layer lasts |
+| `adjustment` | `effects` and `look` for everything below it, and `box` and `radius` for only a part. Its `opacity` says how much |
 | `captions` | `src`, `of`, `at`, `lines`, `hold`, `active`, `plate`, `pop`, `hide`, and the letters' settings of `text` |
 
 - `at` is `top`, `center`, `off-center`, `bottom`, `left`, `right`, a corner such as `top-right`, or `[x, y]` for the middle.
@@ -125,6 +127,16 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 - Lines follow the recording: they end at sentences and at silences of half a second, cut out or not. So an edit leaves the lines of other clips alone.
 - `hide` names layers that say the same words. Captions stay away while one is on.
 - `font` is a name from the timeline's `fonts`, a `.ttf` file, or an installed font. `scar font "Inter" 700 inter.ttf` downloads one.
+
+## Effects and green screens
+
+```json
+{"src": "talk.mp4", "key": {"color": "#25b04e", "shrink": 1}, "effects": [{"type": "glow", "strength": 0.6}, {"type": "grain"}]}
+```
+
+`effects` is a list, and they're done in its order: `blur`, `sharpen`, `glow`, `vignette`, `grain`, `chromatic-aberration`, `pixelate`, `mirror`, `posterize`, `edge-glow`, `light-leak`, `lens-distortion`. `scar schema` has the settings of each. All of them are optional, and `"on": false` leaves one out without losing its settings. They work on what the clip or layer shows and stay inside of it. To blur a face or a number plate, put an `adjustment` layer with a `box` over it.
+
+`key` takes a screen out before colours and effects. `color` is the screen as it was filmed: pick it from a frame, because it's hardly ever pure green. More `reach` takes more away, `softness` keeps hair, `shrink` and `feather` clean the edge, and `spill` takes the screen's light off the person. What lies below shows through: for a clip that's its `color`, so put the person into a `video` layer over the new background. `"view": "mask"` shows what stays in white, also in a render, so take it out again.
 
 ## Sound
 

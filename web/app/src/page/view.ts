@@ -31,6 +31,8 @@ export interface View {
 export const gain = (v: unknown, other: number) => typeof v === "number" ? v : typeof v === "string" && /dB$/i.test(v) ? 10 ** (parseFloat(v) / 20) : other
 const num = (v: unknown, other: number) => typeof v === "number" ? v : other
 const str = (v: unknown, other = "") => typeof v === "string" ? v : other
+/** What a title says first, for its name on the timeline. */
+const pageName = (html: string) => { const m = /data-name="[^"]*"[^>]*?(?:data-text="([^"]*)"[^>]*)?>([^<]*)/.exec(html); return (m?.[1] || m?.[2] || "Title").replace(/&amp;/g, "&").replace(/&(lt|gt|quot);/g, (_, x: string) => ({ lt: "<", gt: ">", quot: '"' })[x]!) }
 const address = (list: string, i: number, item: Json) => str(item.id) || `${list}[${i}]`
 const KINDS: Record<string, Layer["kind"]> = { text: "title", image: "picture", captions: "captions" }
 
@@ -43,7 +45,7 @@ export const viewOf = (core: Core, seconds: (src: string) => number, before?: Vi
     let part = 0; for (let k = i - 1; places.clips[k]?.item === p.item; k--) part++
     return { key: `${clip.id} ${part}`, clip, part, head, tail, start: p.start, end: p.end, from: p.from, to: p.to, rate: p.end > p.start && p.to > p.from ? (p.to - p.from) / (p.end - p.start) : 1 }
   })
-  const layers = (doc.layers ?? []).map((json, index): Layer => { const p: Place | undefined = places.layers[index], at = str(json.at, "bottom"); return { index, json, id: str(json.id, `layers[${index}]`), address: address("layers", index, json), kind: KINDS[str(json.type)] ?? "other", text: str(json.text, str(json.src, str(json.type))), at: at === "top" || at === "center" ? at : "bottom", start: p?.start ?? 0, end: p?.end ?? 0 } })
+  const layers = (doc.layers ?? []).map((json, index): Layer => { const p: Place | undefined = places.layers[index], at = str(json.at, "bottom"); return { index, json, id: str(json.id, `layers[${index}]`), address: address("layers", index, json), kind: KINDS[str(json.type)] ?? "other", text: str(json.text, str(json.src, json.type === "adjustment" ? "Adjustment Clip" : json.type === "html" ? pageName(str(json.html)) : str(json.type))), at: at === "top" || at === "center" ? at : "bottom", start: p?.start ?? 0, end: p?.end ?? 0 } })
   const k = (doc.audio ?? []).findIndex((a) => !a.voice), song = doc.audio?.[k]
   const text = core.words(), words: Word[] = new Array(text.length), old = before?.words; let same = old?.length === text.length
   for (let i = 0; i < text.length; i++) { const w = words[i] = text.word(i), o = same ? old![i]! : undefined; if (o && (o.word !== w.word || o.recording !== w.recording)) same = false }
