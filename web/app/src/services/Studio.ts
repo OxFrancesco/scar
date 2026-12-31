@@ -87,7 +87,8 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          if (FONTS.includes(w) ? await fonts(core, give) : await give(w)) any = true
+          // A timeline can also name one of the usual fonts itself, and then it's that file it needs.
+          const own = await give(w), usual = FONTS.includes(w) && await fonts(core, give); if (own || usual) any = true
         }
         if (!any) break; a = core.load(text, by)
       }
