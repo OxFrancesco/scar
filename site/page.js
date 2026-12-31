@@ -205,8 +205,10 @@ function hero(e, stage) {
   // From a seeded walk, so it never cuts twice in the same place.
   let walk = 0.31; const alone = () => { walk = (walk + 0.618) % 1; cut(e.cut_auto(me.s, 0.34 + walk * 0.4, walk * 0.5 - 0.25, performance.now())); };
   $("[data-cut]", box).addEventListener("click", () => { touched = true; alone(); });
+  // An iPhone loads no more than the start of a video that isn't playing, so its still picture is enough there.
+  const ready = (i) => videos[i % 5].readyState > 0 && list[i % 5].still.complete && list[i % 5].still.naturalWidth > 0;
   // Not while a key is on something here, because the link under it would change.
-  setInterval(() => { if (!touched && !held && !hand && seen && !document.hidden && performance.now() - cutAt > 5200 && videos[(now + 1) % 5].readyState > 2 && !box.querySelector(":focus-visible")) alone(); }, 250);
+  setInterval(() => { if (!touched && !held && !hand && seen && !document.hidden && performance.now() - cutAt > 5200 && ready(now + 1) && !box.querySelector(":focus-visible")) alone(); }, 250);
 
   const label = () => { pause.textContent = held ? "Play" : "Pause"; };
   const run = () => {

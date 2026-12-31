@@ -18,11 +18,12 @@ clip() { program clips; "$o/clips" render "$o/$1.mp4" --comp "$1" --crf 10 --sca
 small=(--preset slow --crf)
 [ $# -gt 0 ] || set -- reel space board boat lighthouse hello day morning
 for v in "$@"; do case $v in
-  reel) program reel; "$o/reel" render "$to/reel.mp4" "${small[@]}" 29; still reel 100 60;;
-  space) "$root/scar.sh" render space.main "$to/space.mp4" "${small[@]}" 34 --scale 0.8334; still space 290 60;;
-  board) "$root/scar.sh" render board.main "$to/board.mp4" "${small[@]}" 29 --scale 0.8334; still board 410;;
+  reel) program reel; "$o/reel" render "$to/reel.mp4" "${small[@]}" 29; still reel 0 60;;
+  space) "$root/scar.sh" render space.main "$to/space.mp4" "${small[@]}" 34 --scale 0.8334; still space 168 60;;
+  board) "$root/scar.sh" render board.main "$to/board.mp4" "${small[@]}" 29 --scale 0.8334; still board 120;;
+  # The first pictures of the films behind the headline are the ones page/main.blood starts them at, because an iPhone shows them until the film runs.
   # The two that fill the screen are cut out of the square clips.
-  boat|lighthouse) clip $v; printf '{"size": [1600, 1000], "clips": [{"src": "%s.mp4"}]}\n' $v > "$o/$v.json"; "$root/edit/scar" render "$o/$v.json" "$to/$v.mp4" --crf 25; still $v 45;;
+  boat|lighthouse) clip $v; printf '{"size": [1600, 1000], "clips": [{"src": "%s.mp4"}]}\n' $v > "$o/$v.json"; "$root/edit/scar" render "$o/$v.json" "$to/$v.mp4" --crf 25; still $v 0;;
   hello) program hello; font 700; "$o/hello" render "$to/hello.mp4" "${small[@]}" 24 -- "$o/inter-700.ttf"; still hello 47;;
   # The same edit twice, the second time with one title changed.
   day) for c in boat train lighthouse; do [ -f "$o/$c.mp4" ] || clip $c; done; cp "$here/day.json" "$o/"; "$root/edit/scar" render "$o/day.json" "$to/day.mp4" --crf 23; still day 30
