@@ -23,7 +23,7 @@ const look = async (name, font, edit) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   try {
     await page.goto(url); await page.getByRole("button", { name: /^split$/i }).waitFor({ timeout: 15000 }); await page.waitForTimeout(2000)
-    if (edit) { await page.mouse.move(900, 640); await page.mouse.down(); await page.mouse.move(790, 640, { steps: 12 }); await page.waitForTimeout(300); await page.mouse.up(); await page.waitForTimeout(1200)
+    if (edit) { await page.keyboard.press("Shift+ArrowRight"); await page.waitForTimeout(1200)
       await page.getByRole("button", { name: /^split$/i }).click(); await page.waitForTimeout(2500); await page.keyboard.press("Escape"); await page.waitForTimeout(500) }
     await page.locator(".stage .picture").screenshot({ path: `${shots}/${name}.png` }); execFileSync(scar, ["still", film, "1", `${dir}/native.png`])
     const a = reach(`${shots}/${name}.png`, true), b = reach(`${dir}/native.png`), clips = JSON.parse(readFileSync(film, "utf8")).clips.length, good = a[0] >= 0 && Math.abs(a[0] - b[0]) <= 2 && Math.abs(a[1] - b[1]) <= 2 && (!edit || clips === 2)
