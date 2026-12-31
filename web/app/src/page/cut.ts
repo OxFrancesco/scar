@@ -139,6 +139,17 @@ const push = (all: ReadonlyArray<Thing>, from: number, by: number, own: Readonly
   const main = own.has("V1") || fits("V1"), clips = own.has("clips") || main && follows("clips") && fits("clips")
   return all.map((t) => goes(t) && t.start + by >= 0 && (own.has(t.track) || (t.track === "clips" ? clips : main && follows(t.track))) ? { ...t, start: t.start + by } : t)
 }
+/** Settings with a zoom that goes from the first moment to the last, `was`, going from the first to the last again, which is `now`. Nothing when there's no such zoom. */
+export const spanned = (j: Json, was: readonly [number, number], now: readonly [number, number]): Json | undefined => {
+  const z = j.zoom as ReadonlyArray<Json> | undefined; if (!Array.isArray(z) || z.length !== 2) return undefined; const [a, b] = z as [Json, Json]
+  return Math.abs(numb(a.t, 1e9) - was[0]) < 0.05 && Math.abs(numb(b.t, 1e9) - was[1]) < 0.05 && was[1] - was[0] > 0.1 && (Math.abs(was[0] - now[0]) > 1e-6 || Math.abs(was[1] - now[1]) > 1e-6) ? { ...j, zoom: [{ ...a, t: tidy(now[0]) }, { ...b, t: tidy(now[1]) }] } : undefined
+}
+/** Keys stay on their pictures when ends are trimmed. Only a zoom over the whole of something still goes over the whole of it, as in Resolve. */
+const spanning = (before: ReadonlyArray<Thing>, after: Thing[], keys: Keys, fps: number): Thing[] => {
+  const ends = (all: ReadonlyArray<Thing>, of: Thing): readonly [number, number] | undefined => { const on = all.filter((t) => t.kind === of.kind && t.group === of.group).sort((a, b) => a.start - b.start), a = on[0], z = on[on.length - 1]; return a && z && [a.zero - a.lead / fps, z.zero + z.len / fps] }, done = new Set<string>(), news = new Map<Json, Json>()
+  for (const t of before) { if (!keys.has(t.key) || !video(t) || !Array.isArray(t.json.zoom) || done.has(t.group)) continue; done.add(t.group); const was = ends(before, t), now = ends(after, t), j = was && now && spanned(t.json, was, now); if (j) news.set(t.json, j) }
+  return news.size ? after.map((t) => { const j = news.get(t.json); return j ? { ...t, json: j } : t }) : after
+}
 /** Whether V1 has nothing between two frames, so what follows can move up. */
 const empty = (all: ReadonlyArray<Thing>, track: string, a: number, b: number) => !all.some((t) => t.track === track && t.start < b && end(t) > a)
 
@@ -259,13 +270,13 @@ export const trim = (c: Cut, edges: ReadonlyArray<Edge>, d: number, how: How, fo
       things = push(things, from, long, own, follows, keys)
     }
   }
-  return { things, by: by_ }
+  return { things: spanning(c.things, things, new Set(all.map((e) => e.t.key)), c.fps), by: by_ }
 }
-/** Shows another part of the file in the same place. */
+/** Shows another part of the file in the same place. Keys go along with the pictures they were set on. */
 export const slip = (c: Cut, keys: Keys, d: number): { readonly things: Thing[]; readonly by: number } => {
   let lo = -Infinity, hi = Infinity; const mine = c.things.filter((t) => keys.has(t.key) && t.rate); if (!mine.length) return { things: [...c.things], by: 0 }
   for (const t of mine) { lo = max(lo, -floor((t.from - t.lead / c.fps * t.rate) / t.rate * c.fps + 1e-3)); hi = min(hi, floor((t.long - t.to) / t.rate * c.fps + 1e-3)) }
-  const by = max(lo, min(hi, d)) + 0, set = new Set(mine.map((t) => t.key)); return { by, things: c.things.map((t) => set.has(t.key) ? { ...t, from: t.from + by / c.fps * t.rate, to: t.to + by / c.fps * t.rate } : t) }
+  const by = max(lo, min(hi, d)) + 0, set = new Set(mine.map((t) => t.key)); return { by, things: spanning(c.things, c.things.map((t) => set.has(t.key) ? { ...t, from: t.from + by / c.fps * t.rate, to: t.to + by / c.fps * t.rate, zero: t.zero + by / c.fps } : t), set, c.fps) }
 }
 /** Moves things along while their neighbours give way on one side and fill in on the other. */
 export const slide = (c: Cut, keys: Keys, d: number): { readonly things: Thing[]; readonly by: number } => {
@@ -277,7 +288,7 @@ export const slide = (c: Cut, keys: Keys, d: number): { readonly things: Thing[]
     if (b && !keys.has(b.key)) { ins.add(b.key); const [x, y] = room(b, "in", c.fps); lo = max(lo, x); hi = min(hi, y) } else if (!b && next.length) hi = min(hi, min(...next) - end(t))
   }
   const by = max(lo, min(hi, d)) + 0
-  return { by, things: by ? c.things.map((t) => keys.has(t.key) ? { ...t, start: t.start + by } : ((x) => ins.has(t.key) ? head(x, by, c.fps) : x)(outs.has(t.key) ? tail(t, by, c.fps) : t)) : [...c.things] }
+  return { by, things: by ? spanning(c.things, c.things.map((t) => keys.has(t.key) ? { ...t, start: t.start + by } : ((x) => ins.has(t.key) ? head(x, by, c.fps) : x)(outs.has(t.key) ? tail(t, by, c.fps) : t)), new Set([...outs, ...ins]), c.fps) : [...c.things] }
 }
 /** Another speed, or another length, for whole things. Those side by side stay so. Without `follows` a longer one covers what's after it, and a shorter one leaves a gap. */
 const resized = (c: Cut, news: ReadonlyMap<string, Thing>, follows: Follows | undefined): Thing[] => {
@@ -300,7 +311,7 @@ export const speed = (c: Cut, keys: Keys, rate: number, follows: Follows | undef
   const known = new Map<Json, Json>(), spun = (t: Thing) => { let j = known.get(t.json); if (!j) known.set(t.json, j = keyed(t.json, (x) => tidy(x * t.rate / rate))); return j }
   return resized(c, new Map(c.things.filter((t) => keys.has(t.key) && t.rate).map((t) => { const x = { ...t, rate, lead: min(t.lead, max(0, floor(t.from / rate * c.fps + 1e-3))), zero: t.zero * t.rate / rate, json: spun(t) }; return [t.key, { ...x, len: frames(x, c.fps), open: false }] })), follows)
 }
-export const lasting = (c: Cut, keys: Keys, len: number, follows: Follows | undefined): Thing[] => resized(c, new Map(c.things.filter((t) => keys.has(t.key)).map((t) => { const d = max(1 - t.len, min(room(t, "out", c.fps)[1], len - t.len)); return [t.key, tail(t, d, c.fps)] })), follows)
+export const lasting = (c: Cut, keys: Keys, len: number, follows: Follows | undefined): Thing[] => spanning(c.things, resized(c, new Map(c.things.filter((t) => keys.has(t.key)).map((t) => { const d = max(1 - t.len, min(room(t, "out", c.fps)[1], len - t.len)); return [t.key, tail(t, d, c.fps)] })), follows), keys, c.fps)
 /** The picture at a frame, for as long as the thing was. Its sound goes. */
 export const freeze = (c: Cut, keys: Keys, at: number): Thing[] => {
   const mine = c.things.filter((t) => keys.has(t.key) && video(t) && t.rate), own = new Set(mine.map((t) => t.own)), set = new Set(mine.map((t) => t.key))
@@ -324,7 +335,7 @@ export const linked = (c: Cut, keys: Iterable<string>): Set<string> => {
 // ---- writing it back
 
 /** Changes the times of all keys in some settings, wherever they are. */
-const keyed = (j: Json, f: (t: number) => number): Json => {
+export const keyed = (j: Json, f: (t: number) => number): Json => {
   const go = (x: unknown): unknown => Array.isArray(x) ? x.length && x.every((k) => typeof k === "object" && k !== null && typeof (k as Json).t === "number") ? x.map((k) => ({ ...(k as Json), t: f((k as Json).t as number) })) : x : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, go(y)])) : x
   return Object.fromEntries(Object.entries(j).map(([k, y]) => [k, k === "struck" ? y : go(y)]))
 }

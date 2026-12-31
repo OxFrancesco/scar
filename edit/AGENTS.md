@@ -192,7 +192,7 @@ Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exi
 - With `effects`, a picture is made at the size of its box and then moved, so a `scale` far above 1 gets soft. Make the `box` larger instead. A green screen alone stays sharp. Captions and pages are enlarged like pictures too. A `text` layer is drawn at the size it shows, so it stays sharp.
 - The windows of a `grade` move, grow and turn with their picture.
 - On an adjustment layer, `move` and `mask` say which part of the video it counts for. The picture below stays where it is.
-- For a slow zoom over a whole clip, use two keys in `zoom`, on its first and its last second.
+- For a slow zoom over a whole clip, use two keys in `zoom`, on its first and its last second. When the clip is trimmed later, such a zoom still goes over all of it. All other keys stay on the pictures they were set on.
 
 ## Sound
 

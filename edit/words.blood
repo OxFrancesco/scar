@@ -360,6 +360,7 @@ fn written_back(v: std.json.Value, old: Vec<Whole>, new: Vec<Whole>) -> std.json
             c = keys_later(c, d)?
         }
         if b.to != a.to { c = with(c, "out", .Some(number(b.to)))? }
+        if b.from != a.from || b.to != a.to { c = zoom_spanning(all[k], c, (a.to - a.from) / a.speed, (b.to - b.from) / b.speed)? }
         clips.push(move c)
     }
     let o = with(v, "clips", .Some(list_of(move clips)))?

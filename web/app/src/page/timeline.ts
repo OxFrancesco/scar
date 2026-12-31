@@ -1,6 +1,7 @@
 // The timeline: the playhead stands still and the video runs under it. Pull it to scrub, let go and it slides on, catch it again. Edges trim, a lifted clip makes room for itself.
 import type { Desk } from "./desk.ts"
 import { Glide, type Mover, Speed, Spring, buzz, calm, clamp, hold, loop, mix, rubber, wake } from "./feel.ts"
+import { keyed, spanned } from "./cut.ts";
 import { type Smalls, loud } from "./smalls.ts"
 import { seen } from "./looking.ts"
 import { step } from "../../../core/core.ts"
@@ -314,10 +315,11 @@ export const trimTo = (d: Desk, p: Piece, side: Side, s: number, at?: (v: View) 
   const now = d.piece(p); if (!now) return ok; const all = d.view.pieces, i = all.indexOf(now), q = all[side === "in" ? i - 1 : i + 1], me = { src: now.clip.src, t: side === "in" ? now.from : now.to - 0.03 }, other = q ? { src: q.clip.src, t: side === "in" ? q.to - 0.03 : q.from } : null;
   d.sides(side === "in" ? other : me, side === "in" ? me : other, side === "in" ? 1 : 0); return ok;
 };
-/** Puts a layer from one second of the video to another. It hangs on the clip it's over, or on the video when it's over several. */
+/** Puts a layer from one second of the video to another. It hangs on the clip it's over, or on the video when it's over several. When only its start moves, the
+ *  keys of a picture or a title stay where they are in the video. Those of a video or a page go along, because that begins with the same picture as before. */
 export const placeLayer = (d: Desk, id: string, start: number, end: number) => {
   const l = d.layer(id); if (!l) return false; const v = d.view, r = (x: number) => Math.round(x * 1000) / 1000, first = new Map<string, Piece>(); for (const p of v.pieces) if (!first.has(p.clip.id)) first.set(p.clip.id, p);
-  const over = v.clips.find((c) => { const a = first.get(c.id); if (!a || !c.json.id || c.struck.length) return false; const all = v.pieces.filter((p) => p.clip.id === c.id); return start >= a.start - 1e-6 && end <= all[all.length - 1]!.end + 1e-6; }), base = over ? first.get(over.id)!.start : 0, { clip: _, ...rest } = l.json;
+  const over = v.clips.find((c) => { const a = first.get(c.id); if (!a || !c.json.id || c.struck.length) return false; const all = v.pieces.filter((p) => p.clip.id === c.id); return start >= a.start - 1e-6 && end <= all[all.length - 1]!.end + 1e-6; }), base = over ? first.get(over.id)!.start : 0, by = Math.abs(end - l.end) < 2e-3 && !["video", "html"].includes(String(l.json.type)) ? r(start) - l.start : 0, { clip: _, ...own } = spanned(l.json, [0, l.end - l.start], [by, by + r(end) - r(start)]) ?? l.json, rest = Math.abs(by) > 1e-9 ? keyed(own, (t) => Math.round((t - by) * 1e6) / 1e6) : own;
   return d.live([step.set(`layers[${l.index}]`, { ...rest, ...(over ? { clip: over.id } : {}), start: r(start - base), end: r(end - base) })]);
 };
 

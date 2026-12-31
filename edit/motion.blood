@@ -64,6 +64,16 @@ fn keys_later(c: std.json.Value, by: f64) -> std.json.Value fails { Stop } {
     o
 }
 
+/// The clip `c`, which was `was` seconds long and is `now`. Its keys stay on their pictures, but a zoom from its first moment to its last one goes over the whole
+/// clip again.
+fn zoom_spanning(old: std.json.Value, c: std.json.Value, was: f64, now: f64) -> std.json.Value fails { Stop } {
+    let .Some(z) = old.get_view("zoom") else { return c.clone() }
+    if !(z is .List { items }) || many(old, "zoom") != 2 || was < 0.1 { return c.clone() }
+    let (a, b) = (num(nth(old, "zoom", 0), "t") ?? 1.0e9, num(nth(old, "zoom", 1), "t") ?? 1.0e9)
+    if std.f64.abs(a) >= 0.05 || std.f64.abs(b - was) >= 0.05 { return c.clone() }
+    changed(changed(c, [.Name("zoom"), .At(0), .Name("t")], 0, .Some(number(0.0)))?, [.Name("zoom"), .At(1), .Name("t")], 0, .Some(number(now)))?
+}
+
 // ---- at a moment
 
 fn value_at(b: Vec<Beat>, t: f64) -> f64 {

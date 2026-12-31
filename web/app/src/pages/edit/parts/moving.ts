@@ -83,8 +83,8 @@ export const nextKey = (d: Desk, c: Chosen, way: -1 | 1, dials: ReadonlyArray<Di
 }
 export const goKey = (d: Desk, c: Chosen, way: -1 | 1, dials?: ReadonlyArray<Dial>) => { const t = nextKey(d, c, way, dials); if (t === undefined) return false; d.seek(whenOf(d, c, t) + 1e-4); return true }
 
-/** The value that a hand touched last, for the key that adds a key. */
-export const touched: { dial: Dial } = { dial: "scale" }
+/** The value that a hand touched last, for the key that adds a key. And whether keys are chosen, which Delete means then. */
+export const touched: { dial: Dial; keys: () => boolean } = { dial: "scale", keys: () => false }
 /** What the handles on the picture change. */
 export const mode: { is: "move" | "mask" | "zoom" } = { is: "move" }
 export type { Dial, Pose }
