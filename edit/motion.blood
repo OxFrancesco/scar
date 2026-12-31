@@ -55,9 +55,10 @@ fn Desk.mask(mut d: Desk, m: std.json.Value, path: str) -> Option<Mask> {
 }
 /// Counts the keys from `by` seconds later on.
 fn Moves.later(mut m: Moves, by: f64) { for b in mut m.dials { for q in mut b { q.t -= by } } }
-/// The clip or layer `c` with the keys of its `move` this much later.
-fn moved_later(c: std.json.Value, by: f64) -> std.json.Value fails { Stop } {
+/// The clip `c` with all its keys this much later: those of `zoom`, of its volume, and of everything in `move`.
+fn keys_later(c: std.json.Value, by: f64) -> std.json.Value fails { Stop } {
     let o = c.clone()
+    for k in ["zoom", "levels"] { if c.get_view(k) is .Some(x) { if x is .List { items } { for i in 0..items.len() { o = changed(o, [.Name(k.clone()), .At(i), .Name("t")], 0, .Some(number((num(items.get(i), "t") ?? 0.0) + by)))? } } } }
     let .Some(m) = c.get_view("move") else { return o }
     for k in DIALS { if m.get_view(k) is .Some(x) { if x is .List { items } { for i in 0..items.len() { o = changed(o, [.Name("move"), .Name(k.clone()), .At(i), .Name("t")], 0, .Some(number((num(items.get(i), "t") ?? 0.0) + by)))? } } } }
     o

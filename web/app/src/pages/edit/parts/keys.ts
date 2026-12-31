@@ -15,7 +15,7 @@ const RANGE: Partial<Record<Dial, Pick<Range, "min" | "max">>> = { scale: { min:
 const EASES = [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and Out"]] as const
 
 export const keys: Fill = ({ desk: d }, node) => {
-  const lanes = el("div", "lanes"), graph = svg("svg", "graph"), box = el("div", "curve"); box.append(graph)
+  const lanes = el("div", "lanes"), graph = svg("svg", "graph"), box = el("div", "easing"); box.append(graph)
   /** Which value's curve is shown, and the keys that are chosen, as "value second". */
   let open: Dial | undefined, picked = new Set<string>(), id = "", drawn = "", hold: { move: (e: PointerEvent) => void; up: (moved: boolean, e: PointerEvent) => void; x: number; y: number; moved: boolean } | undefined, latest: PointerEvent | undefined
   const name = (k: Dial, t: number) => `${k} ${t}`, chosen = (k: Dial, b: Beat) => picked.has(name(k, b.t)), used = (c: Chosen) => DIALS.filter((k) => keysOf(c, k).length), put = (c: Chosen, next: Partial<Record<Dial, ReadonlyArray<Beat>>>) => [writes(c, { ...movesOf(c), ...next })], quarter = (t: number) => Math.round(t * 10000) / 10000
@@ -63,10 +63,10 @@ export const keys: Fill = ({ desk: d }, node) => {
     // ---- the lines
     lanes.replaceChildren(...all.map((k) => {
       const lane = svg("svg", "", { width: w - left + PAD, height: LANE }), title = el("button", "", NAMES[k]); title.type = "button"; title.ariaPressed = String(k === open); title.onclick = () => { open = k; touched.dial = k; drawn = ""; wake() }
-      lane.append(svg("line", "rail", { x1: PAD, x2: PAD + wide, y1: LANE / 2, y2: LANE / 2 })); lane.addEventListener("pointerdown", (e) => { const r = lane.getBoundingClientRect(), at = (e: PointerEvent) => go(c, clamp(across(e.clientX - r.left - PAD), 0, long)); picked = new Set(); at(e); begin(e, { move: at, up: () => {} }) })
+      lane.append(svg("line", "lane-line", { x1: PAD, x2: PAD + wide, y1: LANE / 2, y2: LANE / 2 })); lane.addEventListener("pointerdown", (e) => { const r = lane.getBoundingClientRect(), at = (e: PointerEvent) => go(c, clamp(across(e.clientX - r.left - PAD), 0, long)); picked = new Set(); at(e); begin(e, { move: at, up: () => {} }) })
       for (const b of keysOf(c, k)) { if (b.t < -1e-6 || b.t > long + 1e-6) continue; const cx = PAD + b.t / long * wide, g = svg("g", `beat${chosen(k, b) ? " on" : ""}`); g.append(svg("rect", "reach", { x: cx - 9, y: 0, width: 18, height: LANE }), svg("rect", "gem", { x: cx - 4.5, y: LANE / 2 - 4.5, width: 9, height: 9, rx: 1.5, transform: `rotate(45 ${cx} ${LANE / 2})` })); g.setAttribute("aria-label", `${NAMES[k]} at ${b.t.toFixed(2)} s`)
         g.addEventListener("pointerdown", (e) => { pick(e, c, k, b); begin(e, { move: dragging(c, across), up: (moved) => { if (!moved) go(c, b.t) } }) }); lane.append(g) }
-      lane.append(svg("line", "head", { x1: PAD + c.pose.t / long * wide, x2: PAD + c.pose.t / long * wide, y1: 0, y2: LANE })); const row = el("div", "lane", title); row.append(lane); return row
+      lane.append(svg("line", "lane-now", { x1: PAD + c.pose.t / long * wide, x2: PAD + c.pose.t / long * wide, y1: 0, y2: LANE })); const row = el("div", "lane", title); row.append(lane); return row
     }))
 
     // ---- the curve of one
@@ -81,7 +81,7 @@ export const keys: Fill = ({ desk: d }, node) => {
     const line = svg("path", "wave", { d: path }), touch = svg("path", "wave reach", { d: path }), k = open
     // Alt and a click put another key on the curve, as in Resolve.
     touch.addEventListener("pointerdown", (e) => { if (!e.altKey) return; e.preventDefault(); e.stopPropagation(); const t = clamp(Math.round(back(e.clientX - graph.getBoundingClientRect().left - PAD) * d.view.fps) / d.view.fps, 0, long); const n = Math.round(whenOf(d, c, t) * d.view.fps), v = d.core.pose(c.list, c.index, n)?.values[k]; if (v === undefined || beats.some((b) => Math.abs(b.t - t) < 0.5 / d.view.fps)) return; d.edit(put(c, { [k]: [...beats, { t: quarter(t), v: Math.round(v * 1000) / 1000, ease: "linear" as const }].sort((a, b) => a.t - b.t) })) })
-    const parts: SVGElement[] = [svg("line", "head", { x1: gx(c.pose.t), x2: gx(c.pose.t), y1: 0, y2: HIGH }), touch, line]
+    const parts: SVGElement[] = [svg("line", "lane-now", { x1: gx(c.pose.t), x2: gx(c.pose.t), y1: 0, y2: HIGH }), touch, line]
     beats.forEach((b, i) => {
       // Handles show on both sides of a chosen key.
       for (const [j, side] of [[i, 1], [i + 1, 0]] as const) {

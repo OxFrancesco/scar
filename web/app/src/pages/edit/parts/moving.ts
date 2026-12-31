@@ -77,7 +77,8 @@ export const whenOf = (d: Desk, c: Chosen, t: number) => {
 }
 /** The key before or after the playhead, of these values or of all. */
 export const nextKey = (d: Desk, c: Chosen, way: -1 | 1, dials: ReadonlyArray<Dial> = DIALS): number | undefined => {
-  const slack = 0.5 / d.view.fps, all = dials.flatMap((k) => keysOf(c, k).map((x) => x.t)).filter((t) => way < 0 ? t < c.pose.t - slack : t > c.pose.t + slack)
+  // With all of them, the keys of its volume count too. Those are written and drawn in page/sounding.ts.
+  const slack = 0.5 / d.view.fps, loud = dials === DIALS && Array.isArray(c.json.levels) ? (c.json.levels as ReadonlyArray<{ readonly t: number }>).map((x) => x.t) : [], all = [...dials.flatMap((k) => keysOf(c, k).map((x) => x.t)), ...loud].filter((t) => way < 0 ? t < c.pose.t - slack : t > c.pose.t + slack)
   return all.length ? (way < 0 ? Math.max(...all) : Math.min(...all)) : undefined
 }
 export const goKey = (d: Desk, c: Chosen, way: -1 | 1, dials?: ReadonlyArray<Dial>) => { const t = nextKey(d, c, way, dials); if (t === undefined) return false; d.seek(whenOf(d, c, t) + 1e-4); return true }

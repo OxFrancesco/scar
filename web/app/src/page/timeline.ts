@@ -20,7 +20,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 let theme: Record<string, string> = {};
 export function readTheme() {
   const c = getComputedStyle(document.documentElement);
-  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "card", "popover", "overlay"]) theme[k] = c.getPropertyValue("--" + k).trim();
+  for (const k of ["background", "foreground", "muted", "accent", "secondary", "muted-foreground", "meta-foreground", "border", "input", "card", "popover", "overlay", "destructive"]) theme[k] = c.getPropertyValue("--" + k).trim();
   wake();
 }
 export const ink = (k: string) => theme[k] ?? "";
@@ -285,7 +285,7 @@ export class Timeline {
     if (on) { g.fillStyle = ink("foreground"); for (const e of [5, n - 7]) { box(g, r.x + e, r.y + r.h / 2 - 6, 2, 12, 1); if (n > 60 || e > 5) g.fill(); } }
   }
   private drawMusic(v: View, z: number) {
-    const g = this.g, o = this.o.lanes, m = v.music!, j = m.json, start = typeof j.start === "number" ? j.start : 0, end = Math.min(v.seconds, typeof j.end === "number" ? j.end : start + Math.max(0, (this.d.facts.get(String(j.src))?.seconds ?? Infinity) - (typeof j.in === "number" ? j.in : 0))), a = Math.max(-4, this.pos(start)), b = Math.min(this.W + 4, this.pos(end)), on = this.d.sel?.kind === "music"; if (b <= a) return;
+    const g = this.g, o = this.o.lanes, m = v.music!, j = m.json, start = typeof j.start === "number" ? j.start : 0, end = Math.min(v.seconds, typeof j.end === "number" ? j.end : start + Math.max(0, (this.d.facts.get(String(j.src))?.seconds ?? Infinity) - (typeof j.in === "number" ? j.in : 0))), a = Math.max(-4, this.pos(start)), b = Math.min(this.W + 4, this.pos(end)), on = this.d.sel?.kind === "music" && (!this.d.sel.id || this.d.sel.id === m.address); if (b <= a) return;
     g.save(); box(g, a + 0.5, o.music[0] + 0.5, b - a - 1, o.music[1] - 1); plate(g, on); hair(g); g.clip(); g.fillStyle = ink(on ? "foreground" : "muted-foreground"); g.globalAlpha *= 0.8; g.beginPath();
     const mid = o.music[0] + o.music[1] / 2, l = this.d.levels.get(String(j.src)), off = typeof j.in === "number" ? j.in : 0;
     for (let k = Math.floor(this.at(a) * z / 3); k < this.at(b) * z / 3; k++) { const t = k * 3 / z, h = Math.max(0.7, o.music[1] * 0.46 * loud(l, off + t - start) * Math.min(1, 0.35 + m.volume)); if (t >= start) g.rect(this.pos(t), mid - h, 1.7, h * 2); } g.fill(); g.restore();

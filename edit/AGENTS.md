@@ -166,6 +166,35 @@ Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exi
 
 Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `start`, `end`, `in`, `volume`, `fadeIn`, `fadeOut`, `loop`, `clip`. `duck` turns it down while somebody speaks, by 12 dB for `true` or as much as `"-20dB"` says. Speech is what's heard in the clips, and any audio with `"voice": true`. Joins overlap by 12 ms, so they don't click.
 
+Clips, video layers and audio also take these:
+
+| Setting | Meaning |
+|---|---|
+| `pan` | -1 is left, 1 is right |
+| `levels` | Volume over time, on top of `volume`: `[{"t": 2, "volume": 1}, {"t": 3, "volume": "-14dB"}]`, in seconds from its start. It goes from key to key in dB |
+| `fadeInCurve`, `fadeOutCurve` | 0 is a straight fade, 1 is loud early, -1 loud late. 0.5 keeps two sounds that cross equally loud. A video layer has `fadeIn` and `fadeOut` for its sound too |
+| `pitch` | Semitones up or down at the same speed |
+| `denoise` | 0 to 1: how much of a steady noise goes, such as a fan. 1 takes 30 dB |
+
+### Tracks
+
+Every sound is on a track: `clips` for the clips' own, `V2` and up for video layers, `A1` and up for audio, and `main` is everything together. Audio says with `track` where it is, or gets the first one with room. `tracks` sets each of them, and `scar set` takes them by name, also when they aren't in the file yet.
+
+```sh
+scar set edit.json tracks[clips].compressor '{"threshold": -20, "ratio": 3}' tracks[A1].volume -6dB tracks[main].limiter '{"ceiling": -1}'
+```
+
+| Setting | Meaning |
+|---|---|
+| `volume`, `pan`, `mute`, `solo` | With a `solo` somewhere, only those tracks are heard. Muted tracks aren't rendered, and don't duck music |
+| `eq` | `{"bands": [{"type": "high-pass", "freq": 80, "slope": 24}, {"type": "bell", "freq": 2500, "gain": 3, "q": 1}]}`, six at most: `bell`, `low-shelf`, `high-shelf`, `notch`, `high-pass`, `low-pass` |
+| `gate` | `threshold`, `range`, `attack`, `hold`, `release`. Levels are dB and times milliseconds |
+| `deesser` | `freq`, `threshold`, `range` |
+| `compressor` | `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` |
+| `limiter` | Only on `main`: `ceiling` in dB true peak, `release` |
+
+Sound goes through gate, de-esser, compressor and equaliser, then volume and pan. `"on": false` switches a part off and keeps its settings. A film without any of this sounds exactly as it did before there were tracks. A render of a part with `--frames` starts its compressors and gates fresh at the first frame.
+
 ## Limits
 
 - An SVG shows pictures inside it only in an `html` layer.

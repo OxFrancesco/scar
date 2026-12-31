@@ -515,23 +515,55 @@ pub fn core_look(h: u64, hi: u32, lo: u32, side: u32, mut out: [f32]) -> u32 {
 }
 
 /// Every sound of the video. For each: which file, its first frame, how many frames, the second of the file it starts at, how fast it plays, whether it
-/// fades in, when it fades out, how many loudness values there are, and those, one a frame. Fades take `SEAM` seconds.
+/// fades in, when it fades out, its strip of the mixing desk, pan, how much noise is taken out, its pitch, whether it belongs to a clip, a layer or a piece of audio (0, 1, 2) and to which, how many loudness values there are, and those, one a frame. Fades take `SEAM` seconds. With `of` from 0 on it's only those of the clips, of layer `item` or of that piece of audio.
 @export("core_sounds")
-pub fn core_sounds(h: u64) -> u32 {
+pub fn core_sounds(h: u64, of: i32, item: u32) -> u32 {
     let c = std.hot.box_take<Core>(h)
     c.list.clear()
     c.reply = ""
     if c.stage.len() > 0 {
         provide { Probe, Shelf, scar.Native } { try {
             let t = c.stage[0].t
-            for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames }, "")? {
+            for p in t.plays(c.stage[0].files, Range { from: 0, to: t.frames }, "", true, if of < 0 { .None } else { .Some((of.to_u64(), item.to_u64())) })? {
                 let file: f64 = -1.0
                 for k in 0..c.stage[0].files.len() { if c.stage[0].files[k].path == p.path { file = k.to_f64() } }
-                for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, p.out, p.gains.len().to_f64()] { c.list.push(x) }
+                for x in [file, p.first.to_f64(), p.frames.to_f64(), p.at, p.rate, if p.filter.starts_with("afade=t=in") { 1.0 } else { 0.0 }, p.out, p.route.track.to_f64(), p.route.pan, p.route.clean, p.route.tone, p.of.to_f64(), p.item.to_f64(), p.gains.len().to_f64()] { c.list.push(x) }
                 for g in p.gains { c.list.push(g) }
             }
         } catch { scar.Refused { why } => { c.reply = why.clone(); c.list.clear() } } }
     }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+
+/// How the mixing desk is set: `scar.STRIP` numbers for every strip. The answer names the strips, and says which one each layer and each piece of audio is on.
+@export("core_desk")
+pub fn core_desk(h: u64) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = "{\"strips\":[],\"layers\":[],\"audio\":[]}"
+    if c.stage.len() > 0 {
+        let t = c.stage[0].t
+        for x in t.desk { c.list.push(x) }
+        c.reply = "{\"strips\":[${std.text.join([quote(x) for x in t.strips], ",")}],\"layers\":[${std.text.join([quote(l.on) for l in t.layers], ",")}],\"audio\":[${std.text.join(["{\"on\":${quote(q.on)},\"start\":${q.start},\"end\":${q.end}}" for q in t.tracks], ",")}]}"
+    }
+    let k = c.list.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    k
+}
+
+/// The numbers of one strip from its settings alone, as JSON, for a hand that's turning them. The timeline stays as it is. Nothing when they have a mistake.
+@export("core_strip")
+pub fn core_strip(h: u64, track: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    c.list.clear()
+    c.reply = ""
+    let v = std.json.Value.parse(std.text.from_utf8_lossy(track)) catch { _ => std.json.Value.Null }
+    let d = Desk.new("")
+    if c.schema.get_view("$$defs") is .Some(x) { if x.get_view("track") is .Some(rule) { d.walk(v, rule, c.schema, "track") } }
+    let n = d.strip(v, "track")
+    if d.problems.len() == 0 { c.list = move n }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)
     k

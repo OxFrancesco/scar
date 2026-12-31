@@ -86,6 +86,8 @@ pub struct Frame {
     eyes: u64 = 0
     cues: Vec<Cue>
     sounds: Vec<Heard>
+    /// How the mixing desk is set, or nothing without one.
+    desk: Vec<f64> = []
     feeds: Vec<Feed>
     spare: Vec<Frame>
     /// With `telling`, the dry run also writes down what it notes, in order. See telling.blood.

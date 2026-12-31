@@ -27,7 +27,7 @@ fn Job.serve(mut j: Job, mut f: Frame) -> Option<u64> needs { Native, std.sys.St
         if j.going { j.take_notes(mut f); j.n += 1 }
         j.going = true
         if j.n < j.last { f.mark = 0; return .Some(j.n) }
-        j.desk.sound = if j.cli.muted { [] } else { wav(mix_sounds(j.sounds, j.cli.audio, j.count(), 1, j.video.fps.to_f64())?) }
+        j.desk.sound = if j.cli.muted { [] } else { wav(mix_sounds(j.sounds, j.strips, j.cli.audio, j.count(), 1, j.video.fps.to_f64())?) }
         j.desk.ready = true
         f.plan = false
         if j.cli.key == "" {

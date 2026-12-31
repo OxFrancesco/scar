@@ -1,0 +1,517 @@
+namespace scar
+
+// The mixing desk: a strip for every track with a gate, a de-esser, a compressor, six bands of equaliser, a fader and pan, and a main strip with a limiter.
+// `scar render` runs it over whole tracks, and the page runs the same code as WebAssembly (web/core/mixer.blood), a few samples at a time. Everything here
+// goes sample by sample, so how many come at once changes nothing. Nothing in this file needs anything else of Scar.
+
+/// How many numbers say how a strip is set: volume, pan, whether it's heard, then the equaliser (on, and for six bands the kind, Hz, dB, Q and slope), the
+/// gate (on, threshold, range, attack, hold, release), the de-esser (on, Hz, threshold, range), the compressor (on, threshold, ratio, knee, attack, release,
+/// make-up) and the limiter (on, ceiling, release). Levels are dB and times milliseconds. A desk is its strips one after another, the main one last.
+pub const STRIP: u64 = 54
+const EQ: u64 = 3
+const GATE: u64 = 34
+const HISS: u64 = 40
+const PRESS: u64 = 44
+const LIMIT: u64 = 51
+/// How many samples late the main output comes, because the limiter looks ahead. It's the same without one, so turning it on moves nothing.
+pub const LATE: u64 = 240
+const PI2: f64 = 3.141592653589793
+
+/// A strip that changes nothing.
+pub fn flat_strip() -> Vec<f64> { let o: Vec<f64> = Vec.filled<f64>(STRIP, 0.0f64); o[0] = 1.0; o[2] = 1.0; o }
+/// Whether a desk with these numbers leaves every sound as it is.
+pub fn is_flat(desk: [f64]) -> bool {
+    let flat = flat_strip()
+    for s in 0..desk.len / STRIP {
+        let a = s * STRIP
+        if desk[a] != flat[0] || desk[a + 1] != 0.0 || desk[a + 2] != 1.0 || desk[a + EQ] != 0.0 || desk[a + GATE] != 0.0 || desk[a + HISS] != 0.0 || desk[a + PRESS] != 0.0 || desk[a + LIMIT] != 0.0 { return false }
+    }
+    true
+}
+
+fn power_of(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+fn level_of(x: f64) -> f64 { if x <= 1.0e-9 { -180.0 } else { 20.0 * std.f64.log10(x) } }
+/// How much of the old value is left after one sample, for something that takes `ms` milliseconds.
+fn keeps(ms: f64, rate: f64) -> f64 { if ms <= 0.0 { 0.0 } else { std.f64.exp(-1000.0 / (ms * rate)) } }
+/// Both sides of a balance: the middle leaves both as they are.
+pub fn sides_of(pan: f64) -> (f64, f64) { (if pan > 0.0 { std.f64.cos(pan * PI2 / 2.0) } else { 1.0 }, if pan < 0.0 { std.f64.cos(-pan * PI2 / 2.0) } else { 1.0 }) }
+
+// ---- filters
+
+/// One filter with what it remembers of both sides, as a state variable filter (Andrew Simper's), which stays calm when it's turned while sound runs through.
+/// `slot` says which part of which band it is.
+@derive(Copy)
+struct Filter { slot: u64, single: bool, high: bool, g: f64, k: f64, a1: f64, a2: f64, a3: f64, m0: f64, m1: f64, m2: f64, l1: f64, l2: f64, r1: f64, r2: f64 }
+
+fn tangent(hz: f64, rate: f64) -> f64 { let x = PI2 * std.num.min(std.num.max(hz, 5.0), rate * 0.49) / rate; std.f64.sin(x) / std.f64.cos(x) }
+fn filter(slot: u64, g: f64, k: f64, m0: f64, m1: f64, m2: f64) -> Filter {
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    Filter { slot, single: false, high: false, g, k, a1, a2: g * a1, a3: g * g * a1, m0, m1, m2, l1: 0.0, l2: 0.0, r1: 0.0, r2: 0.0 }
+}
+/// The gentle one, 6 dB an octave.
+fn single(slot: u64, g: f64, high: bool) -> Filter { Filter { slot, single: true, high, g, k: 0.0, a1: g / (1.0 + g), a2: 0.0, a3: 0.0, m0: 0.0, m1: 0.0, m2: 0.0, l1: 0.0, l2: 0.0, r1: 0.0, r2: 0.0 } }
+fn high_pass(slot: u64, g: f64, q: f64) -> Filter { filter(slot, g, 1.0 / q, 1.0, -1.0 / q, -1.0) }
+fn low_pass(slot: u64, g: f64, q: f64) -> Filter { filter(slot, g, 1.0 / q, 0.0, 0.0, 1.0) }
+
+const BUTTER: f64 = 0.7071067811865476
+/// Adds the filters of one band. The kinds are 1 bell, 2 low shelf, 3 high shelf, 4 notch, 5 high pass and 6 low pass, and 0 is off.
+fn band(mut o: Vec<Filter>, slot: u64, kind: f64, hz: f64, db: f64, q: f64, slope: f64, rate: f64) {
+    if kind == 0.0 || kind <= 3.0 && db == 0.0 { return }
+    let g = tangent(hz, rate)
+    let a = std.f64.pow(10.0, db / 40.0)
+    let r = std.f64.sqrt(a)
+    let w = std.num.max(q, 0.05)
+    if kind == 1.0 { let k = 1.0 / (w * a); o.push(filter(slot, g, k, 1.0, k * (a * a - 1.0), 0.0)); return }
+    if kind == 2.0 { let k = 1.0 / BUTTER; o.push(filter(slot, g / r, k, 1.0, k * (a - 1.0), a * a - 1.0)); return }
+    if kind == 3.0 { let k = 1.0 / BUTTER; o.push(filter(slot, g * r, k, a * a, k * (1.0 - a) * a, 1.0 - a * a)); return }
+    if kind == 4.0 { let k = 1.0 / w; o.push(filter(slot, g, k, 1.0, -k, 0.0)); return }
+    let high = kind == 5.0
+    if slope < 9.0 { o.push(single(slot, g, high)); return }
+    if slope < 15.0 { o.push(if high { high_pass(slot, g, BUTTER) } else { low_pass(slot, g, BUTTER) }); return }
+    if slope < 21.0 { o.push(single(slot, g, high)); o.push(if high { high_pass(slot + 1, g, 1.0) } else { low_pass(slot + 1, g, 1.0) }); return }
+    for i in 0..2u64 { let y = if i == 0 { 0.541196100146197 } else { 1.306562964876377 }; o.push(if high { high_pass(slot + i, g, y) } else { low_pass(slot + i, g, y) }) }
+}
+/// The filters of an equaliser, from its 31 numbers.
+fn bands(n: [f64], rate: f64) -> Vec<Filter> {
+    let o: Vec<Filter> = []
+    if n[0] == 0.0 { return o }
+    for i in 0..6u64 { let a = 1 + i * 5; band(mut o, i * 2, n[a], n[a + 1], n[a + 2], n[a + 3], n[a + 4], rate) }
+    o
+}
+fn Filter.run(mut f: Filter, mut x: [f64]) {
+    let n = x.len / 2
+    let (l1, l2, r1, r2) = (f.l1, f.l2, f.r1, f.r2)
+    if f.single {
+        for i in 0..n {
+            let (l, r) = (x[i * 2], x[i * 2 + 1])
+            let (v, w) = ((l - l1) * f.a1, (r - r1) * f.a1)
+            let (p, q) = (v + l1, w + r1)
+            l1 = p + v
+            r1 = q + w
+            x[i * 2] = if f.high { l - p } else { p }
+            x[i * 2 + 1] = if f.high { r - q } else { q }
+        }
+    } else {
+        for i in 0..n {
+            let (l, r) = (x[i * 2], x[i * 2 + 1])
+            let (p3, q3) = (l - l2, r - r2)
+            let (p1, q1) = (f.a1 * l1 + f.a2 * p3, f.a1 * r1 + f.a2 * q3)
+            let (p2, q2) = (l2 + f.a2 * l1 + f.a3 * p3, r2 + f.a2 * r1 + f.a3 * q3)
+            l1 = 2.0 * p1 - l1
+            l2 = 2.0 * p2 - l2
+            r1 = 2.0 * q1 - r1
+            r2 = 2.0 * q2 - r2
+            x[i * 2] = f.m0 * l + f.m1 * p1 + f.m2 * p2
+            x[i * 2 + 1] = f.m0 * r + f.m1 * q1 + f.m2 * q2
+        }
+    }
+    // Numbers this small are silence, and slow a processor down.
+    f.l1 = calm(l1)
+    f.l2 = calm(l2)
+    f.r1 = calm(r1)
+    f.r2 = calm(r2)
+}
+fn calm(x: f64) -> f64 { if x < 1.0e-20 && x > -1.0e-20 { 0.0 } else { x } }
+/// How much of a tone of `hz` comes through, as a power.
+fn Filter.at(f: Filter, hz: f64, rate: f64) -> f64 {
+    let w = tangent(hz, rate) / f.g
+    if f.single { return (if f.high { w * w } else { 1.0 }) / (1.0 + w * w) }
+    let (re, im) = (f.m0 * (1.0 - w * w) + f.m2, (f.m0 * f.k + f.m1) * w)
+    (re * re + im * im) / ((1.0 - w * w) * (1.0 - w * w) + f.k * f.k * w * w)
+}
+/// The curve of an equaliser in dB at each of `at`, from the 31 numbers it has in a strip.
+pub fn curve_of(n: [f64], at: [f64], rate: f64, mut out: [f64]) {
+    let all = bands(n, rate)
+    for i in 0..std.num.min(at.len, out.len) { let p: f64 = 1.0; for f in all { p = p * f.at(at[i], rate) }; out[i] = 10.0 * std.f64.log10(std.num.max(p, 1.0e-12)) }
+}
+
+// ---- one strip
+
+/// How loud it was since somebody looked: the peak of both sides, and how far the gate, the de-esser and the compressor turned it down, in dB.
+@derive(Copy)
+struct Seen { l: f64, r: f64, gate: f64, hiss: f64, press: f64, limit: f64 }
+fn unseen() -> Seen { Seen { l: 0.0, r: 0.0, gate: 0.0, hiss: 0.0, press: 0.0, limit: 0.0 } }
+
+struct Channel {
+    n: Vec<f64>, rate: f64, eq: Vec<Filter>, left: f64, right: f64,
+    /// The gate: how loud it is, how long it stays open still, and how far down it is in dB.
+    near: f64, hold: f64, shut: f64,
+    /// The de-esser: what it listens to, what it turns down, and how far.
+    ear: Filter, hiss: Filter, less: f64,
+    /// The compressor: how far down.
+    down: f64,
+    seen: Seen
+}
+
+fn Channel.new(n: [f64], rate: f64) -> Channel {
+    let (l, r) = sides_of(n[1])
+    let g = if n[2] == 0.0 { 0.0 } else { n[0] }
+    let t = tangent(if n[HISS] == 0.0 { 6000.0 } else { n[HISS + 1] }, rate)
+    Channel { n: n.to_vec(), rate, eq: bands(n[EQ..EQ + 31], rate), left: g * l, right: g * r, near: 0.0, hold: 0.0, shut: 0.0, ear: high_pass(90, t, BUTTER), hiss: single(91, t, true), less: 0.0, down: 0.0, seen: unseen() }
+}
+/// The same strip with other settings, which goes on from what this one remembers.
+fn Channel.turned(s: Channel, n: [f64]) -> Channel {
+    let o = Channel.new(n, s.rate)
+    for f in mut o.eq { for g in s.eq { if g.slot == f.slot && g.single == f.single { f.l1 = g.l1; f.l2 = g.l2; f.r1 = g.r1; f.r2 = g.r2 } } }
+    o.near = s.near
+    o.hold = s.hold
+    o.shut = if n[GATE] == 0.0 { 0.0 } else { s.shut }
+    o.ear.l1 = s.ear.l1; o.ear.l2 = s.ear.l2; o.ear.r1 = s.ear.r1; o.ear.r2 = s.ear.r2
+    o.hiss.l1 = s.hiss.l1; o.hiss.r1 = s.hiss.r1
+    o.less = if n[HISS] == 0.0 { 0.0 } else { s.less }
+    o.down = if n[PRESS] == 0.0 { 0.0 } else { s.down }
+    o.seen = s.seen
+    o
+}
+
+/// Runs both sides, left and right in turn, through everything up to the fader.
+fn Channel.run(mut s: Channel, mut x: [f64]) {
+    let n = x.len / 2
+    if s.n[GATE] != 0.0 { s.gate(mut x) }
+    if s.n[HISS] != 0.0 { s.soften(mut x) }
+    if s.n[PRESS] != 0.0 { s.press(mut x) }
+    for f in mut s.eq { f.run(mut x) }
+    let (l, r) = (s.left, s.right)
+    let (a, b) = (s.seen.l, s.seen.r)
+    for i in 0..n {
+        let (p, q) = (x[i * 2] * l, x[i * 2 + 1] * r)
+        x[i * 2] = p
+        x[i * 2 + 1] = q
+        a = std.num.max(a, std.f64.abs(p))
+        b = std.num.max(b, std.f64.abs(q))
+    }
+    s.seen.l = a
+    s.seen.r = b
+}
+/// Shuts when nobody's near: `range` dB down once it has been under the threshold for as long as it holds.
+fn Channel.gate(mut s: Channel, mut x: [f64]) {
+    let (open, close) = (power_of(s.n[GATE + 1]), power_of(s.n[GATE + 1] - 3.0))
+    let (range, up, wait, back) = (-s.n[GATE + 2], keeps(s.n[GATE + 3], s.rate), s.n[GATE + 4] / 1000.0 * s.rate, keeps(s.n[GATE + 5], s.rate))
+    let fall = keeps(10.0, s.rate)
+    let (near, hold, shut) = (s.near, s.hold, s.shut)
+    let gain = power_of(shut)
+    for i in 0..x.len / 2 {
+        near = std.num.max(std.num.max(std.f64.abs(x[i * 2]), std.f64.abs(x[i * 2 + 1])), near * fall)
+        if near >= open { hold = wait + 1.0 } else if hold > 0.0 && near < close { hold -= 1.0 }
+        let to = if hold > 0.0 { 0.0 } else { range }
+        if shut != to {
+            shut = to + (shut - to) * (if to > shut { up } else { back })
+            if std.f64.abs(shut - to) < 0.001 { shut = to }
+            gain = power_of(shut)
+        }
+        x[i * 2] = x[i * 2] * gain
+        x[i * 2 + 1] = x[i * 2 + 1] * gain
+        s.seen.gate = std.num.min(s.seen.gate, shut)
+    }
+    s.near = calm(near)
+    s.hold = hold
+    s.shut = shut
+}
+/// Turns down only what's above its frequency, and only while that is loud.
+fn Channel.soften(mut s: Channel, mut x: [f64]) {
+    let (limit, range) = (s.n[HISS + 2], -s.n[HISS + 3])
+    let (quick, slow) = (keeps(1.0, s.rate), keeps(60.0, s.rate))
+    let less = s.less
+    let one: [f64; 2] = [0.0, 0.0]
+    let two: [f64; 2] = [0.0, 0.0]
+    for i in 0..x.len / 2 {
+        one[0] = x[i * 2]; one[1] = x[i * 2 + 1]
+        two[0] = one[0]; two[1] = one[1]
+        s.ear.run(mut one)
+        s.hiss.run(mut two)
+        let over = level_of(std.num.max(std.f64.abs(one[0]), std.f64.abs(one[1]))) - limit
+        let to = if over > 0.0 { std.num.max(-0.75 * over, range) } else { 0.0 }
+        less = to + (less - to) * (if to < less { quick } else { slow })
+        let k = 1.0 - power_of(less)
+        x[i * 2] = x[i * 2] - k * two[0]
+        x[i * 2 + 1] = x[i * 2 + 1] - k * two[1]
+        s.seen.hiss = std.num.min(s.seen.hiss, less)
+    }
+    s.less = calm(less)
+}
+fn Channel.press(mut s: Channel, mut x: [f64]) {
+    let (limit, slope, knee) = (s.n[PRESS + 1], 1.0 / std.num.max(s.n[PRESS + 2], 1.0) - 1.0, s.n[PRESS + 3])
+    let (quick, slow, more) = (keeps(s.n[PRESS + 4], s.rate), keeps(s.n[PRESS + 5], s.rate), s.n[PRESS + 6])
+    let down = s.down
+    for i in 0..x.len / 2 {
+        let over = level_of(std.num.max(std.f64.abs(x[i * 2]), std.f64.abs(x[i * 2 + 1]))) - limit
+        let to = if 2.0 * over <= -knee { 0.0 } else if 2.0 * over < knee { slope * (over + knee / 2.0) * (over + knee / 2.0) / (2.0 * knee) } else { slope * over }
+        down = to + (down - to) * (if to < down { quick } else { slow })
+        let g = power_of(down + more)
+        x[i * 2] = x[i * 2] * g
+        x[i * 2 + 1] = x[i * 2 + 1] * g
+        s.seen.press = std.num.min(s.seen.press, down)
+    }
+    s.down = calm(down)
+}
+
+// ---- peaks between the samples, and the limiter
+
+/// How many samples ahead a peak between two of them can be told, and how long the limiter's gain takes to get there.
+const AHEAD: u64 = 16
+const RAMP: u64 = LATE - AHEAD
+const SPAN: u64 = 32
+/// The window of Kaiser with a shape of 5 lets everything up to 21 kHz through.
+fn bessel(x: f64) -> f64 { let (sum, one) = (1.0f64, 1.0f64); for k in 1..25u64 { one = one * (x / 2.0 / k.to_f64()) * (x / 2.0 / k.to_f64()); sum += one }; sum }
+/// Three points between every two samples, each from the 32 around it.
+fn midpoints() -> Vec<f64> {
+    let o: Vec<f64> = []
+    for p in 1..4u64 {
+        let all: f64 = 0.0
+        let from = o.len()
+        for i in 0..SPAN {
+            let t = i.to_f64() - 15.0 - p.to_f64() / 4.0
+            let v = std.f64.sin(PI2 * t) / (PI2 * t) * bessel(5.0 * std.f64.sqrt(std.num.max(1.0 - t * t / 256.0, 0.0)))
+            all += v
+            o.push(v)
+        }
+        for i in from..o.len() { o[i] = o[i] / all }
+    }
+    o
+}
+/// Remembers the last samples of both sides, and tells how high the sound goes between them.
+struct Peaks { points: Vec<f64>, l: Vec<f64>, r: Vec<f64>, at: u64, quiet: u64 }
+fn Peaks.new() -> Peaks { Peaks { points: midpoints(), l: Vec.filled<f64>(SPAN * 2, 0.0f64), r: Vec.filled<f64>(SPAN * 2, 0.0f64), at: 0, quiet: SPAN } }
+/// Takes the next sample, and gives the peak from the one 16 samples ago up to the one after it. Only peaks over `least` matter: nothing between samples
+/// gets three times as high as they are, so quiet stretches are passed over.
+fn Peaks.next(mut p: Peaks, l: f64, r: f64, least: f64) -> f64 {
+    // Everything is there twice, so the last 32 always lie in a row.
+    p.l[p.at] = l
+    p.l[p.at + SPAN] = l
+    p.r[p.at] = r
+    p.r[p.at + SPAN] = r
+    p.at = (p.at + 1) % SPAN
+    p.quiet = if 3.0 * std.num.max(std.f64.abs(l), std.f64.abs(r)) > least { 0 } else { std.num.min(p.quiet + 1, SPAN) }
+    let most = std.num.max(std.f64.abs(p.l[p.at + 15]), std.f64.abs(p.r[p.at + 15]))
+    if p.quiet >= SPAN { return most }
+    let (a, b, c) = (p.l.view_of()[p.at..p.at + SPAN], p.r.view_of()[p.at..p.at + SPAN], p.points.view_of())
+    for k in 0..3u64 {
+        let (x, y) = (0.0f64, 0.0f64)
+        let w = c[k * SPAN..(k + 1) * SPAN]
+        for i in 0..SPAN { x += a[i] * w[i]; y += b[i] * w[i] }
+        most = std.num.max(most, std.num.max(std.f64.abs(x), std.f64.abs(y)))
+    }
+    most
+}
+
+/// Keeps every peak under the ceiling. It sees them `LATE` samples ahead and is down in time, on a straight way, so nothing is cut off.
+struct Limiter {
+    on: bool, top: f64, back: f64, peaks: Peaks,
+    /// The sound on its way out.
+    l: Vec<f64>, r: Vec<f64>, at: u64,
+    /// The least gain of the last stretch: values that can still become it, and when they came.
+    low: Vec<f64>, when: Vec<u64>, head: u64, tail: u64, time: u64,
+    gain: f64, ramp: Vec<f64>, ramp_at: u64, sum: f64, seen: f64
+}
+fn Limiter.new(n: [f64], rate: f64) -> Limiter {
+    let o = Limiter { on: false, top: 1.0, back: 0.0, peaks: Peaks.new(), l: Vec.filled<f64>(LATE, 0.0f64), r: Vec.filled<f64>(LATE, 0.0f64), at: 0, low: Vec.filled<f64>(RAMP + 2, 1.0f64), when: Vec.filled<u64>(RAMP + 2, 0u64), head: 0, tail: 0, time: 0, gain: 1.0, ramp: Vec.filled<f64>(RAMP, 1.0f64), ramp_at: 0, sum: RAMP.to_f64(), seen: 0.0 }
+    o.set(n, rate)
+    o
+}
+fn Limiter.set(mut m: Limiter, n: [f64], rate: f64) { m.on = n[LIMIT] != 0.0; m.top = power_of(n[LIMIT + 1]); m.back = keeps(n[LIMIT + 2], rate) }
+fn Limiter.run(mut m: Limiter, mut x: [f64]) {
+    let room = RAMP + 2
+    for i in 0..x.len / 2 {
+        let (l, r) = (x[i * 2], x[i * 2 + 1])
+        let (a, b) = (m.l[m.at], m.r[m.at])
+        m.l[m.at] = l
+        m.r[m.at] = r
+        m.at = if m.at + 1 == LATE { 0 } else { m.at + 1 }
+        let peak = m.peaks.next(l, r, if m.on { m.top } else { 1.0e9 })
+        let need = if m.on && peak > m.top { m.top / peak } else { 1.0 }
+        while m.tail > m.head && m.low[(m.tail - 1) % room] >= need { m.tail -= 1 }
+        m.low[m.tail % room] = need
+        m.when[m.tail % room] = m.time
+        m.tail += 1
+        if m.when[m.head % room] + RAMP < m.time { m.head += 1 }
+        m.time += 1
+        let to = m.low[m.head % room]
+        m.gain = if to < m.gain { to } else { to + (m.gain - to) * m.back }
+        if to == 1.0 && m.gain > 0.9999999 { m.gain = 1.0 }
+        m.sum += m.gain - m.ramp[m.ramp_at]
+        m.ramp[m.ramp_at] = m.gain
+        m.ramp_at += 1
+        if m.ramp_at == RAMP { m.ramp_at = 0; let s: f64 = 0.0; for v in m.ramp { s += v }; m.sum = s }
+        if m.sum >= RAMP.to_f64() { x[i * 2] = a; x[i * 2 + 1] = b; continue }
+        let g = m.sum / RAMP.to_f64()
+        x[i * 2] = a * g
+        x[i * 2 + 1] = b * g
+        m.seen = std.num.min(m.seen, level_of(g))
+    }
+}
+
+// ---- loudness
+
+/// Loudness as ITU-R BS.1770 and EBU R 128 have it: `now` over 400 ms, `short` over 3 s, `whole` over everything that isn't quiet, how far apart soft and loud
+/// parts are, and the highest peak between samples. -70 stands for silence.
+pub struct Loud { rate: f64, shelf: Filter, cut: Filter, sum: f64, count: u64, last: Vec<f64>, at: u64, steps: u64, many: Vec<f64>, power: Vec<f64>, short_many: Vec<f64>, short_power: Vec<f64>, peaks: Peaks, pub peak: f64, pub now: f64, pub short: f64, pub most: f64 }
+const BINS: u64 = 900
+fn loudness(power: f64) -> f64 { if power <= 1.0e-10 { -70.0 } else { std.num.max(-0.691 + 10.0 * std.f64.log10(power), -70.0) } }
+fn bin_of(l: f64) -> u64 { std.num.clamp((l + 70.0) * 10.0, 0.0, BINS.to_f64() - 1.0).to_u64() }
+pub fn Loud.new(rate: f64) -> Loud {
+    // The two filters of the standard, from the analogue numbers behind its table for 48 kHz.
+    let vh = std.f64.pow(10.0, 3.999843853973347 / 20.0)
+    let vb = std.f64.pow(vh, 0.4996667741545416)
+    let k = 1.0 / 0.7071752369554196
+    let shelf = filter(80, tangent(1681.974450955533, rate), k, vh, k * (vb - vh), 1.0 - vh)
+    let cut = high_pass(81, tangent(38.13547087602444, rate), 0.5003270373238773)
+    let none = Vec.filled<f64>(BINS, 0.0f64)
+    Loud { rate, shelf, cut, sum: 0.0, count: 0, last: Vec.filled<f64>(30, 0.0f64), at: 0, steps: 0, many: none.clone(), power: none.clone(), short_many: none.clone(), short_power: move none, peaks: Peaks.new(), peak: 0.0, now: -70.0, short: -70.0, most: -70.0 }
+}
+/// Listens to both sides, left and right in turn.
+pub fn Loud.add(mut m: Loud, x: [f64]) {
+    let step = (m.rate / 10.0 + 0.5).to_u64()
+    let w = x.to_vec()
+    for i in 0..x.len / 2 { m.peak = std.num.max(m.peak, m.peaks.next(x[i * 2], x[i * 2 + 1], m.peak)) }
+    m.shelf.run(mut w.items.slice_mut(0, x.len))
+    m.cut.run(mut w.items.slice_mut(0, x.len))
+    for i in 0..x.len / 2 {
+        m.sum += w[i * 2] * w[i * 2] + w[i * 2 + 1] * w[i * 2 + 1]
+        m.count += 1
+        if m.count == step { m.step(m.sum / step.to_f64()); m.sum = 0.0; m.count = 0 }
+    }
+}
+fn Loud.step(mut m: Loud, power: f64) {
+    m.last[m.at] = power
+    m.at = (m.at + 1) % 30
+    m.steps += 1
+    let (four, all) = (0.0f64, 0.0f64)
+    for i in 0..30u64 { let p = m.last[(m.at + 29 - i) % 30]; if i < 4 { four += p }; all += p }
+    m.now = loudness(four / 4.0)
+    m.short = loudness(all / 30.0)
+    m.most = std.num.max(m.most, m.now)
+    if m.steps >= 4 && m.now > -70.0 { let b = bin_of(m.now); m.many[b] = m.many[b] + 1.0; m.power[b] = m.power[b] + four / 4.0 }
+    if m.steps >= 30 && m.short > -70.0 { let b = bin_of(m.short); m.short_many[b] = m.short_many[b] + 1.0; m.short_power[b] = m.short_power[b] + all / 30.0 }
+}
+fn mean_over(many: Vec<f64>, power: Vec<f64>, from: u64) -> f64 { let (n, p) = (0.0f64, 0.0f64); for i in from..BINS { n += many[i]; p += power[i] }; if n == 0.0 { 0.0 } else { p / n } }
+/// Everything so far. What's 10 below the rest doesn't count.
+pub fn Loud.whole(m: Loud) -> f64 { let first = mean_over(m.many, m.power, 0); if first == 0.0 { return -70.0 }; loudness(mean_over(m.many, m.power, bin_of(loudness(first) - 10.0))) }
+pub fn Loud.range(m: Loud) -> f64 {
+    let first = mean_over(m.short_many, m.short_power, 0)
+    if first == 0.0 { return 0.0 }
+    let from = bin_of(loudness(first) - 20.0)
+    let all: f64 = 0.0
+    for i in from..BINS { all += m.short_many[i] }
+    let (lo, hi, n) = (from, from, 0.0f64)
+    let low = false
+    for i in from..BINS { n += m.short_many[i]; if !low && n >= all * 0.1 { lo = i; low = true }; if n >= all * 0.95 { hi = i; break } }
+    (hi - lo).to_f64() / 10.0
+}
+
+// ---- the whole desk
+
+/// How many samples a change of settings takes, so it can't click.
+const TURN: u64 = 1024
+/// How many samples go through in one go.
+const ROOM: u64 = 512
+
+/// A strip that can be turned while sound runs through it: for a moment the old and the new settings run side by side.
+struct Turning { now: Channel, next: Vec<Channel>, at: u64, wanted: Vec<f64> }
+fn Turning.new(n: [f64], rate: f64) -> Turning { Turning { now: Channel.new(n, rate), next: [], at: 0, wanted: [] } }
+fn same(a: [f64], b: [f64]) -> bool { if a.len != b.len { return false }; for i in 0..a.len { if a[i] != b[i] { return false } }; true }
+fn Turning.set(mut t: Turning, n: [f64], at_once: bool) {
+    if at_once { t.now = t.now.turned(n); t.next.clear(); t.wanted.clear(); return }
+    if t.next.len() > 0 { t.wanted = n.to_vec(); return }
+    if !same(t.now.n.view_of(), n) { t.next.push(t.now.turned(n)); t.at = 0 }
+}
+fn Turning.run(mut t: Turning, mut x: [f64], mut spare: Vec<f64>) {
+    let n = x.len / 2
+    let done: u64 = 0
+    while done < n {
+        if t.next.len() == 0 { t.now.run(mut x[done * 2..n * 2]); return }
+        let m = std.num.min(n - done, TURN - t.at)
+        for i in 0..m * 2 { spare[i] = x[done * 2 + i] }
+        t.now.run(mut spare.items.slice_mut(0, m * 2))
+        t.next[0].run(mut x[done * 2..(done + m) * 2])
+        for i in 0..m {
+            let k = (t.at + i + 1).to_f64() / TURN.to_f64()
+            for c in 0..2u64 { let j = (done + i) * 2 + c; x[j] = spare[i * 2 + c] + (x[j] - spare[i * 2 + c]) * k }
+        }
+        t.at += m
+        done += m
+        if t.at == TURN {
+            let s = t.next.pop() catch { _ => return }
+            t.now = move s
+            if t.wanted.len() > 0 { let w = std.mem.take(mut t.wanted); if !same(t.now.n.view_of(), w.view_of()) { t.next.push(t.now.turned(w.view_of())); t.at = 0 } }
+        }
+    }
+}
+
+pub struct Board { rate: f64, strips: Vec<Turning>, main: Turning, limiter: Limiter, pub loud: Loud, listens: bool, tap: u64, tapped: Vec<f32>, work: Vec<f64>, spare: Vec<f64> }
+/// `listens` measures the loudness of the main output too.
+pub fn Board.new(desk: [f64], rate: f64, listens: bool) -> Board {
+    let n = desk.len / STRIP - 1
+    let last: view [f64] = desk[n * STRIP..(n + 1) * STRIP]
+    Board { rate, strips: [Turning.new(desk[i * STRIP..(i + 1) * STRIP], rate) for i in 0..n], main: Turning.new(last, rate), limiter: Limiter.new(last, rate), loud: Loud.new(rate), listens, tap: n + 1, tapped: [], work: Vec.filled<f64>(ROOM * 2, 0.0f64), spare: Vec.filled<f64>(TURN * 2, 0.0f64) }
+}
+/// How many tracks it has.
+pub fn Board.many(m: Board) -> u64 { m.strips.len() }
+/// Other settings for the same tracks. They come in within 21 ms, unless it's told to do it at once.
+pub fn Board.set(mut m: Board, desk: [f64], at_once: bool) {
+    if desk.len != (m.strips.len() + 1) * STRIP { return }
+    for i in 0..m.strips.len() { m.strips[i].set(desk[i * STRIP..(i + 1) * STRIP], at_once) }
+    let last: view [f64] = desk[m.strips.len() * STRIP..desk.len]
+    m.main.set(last, at_once)
+    // The limiter's gain already moves on a slope, so other numbers can't make it jump.
+    m.limiter.set(last, m.rate)
+}
+/// Runs track `i`, both sides in turn, through its strip.
+pub fn Board.strip(mut m: Board, i: u64, mut x: [f32]) { run_f32(mut m.strips[i], mut x, mut m.work, mut m.spare); if m.tap == i { for v in x { m.tapped.push(v) } } }
+fn run_f32(mut t: Turning, mut x: [f32], mut work: Vec<f64>, mut spare: Vec<f64>) {
+    let done: u64 = 0
+    while done < x.len {
+        let n = std.num.min(x.len - done, ROOM * 2)
+        for i in 0..n { work[i] = x[done + i].to_f64() }
+        t.run(mut work.items.slice_mut(0, n), mut spare)
+        for i in 0..n { x[done + i] = work[i].to_f32() }
+        done += n
+    }
+}
+/// Runs the sum of all tracks through the main strip. It comes out `LATE` samples later.
+pub fn Board.finish(mut m: Board, mut x: [f32]) {
+    let done: u64 = 0
+    while done < x.len {
+        let n = std.num.min(x.len - done, ROOM * 2)
+        for i in 0..n { m.work[i] = x[done + i].to_f64() }
+        m.main.run(mut m.work.items.slice_mut(0, n), mut m.spare)
+        m.limiter.run(mut m.work.items.slice_mut(0, n))
+        if m.listens { m.loud.add(m.work.view_of()[0..n]) }
+        for i in 0..n { x[done + i] = m.work[i].to_f32() }
+        done += n
+    }
+    if m.tap == m.strips.len() { for v in x { m.tapped.push(v) } }
+}
+/// Copies what one strip gives, the main one being the last, or nothing with a number beyond that.
+pub fn Board.listen_to(mut m: Board, i: u64) { m.tap = i; m.tapped.clear() }
+pub fn Board.heard(mut m: Board) -> Vec<f32> { std.mem.take(mut m.tapped) }
+/// Six numbers for every strip since the last look: the peaks left and right, and how many dB the gate, the de-esser, the compressor and the limiter took.
+pub fn Board.looks(mut m: Board) -> Vec<f64> {
+    let o: Vec<f64> = []
+    for i in 0..m.strips.len() + 1 {
+        let main = i == m.strips.len()
+        let s = if main { m.main.look() } else { m.strips[i].look() }
+        for v in [s.l, s.r, s.gate, s.hiss, s.press, if main { m.limiter.seen } else { 0.0 }] { o.push(v) }
+    }
+    m.limiter.seen = 0.0
+    o
+}
+fn Turning.look(mut t: Turning) -> Seen {
+    let s = t.now.seen
+    t.now.seen = unseen()
+    if t.next.len() > 0 { let q = t.next[0].seen; t.next[0].seen = unseen(); s = Seen { l: std.num.max(s.l, q.l), r: std.num.max(s.r, q.r), gate: std.num.min(s.gate, q.gate), hiss: std.num.min(s.hiss, q.hiss), press: std.num.min(s.press, q.press), limit: 0.0 } }
+    s
+}
+/// Begins to measure the loudness anew.
+pub fn Board.afresh(mut m: Board) { m.loud = Loud.new(m.rate) }
+/// How many samples before a moment the desk has to start for that moment to sound as if it had run from the beginning.
+pub fn run_in(desk: [f64], rate: f64) -> u64 {
+    let ms: f64 = 250.0
+    for s in 0..desk.len / STRIP {
+        let a = s * STRIP
+        if desk[a + GATE] != 0.0 { ms = std.num.max(ms, desk[a + GATE + 4] + 8.0 * std.num.max(desk[a + GATE + 5], desk[a + GATE + 3]) + 100.0) }
+        if desk[a + HISS] != 0.0 { ms = std.num.max(ms, 500.0) }
+        if desk[a + PRESS] != 0.0 { ms = std.num.max(ms, 8.0 * std.num.max(desk[a + PRESS + 5], desk[a + PRESS + 4])) }
+        if desk[a + LIMIT] != 0.0 { ms = std.num.max(ms, 8.0 * desk[a + LIMIT + 2]) }
+    }
+    (std.num.min(ms, 8000.0) / 1000.0 * rate).to_u64()
+}

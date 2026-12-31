@@ -1,6 +1,6 @@
 // Opens a video and keeps it: brings the files to the workers and the core, saves after every change, and tells the page what it needs to draw.
 import { Context, Effect, Fiber, Layer, PubSub, Stream } from "effect"
-import { type Answer, Core, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
+import { type Answer, Core, type Facts as FileFacts, type Happened, type Step, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
@@ -48,6 +48,8 @@ interface Shape {
   readonly open: (id: string) => Effect.Effect<Opened, Problem>
   readonly close: Effect.Effect<void>
   readonly add: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
+  /** Takes in a recording without putting it anywhere: its name in the timeline, and the step that says what the file is. */
+  readonly keep: (f: File) => Effect.Effect<{ readonly src: string; readonly known: Step } | undefined, Problem>
   /** The files that are missing, shown again. */
   readonly found: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
   readonly allow: Effect.Effect<void, Problem>
@@ -281,6 +283,21 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const back = Effect.fnUntraced(function* (o: Open, name: string, file: MediaFile) { const f = yield* bring(name, file); o.desk.facts.set(name, f); o.desk.missing.delete(name); o.smalls.forget(name); if (f.kind === "sound" || f.sound) yield* Effect.forkDetach(listen(o, name, o.project.files[name]!.ref)); yield* Effect.forkDetach(lighten(o, name, o.project.files[name]!.ref, f)) })
     const after = (o: Open) => { o.asks = o.asks.filter((r) => [...o.desk.missing].some((n) => o.project.files[n]?.ref.sum === r.sum)); o.desk.again(); o.desk.tell("files") }
 
+    /** Makes a chosen file one of the video's. */
+    const takeIn = Effect.fnUntraced(function* (o: Open, c: Chosen) {
+      const d = o.desk
+      // The same file twice is one file, used twice.
+      const ref = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? footage.srcOf?.(ref) ?? free(chosenName(c), (n) => n in o.project.files)
+      const found = same ? undefined : yield* footage.find(ref)
+      const f = same?.[1].facts ?? (yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c)).pipe(Effect.tapError(() => footage.remove(ref).pipe(Effect.ignore))))
+      d.facts.set(name, f); d.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }
+      return { ref, same, name, f }
+    })
+    const keep: Shape["keep"] = Effect.fn("Studio.keep")(function* (file) {
+      const o = open; if (!o) return undefined
+      const { ref, same, name } = yield* takeIn(o, footage.keep ? yield* footage.keep(file) : { file }); if (!same) yield* Effect.forkDetach(listen(o, name, ref))
+      return { src: name, known: step.footage(name, ref) }
+    })
     const add: Shape["add"] = Effect.fn("Studio.add")(function* (files) {
       const o = open; if (!o) return; const d = o.desk
       for (const c of files) {
@@ -292,11 +309,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
           if (!d.edit([step.set("words", { ...d.view.doc.words, [talk]: name })], { sel: null })) return yield* problem(`${cname} isn't a transcript Scar can read`, `${d.refused} It needs words with their times: JSON from Whisper or ElevenLabs, SRT or VTT.`)
           o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }; d.tell("open"); continue
         }
-        // The same file twice is one file, used twice.
-        const ref = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? footage.srcOf?.(ref) ?? free(cname, (n) => n in o.project.files)
-        const found = same ? undefined : yield* footage.find(ref)
-        const f = same?.[1].facts ?? (yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c)).pipe(Effect.tapError(() => footage.remove(ref).pipe(Effect.ignore))))
-        d.facts.set(name, f); d.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }
+        const { ref, same, name, f } = yield* takeIn(o, c)
         const here = d.time, over = pieceAt(d.view, here), known = step.footage(name, ref)
         const ok = f.kind === "sound" ? d.edit([d.view.music ? step.set(`${d.view.music.address}.src`, name) : step.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }), known], { sel: { kind: "music" } })
           : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }), known])
@@ -315,7 +328,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     }
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
-      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, open: openIt, order,
+      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, keep, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
       close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
       found: Effect.fn("Studio.found")(function* (files) {
