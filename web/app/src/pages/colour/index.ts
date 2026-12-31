@@ -23,7 +23,7 @@ const tabs = (names: ReadonlyArray<string>, state: { at: number }, fill: (i: num
 const beside = { at: 0 }, tool = { at: 0 }, seen = { scopes: true }, galleries = new WeakMap<Grader, Gallery>()
 const galleryOf = (g: Grader) => { let x = galleries.get(g); if (!x) galleries.set(g, x = new Gallery(g)); return x }
 
-const left: Fill = (room, node) => { const g = graderOf(room), t = tabs(["Stills", "Looks"], beside, (i) => (n) => i ? looks(g, n) : stills(g, galleryOf(g), n)); node.classList.add("grading"); node.append(t.el); t.show(beside.at); return t.off }
+const left: Fill = (room, node) => { node.classList.add("gallery"); const g = graderOf(room), t = tabs(["Stills", "Looks"], beside, (i) => (n) => i ? looks(g, n) : stills(g, galleryOf(g), n)); node.classList.add("grading"); node.append(t.el); t.show(beside.at); return t.off }
 const side: Fill = (room, node) => { node.classList.add("grading"); return nodes(graderOf(room), node) }
 
 /** Resolve's keys of its Color page. */
