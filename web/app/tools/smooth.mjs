@@ -27,7 +27,7 @@ try {
   // A finger on the timeline: new pictures a second, and how evenly the page itself keeps up.
   await t.evaluate((x) => { window.scar({ seek: x }) }, long / 2); await t.waitForTimeout(1500); await tell("drawn")
   await t.evaluate(() => { const v = window.gaps = []; let l = performance.now(); const f = (n) => { v.push(n - l); l = n; if (window.gaps === v) requestAnimationFrame(f) }; requestAnimationFrame(f) })
-  const x = 1058, y = 720, t0 = Date.now(); await t.mouse.move(x, y); await t.mouse.down(); for (let i = 0; Date.now() - t0 < 2500; i++) { await t.mouse.move(x - 260 * Math.sin((Date.now() - t0) / 400), y); await t.waitForTimeout(6) } const took = (Date.now() - t0) / 1000, d = await tell("drawn"); await t.mouse.up()
+  const line = await t.locator(".cutting .lanes").first().boundingBox().catch(() => null), x = 1058, y = (line?.y ?? 712) + 8, t0 = Date.now(); await t.mouse.move(x, y); await t.mouse.down(); for (let i = 0; Date.now() - t0 < 2500; i++) { await t.mouse.move(x - 260 * Math.sin((Date.now() - t0) / 400), y); await t.waitForTimeout(6) } const took = (Date.now() - t0) / 1000, d = await tell("drawn"); await t.mouse.up()
   const gaps = (await t.evaluate(() => { const v = window.gaps; window.gaps = null; return v })).slice(2).sort((a, b) => a - b)
   console.log(film.split("/").at(-1), `dragging: ${(d.pics / took).toFixed(0)} pictures a second, page frames late ${gaps.filter((g) => g > 25).length} of ${gaps.length}, worst ${gaps.at(-1)?.toFixed(0)} ms`)
 } finally { await b.close(); p.kill("SIGINT") }
