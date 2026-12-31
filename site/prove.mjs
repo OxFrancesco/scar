@@ -81,6 +81,8 @@ async function without(what, check) {
 const only = process.env.ONLY, jobs = [...Object.keys(SCREENS).filter((k) => !only || only.split(",").includes(k)).map((k) => () => use(k)),
   () => without("later.mp4", async (js) => { await js(`document.querySelector("[data-edit]").scrollIntoView()`); await wait(400); await js(`document.querySelector("[data-change]").click()`); await wait(1500);
     return js(`document.querySelector("[data-change]").ariaDisabled !== "true" && document.querySelector("[data-word]").textContent === "Out at six" && /first render/.test(document.querySelector("[data-said]").textContent)`); }),
+  () => without("space.mp4", async (js) => { const now = () => js(`[...document.querySelectorAll(".films video")].findIndex((v) => v.classList.contains("on")) + " " + document.querySelector("[data-pause]").textContent + " " + !!document.querySelector(".films .on").poster + " " + document.querySelector(".films .on").paused`);
+    await js(`document.querySelector("[data-cut]").click()`); await wait(3600); const broke = await now(); await js(`document.querySelector("[data-cut]").click()`); await wait(2200); const next = await now(); if (broke !== "1 Play true true" || next !== "2 Pause true false") console.log(broke, "|", next); return broke === "1 Play true true" && next === "2 Pause true false"; }),
   () => without(".wasm", (js) => js(`(async () => { const v = document.querySelector(".films video"), b = document.querySelector("[data-pause]"); if (v.paused || b.textContent !== "Pause") return false; b.click(); await new Promise((r) => setTimeout(r, 200)); return v.paused && b.textContent === "Play"; })()`))];
 let failed = 0;
 await Promise.all([0, 1].map(async () => { for (let job; (job = jobs.shift());) failed += await job(); }));

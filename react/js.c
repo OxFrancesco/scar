@@ -423,11 +423,10 @@ static JSValue fail_native(JSContext *ctx) { char b[513]; b[scar_why((uint8_t *)
 
 FN(js_font) { ARG_STR(p, 0); int64_t h = scar_font_open((const uint8_t *)p, strlen(p)); JS_FreeCString(ctx, p); return h < 0 ? fail_native(ctx) : JS_NewInt64(ctx, h); }
 FN(js_covers) { int64_t h; uint32_t c; JS_ToInt64(ctx, &h, argv[0]); JS_ToUint32(ctx, &c, argv[1]); return JS_NewBool(ctx, scar_covers(h, c) != 0); }
-// fontRange(font): the lightest and the boldest weight of a font that holds a range, or null.
+// fontRange(font): the lightest and the boldest weight of a font that holds a range, or 0 and 0, and the weight of its letters.
 FN(js_font_range) {
-  int64_t h; double r[2]; JS_ToInt64(ctx, &h, argv[0]); scar_font_looks(h, r, 2);
-  if (r[1] <= 0) return JS_NULL;
-  JSValue a = JS_NewArray(ctx); for (uint32_t i = 0; i < 2; i++) JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, r[i]));
+  int64_t h; double r[3]; JS_ToInt64(ctx, &h, argv[0]); scar_font_looks(h, r, 3);
+  JSValue a = JS_NewArray(ctx); for (uint32_t i = 0; i < 3; i++) JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, r[i]));
   return a;
 }
 FN(js_font_box) {

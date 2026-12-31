@@ -312,7 +312,7 @@ export const fontSize = (el) => { const up = el.parentNode?.nodeType === 1 ? fon
 
 // ---- fonts: names and files, handed to Scar before it draws
 
-export const fonts = []; // {family, path, low, high, italic}, with the weights a file stands for. 0 and 0 leave that to the file
+export const fonts = []; // {family, path, low, high, italic}, with the weights a file stands for. 0 and 0 leave that to the file, and -1 is an installed font
 const has = new Set();
 export const useFont = (family, path, weight, italic) => { family = family.replace(/^["']|["']$/g, ''); const [a, b = a] = [weight].flat(), low = Math.min(a, b), high = Math.max(a, b), k = `${family}|${path}|${low}|${high}|${italic}`; if (has.has(k)) return; has.add(k); fonts.push({family, path, low, high, italic: !!italic}); };
 const weightsOf = (w) => w === 'auto' ? [0, 0] : String(w ?? '400').trim().split(/\s+/).map(oneWeight), oneWeight = (w) => { w = String(w ?? '400').trim(); return w === 'normal' ? 400 : w === 'bold' ? 700 : +w || 400; };
@@ -348,7 +348,7 @@ export const systemFonts = (more = families) => {
     const list = /^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/.test(v) ? v.replace(/^[^,"']*?\d[\d.]*(px|em|rem|pt|%|vw|vh)\S*\s+/, '') : v;
     for (const n of [...list.split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')), 'serif', 'emoji']) {
       if (!n || seen.has(`=${n}`) || fonts.some((f) => f.family === n)) continue; seen.add(`=${n}`);
-      for (const [w, i] of n === 'emoji' ? ONE : KINDS) { const s = systemFont(n, w, i); /* A family without a bold gives its regular file again, and that one still counts as regular. */ if (s && !fonts.some((f) => f.family === n && f.path === s.file)) { useFont(n, s.file, s.variable ? [1, 1000] : w, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
+      for (const [w, i] of n === 'emoji' ? ONE : KINDS) { const s = systemFont(n, w, i); if (s) { useFont(n, s.file, -1, i && /italic|oblique/i.test(s.file)); if (s.variable) break; } }
     }
   }
 };
@@ -356,14 +356,14 @@ export const systemFonts = (more = families) => {
 const astray = (low, high, want) => { if (want >= low && want <= high) return 0; const bolder = low > want, off = bolder ? low - want : want - high; if (want >= 400 && want <= 500) return !bolder ? 1000 + off : low <= 500 ? off : 2000 + off; return bolder === want > 500 ? off : 1000 + off; };
 // The file and weight a style ends up with, for measuring text.
 const faces = new Map(), opened = (path) => { let h = faces.get(path); if (h === undefined) faces.set(path, (h = N.font(path))); return h; };
-// A sheet that names no weight leaves it to the file: its own range, or 400.
-const span = (f) => f.high ? [f.low, f.high] : (f.span ??= N.fontRange(opened(f.path)) ?? [400, 400]);
+// Which weights a font is picked for and which ones its file is set to, as `Web.font_ranged` and `Web.font_installed` in scar/flow.blood have it.
+const span = (f) => f.high > 0 ? [f.low, f.high, f.low, f.high] : (f.span ??= (([a, b, own]) => f.high < 0 ? (b ? [a, b, a, b] : [own, own, own, own]) : [400, 400, ...(b ? [a, b] : [400, 400])])(N.fontRange(opened(f.path))));
 export const faceFor = (family, weight = 400, italic = false, ch = 65) => {
   const w = oneWeight(weight), l = String(family ?? '').split(',').map((s) => s.trim().replace(/^["']|["']$/g, ''));
   for (const n of [...l, 'serif', 'emoji']) {
     if (!fonts.some((f) => f.family === n)) systemFonts(new Set([n]));
     let best = null, off = 1e9;
-    for (const f of fonts) if (f.family === n) { const [low, high] = span(f), d = astray(low, high, w) + (f.italic === italic ? 0 : 10000); if (d < off) { const h = opened(f.path); if (ch > 32 && !N.covers(h, ch)) continue; off = d; best = {h, weight: Math.min(high, Math.max(low, w))}; } }
+    for (const f of fonts) if (f.family === n) { const [low, high, least, most] = span(f), d = astray(low, high, w) + (f.italic === italic ? 0 : 10000); if (d < off) { const h = opened(f.path); if (ch > 32 && !N.covers(h, ch)) continue; off = d; best = {h, weight: Math.min(most, Math.max(least, w))}; } }
     if (best) return best;
   }
   return null;

@@ -3,6 +3,13 @@ const $ = (q, from = document) => from.querySelector(q), $$ = (q, from = documen
 const root = document.documentElement, still = matchMedia("(prefers-reduced-motion: reduce)");
 const load = (v) => { if (!v.src) { v.preload = "auto"; v.src = v.dataset.src; } };
 const play = (v) => { load(v); v.play().catch(() => {}); };
+// A browser may lose its decoder halfway, as when the graphics card starts again. The video gets a second try, and after that its still picture stays.
+for (const v of $$("video")) v.addEventListener("error", () => {
+  if (!v.src) return;
+  const at = v.currentTime, ran = !v.paused, last = v.dataset.tried; v.dataset.tried = "1";
+  if (last) { v.removeAttribute("src"); if (v.dataset.poster) v.poster = v.dataset.poster; v.load(); v.dispatchEvent(new Event("lost")); return; }
+  setTimeout(() => { if (!v.src || !v.error) return; v.load(); v.currentTime = at; if (ran) play(v); }, 900);
+});
 
 /* Players: videos load when they are near, play while they are on screen, and stay still for people who asked for less motion. */
 for (const box of $$("[data-player]")) {
@@ -132,9 +139,11 @@ const start = async () => {
   const stage = (canvas, list) => {
     const s = e.blood_alloc(e.cut_bytes(), 16) >>> 0, pen = canvas.getContext("2d", { alpha: true }); if (!s || !pen) throw new Error("no canvas");
     e.cut_new(s, still.matches ? 1 : 0);
-    const mine = { s, use() { c = pen; films = list; }, fit() {
-      const d = Math.min(devicePixelRatio || 1, 2), w = canvas.clientWidth, h = canvas.clientHeight; if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
-      pen.setTransform(d, 0, 0, d, 0, 0); e.cut_size(s, w, h);
+    let d = 1;
+    // The scale is set for every picture, because a canvas forgets it when the graphics card starts again.
+    const mine = { s, use() { c = pen; films = list; pen.setTransform(d, 0, 0, d, 0, 0); }, fit() {
+      d = Math.min(devicePixelRatio || 1, 2); const w = canvas.clientWidth, h = canvas.clientHeight; if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
+      e.cut_size(s, w, h);
     } };
     mine.fit(); return mine;
   };
@@ -145,15 +154,15 @@ const start = async () => {
 function hero(e, stage) {
   const box = $(".hero"), canvas = $("canvas", box), videos = $$(".films video", box), made = $$(".made p", box), pause = $("[data-pause]", box);
   const list = videos.map((video) => { const still = new Image(); return { video, still }; }), me = stage(canvas, list), size = (i) => e.cut_film(me.s, i, videos[i].videoWidth || videos[i].width, videos[i].videoHeight || videos[i].height, +videos[i].dataset.focus);
-  videos.forEach((v, i) => { size(i); v.addEventListener("loadedmetadata", () => { size(i); if (+v.dataset.start) v.currentTime = +v.dataset.start; }); });
+  videos.forEach((v, i) => { size(i); v.addEventListener("loadedmetadata", () => { size(i); if (+v.dataset.start) v.currentTime = +v.dataset.start; }); v.addEventListener("lost", () => { if (i === now && !held) { held = broken = true; label(); } }); });
   // Whoever cuts, or saves data, gets no cuts by themselves.
   const saves = !!navigator.connection?.saveData;
-  let now = 0, named = 0, frame = 0, seen = true, held = still.matches, touched = saves, cutAt = performance.now();
+  let now = 0, named = 0, frame = 0, seen = true, held = still.matches, broken = false, touched = saves, cutAt = performance.now();
   // A decoded video takes a lot of memory, so only the next one is loaded and one that's gone is let go. Until a video is there, its first picture stands in.
   const picture = (i) => { const f = list[i % 5]; if (!f.still.src) f.still.src = f.video.dataset.poster || f.video.poster; }, near = (i) => { picture(i); if (!still.matches) load(videos[i % 5]); };
   // Before anyone asks for it, the next video is fetched, but not for people who save data.
   const ahead = (i) => saves ? picture(i) : near(i);
-  const leave = (v) => { v.pause(); v.classList.remove("on"); v.removeAttribute("src"); v.load(); };
+  const leave = (v) => { v.pause(); v.classList.remove("on"); v.removeAttribute("src"); v.load(); delete v.dataset.tried; };
   const step = (t) => {
     cancelAnimationFrame(frame); frame = 0; me.use(); const said = e.cut_frame(me.s, t), top = said >> 1;
     if (top !== now) {
@@ -170,6 +179,8 @@ function hero(e, stage) {
   /** Cuts on their way, which is how far the names are ahead of the videos. */
   const cuts = () => (named - now + 5) % 5;
   const cut = (done) => { if (!done) return;
+    // A video that broke stopped only itself.
+    if (broken) { held = broken = false; label(); }
     const next = named = (named + 1) % 5; roll();
     // The name changes while the picture parts. A key that was on the old link goes on to the new one.
     setTimeout(() => {
@@ -203,7 +214,7 @@ function hero(e, stage) {
     // A phone that saves power may refuse, and then the button says so.
     load(videos[now]); videos[now].play().catch((why) => { if (why.name === "NotAllowedError") { held = true; label(); } });
   };
-  pause.addEventListener("click", () => { held = !held; cutAt = performance.now(); run(); });
+  pause.addEventListener("click", () => { held = !held; broken = false; cutAt = performance.now(); run(); });
   new IntersectionObserver(([x]) => { seen = x.isIntersecting; cutAt = performance.now(); run(); }).observe(box);
   // A new size empties the canvas, so it's drawn again at once.
   new ResizeObserver(() => { me.fit(); step(performance.now()); }).observe(canvas);

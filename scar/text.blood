@@ -20,7 +20,7 @@ fn Web.pick_as(mut w: Web, s: Style, c: u32, size: f64) -> Font needs { Native }
         w.picks.insert(key, i)
     }
     let f = w.fonts[i]
-    Font { slot: f.slot, size, tracking: s.tracking, weight: std.num.clamp(s.weight, f.low, f.high), optical: size, slant: if s.slant && !f.slant && !f.leans && !f.color { 0.25 } else { 0.0 }, bold: !f.color && f.high < 600.0 && !f.dark && s.weight >= 600.0 }
+    Font { slot: f.slot, size, tracking: s.tracking, weight: std.num.clamp(s.weight, f.least, f.most), optical: size, slant: if s.slant && !f.slant && !f.leans && !f.color { 0.25 } else { 0.0 }, bold: !f.color && s.weight > f.thick }
 }
 /// How far a font that stands for the weights `low` to `high` is from `want`, in the order CSS takes them. For 400 to 500 that's up to 500, then lighter,
 /// then bolder. Below, lighter ones come first, and above, bolder ones.

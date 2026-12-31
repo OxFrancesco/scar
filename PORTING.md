@@ -117,7 +117,7 @@ Sound was compared too: a talk 1.000, loops 0.997, and a changing volume with a 
 
 `Web.style(css)` adds a style sheet that every page follows, such as the one Tailwind makes. CSS animations, transitions and SVG's `<animate>` are drawn at the frame's own second. Set `Web.time` for another one, or `--scar-start: 2s` on an element to count its animations, and those inside it, from there.
 
-Test pages are in `bench/match/cases`: `html`, `css`, `text`, `layout`, `paint`, `svg`, `motion`, `tailwind` and `more`.
+Test pages are in `bench/match/cases`: `html`, `css`, `text`, `font`, `layout`, `paint`, `svg`, `motion`, `tailwind` and `more`.
 
 | CSS | Status | Notes |
 |---|---|---|
@@ -127,7 +127,7 @@ Test pages are in `bench/match/cases`: `html`, `css`, `text`, `layout`, `paint`,
 | Variables | Ported | `var()` with fallbacks, `@property`, and registered variables in animations |
 | `@media`, `@supports`, `@container` | Ported | For the size of the frame or of the container. `@container` lays the page out twice |
 | `@keyframes`, `animation`, `@starting-style` with `transition` | Ported | At one moment, so any frame can be drawn alone. A `transition` without `@starting-style` shows its end at once. No `animation-composition` |
-| `@font-face` | Ported | Font files on disk, WOFF and WOFF2 too when the system's FreeType reads them. Nothing is downloaded |
+| `@font-face` | Ported | Font files on disk, WOFF and WOFF2 too when the system's FreeType reads them. Nothing is downloaded. Declared weights and weight ranges work as in Chrome, and a font with a weight range uses the whole range if you omit the weight. Scar doesn't thicken a font file that is already semibold or bolder, or slant one that is already italic |
 | Tailwind | Ported | Scored with the CSS that Tailwind 4 and 3 really make |
 | Values | Ported | `calc()`, `min()`, `max()`, `clamp()`, `round()`, trigonometry, every unit. When both sides of `min()` or `max()` hold a percentage, the page's width decides which is smaller |
 | Colours | Ported | `rgb`, `hsl`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color()`, `color-mix()`, colours made from others, `light-dark()` as light. All end up in BT.709, so what a screen can't show is cut off |

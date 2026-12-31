@@ -111,19 +111,22 @@ int32_t scar_font_box(int64_t h, double size, double weight, double *out, size_t
 // Whether a font holds coloured pictures rather than outlines.
 int32_t scar_in_color(int64_t h) { FT_Face f = ((Face *)P(h))->face; return FT_HAS_COLOR(f) && !FT_IS_SCALABLE(f); }
 
-// What a file's own letters look like: 1 when they are semibold or bolder, plus 2 when they lean. Browsers don't thicken or lean those again.
-// `out` gets the lightest and the boldest weight of a file that holds a range, and 0 and 0 from the others.
+// What a file says about its own letters. `out` gets the lightest and the boldest weight of a file that holds a range, 0 and 0 from the others, and then
+// the weight its letters have. Returns 1 when they lean. The same places as Skia looks in, so that they count as in Chrome.
 int32_t scar_font_looks(int64_t h, double *out, size_t n) {
-  FT_Face f = ((Face *)P(h))->face; FT_MM_Var *mm = NULL;
-  if (n < 2) return 0;
-  out[0] = out[1] = 0;
+  FT_Face f = ((Face *)P(h))->face; FT_MM_Var *mm = NULL; TT_OS2 *t = FT_Get_Sfnt_Table(f, FT_SFNT_OS2);
+  int leans = (f->style_flags & FT_STYLE_FLAG_ITALIC) != 0;
+  if (n < 3) return 0;
+  out[0] = out[1] = 0; out[2] = t && t->version != 0xFFFF ? t->usWeightClass : f->style_flags & FT_STYLE_FLAG_BOLD ? 700 : 400;
   if (FT_HAS_MULTIPLE_MASTERS(f) && !FT_Get_MM_Var(f, &mm)) {
-    for (FT_UInt i = 0; i < mm->num_axis; i++) if (mm->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) { out[0] = mm->axis[i].minimum / 65536.0; out[1] = mm->axis[i].maximum / 65536.0; }
+    for (FT_UInt i = 0; i < mm->num_axis; i++) {
+      FT_Var_Axis *x = &mm->axis[i];
+      if (x->tag == FT_MAKE_TAG('w', 'g', 'h', 't')) { out[0] = x->minimum / 65536.0; out[1] = x->maximum / 65536.0; out[2] = x->def / 65536.0; }
+      if (x->tag == FT_MAKE_TAG('s', 'l', 'n', 't') && x->def < 0) leans = 1;
+    }
     FT_Done_MM_Var(ft, mm);
   }
-  TT_OS2 *t = FT_Get_Sfnt_Table(f, FT_SFNT_OS2);
-  int dark = t && t->version != 0xFFFF && t->usWeightClass ? t->usWeightClass >= 600 : (f->style_flags & FT_STYLE_FLAG_BOLD) != 0;
-  return dark | ((f->style_flags & FT_STYLE_FLAG_ITALIC) != 0) << 1;
+  return leans;
 }
 
 // Whether a font can draw a character.

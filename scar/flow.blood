@@ -27,9 +27,9 @@ pub struct Web { type: Setter, fonts: Vec<Family>, widths: Map<u64, f64>, stamps
     /// What sort of file a drawing is: 2 holds noise, 1 is short and 0 is long.
     sorts: Map<str, u8>
 }
-/// A font file under a name. `low` to `high` are the weights it was named for, which needn't be what's in it. `dark` and `leans` are what its letters
-/// look like already.
-struct Family { name: str, slot: u64, low: f64, high: f64, slant: bool, color: bool, dark: bool, leans: bool, path: str }
+/// A font file under a name. `low` to `high` are the weights it's picked for, `least` to `most` those its file is set to, and letters are thickened
+/// when more than `thick` is asked for. `leans` says that they're slanted in the file already.
+struct Family { name: str, slot: u64, low: f64, high: f64, least: f64, most: f64, thick: f64, slant: bool, color: bool, leans: bool, path: str }
 
 pub fn Web.new() -> Web { Web { type: Setter.new(), fonts: [], widths: Map.new(), stamps: Map.new(), pics: Map.new(), paints: Map.new(), spots: Map.new(), kinds: [], root: "", time: .None, picks: Map.new(), sizes: Map.new(), ascii: [], css: "", base: Rules.new(), sheet: Rules.new(), faces: [], lotties: Map.new(), fleeting: false, now: 0.0, beside: "", inside: [], cut: WHOLE, rings: Map.new(), nested: Map.new(), alive: Map.new(), stirring: Map.new(), clocked: false, took: [0.0, 0.0], turn: 0, thinned: 0, area: 0, used: Map.new(), memo: Memo.new(), sights: Map.new(), shown: Map.new(), pages: 0, sheet_last: 0, sorts: Map.new() } }
 
@@ -114,13 +114,30 @@ fn Pic.bytes(p: Pic) -> u64 { let n = p.px.len() + p.al.len() + p.soft.len(); fo
 pub fn Web.font(mut w: Web, family: str, path: str, weight: f64) needs { Native } fails { Refused } { w.font_styled(family, path, weight, path.contains("Italic") || path.contains("Oblique"))? }
 /// The same for a file whose name doesn't say whether it slants.
 pub fn Web.font_styled(mut w: Web, family: str, path: str, weight: f64, italic: bool) needs { Native } fails { Refused } { if weight == 0.0 { w.font_ranged(family, path, 1.0, 1000.0, italic)? } else { w.font_ranged(family, path, weight, weight, italic)? } }
-/// The same for a file that stands for the weights from `low` to `high`. 0 and 0 leave that to the file: its own range, or 400 when it has none.
+/// The same for a file that stands for the weights from `low` to `high`. 0 and 0 leave that to the file, as an `@font-face` without a weight does.
 pub fn Web.font_ranged(mut w: Web, family: str, path: str, low: f64, high: f64, italic: bool) needs { Native } fails { Refused } {
     let slot = w.type.font(path)?
-    let range = [0.0f64, 0.0]
-    let looks = Native.font_looks(w.type.faces[slot], mut range)
-    let (low, high) = if high > 0.0 { (std.num.min(low, high), std.num.max(low, high)) } else if range[1] > 0.0 { (range[0], range[1]) } else { (400.0f64, 400.0f64) }
-    w.fonts.push(Family { name: family.clone(), slot, low, high, slant: italic, color: Native.in_color(w.type.faces[slot]) != 0, dark: looks % 2 == 1, leans: looks >= 2, path: path.clone() })
+    let looks = [0.0f64, 0.0, 0.0]
+    let leans = Native.font_looks(w.type.faces[slot], mut looks) == 1
+    let own = high <= 0.0
+    let (low, high) = if own { (400.0f64, 400.0f64) } else { (std.num.min(low, high), std.num.max(low, high)) }
+    let (least, most) = if own && looks[1] > 0.0 { (looks[0], looks[1]) } else { (low, high) }
+    // From 600 on, but not for a file that's as bold itself, or whose own range goes on above 400.
+    let thick = if high >= 600.0 || looks[2] >= 600.0 || own && looks[1] > 400.0 { NEVER } else { 599.99 }
+    w.add_font(Family { name: family.clone(), slot, low, high, least, most, thick, slant: italic, color: false, leans, path: path.clone() })
+}
+/// The same for a font that's installed on this computer. Its file says which weights it has, and browsers thicken it for more than 200 above them.
+pub fn Web.font_installed(mut w: Web, family: str, path: str, italic: bool) needs { Native } fails { Refused } {
+    let slot = w.type.font(path)?
+    let looks = [0.0f64, 0.0, 0.0]
+    let leans = Native.font_looks(w.type.faces[slot], mut looks) == 1
+    let (low, high) = if looks[1] > 0.0 { (looks[0], looks[1]) } else { (looks[2], looks[2]) }
+    w.add_font(Family { name: family.clone(), slot, low, high, least: low, most: high, thick: high + 200.0, slant: italic, color: false, leans, path: path.clone() })
+}
+const NEVER: f64 = 1.0e9
+fn Web.add_font(mut w: Web, move f: Family) needs { Native } {
+    f.color = Native.in_color(w.type.faces[f.slot]) != 0
+    w.fonts.push(move f)
     w.picks.clear()
     w.sizes.clear()
     w.widths.clear()
@@ -143,7 +160,7 @@ fn Web.grow(mut w: Web, f: Frame, src: str, wide: f64, high: f64) -> Tree needs 
         w.sheet = Rules.read(css, k)
         w.sheet.key = key
         for q in w.sheet.faces {
-            let name = "${q.family}|${q.src}|${q.low}"
+            let name = "${q.family}|${q.src}|${q.low}|${q.high}|${q.slant}"
             if w.faces.contains(name) { continue }
             w.faces.push(name)
             let at = w.path_of(q.src)
