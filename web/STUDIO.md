@@ -22,7 +22,7 @@ The goal is an editor with the reach of DaVinci Resolve, on the web. Several peo
 | colour | `pages/colour/`, `edit/grade.blood`, `web/draw/grade.ts`, scopes | `grade` on clips, image and video layers | 20 to 24 |
 | motion | `edit/parts/transform.ts`, `edit/parts/keys.ts`, handles on the picture, `edit/motion.blood` | `move` with keys, `blend`, `mask`, `flip` | 25 to 29 |
 | effects | `edit/parts/effects.ts`, `edit/tabs/effects.ts`, `edit/tabs/titles.ts`, `edit/effects.blood`, `web/draw/effects.ts` | `effects` list, `key` for green screens | 30 to 39 |
-| timeline | `web/app/src/page/timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`, `pages/commands.ts`, shortcuts in `ui/App.ts` | `track`, `tracks` (name, lock, hide), `markers` | none |
+| timeline | `web/app/src/page/` with `cut.ts` (what cuts do), `cutter.ts` (`desk.cutter`), `tracks.ts` (the timeline), `keys.ts` (what the keys do), `asks.ts`, and `timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`; `pages/commands.ts` | `track`, `tracks` (name, lock, hide), `markers`, `off`, `link`, `freeze`, `speed` of sounds | none |
 | sound | `pages/sound/`, `edit/parts/sound.ts`, `edit/mixer.blood`, the sound worker | `tracks` (volume, pan, mute, solo), `eq`, `compressor`, `gate`, volume keys | none |
 | media | `edit/tabs/media.ts`, `pages/deliver/`, `services/Export.ts`, `web/media/src/write.ts`, smaller copies in a plain browser | `bins` | none |
 

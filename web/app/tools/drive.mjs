@@ -1,5 +1,6 @@
 // Opens the built page in a real Chromium and works it like a person: real files, touches, mouse and keys. Runs on the cloud machine, beside web/app/serve.ts.
-import { chromium } from "playwright-core"
+import { createRequire } from "node:module"
+const { chromium } = createRequire(new globalThis.URL("../../prove/", import.meta.url))("playwright-core")
 export const SIZES = { wide: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, fold: { viewport: { width: 720, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } }
 export const FILES = `${process.env.HOME}/work/app/files`, OUT = `${process.env.HOME}/work/app/out`, URL = process.env.SCAR ?? "http://localhost:4710/"
 /** `profile` keeps what the page saved from one run to the next, like a person's browser. `picker` leaves the browser's own file picker, which a test can't reach. */

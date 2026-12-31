@@ -105,6 +105,10 @@ They play in order with hard cuts.
 | `look` | A name such as `golden-hour`, a `.cube` file, or `{"name", "amount", "brightness", "contrast", "saturation"}` |
 | `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right"}`. The clips overlap, so the video gets shorter |
 | `fadeIn`, `fadeOut` | From and to the background and silence |
+| `freeze` | `true` shows only the picture at `in`, silent, for `duration` seconds |
+| `off` | `true` shows the background instead, silent. The clip keeps its place |
+
+A gap is a card with only a `duration`: `{"duration": 1.5}`. It shows the background.
 
 A split screen is a clip with `"box": "right"` and a video layer with `"box": "left"`. A cutaway is a video layer over the whole frame. Layers are silent unless they have a `volume`, so the clip keeps talking.
 
@@ -129,6 +133,23 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 ## Sound
 
 Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `start`, `end`, `in`, `volume`, `fadeIn`, `fadeOut`, `loop`, `clip`. `duck` turns it down while somebody speaks, by 12 dB for `true` or as much as `"-20dB"` says. Speech is what's heard in the clips, and any audio with `"voice": true`. Joins overlap by 12 ms, so they don't click.
+
+`speed` works as for clips.
+
+## Tracks and markers
+
+The editor in the browser shows the timeline as tracks. The clips are V1. Layers lie on V2 and up, audio on A1 and up, and `"track": "V3"` on a layer or a sound says which one. Without it the editor finds one with room. Which layer is on top follows the order of the list, whatever `track` says.
+
+```json
+"tracks": [{"id": "V2", "name": "Titles", "hide": true}, {"id": "A1", "name": "Music", "lock": true}],
+"markers": [{"t": 12.4, "color": "red", "name": "Breath", "note": "Cut before this", "duration": 1}]
+```
+
+- `hide` takes a whole track out of the picture: V1, or the layers that name it with `track`. Its sound stays.
+- `lock` only keeps hands off it in the editor. Commands can still change it.
+- `off` on a clip, a layer or a sound takes that one out, picture and sound, and it keeps its place.
+- `link` ties things together for the editor, such as a picture on V2 and its sound on A1: `"link": "talk"` on both.
+- `markers` are notes for whoever edits. They aren't in the finished video.
 
 ## Limits
 

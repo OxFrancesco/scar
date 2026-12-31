@@ -19,6 +19,7 @@ export const act = (d: Desk, a: Act) => {
   // On wide screens the cutting room has several things in hand, and knows Resolve's ways.
   if (d.cutter.on && (a._tag === "Split" || a._tag === "Erase" && d.sel?.kind !== "words" && d.sel?.kind !== "cut")) return void (a._tag === "Split" ? d.cutter.split() : d.cutter.remove(true))
   if (d.cutter.on && a._tag === "Play") return void d.cutter.play()
+  if (d.cutter.on && a._tag === "Done") return d.cutter.clear()
   const v = d.view, s = d.sel, r = d.range(), layer = s?.kind === "layer" ? d.layer(s.id) : undefined, captions = v.layers.find((l) => l.kind === "captions")
   Act.match(a, {
     Play: () => d.play(), Undo: () => d.undo(), Redo: () => d.redo(), Split: () => void d.splitHere(), Done: () => d.select(null), Back: () => d.seek(0),

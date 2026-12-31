@@ -6,7 +6,7 @@
 // they're written as one clip with struck parts again, so editing by the words goes on. The sound of a clip lies on the track `clips` and is written with its
 // clip as long as both still match. Otherwise it becomes a sound of its own, linked to the clip.
 import { type Step, step } from "../../../core/core.ts"
-import type { Clip, Json, View } from "./view.ts"
+import type { Json, View } from "./view.ts"
 
 export interface Thing {
   /** Its name while the timeline stays as it is: a piece's key, a layer's or a sound's id, and for the sound of a clip the piece's key with ` ~`. */
@@ -51,7 +51,7 @@ export const place = (track: string) => track === "clips" ? 0 : Number(track.sli
 const video = (t: { readonly track: string }) => t.track[0] === "V"
 const near = (a: number, b: number, by = 1e-6) => Math.abs(a - b) < by
 const tidy = (x: number) => Math.round(x * 1e4) / 1e4
-const { min, max, floor, round } = Math
+const { min, max, floor } = Math
 
 // ---- reading
 
@@ -438,4 +438,3 @@ export const made = (o: { readonly src: string; readonly track: string; readonly
   return { key: `${o.own}${kind === "sound" || kind === "audio" ? " ~" : ""}`, kind, track: o.track, start: o.start, len: o.len, src: o.src, from: o.from, to: o.from + o.len / fps * o.rate, rate: o.rate, long: o.long, own: o.own, link: o.link ?? "", off: false, group: o.own, lead: 0, zero: 0, open: false, json: { ...base, ...o.json }, index: -1, picked: true }
 }
 export const another = () => `new/${++fresh}`
-export type { Clip }

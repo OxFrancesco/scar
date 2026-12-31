@@ -1,0 +1,18 @@
+// xvfb-run node try-keys.mjs FILM.json: presses the keys that browsers keep for themselves with a real keyboard, in a window as an installed app has it and in a
+// tab, and says which of them the page gets. Chromium only leaves them to a page in a window of its own.
+import { execFileSync, spawn } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { createRequire } from "node:module"
+const root = new URL("../../..", import.meta.url).pathname, { chromium } = createRequire(`${root}web/prove/`)("playwright-core"), film = process.argv[2], wait = (ms) => new Promise((r) => setTimeout(r, ms)); let bad = 0
+for (const own of [true, false]) {
+  const p = spawn(`${root}edit/scar`, ["edit", film, "--no-open", "--app", `${root}web/app/dist`], { stdio: ["ignore", "pipe", "ignore"] }), url = await new Promise((r) => p.stdout.once("data", (d) => r(String(d).trim()))), dir = mkdtempSync(`${tmpdir()}/scar-keys-`)
+  const c = await chromium.launchPersistentContext(dir, { executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", headless: false, viewport: null, ignoreDefaultArgs: ["--enable-automation"], args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--window-size=1500,950", "--window-position=0,0", ...(own ? [`--app=${url}`] : [])] })
+  let t = c.pages()[0] ?? await c.waitForEvent("page"); if (!own) await t.goto(url); await t.getByRole("button", { name: /^play$/i }).waitFor({ timeout: 40000 }); await wait(2000); t = c.pages().find((x) => x.url().startsWith("http")) ?? t
+  // First the page's own way: Ctrl+T sets a transition. Then a listener that takes every key, to see which ones come at all.
+  const film_ = () => t.evaluate(() => window.scar({ tracks: true })), was = (await film_()).past, sets = async () => { await t.evaluate(() => window.scar({ seek: 8.4 })); await t.locator(".cutting canvas").first().click({ position: { x: 900, y: 40 } }); const many = c.pages().length; execFileSync("xdotool", ["key", "--clearmodifiers", "ctrl+t"]); await wait(1200); const good = (await film_()).past > was; if (c.pages().length > many) for (const x of c.pages()) if (x !== t) await x.close(); await t.bringToFront(); return good }, made = await sets(); console.log(`${own ? "in a window of its own" : "in a tab"}, Ctrl+T ${made ? "sets a transition" : "goes to the browser"}`); if (own && !made) bad++
+  await t.evaluate(() => { window.__got = []; const f = window.addEventListener; f.call(document, "keydown", () => {}); const take = (e) => { if (!/Control|Shift/.test(e.key)) window.__got.push(e.key); e.preventDefault(); e.stopImmediatePropagation() }; document.body.replaceChildren(); window.dispatchEvent(new Event("blur")); for (const type of ["keydown"]) f.call(window, type, take, true); window.__take = take }); const got = {}
+  for (const k of ["ctrl+t", "ctrl+n", "ctrl+shift+n", "ctrl+w"]) { const n = c.pages().length; execFileSync("xdotool", ["key", "--clearmodifiers", k]); await wait(1200); got[k] = t.isClosed() ? "the page is closed" : `${(await t.evaluate(() => window.__got.splice(0))).join() || "the page hears nothing"}${c.pages().length > n ? ", another page opens" : ""}`; if (t.isClosed()) break; if (c.pages().length > n) { for (const x of c.pages()) if (x !== t) await x.close(); await t.bringToFront(); await wait(400) } }
+  console.log(own ? "in a window of its own:" : "in a tab:", JSON.stringify(got)); if (own && Object.values(got).some((x) => /nothing|closed|another/.test(x))) bad++; await c.close().catch(() => {}); p.kill("SIGINT"); rmSync(dir, { recursive: true, force: true })
+}
+process.exit(bad)
