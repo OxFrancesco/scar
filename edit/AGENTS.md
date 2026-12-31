@@ -48,7 +48,7 @@ Cuts go into the quiet beside a word, found in the sound. A warning names words 
 
 `still edit.json 2.5 frame.png` draws one frame. `cut out.mp4 a.mp4@1-4 b.mp4` trims and joins without a timeline. `new` and `cut` take `--tight`, which leaves silences out. `scar COMMAND --help` has the options, and `scar schema` prints every setting with its meaning.
 
-`render` and `still` take `--resize 3840x2160` for another size of the same shape, which draws everything at that size, and `render` takes `--rate 25` for another frame rate. With `--frames A-B` the numbers are frames at that rate. `--codec h265`, `av1` or `prores` picks how it's compressed.
+`render` and `still` accept `--resize 3840x2160` to render at another resolution of the same aspect ratio, and `render` accepts `--rate 25` to change the frame rate. With `--frames A-B`, frame numbers count at that output rate. `--codec h265`, `av1`, `vp9`, or `prores` sets the output codec.
 
 No command writes over the timeline or a file it names. Results appear under their name once they're finished, so a render that fails or is stopped leaves the old one. Two changes to a timeline at once wait for each other.
 
@@ -84,7 +84,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
 - `files` says what footage is by its content: `scar files edit.json --note` writes it. A video, sound or picture that was moved within the timeline's folder, or renamed, is found again by it. Without it only the path counts.
-- `bins` is the editor's media pool: every file of the project, also what the video doesn't show yet. Renders don't read it. `[{"id": "master", "files": {"talk.mp4": {"name": "First take", "in": 1.2, "out": 8.5}}}, {"id": "day-2", "name": "Second day", "in": "master", "files": {"walk.mp4": {}}}]`. `in` of a bin is the bin it lies in. A file's `name` is only what the editor calls it, and its `in` and `out` are the part marked for the next edit. Put footage in here to hand it to a person without placing it.
+- `bins` stores the editor's media pool, including files not placed on the timeline yet. Renders ignore it. Example: `[{"id": "master", "files": {"talk.mp4": {"name": "First take", "in": 1.2, "out": 8.5}}}, {"id": "day-2", "name": "Second day", "in": "master", "files": {"walk.mp4": {}}}]`. A bin's `in` names its parent bin. A file's `name` is its display label in the editor, and `in` and `out` store its marked source range. Add footage here to provide media without placing it on the timeline.
 - `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.
@@ -106,14 +106,14 @@ They play in order with hard cuts.
 | `crop`, `box`, `radius` | The part of the file to use, where it goes, round corners |
 | `zoom` | `1.12`, or `{"scale", "x", "y"}`, or keys with `t` in seconds from the clip's start. `x` and `y` are 0 to 1 across the picture |
 | `look` | A name such as `golden-hour`, a `.cube` file, or `{"name", "amount", "brightness", "contrast", "saturation"}` |
-| `grade` | Colour correction in nodes, see below. It comes before `look` |
-| `transition` | How it comes in: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right", "ease": "out"}`. The clips overlap, so the video gets shorter |
-| `key`, `effects` | A green screen, and what's done to the picture. See below |
+| `grade` | Node-based colour grading, see below. Applied before `look` |
+| `transition` | Incoming transition: `"fade"` or `{"type": "slide", "duration": 0.4, "direction": "from-right", "ease": "out"}`. Clips overlap, shortening the video |
+| `key`, `effects` | Chroma key and video effects, see below |
 | `fadeIn`, `fadeOut` | From and to the background and silence |
-| `freeze` | `true` shows only the picture at `in`, silent, for `duration` seconds |
-| `off` | `true` shows the background instead, silent. The clip keeps its place |
+| `freeze` | `true` holds the frame at `in`, muted, for `duration` seconds |
+| `off` | `true` hides the clip and mutes its sound while keeping its duration on the timeline |
 
-A gap is a card with only a `duration`: `{"duration": 1.5}`. It shows the background.
+A gap is a card with only `duration`, such as `{"duration": 1.5}`. It shows the background.
 
 A split screen is a clip with `"box": "right"` and a video layer with `"box": "left"`. A cutaway is a video layer over the whole frame. Layers are silent unless they have a `volume`, so the clip keeps talking.
 
@@ -125,8 +125,8 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 |---|---|
 | `text` | `text`, `at`, `width`, `size`, `font`, `weight`, `color`, `align`, `background`, `padding`, `radius`, `outline`, `shadow` |
 | `image`, `video` | `src`, then `at` and `width`, or `box`. Also `fit`, `focus`, `crop`, `radius`, `zoom`, `grade`, `key`, `effects`. Videos: `in`, `speed`, `volume`, `look` |
-| `html` | `html` or `src`, and `box`. CSS animations start with the layer. Files it names count from the timeline's folder. No scripts. `font` is for text that names none. `var(--layer)` in its CSS is how long the layer lasts, and `in` starts its animations that many seconds in |
-| `adjustment` | `effects`, `grade` and `look` for everything below it, and `box` and `radius` for only a part. Its `opacity` says how much |
+| `html` | `html` or `src`, and `box`. CSS animations start with the layer. Paths resolve from the timeline folder. No scripts. `font` sets the default font for text without one. `var(--layer)` holds the layer duration, and `in` offsets animation start by that many seconds |
+| `adjustment` | Applies `effects`, `grade`, and `look` to everything below it, optionally restricted by `box` and `radius`. `opacity` scales its strength |
 | `captions` | `src`, `of`, `at`, `lines`, `hold`, `active`, `plate`, `pop`, `hide`, and the letters' settings of `text` |
 
 - `at` is `top`, `center`, `off-center`, `bottom`, `left`, `right`, a corner such as `top-right`, or `[x, y]` for the middle.
@@ -138,7 +138,7 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 
 ## Grading
 
-`grade` works on clips, on image and video layers, and on adjustment layers, where it changes everything below. It comes after a green screen and before `look` and `effects`. Its `nodes` change the picture one after another:
+`grade` works on clips, image and video layers, and adjustment layers. It runs after `key` and before `look` and `effects`. Its `nodes` list (up to 32) applies corrections in order:
 
 ```json
 "grade": {"nodes": [
@@ -148,16 +148,16 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 ]}
 ```
 
-- `lift` (dark parts), `gamma` (middle), `gain` (bright parts) and `offset` (all) are red, green, blue and all three together. They rest at `[0, 0, 0, 0]`, and `gain` at `[1, 1, 1, 1]`. Small numbers go far: 0.03 of lift is easy to see.
-- `temperature`, `tint`, `highlights` and `shadows` go from -100 to 100, `exposure` counts stops, `contrast` turns around `pivot`, `hue` is in degrees, and `saturation` 1 leaves colours as they are.
-- `curves` has lists of points: `master`, `red`, `green` and `blue` from 0 to 1 both ways, `hueHue`, `hueSaturation` and `hueLuminance` by hue in degrees, and `luminanceSaturation`.
-- `lut` is a `.cube` file or the name of a look, and comes last in its node.
-- `pick` takes only some colours: `hue` as middle, width and softness in degrees, `saturation` and `luminance` as from, to and softness.
-- `window` takes only a part of the picture: `round`, `box`, or `gradient`, which is everything above a line. Its place counts across the clip's own picture, so it stays on a face while the clip zooms. It doesn't follow something that moves inside the picture.
-- `amount` counts a node in part, `off` leaves it out, and `outside` turns what it takes around.
-- `"join": "parallel"` gives a node the same colours as the one before and adds both changes. `"join": "layer"` lays it over that one.
+- `lift` (shadows), `gamma` (midtones), `gain` (highlights), and `offset` (all tones) take four numbers: `[red, green, blue, master]`. Defaults are `[0, 0, 0, 0]`, except `gain` at `[1, 1, 1, 1]`. Small adjustments are visible, such as `0.03` on `lift`.
+- `temperature`, `tint`, `highlights`, and `shadows` run from -100 to 100. `exposure` is in stops, `contrast` pivots around `pivot` (default `0.435`), `hue` rotates in degrees, and `saturation` defaults to 1.
+- `curves` takes point lists: `master`, `red`, `green`, and `blue` from 0 to 1 on both axes, `hueHue`, `hueSaturation`, and `hueLuminance` keyed by hue in degrees, and `luminanceSaturation`.
+- `lut` names a `.cube` file or a built-in look, applied last in its node.
+- `pick` qualifies a colour range: `hue` takes `[center, width, softness]` in degrees; `saturation` and `luminance` take `[low, high, softness]` from 0 to 1.
+- `window` restricts a node to a shape: `round`, `box`, or `gradient` (everything above a line). Coordinates are relative to the clip's own image, so a window moves with `zoom` and `move` transforms but does not track moving subjects inside the footage.
+- `amount` scales node opacity, `off` bypasses the node, and `outside` inverts its combined `pick` and `window` mask.
+- `"join": "parallel"` feeds the node the same input as the previous node and blends both results. `"join": "layer"` composites it over the previous node.
 
-Look at `scar still` after a change, and compare it with one where the grade is `"off": true`.
+Inspect changes with `scar still`, comparing against a render with `"off": true` on `grade`.
 
 ## Effects and green screens
 
@@ -165,13 +165,13 @@ Look at `scar still` after a change, and compare it with one where the grade is 
 {"src": "talk.mp4", "key": {"color": "#25b04e", "shrink": 1}, "effects": [{"type": "glow", "strength": 0.6}, {"type": "grain"}]}
 ```
 
-`effects` is a list, and they're done in its order: `blur`, `sharpen`, `glow`, `vignette`, `grain`, `chromatic-aberration`, `pixelate`, `mirror`, `posterize`, `edge-glow`, `light-leak`, `lens-distortion`. `scar schema` has the settings of each. All of them are optional, and `"on": false` leaves one out without losing its settings. They work on what the clip or layer shows and stay inside of it. To blur a face or a number plate, put an `adjustment` layer with a `box` over it.
+`effects` runs in list order: `blur`, `sharpen`, `glow`, `vignette`, `grain`, `chromatic-aberration`, `pixelate`, `mirror`, `posterize`, `edge-glow`, `light-leak`, and `lens-distortion`. Run `scar schema` for each effect's parameters. All parameters are optional, and `"on": false` bypasses an effect while keeping its settings. Effects stay within the clip or layer bounds. To blur a face or number plate, place an `adjustment` layer with a `box` over it.
 
-`key` takes a screen out before colours and effects. `color` is the screen as it was filmed: pick it from a frame, because it's hardly ever pure green. More `reach` takes more away, `softness` keeps hair, `shrink` and `feather` clean the edge, and `spill` takes the screen's light off the person. What lies below shows through: for a clip that's its `color`, so put the person into a `video` layer over the new background. `"view": "mask"` shows what stays in white, also in a render, so take it out again.
+`key` removes a green or blue screen before grading and effects. Set `color` to the screen colour sampled from a frame rather than pure green. Higher `reach` removes a wider range around `color`, `softness` preserves hair and soft edges, `shrink` and `feather` refine the matte edge, and `spill` removes colour spill from the foreground. Whatever lies underneath shows through. On a clip, the background `color` shows through, so place keyed subjects on a `video` layer above the replacement background. `"view": "mask"` outputs the matte in white, including in renders, so remove it before exporting.
 
 ## Moving, cropping, masks and blending
 
-Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exit`:
+Clips and layers support these fields on top of `box`, `at`, `zoom`, `enter`, and `exit`:
 
 ```json
 {"id": "face", "type": "video", "src": "talk.mp4", "box": [1200, 200, 480, 270], "blend": "screen", "flip": "across",
@@ -181,38 +181,38 @@ Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exi
 
 | Setting | Meaning |
 |---|---|
-| `move` | `x` and `y` in pixels from its place, `scale` with `scaleX` and `scaleY` on top of it, `rotation` in degrees clockwise, `anchorX` and `anchorY` (0 to 1 across its box, the point it turns and grows around), `opacity`, `cropLeft`, `cropRight`, `cropTop`, `cropBottom` and `cropSoft`. Each is a number or a list of keys |
-| `move.blur` | Motion blur while its keys move it: 0.5 looks like film. `enter`, `exit` and `zoom` don't blur |
-| `flip` | `across`, `down` or `both` |
-| `mask` | `rectangle`, `ellipse` or `polygon`. `x`, `y`, `width`, `height` and `points` are parts of the box it belongs to, `soft` and `radius` pixels |
-| `blend` | Only for layers: `multiply`, `screen`, `overlay`, `soft-light`, `hard-light`, `add`, `darken`, `lighten`, `difference`, `color-dodge`, `color-burn` |
+| `move` | `x` and `y` offset in pixels, `scale` plus optional `scaleX` and `scaleY`, `rotation` in clockwise degrees, `anchorX` and `anchorY` from 0 to 1 across the box, `opacity`, `cropLeft`, `cropRight`, `cropTop`, `cropBottom`, and `cropSoft`. Each accepts a number or a keyframe list |
+| `move.blur` | Motion blur driven by `move` keyframes, where 0.5 matches a 180-degree shutter. `enter`, `exit`, and `zoom` do not add motion blur |
+| `flip` | `across`, `down`, or `both` |
+| `mask` | `rectangle`, `ellipse`, or `polygon`. `x`, `y`, `width`, `height`, and `points` are fractions of the item's box; `soft` and `radius` are in pixels |
+| `blend` | Layers only: `multiply`, `screen`, `overlay`, `soft-light`, `hard-light`, `add`, `darken`, `lighten`, `difference`, `color-dodge`, `color-burn` |
 
-- A key is `{"t", "v", "ease"}`. `t` is seconds from the start of the clip or layer, as in `zoom`, and `ease` how it gets there from the key before.
-- `crop` picks the part of the file that fills the box. The crops in `move` cut the sides off and leave the rest where it is. A `cropSoft` below 0 fades inside of the cut, above 0 outside.
-- With `effects`, a picture is made at the size of its box and then moved, so a `scale` far above 1 gets soft. Make the `box` larger instead. A green screen alone stays sharp. Captions and pages are enlarged like pictures too. A `text` layer is drawn at the size it shows, so it stays sharp.
-- The windows of a `grade` move, grow and turn with their picture.
-- On an adjustment layer, `move` and `mask` say which part of the video it counts for. The picture below stays where it is.
-- For a slow zoom over a whole clip, use two keys in `zoom`, on its first and its last second. When the clip is trimmed later, such a zoom still goes over all of it. All other keys stay on the pictures they were set on.
+- Each keyframe is `{"t", "v", "ease"}`. `t` is in seconds from the start of the clip or layer, and `ease` controls interpolation from the previous keyframe (`linear`, `in`, `out`, `in-out`, or four cubic-bezier numbers).
+- `crop` chooses which part of the source fills the box. Crop properties inside `move` trim the edges in place without resizing the rest. Negative `cropSoft` feathers inside the cut edge; positive values feather outside.
+- When `effects` are present, Scar renders the item at its `box` size before applying `move`, so scaling far above 1 softens the image. Enlarge `box` instead. A `key` alone stays sharp. Captions and `html` layers also rasterise at their box size before scaling, while `text` layers render at their displayed size.
+- `grade` windows follow their clip or layer's `move` transform.
+- On an `adjustment` layer, `move` and `mask` control which region of the frame is affected; the image underneath does not move.
+- For a slow zoom across a whole clip, place two keyframes in `zoom` at its first and last second. If the clip is trimmed later in the editor, that zoom still spans the whole clip. All other keyframes stay on the source pictures they were set on.
 
 ## Sound
 
 Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `start`, `end`, `in`, `volume`, `fadeIn`, `fadeOut`, `loop`, `clip`. `duck` turns it down while somebody speaks, by 12 dB for `true` or as much as `"-20dB"` says. Speech is what's heard in the clips, and any audio with `"voice": true`. Joins overlap by 12 ms, so they don't click.
 
-`speed` works as for clips.
+`speed` works on audio the same way as on clips.
 
-Clips, video layers and audio also take these:
+Clips, video layers, and audio entries also support these fields:
 
 | Setting | Meaning |
 |---|---|
-| `pan` | -1 is left, 1 is right |
-| `levels` | Volume over time, on top of `volume`: `[{"t": 2, "volume": 1}, {"t": 3, "volume": "-14dB"}]`, in seconds from its start. It goes from key to key in dB |
-| `fadeInCurve`, `fadeOutCurve` | 0 is a straight fade, 1 is loud early, -1 loud late. 0.5 keeps two sounds that cross equally loud. A video layer has `fadeIn` and `fadeOut` for its sound too |
-| `pitch` | Semitones up or down at the same speed |
-| `denoise` | 0 to 1: how much of a steady noise goes, such as a fan. 1 takes 30 dB |
+| `pan` | -1 is full left, 1 is full right |
+| `levels` | Volume keyframes on top of `volume`: `[{"t": 2, "volume": 1}, {"t": 3, "volume": "-14dB"}]`, in seconds from item start, interpolated in dB |
+| `fadeInCurve`, `fadeOutCurve` | 0 is linear, 1 rises early, -1 rises late, and 0.5 gives an equal-power crossfade. Video layers also accept `fadeIn` and `fadeOut` for their audio |
+| `pitch` | Pitch shift in semitones (-24 to 24) without changing speed |
+| `denoise` | 0 to 1 reduction of steady background noise such as fans or hiss; 1 removes up to 30 dB |
 
 ### Tracks
 
-Every sound is on a track: `clips` for the clips' own, `V2` and up for video layers, `A1` and up for audio, and `main` is everything together. Audio says with `track` where it is, or gets the first one with room. `tracks` sets each of them, and `scar set` takes them by name, also when they aren't in the file yet.
+Every audio source routes to a track: `clips` for V1 clips, `V2` and up for video layers, `A1` and up for audio entries, and `main` for the master bus. Audio entries pick a track with `track` or take the first free track. `tracks` configures track strips, and `scar set` can address tracks by name even before they exist in the file:
 
 ```sh
 scar set edit.json tracks[clips].compressor '{"threshold": -20, "ratio": 3}' tracks[A1].volume -6dB tracks[main].limiter '{"ceiling": -1}'
@@ -220,29 +220,29 @@ scar set edit.json tracks[clips].compressor '{"threshold": -20, "ratio": 3}' tra
 
 | Setting | Meaning |
 |---|---|
-| `volume`, `pan`, `mute`, `solo` | With a `solo` somewhere, only those tracks are heard. Muted tracks aren't rendered, and don't duck music |
-| `eq` | `{"bands": [{"type": "high-pass", "freq": 80, "slope": 24}, {"type": "bell", "freq": 2500, "gain": 3, "q": 1}]}`, six at most: `bell`, `low-shelf`, `high-shelf`, `notch`, `high-pass`, `low-pass` |
-| `gate` | `threshold`, `range`, `attack`, `hold`, `release`. Levels are dB and times milliseconds |
-| `deesser` | `freq`, `threshold`, `range` |
+| `volume`, `pan`, `mute`, `solo` | If any track has `solo`, only soloed tracks play. Muted tracks are skipped during render and do not trigger ducking |
+| `eq` | Up to six bands: `{"bands": [{"type": "high-pass", "freq": 80, "slope": 24}, {"type": "bell", "freq": 2500, "gain": 3, "q": 1}]}`, with types `bell`, `low-shelf`, `high-shelf`, `notch`, `high-pass`, `low-pass` |
+| `gate` | `threshold`, `range`, `attack`, `hold`, `release` (levels in dB, times in ms) |
+| `deesser` | `freq` (Hz), `threshold` (dB), `range` (dB) |
 | `compressor` | `threshold`, `ratio`, `knee`, `attack`, `release`, `gain` |
-| `limiter` | Only on `main`: `ceiling` in dB true peak, `release` |
+| `limiter` | Only on `main`: `ceiling` in dB true peak, `release` in ms |
 
-Sound goes through gate, de-esser, compressor and equaliser, then volume and pan. `"on": false` switches a part off and keeps its settings. A film without any of this sounds exactly as it did before there were tracks. A render of a part with `--frames` starts its compressors and gates fresh at the first frame.
+Signal order is gate, de-esser, compressor, equaliser, volume, and pan, followed by the `main` limiter. `"on": false` bypasses a processor while keeping its settings. Timelines without track processing render identically to before tracks existed. Partial renders with `--frames` start compressors and gates from a clean state at the first frame.
 
 ## Tracks and markers
 
-The editor in the browser shows the timeline as tracks. The clips are V1, and `"track": "V3"` on a layer works as it does on audio. Which layer is on top follows the order of the list, whatever `track` says.
+The browser editor lays out the timeline in tracks. Clips sit on V1, and layers take `"track": "V3"` just as audio takes `A1`. Drawing order still follows the `layers` array order regardless of `track`.
 
 ```json
 "tracks": [{"id": "V2", "name": "Titles", "hide": true}, {"id": "A1", "name": "Music", "lock": true}],
 "markers": [{"t": 12.4, "color": "red", "name": "Breath", "note": "Cut before this", "duration": 1}]
 ```
 
-- `hide` takes a whole track out of the picture: V1, or one of the layers' tracks. Its sound stays, and `mute` is for that.
-- `lock` only keeps hands off it in the editor. Commands can still change it.
-- `off` on a clip, a layer or a sound takes that one out, picture and sound, and it keeps its place.
-- `link` ties things together for the editor, such as a picture on V2 and its sound on A1: `"link": "talk"` on both.
-- `markers` are notes for whoever edits. They aren't in the finished video.
+- `hide` removes a track's video from output (V1 or any layer track) without muting its audio. Use `mute` for audio.
+- `lock` prevents manual edits in the browser editor. CLI commands can still edit locked tracks.
+- `off` disables a single clip, layer, or audio item (both video and audio) while keeping its position.
+- `link` groups items in the editor, such as linked video on V2 and audio on A1 sharing `"link": "talk"`.
+- `markers` store editor notes and do not appear in rendered output.
 
 ## Limits
 
@@ -250,4 +250,4 @@ The editor in the browser shows the timeline as tracks. The clips are V1, and `"
 - It writes no GIFs, though it can show them, and reads no HEIC photos.
 - Sound at another `speed` can be up to about 20 ms off the picture.
 - Loops of music are cut to whole frames, so a beat can slip by up to a frame each round.
-- A `sheet` shows the last frame before and the first after each cut, the keys of zooms and moves, and each layer's first, middle and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.
+- A `sheet` shows the last frame before and the first after each cut, the keyframes of `zoom` and `move`, and each layer's first, middle, and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.
