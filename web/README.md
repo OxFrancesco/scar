@@ -27,6 +27,20 @@ Until the timeline has a place for it, `src` stays the name (`talk.mp4`), and th
 
 `make(source, { model, from }, signal)` as a stream of words with their times, in order, and what's needed to go on after a stop. At the end the caption JSON that `of` reads. And what the models are called, their size, and whether they're on the device already.
 
+### Putting files on tracks
+
+`desk.cutter` is the cutting room: tools, what's picked, In and Out, the tracks, and everything that's done with them. `place` puts a file, or several in a row, where Resolve would. One call is one undo.
+
+```ts
+desk.cutter.place({ src: "talk.mp4", in: 3.2, out: 7 }, "insert")                      // at In, or at the playhead
+desk.cutter.place({ src: "talk.mp4", in: 3.2, out: 7, only: "video" }, "overwrite", { at: 12.5, video: "V2" })
+desk.cutter.place({ src: name }, "append", { also: [step.footage(name, ref)] })        // a file that's new in this video
+```
+
+- The ways are `insert`, `overwrite`, `replace`, `top`, `ripple`, `fill` and `append`. `replace` needs `at`, the second the source viewer shows.
+- `desk.facts` has to know the file first. When something can't be done the answer is false, and `desk.refused` says why.
+- For dragging, set `desk.cutter.carried = [{ src, in, out }]` when a drag starts and `undefined` when it ends. The timeline does the rest: it shows where the file goes, and takes it. It works with the browser's own drag and drop, so `dragstart` needs `dataTransfer.setData`.
+
 ## web/core: the timeline
 
 `core.ts` is Scar's own timeline in the page. Nothing in it waits. The document is the timeline JSON of `edit/AGENTS.md`, and `core.text()` is that file as the command would write it.

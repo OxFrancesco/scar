@@ -31,7 +31,7 @@ const pc = Pc.connect()
 const Spot = Schema.Literals(["top", "center", "bottom"])
 const Voice = Schema.Literals(["fast", "better"]), Fetching = Schema.NullOr(Schema.Struct({ bytes: Schema.Number, of: Schema.Number }))
 const FactsModel = Schema.Struct({
-  id: Schema.String, name: Schema.String, speech: Schema.Boolean, seconds: Schema.Number, sel: Schema.Literals(["none", "clip", "layer", "music", "words", "cut"]), word: Schema.String, single: Schema.Boolean, clips: Schema.Number, zoomed: Schema.Boolean,
+  id: Schema.String, name: Schema.String, speech: Schema.Boolean, seconds: Schema.Number, sel: Schema.Literals(["none", "clip", "layer", "music", "audio", "words", "cut"]), word: Schema.String, single: Schema.Boolean, clips: Schema.Number, zoomed: Schema.Boolean,
   playing: Schema.Boolean, canUndo: Schema.Boolean, canRedo: Schema.Boolean, layer: Schema.NullOr(Schema.Struct({ id: Schema.String, kind: Schema.Literals(["title", "picture", "captions", "other"]), text: Schema.String, at: Spot, seconds: Schema.Number })),
   voice: Schema.Number, music: Schema.Number, song: Schema.String, duck: Schema.Boolean, captions: Schema.Boolean, look: Schema.Number, place: Spot, canCaption: Schema.Boolean, missing: Schema.Array(Schema.String), asks: Schema.Boolean, width: Schema.Number, height: Schema.Number, fps: Schema.Number, refused: Schema.String, saved: Schema.Boolean, canWrite: Schema.Boolean, unwritten: Schema.NullOr(Schema.Struct({ model: Voice, until: Schema.Number })),
 })
@@ -197,6 +197,7 @@ const toolsFor = (f: Facts): ReadonlyArray<Tool> => {
     case "words": return [{ id: "cut", icon: "cut", label: "Cut", keys: "Del", press: says(Act.Erase()) }, title, hear]
     case "cut": return [{ id: "restore", icon: "restore", label: "Put back", keys: "Del", press: says(Act.Erase()) }, hear]
     case "layer": return [{ id: "edit", icon: "edit", label: "Edit", press: opens("layer") }, bin()]
+    case "audio": return [split, bin()]
     case "music": return [{ id: "sound", icon: "sound", label: "Sound", press: opens("sound") }, bin()]
     default: return [split, { id: "add", icon: "add", label: "Add", press: opens("add") }, ...(f.canCaption ? [{ id: "captions", icon: "captions", label: "Captions", press: opens("captions") } as Tool] : f.canWrite ? [{ id: "words", icon: "words", label: "Words", press: opens("words") } as Tool] : []), { id: "sound", icon: "sound", label: "Sound", press: opens("sound") }]
   }

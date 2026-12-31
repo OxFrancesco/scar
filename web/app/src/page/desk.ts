@@ -5,13 +5,18 @@ import { type Answer, type Core, type Facts as FileFacts, type Step, step } from
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
 import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel.ts"
+import { Cutter } from "./cutter.ts"
 import { Player } from "./player.ts"
 import { type Clip, type Json, type Layer, type Piece, type View, fileTime, pieceAt, spoken, stretchesOf, timeOf, viewOf } from "./view.ts"
 
 export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music" }
+  /** Any other sound of `audio`, by its id. */
+  | { readonly kind: "audio"; readonly id: string }
   /** Rows of the text, first and last. `cut` are struck ones, side by side. */
   | { readonly kind: "words" | "cut"; readonly a: string; readonly b: string } | null
 export type News = "edit" | "live" | "sel" | "files" | "open" | "time"
+/** Where playing goes to, and what it does there. */
+export interface Run { readonly from: number; readonly to: number; readonly rate: number; readonly loop: boolean }
 export interface Bitmaps { readonly a: ImageBitmap | null; readonly b: ImageBitmap | null; readonly active: 0 | 1 }
 
 export class Desk {
@@ -24,6 +29,11 @@ export class Desk {
   /** Both sides of a cut, while one is dragged. */
   pair: Bitmaps | null = null
   readonly player: Player
+  /** The cutting room: tools, tracks, marks, what's picked, and everything that's done with them. `place` puts files on tracks. */
+  readonly cutter: Cutter
+  private run: Run | undefined
+  /** Where playing began last. */
+  began = 0
   /** How loud each file is, every 10 ms. */
   readonly levels = new Map<string, Float32Array>()
   readonly facts = new Map<string, FileFacts>()
@@ -40,10 +50,10 @@ export class Desk {
   private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
 
   constructor(readonly core: Core, private readonly pictures: Line<StageCalls>, private readonly sound: Line<EarsCalls>) {
-    this.player = new Player(sound, pictures); this.view = viewOf(core, (src) => this.facts.get(src)?.seconds ?? 0)
+    this.player = new Player(sound, pictures); this.view = viewOf(core, (src) => this.facts.get(src)?.seconds ?? 0); this.cutter = new Cutter(this)
     this.off = loop((dt) => {
       const end = this.view.seconds, was = this.now
-      if (this.player.on) { this.now = this.player.now(); if (this.now >= end - 0.01) { this.now = end; this.stop(); this.tell("sel") } }
+      if (this.player.on) { this.now = this.player.now(); const r = this.run, stop = r ? r.to : end; if (r && r.rate < 0 ? this.now <= stop + 0.01 : this.now >= stop - 0.01) { this.stop(); this.now = clamp(stop, 0, end); if (r?.loop) this.roll(r); else this.tell("sel") } }
       else if (this.spring) { if (!this.spring.step(dt, 0.001)) this.spring = null; else this.now = this.spring.x }
       else if (this.vel) {
         // The same slowing down as scrolling on a phone.
@@ -51,18 +61,18 @@ export class Desk {
         if (this.now < 0 || this.now > end) { this.spring = new Spring(this.now).aim(this.now < 0 ? 0 : end, this.vel * 0.5); this.vel = 0 } else if (Math.abs(this.vel) < 0.02) this.vel = 0
       }
       if (this.dirty) { this.dirty = false; this.send() }
-      if (!this.player.on) { if (was !== this.now) this.tick(was); this.picture() }
+      if (!this.player.on) { if (was !== this.now) this.tick(was); this.picture() } else if (this.player.rate !== 1) this.picture()
       return this.player.on || !!this.spring || !!this.vel
     }, true)
   }
   on(f: (k: News) => void) { this.ears.add(f); return () => void this.ears.delete(f) }
   tell(k: News) { for (const f of [...this.ears]) f(k); wake() }
-  close() { this.off(); this.player.close(); this.ears.clear() }
+  close() { this.off(); this.cutter.close(); this.player.close(); this.ears.clear() }
 
   // ---- the picture
   /** Something is held, by a finger on the text, the picture or the timeline. */
   get busy() { return this.hold !== "" }
-  get moving() { return this.held || !!this.spring || !!this.vel }
+  get moving() { return this.held || this.player.on || !!this.spring || !!this.vel }
   private held = false
   private picture() {
     const t = clamp(this.peek ?? this.now, 0, this.view.seconds), moving = this.moving || this.peek !== null
@@ -95,10 +105,17 @@ export class Desk {
   glide(t: number) { this.halt(); this.spring = new Glide(this.now, 300).aim(clamp(t, 0, this.view.seconds)); if (calm()) this.now = this.spring.x; wake() }
   play() {
     if (this.player.on) { this.stop(); return this.tell("sel") }
-    this.vel = 0; this.spring = null; if (this.now >= this.view.seconds - 0.05) this.now = 0
-    this.player.wake(); this.sound.tell("plays", { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps }); if (this.dirty) { this.dirty = false; this.send() }
-    void this.player.play(this.now, this.view.seconds); this.tell("sel")
+    this.roll({ from: this.now >= this.view.seconds - 0.05 ? 0 : this.now, to: this.view.seconds, rate: 1, loop: false })
   }
+  /** Plays a stretch, at any speed and in both directions. */
+  roll(r: Run) {
+    const end = this.view.seconds, from = clamp(r.from, 0, end), to = clamp(r.to, 0, end); if (this.player.on) this.stop(); if (Math.abs(to - from) < 0.02) return this.tell("sel")
+    this.vel = 0; this.spring = null; this.now = this.began = from; this.run = { ...r, from, to }
+    this.player.wake(); this.sound.tell("plays", { plays: this.core.sounds(), files: this.core.answer?.files ?? [], fps: this.view.fps }); if (this.dirty) { this.dirty = false; this.send() }
+    void this.player.play(from, to, r.rate); this.tell("sel")
+  }
+  /** What's playing. */
+  get running() { return this.player.on ? this.run : undefined }
   get time() { return clamp(this.now, 0, this.view.seconds) }
 
   // ---- what's chosen
@@ -114,7 +131,7 @@ export class Desk {
     let a = -1, b = -1; for (let i = 0; i < v.words.length; i++) { const w = v.words[i]!; if (w.clip === c.index && w.at) { if (a < 0) a = i; b = i } }
     return a < 0 ? null : [a, b]
   }
-  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.view.music || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
+  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.view.music || s?.kind === "audio" && !this.view.sounds.some((x) => x.id === s.id) || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
   /** The words of each recording as they were said. They only change with a transcript, not with an edit. */
   spoken(src: string) { return (this.said ??= spoken(this.view)).get(src) }
 

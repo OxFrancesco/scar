@@ -182,18 +182,23 @@ const onto = (t: Thing, track: string): Thing | undefined => {
 /** The sound of a clip as a sound of its own. */
 const loose = (t: Thing): Partial<Thing> => ({ kind: "audio", index: -1, lead: 0, json: { src: text(t.json.sound) || t.src, ...(t.json.volume !== undefined ? { volume: t.json.volume } : {}), ...(t.json.fadeIn ? { fadeIn: t.json.fadeIn } : {}), ...(t.json.fadeOut ? { fadeOut: t.json.fadeOut } : {}), voice: true }, src: text(t.json.sound) || t.src })
 
-/** Moves things over time and between tracks. Pictures go `up` tracks higher, and sounds as many further down. Nothing when something can't lie there. */
-export const move = (c: Cut, keys: Keys, by: number, up: number, o: { readonly copy?: boolean; /** Swaps places instead of covering what's there. */ readonly shuffle?: Follows | undefined; /** Sounds don't change tracks along with pictures, or the other way round. */ readonly only?: "video" | "audio" | undefined } = {}): Thing[] | undefined => {
-  const mine = c.things.filter((t) => keys.has(t.key)); if (!mine.length) return undefined; const d = max(by, -min(...mine.map((t) => t.start))), n = ++fresh, pictures = new Set(mine.filter(video).map((t) => t.own)), news: Thing[] = []
+/** Copies of things, or the things themselves, `by` frames later. Pictures go `up` tracks higher, and sounds as many further down. Nothing when one can't lie there. */
+export const carried = (mine: ReadonlyArray<Thing>, by: number, up: number, o: { readonly copy?: boolean; /** Sounds don't change tracks along with pictures, or the other way round. */ readonly only?: "video" | "audio" | undefined } = {}): Thing[] | undefined => {
+  const n = ++fresh, pictures = new Set(mine.filter(video).map((t) => t.own)), news: Thing[] = []
   for (const t of mine) {
     const p = place(t.track), rises = o.only === undefined || (o.only === "video") === video(t) ? up : 0; let track = video(t) ? `V${p + rises}` : p + rises <= 0 && (t.kind === "sound" && pictures.has(t.own) || t.track === "clips") ? "clips" : `A${max(1, p + rises)}`
     if (video(t) && p + rises < 1) return undefined
     // The sound of a clip that goes elsewhere needs a track of its own.
-    if (track === "clips" && !pictures.has(t.own) && d) track = "A1"
-    const x = onto({ ...t, start: t.start + d, picked: true, ...(o.copy ? { key: `${t.key}/${n}`, own: `${t.own}/${n}`, group: `${t.group}/${n}`, index: -1, link: t.link && `${t.link}/${n}`, ...(t.kind === "clip" && !mine.some((y) => y.kind === "sound" && y.own === t.own) ? { json: { ...t.json, volume: 0 } } : {}) } : {}) }, track); if (!x) return undefined
+    if (track === "clips" && (!pictures.has(t.own) && by || !mine.some((x) => x.own === t.own && video(x) && place(x.track) + (o.only === "audio" ? 0 : up) === 1))) track = "A1"
+    const x = onto({ ...t, start: t.start + by, picked: true, ...(o.copy ? { key: `${t.key}/${n}`, own: `${t.own}/${n}`, group: `${t.group}/${n}`, index: -1, link: t.link && `${t.link}/${n}`, ...(t.kind === "clip" && !mine.some((y) => y.kind === "sound" && y.own === t.own) ? { json: { ...t.json, volume: 0 } } : {}) } : {}) }, track); if (!x) return undefined
     if (x.kind !== t.kind && !x.link && mine.some((y) => y.own === t.own && y.key !== t.key)) { news.push({ ...x, link: `${word(t.src)}/${n}${t.own}`, lead: 0, open: false }); continue }
-    news.push(x.kind === "layer" && t.kind === "clip" || !d && !o.copy ? x : { ...x, lead: 0, open: false })
+    news.push(!by && !o.copy ? x : { ...x, lead: 0, open: false })
   }
+  return news
+}
+/** Moves things over time and between tracks, and covers what's there. */
+export const move = (c: Cut, keys: Keys, by: number, up: number, o: { readonly copy?: boolean; readonly only?: "video" | "audio" | undefined; /** Swaps places instead of covering what's there. */ readonly shuffle?: Follows | undefined } = {}): Thing[] | undefined => {
+  const mine = c.things.filter((t) => keys.has(t.key)); if (!mine.length) return undefined; const d = max(by, -min(...mine.map((t) => t.start))), news = carried(mine, d, up, o); if (!news) return undefined
   const rest = unpicked(o.copy ? c.things : c.things.filter((t) => !keys.has(t.key)))
   if (!o.shuffle) return lay(rest, news, c.fps)
   // Out of the row first, then in between again.
