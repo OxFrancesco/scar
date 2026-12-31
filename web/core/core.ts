@@ -19,6 +19,7 @@ interface Exports {
   readonly core_log: (h: bigint, from: number) => number
   readonly core_change: (h: bigint, steps: number, n: number, by: number, bn: number) => number
   readonly core_boxes: (h: bigint, n: number) => number
+  readonly core_pose: (h: bigint, clip: number, item: number, n: number) => number
   readonly core_step: (h: bigint, who: number, n: number, redo: number) => number
   readonly core_past: (h: bigint) => number
   readonly core_words: (h: bigint) => number
@@ -115,6 +116,15 @@ export interface Place { readonly start: number; readonly end: number; readonly 
 /** Where a layer lies on a frame, in pixels of the finished video. `layer` is its place in the list. For captions it's the box around the words that are on. */
 export interface Box { readonly layer: number; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly opacity: number }
 
+/** Left, top, width and height. */
+export type Rect = readonly [number, number, number, number]
+/** The values of `move`, in the order the core gives them. */
+export const DIALS = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "anchorX", "anchorY", "opacity", "cropLeft", "cropRight", "cropTop", "cropBottom", "cropSoft"] as const
+export type Dial = typeof DIALS[number]
+/** Where a clip or a layer is on a frame. `t` is the second on the clock of its keys and `long` how long it lasts there, `box` where it would be without `move`, and `seen` the part of that which shows something. `matrix` goes from there to the
+ *  finished video: x = a * x + b * y + c, y = d * x + e * y + f. */
+export interface Pose { readonly t: number; readonly long: number; readonly box: Rect; readonly seen: Rect; readonly matrix: readonly [number, number, number, number, number, number]; readonly opacity: number; readonly values: Readonly<Record<Dial, number>>; readonly safe: Rect; /** Of a picture or a video, in pixels of its file: what's used of it, what of that is in the box now, and what is at the first and the last key of `zoom`. */ readonly view?: { readonly all: Rect; readonly now: Rect; readonly first: Rect; readonly last: Rect } }
+
 /** One step of a change, made by `step`. */
 export type Step = ReadonlyArray<string>
 type Words = ReadonlyArray<readonly [number, number]>
@@ -193,7 +203,7 @@ export class Text {
 }
 
 /** What the entries of a draw list are. `web/core/core.blood` has their numbers. */
-export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, GRADE = 20
+export const CLEAR = 1, RECT = 2, STAMP = 3, SOURCE = 4, DRAWING = 5, OPEN = 6, CLOSE = 7, BLUR = 8, TONE = 9, LOOK = 10, JOIN = 11, HTML = 12, GRADE = 20, CUT = 25, SMEAR = 26
 
 /** From here on `peek` counts layers. */
 export const LAYERS = 1000000
@@ -363,6 +373,12 @@ export class Core {
     const k = this.run(() => this.wasm.core_boxes(this.h, n)), b = this.list(k)
     return Array.from({ length: k / 6 }, (_, i) => ({ layer: b[i * 6]!, x: b[i * 6 + 1]!, y: b[i * 6 + 2]!, w: b[i * 6 + 3]!, h: b[i * 6 + 4]!, opacity: b[i * 6 + 5]! }))
   }
+  /** Where a clip or a layer is on frame `n`, by its place in its list. Nothing when it isn't on. */
+  pose(list: "clips" | "layers", item: number, n: number): Pose | undefined {
+    const k = this.run(() => this.wasm.core_pose(this.h, list === "clips" ? 1 : 0, item, n)); if (!k) return undefined
+    const b = [...this.list(k)], rect = (i: number) => b.slice(i, i + 4) as unknown as Rect
+    return { t: b[0]!, long: b[1]!, box: rect(2), seen: rect(6), matrix: b.slice(10, 16) as unknown as Pose["matrix"], opacity: b[16]!, values: Object.fromEntries(DIALS.map((d, i) => [d, b[17 + i]!])) as Record<Dial, number>, safe: rect(31), ...(b.length > 35 ? { view: { all: rect(35), now: rect(39), first: rect(43), last: rect(47) } } : {}) }
+  }
   /** What to draw on frame `n`: entries of a kind, a count and that many numbers. A view into the core, so copy what has to outlive the next call. */
   frame(n: number): Float64Array {
     const k = this.run(() => this.wasm.core_frame(this.h, n))
@@ -391,8 +407,9 @@ export class Core {
   /** Draws from now on what one node of a grade picks, or the picture it gets, and without `how` the finished one again. `who` is a clip's place in the
    *  list, or a layer's after `LAYERS`. */
   peek(who: number, node: number, how?: "node" | "before") { this.wasm.core_peek(this.h, who, node, how === "node" ? 1 : how === "before" ? 2 : 0) }
-  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off. */
-  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const [x, y, w, h] = this.list(k) as unknown as [number, number, number, number]; return { x, y, w, h } }
+  /** Where the whole picture of a clip or a layer lies on frame `n`, in pixels of the finished video, also what's cut off, and as if it weren't turned.
+   *  `matrix` goes there from a place on the picture in parts of it, as in `Pose`, and an angle on it becomes `turn[0] + turn[1] * angle`. */
+  lies(who: number, n: number) { const k = this.wasm.core_lies(this.h, who, n); if (!k) return undefined; const b = [...this.list(k)]; return { x: b[0]!, y: b[1]!, w: b[2]!, h: b[3]!, matrix: b.slice(4, 10) as unknown as Pose["matrix"], turn: [b[10]!, b[11]!] as const } }
   /** The line a curve draws through points, as `count` heights. `around` is 360 for one that goes around the hues, and otherwise 0. */
   bend(points: ReadonlyArray<readonly [number, number]>, around: number, count: number) {
     const at = this.scratch((points.length * 2 + count) * 8), out = at + points.length * 16

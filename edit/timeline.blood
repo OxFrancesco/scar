@@ -8,7 +8,7 @@ struct Colour { rgb: u32, a: f64 }
 @derive(Copy)
 struct Key { t: f64, scale: f64, x: f64, y: f64, ease: scar.Ease }
 /// How a picture sits in its box. `crop` is in the file's own pixels.
-struct Shot { box: scar.Place, contain: bool, blurred: bool, fx: f64, fy: f64, crop: Option<scar.Place>, radius: f64, keys: Vec<Key> }
+struct Shot { box: scar.Place, contain: bool, blurred: bool, fx: f64, fy: f64, crop: Option<scar.Place>, radius: f64, keys: Vec<Key>, moves: Moves }
 struct Grade { name: str, amount: f64, tone: Option<scar.Tone> }
 /// Appearing or leaving: 0 none, 1 fade, 2 rise, 3 drop, 4 left, 5 right, 6 pop.
 @derive(Copy)
@@ -163,7 +163,7 @@ fn move_of(v: std.json.Value, k: str) -> Move {
 }
 /// Fit, focus, crop and zoom, for clips and for pictures and videos in layers. `box` is filled in by whoever knows it.
 fn Desk.shot(mut d: Desk, v: std.json.Value, path: str, f: Option<u64>, box: scar.Place) -> Shot {
-    let s = Shot { box, contain: text(v, "fit") == "contain" || text(v, "fit") == "blur", blurred: text(v, "fit") == "blur", fx: 0.5, fy: 0.5, crop: .None, radius: std.num.max(num(v, "radius") ?? 0.0, 0.0), keys: d.zoom(v, path) }
+    let s = Shot { box, contain: text(v, "fit") == "contain" || text(v, "fit") == "blur", blurred: text(v, "fit") == "blur", fx: 0.5, fy: 0.5, crop: .None, radius: std.num.max(num(v, "radius") ?? 0.0, 0.0), keys: d.zoom(v, path), moves: d.moves(v, path) }
     if v.get_view("focus") is .Some(p) { if p is .List { items } { if items.len() == 2 { s.fx = as_num(items.get(0)) ?? 0.5; s.fy = as_num(items.get(1)) ?? 0.5 } } }
     if v.get_view("crop") is .Some(c) { if f is .Some(i) {
         let (w, h) = (d.files[i].w.to_f64(), d.files[i].h.to_f64())
@@ -324,6 +324,7 @@ fn Desk.read_clip(mut d: Desk, mut t: Timeline, v: std.json.Value, path: str, i:
             let p = c.clone()
             p.from = parts[k].0; p.to = parts[k].1; p.len = (p.to - p.from) / p.speed
             for q in mut p.shot.keys { q.t -= (p.from - c.from) / p.speed }
+            p.shot.moves.later((p.from - c.from) / p.speed)
             p.voice.later((p.from - c.from) / p.speed)
             if t.clips.len() > whole.head { p.lap = 0.0; p.join = ""; p.fade_in = 0.0 }
             if k + 1 < parts.len() { p.fade_out = 0.0 }

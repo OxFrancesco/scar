@@ -169,7 +169,7 @@ const onto = (t: Thing, track: string): Thing | undefined => {
   if (heard(t)) return track === "clips" ? t.kind === "sound" ? { ...t, track } : undefined : t.kind === "audio" ? { ...t, track } : { ...t, track, ...loose(t) }
   if (track === "V1" && t.kind === "layer") {
     if (t.json.type !== "video" && t.json.type !== "image") return undefined
-    const { type: _, track: _t, clip: _c, start: _s, end: _e, enter, exit, opacity: _o, at: _a, width: _w, volume, fadeIn: _i, fadeOut: _u, ...rest } = t.json, secs = (m: unknown) => m && m !== "none" ? numb((m as Json).duration, 0.3) : undefined
+    const { type: _, track: _t, clip: _c, start: _s, end: _e, enter, exit, opacity: _o, at: _a, width: _w, volume, fadeIn: _i, fadeOut: _u, blend: _b, ...rest } = t.json, secs = (m: unknown) => m && m !== "none" ? numb((m as Json).duration, 0.3) : undefined
     return { ...t, kind: "clip", track, open: false, index: -1, json: { ...rest, ...(secs(enter) ? { fadeIn: secs(enter) } : {}), ...(secs(exit) ? { fadeOut: secs(exit) } : {}), volume: volume ?? 0 } }
   }
   if (track !== "V1" && t.kind === "clip") {
@@ -306,7 +306,7 @@ export const freeze = (c: Cut, keys: Keys, at: number): Thing[] => {
   const mine = c.things.filter((t) => keys.has(t.key) && video(t) && t.rate), own = new Set(mine.map((t) => t.own)), set = new Set(mine.map((t) => t.key))
   return c.things.filter((t) => t.kind !== "sound" || !own.has(t.own)).map((t) => { if (!set.has(t.key)) return t; const from = t.from + max(0, min(t.len - 1, at - t.start)) / c.fps * t.rate, { speed: _s, out: _o, struck: _k, volume: _v, ...rest } = t.json; return { ...t, from, to: from, rate: 0, long: Infinity, group: `${t.group}/${++fresh}`, json: { ...rest, freeze: true, ...(t.kind === "clip" ? { duration: 1 } : {}) } } })
 }
-const alike = (j: Json) => { const { id: _i, start: _s, end: _e, clip: _c, track: _t, enter: _n, exit: _x, in: _f, link: _l, duration: _d, transition: _r, fadeIn: _a, fadeOut: _b, fadeInCurve: _g, fadeOutCurve: _h, zoom: _z, levels, ...rest } = j; return JSON.stringify([rest, Array.isArray(levels) ? (levels as Json[]).map((k) => k.volume) : 0]) }
+const alike = (j: Json) => { const { id: _i, start: _s, end: _e, clip: _c, track: _t, enter: _n, exit: _x, in: _f, link: _l, duration: _d, transition: _r, fadeIn: _a, fadeOut: _b, fadeInCurve: _g, fadeOutCurve: _h, ...rest } = j; return JSON.stringify(keyed(rest, () => 0)) }
 /** Whether two things are one that was cut: the file goes on from one to the next. */
 export const through = (a: Thing, b: Thing, fps: number) => a.track === b.track && end(a) === b.start && a.kind === b.kind && a.src === b.src && a.rate === b.rate && a.off === b.off && !b.lead && (a.rate ? near(a.to, b.from, 0.4 / fps) : near(a.from, b.from) && (a.json.type === "html" ? near(numb(b.json.in, 0), numb(a.json.in, 0) + a.zero + a.len / fps, 0.4 / fps) : true) && alike(a.json) === alike(b.json))
 export const join = (c: Cut, pairs: ReadonlyArray<readonly [string, string]>): Thing[] => {

@@ -1,0 +1,178 @@
+namespace scar
+
+// Cuts a group to a shape that a matrix lays on the frame: a box with round corners, a crop whose edges can be soft, and a mask. The shape counts in its
+// own units, so it turns and grows with what was drawn. The web editor works out the same numbers in a shader.
+
+/// What stays of a group. `matrix` goes from the shape's units to pixels of the frame. It turns, stretches and moves, without perspective.
+pub struct Cutout {
+    pub matrix: Matrix
+    pub box: Place
+    pub radius: f64 = 0.0
+    /// The four sides are cut here. `soft` is how wide their edges are: below 0 they fade inside of the crop, above 0 outside of it.
+    pub crop: Place
+    pub soft: f64 = 0.0
+    /// 0 for none, 1 for a rectangle, 2 for an ellipse and 3 for a polygon.
+    pub mask: u64 = 0
+    /// The mask's box, its round corners, how far it's turned, and how wide its edge is, half of it on each side.
+    pub at: Place = Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub round: f64 = 0.0
+    pub turn: f64 = 0.0
+    pub feather: f64 = 0.0
+    pub invert: bool = false
+    pub points: Vec<(f64, f64)> = []
+}
+
+/// The most corners a polygon has.
+pub const CORNERS: u64 = 64
+
+/// The numbers both engines work with: the way back from the frame (6), how many units a pixel is across, down and on average, the box and its corners (5), the
+/// crop and its softness (5), the mask: kind, middle, half its size, corners, cosine, sine, softness, whether it's inverted, how many points, and those.
+fn Cutout.numbers(c: Cutout) -> Vec<f64> {
+    let k = c.matrix.back() ?? Matrix {}
+    let (s, n) = std.f64.sin_cos(c.turn * PI / 180.0)
+    let o: Vec<f64> = [k.a, k.b, k.c, k.d, k.e, k.f, std.f64.hypot(k.a, k.b), std.f64.hypot(k.d, k.e), std.f64.sqrt(std.f64.abs(k.a * k.e - k.b * k.d)),
+        c.box.x, c.box.y, c.box.x + c.box.w, c.box.y + c.box.h, std.num.max(0.0, std.num.min(c.radius, std.num.min(c.box.w, c.box.h) / 2.0)),
+        c.crop.x, c.crop.y, c.crop.x + c.crop.w, c.crop.y + c.crop.h, c.soft,
+        c.mask.to_f64(), c.at.x + c.at.w / 2.0, c.at.y + c.at.h / 2.0, c.at.w / 2.0, c.at.h / 2.0, std.num.max(0.0, std.num.min(c.round, std.num.min(c.at.w, c.at.h) / 2.0)), n, s, c.feather, if c.invert { 1.0 } else { 0.0 }, c.points.len().to_f64()]
+    for p in c.points { o.push(p.0); o.push(p.1) }
+    o
+}
+
+/// Keeps only what lies inside of the shape. For a group from `open`.
+pub fn Frame.cut_out(mut f: Frame, c: Cutout) {
+    let n = c.numbers()
+    if f.noted(45, n.view_of()) { return }
+    let .Some(b) = f.drawn() else { return }
+    let w = f.w
+    // Two pixels more on every side, because colours are kept for two by two.
+    let (x0, y0) = (std.num.max(b.x - 2.0, 0.0).to_u64(), std.num.max(b.y - 2.0, 0.0).to_u64())
+    let (x1, y1) = (std.num.min((b.x + b.w).to_u64() + 2, w), std.num.min((b.y + b.h).to_u64() + 2, f.h))
+    let m: Vec<u8> = Vec.filled<u8>(w * f.h, 0u8)
+    let row: Vec<f32> = Vec.filled<f32>(x1 - x0, 0.0f32)
+    for y in y0..y1 {
+        cut_row(n.view_of(), x0, y, mut row.items.slice_mut(0, x1 - x0))
+        for i in 0..x1 - x0 { m[y * w + x0 + i] = byte(row[i] * 255.0) }
+    }
+    f.keep_under(m.view_of())
+}
+
+@inline(always)
+fn soft_step(x: f32) -> f32 { let t = clip1(x); t * t * (3.0 - 2.0 * t) }
+/// How much a crop's edge shows `d` units inside of it, for a pixel of `g` units.
+@inline(always)
+fn crop_edge(d: f32, soft: f32, g: f32) -> f32 { if soft > g { soft_step(d / soft + 1.0) } else if soft < 0.0 - g { soft_step(d / (0.0 - soft)) } else { clip1(d / g + 0.5) } }
+
+/// How much of each pixel of a row stays.
+fn cut_row(n: [f64], from: u64, y: u64, mut o: [f32]) requires n.len >= 30 {
+    let py = y.to_f64() + 0.5
+    let (gx, gy, g) = (n[6].to_f32(), n[7].to_f32(), n[8].to_f32())
+    let (bx0, by0, bx1, by1, r) = (n[9].to_f32(), n[10].to_f32(), n[11].to_f32(), n[12].to_f32(), n[13].to_f32())
+    let (cx0, cy0, cx1, cy1, soft) = (n[14].to_f32(), n[15].to_f32(), n[16].to_f32(), n[17].to_f32(), n[18].to_f32())
+    let (rx, ry) = ((n[1] * py + n[2]).to_f32(), (n[4] * py + n[5]).to_f32())
+    let (ka, kd) = (n[0].to_f32(), n[3].to_f32())
+    for i in 0..o.len {
+        let px = (from + i).to_f32() + 0.5
+        let x = ka * px + rx
+        let q = kd * px + ry
+        let c = if r > 0.0 {
+            let dx = most(bx0 + r - x, x - bx1 + r)
+            let dy = most(by0 + r - q, q - by1 + r)
+            if dx > 0.0 && dy > 0.0 { clip1((r - std.f32.sqrt(dx * dx + dy * dy)) / most(gx, gy) + 0.5) } else { clip1((r - dx) / gx + 0.5) * clip1((r - dy) / gy + 0.5) }
+        } else { clip1(least(x - bx0, bx1 - x) / gx + 0.5) * clip1(least(q - by0, by1 - q) / gy + 0.5) }
+        c *= crop_edge(x - cx0, soft, gx) * crop_edge(cx1 - x, soft, gx) * crop_edge(q - cy0, soft, gy) * crop_edge(cy1 - q, soft, gy)
+        o[i] = c
+    }
+    if n[19] > 0.0 {
+        for i in 0..o.len {
+            if o[i] <= 0.0 { continue }
+            let px = (from + i).to_f32() + 0.5
+            let d = mask_depth(n, ka * px + rx, kd * px + ry)
+            let wide = n[27].to_f32()
+            let a = if wide > g { soft_step(d / wide + 0.5) } else { clip1(d / g + 0.5) }
+            o[i] = o[i] * (if n[28] > 0.0 { 1.0 - a } else { a })
+        }
+    }
+}
+/// How deep inside the mask a point lies, below 0 outside of it.
+fn mask_depth(n: [f64], x: f32, y: f32) -> f32 {
+    let (hw, hh, r) = (n[22].to_f32(), n[23].to_f32(), n[24].to_f32())
+    if n[19] >= 3.0 { return polygon_depth(n, x, y) }
+    let (dx, dy, c, s) = (x - n[20].to_f32(), y - n[21].to_f32(), n[25].to_f32(), n[26].to_f32())
+    let (px, py) = (std.f32.abs(dx * c + dy * s), std.f32.abs(dy * c - dx * s))
+    if n[19] >= 2.0 {
+        let (ax, ay) = (px / hw, py / hh)
+        let k = std.f32.sqrt(ax * ax + ay * ay)
+        let (ux, uy) = (ax / hw, ay / hh)
+        let q = std.f32.sqrt(ux * ux + uy * uy)
+        return if q <= 0.000001 { least(hw, hh) } else { k * (1.0 - k) / q }
+    }
+    let (qx, qy) = (px - hw + r, py - hh + r)
+    let (ox, oy) = (most(qx, 0.0), most(qy, 0.0))
+    r - std.f32.sqrt(ox * ox + oy * oy) - least(most(qx, qy), 0.0)
+}
+fn polygon_depth(n: [f64], x: f32, y: f32) -> f32 {
+    let many = n[29].to_u64()
+    if many < 3 || n.len < 30 + many * 2 { return -1.0e6 }
+    let best: f32 = 1.0e18
+    let inside = false
+    let j = many - 1
+    for i in 0..many {
+        let (ax, ay, bx, by) = (n[30 + i * 2].to_f32(), n[31 + i * 2].to_f32(), n[30 + j * 2].to_f32(), n[31 + j * 2].to_f32())
+        let (ex, ey, wx, wy) = (bx - ax, by - ay, x - ax, y - ay)
+        let t = clip1((wx * ex + wy * ey) / most(ex * ex + ey * ey, 0.000001))
+        let (dx, dy) = (wx - ex * t, wy - ey * t)
+        best = least(best, dx * dx + dy * dy)
+        if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax { inside = !inside }
+        j = i
+    }
+    let d = std.f32.sqrt(best)
+    if inside { d } else { 0.0 - d }
+}
+
+// ---- motion blur
+
+/// The most moments that are added up.
+pub const MOMENTS: u64 = 32
+
+/// Blurs a group along its way: the average of it seen through each of these matrices, which lead from a pixel of the frame to the one of the group that was
+/// there at that moment. Past the frame lies its last pixel.
+pub fn Frame.smear(mut f: Frame, back: [Matrix]) {
+    let n: Vec<f64> = []
+    for m in back { for v in [m.a, m.b, m.c, m.d, m.e, m.f] { n.push(v) } }
+    if f.noted(46, n.view_of()) { return }
+    let .Some(b) = f.drawn() else { return }
+    if back.len == 0 { return }
+    // Where any of it can come to lie.
+    let (x0, y0, x1, y1) = (f.w.to_f64(), f.h.to_f64(), 0.0f64, 0.0f64)
+    for m in back { let .Some(k) = m.back() else { return }; for c in [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)] { let (x, y) = k.at(c.0, c.1); x0 = low(x0, x); y0 = low(y0, y); x1 = high(x1, x); y1 = high(y1, y) } }
+    // What touches the edge goes on past it.
+    if b.x < 1.0 { x0 = 0.0 }
+    if b.y < 1.0 { y0 = 0.0 }
+    if b.x + b.w > f.w.to_f64() - 1.0 { x1 = f.w.to_f64() }
+    if b.y + b.h > f.h.to_f64() - 1.0 { y1 = f.h.to_f64() }
+    let (cx0, cy0) = (high(x0 - 2.0, 0.0).to_u64() / 2, high(y0 - 2.0, 0.0).to_u64() / 2)
+    let (cx1, cy1) = (std.num.min(high(x1 + 4.0, 0.0).to_u64() / 2, f.w / 2), std.num.min(high(y1 + 4.0, 0.0).to_u64() / 2, f.h / 2))
+    if cx1 <= cx0 || cy1 <= cy0 { return }
+    let (px, al) = (f.px.clone(), f.alpha.clone())
+    let (u, v, end, w, h) = (f.at_u(), f.at_v(), f.px.len(), f.w, f.h)
+    moment_plane(px.view_of()[0..u], mut f.px.items.slice_mut(0, u), w, h, back, 1.0, 0.5, 0.5, cx0 * 2, cy0 * 2, cx1 * 2, cy1 * 2)
+    moment_plane(al.view_of(), mut f.alpha.items.slice_mut(0, u), w, h, back, 1.0, 0.5, 0.5, cx0 * 2, cy0 * 2, cx1 * 2, cy1 * 2)
+    moment_plane(px.view_of()[u..v], mut f.px.items.slice_mut(u, v), w / 2, h / 2, back, 2.0, 0.5, 1.0, cx0, cy0, cx1, cy1)
+    moment_plane(px.view_of()[v..end], mut f.px.items.slice_mut(v, end), w / 2, h / 2, back, 2.0, 0.5, 1.0, cx0, cy0, cx1, cy1)
+}
+/// One plane, whose sample `i` lies `i * size + ax` across the frame and `ay` down in the same way.
+fn moment_plane(s: [u8], mut d: [u8], w: u64, h: u64, back: [Matrix], size: f64, ax: f64, ay: f64, x0: u64, y0: u64, x1: u64, y1: u64) requires s.len == w * h && d.len == w * h {
+    let sum: Vec<f32> = Vec.filled<f32>(x1 - x0, 0.0f32)
+    let part = 1.0 / back.len.to_f32()
+    for y in y0..y1 {
+        for x in mut sum { x = 0.0 }
+        let py = y.to_f64() * size + ay
+        for m in back {
+            let (ka, kd) = (m.a.to_f32(), (m.d).to_f32())
+            // From one sample to the next both places go on by the same step.
+            let (bx, by) = (((m.b * py + m.c + m.a * ax - ax) / size).to_f32(), ((m.e * py + m.f + m.d * ax - ay) / size).to_f32())
+            for i in 0..sum.len() { let q = (x0 + i).to_u32().to_f32(); sum[i] += peek_at(s, spot(w, h, ka * q + bx, kd * q + by)) }
+        }
+        for i in 0..sum.len() { d[y * w + x0 + i] = byte(sum[i] * part) }
+    }
+}

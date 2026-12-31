@@ -12,7 +12,7 @@ def run(v, *more, env=None):
     sum_ = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", out, "-map", "0:v", "-f", "md5", "-"], capture_output=True, text=True).stdout; os.unlink(f.name); os.unlink(out); return a, sum_
 def other(p, k):
     """A value for setting `k` that isn't its usual one."""
-    if "$ref" in p: return {"colour": "#8040ff", "spot": [0.2, 0.7], "in-use": False, "look": "moonlight", "part": 0.4, "motion": "fade", "box": [100, 60, 300, 200]}[p["$ref"].split("/")[-1]]
+    if "$ref" in p: return {"colour": "#8040ff", "spot": [0.2, 0.7], "in-use": False, "look": "moonlight", "part": 0.4, "motion": "fade", "box": [100, 60, 300, 200], "moves": {"x": 60}, "mask": {"shape": "ellipse"}, "blend": "difference", "grade": {"nodes": [{"exposure": 1}]}}[p["$ref"].split("/")[-1]]
     if "enum" in p: return p["enum"][-1]
     if p["type"] == "boolean": return True
     lo, hi = p["minimum"], min(p["maximum"], 40); v = {"amount": 0.77, "threshold": 0.3, "angle": 50, "hue": 90, "seed": 7}.get(k, round(lo + (hi - lo) * 0.37, 2)); return round(v) if p["type"] == "integer" else v

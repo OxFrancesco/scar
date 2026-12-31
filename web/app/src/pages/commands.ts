@@ -39,6 +39,8 @@ export const KEYS = {
   // Bringing media in
   "edit.insert": { keys: ["F9"], name: "Insert", on: EDIT }, "edit.overwrite": { keys: ["F10"], name: "Overwrite", on: EDIT }, "edit.replace": { keys: ["F11"], name: "Replace", on: EDIT }, "edit.top": { keys: ["F12"], name: "Place on top", on: EDIT }, "edit.overwrite.ripple": { keys: ["shift+F10"], name: "Ripple overwrite", on: EDIT }, "edit.fill": { keys: ["shift+F11"], name: "Fit to fill", on: EDIT }, "edit.append": { keys: ["shift+F12"], name: "Append to the end", on: EDIT },
   "media.import": { keys: ["mod+I"], name: "Import media" }, "media.bin": { keys: ["mod+shift+N"], name: "New bin", browser: true }, "media.subclip": { keys: ["alt+B"], name: "Subclip", on: EDIT }, "media.match": { keys: ["F"], name: "Match frame", on: EDIT },
+  // Keyframes and the handles on the picture (chapters 57 and 60)
+  "key.previous": { keys: ["["], name: "Key before", on: EDIT }, "key.next": { keys: ["]"], name: "Next key", on: EDIT }, "key.add": { keys: ["mod+["], name: "Add a key", on: EDIT }, "key.remove": { keys: ["alt+]"], name: "Delete the key", on: EDIT }, "view.handles": { keys: ["shift+`"], name: "Handles on the picture", on: EDIT },
   // Tracks: `run` gets the number
   "track.video": { keys: ["alt+1-8"], name: "Track for the picture", on: CUT }, "track.audio": { keys: ["mod+alt+1-8"], name: "Track for the sound", on: CUT }, "track.video.up": { keys: ["mod+shift+ArrowUp"], name: "Track above for the picture", on: CUT }, "track.video.down": { keys: ["mod+shift+ArrowDown"], name: "Track below for the picture", on: CUT }, "track.audio.up": { keys: ["mod+alt+ArrowUp"], name: "Track above for the sound", on: EDIT }, "track.audio.down": { keys: ["mod+alt+ArrowDown"], name: "Track below for the sound", on: EDIT },
   "auto.video": { keys: ["alt+F1-F8"], name: "Video track takes part or rests", on: CUT }, "auto.video.all": { keys: ["alt+F9"], name: "All video tracks take part or rest", on: CUT }, "auto.audio": { keys: ["mod+alt+F1-F8"], name: "Audio track takes part or rests", on: CUT }, "auto.audio.all": { keys: ["mod+alt+F9"], name: "All audio tracks take part or rest", on: CUT }, "track.lock.video": { keys: ["alt+shift+1-8"], name: "Lock a video track", on: CUT }, "track.lock.video.all": { keys: ["alt+shift+9"], name: "Lock all video tracks", on: CUT }, "track.lock.audio": { keys: ["alt+shift+F1-F8"], name: "Lock an audio track", on: CUT }, "track.lock.audio.all": { keys: ["alt+shift+F9"], name: "Lock all audio tracks", on: CUT },
@@ -57,7 +59,7 @@ export const KEYS = {
 export type CommandId = keyof typeof KEYS
 
 /** What a group of commands is called where they're listed, by the first part of their names. */
-export const GROUPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [["Playing", ["play"]], ["Moving around", ["go", "view", "page"]], ["In, Out and markers", ["mark", "marker", "flag"]], ["Tools", ["tool", "snap", "link"]], ["Choosing", ["select"]], ["Cutting", ["split", "join", "delete", "trim", "extend", "nudge", "slip", "move", "enable", "duration", "retime", "freeze", "transition", "cut", "copy", "paste"]], ["Bringing in", ["edit", "media"]], ["Tracks", ["track", "auto", "volume"]], ["Colour", ["node", "grade"]], ["Sound", ["sound", "clip"]], ["The rest", ["undo", "redo", "save", "keys"]]]
+export const GROUPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [["Playing", ["play"]], ["Moving around", ["go", "view", "page"]], ["In, Out and markers", ["mark", "marker", "flag"]], ["Tools", ["tool", "snap", "link"]], ["Choosing", ["select"]], ["Cutting", ["split", "join", "delete", "trim", "extend", "nudge", "slip", "move", "enable", "duration", "retime", "freeze", "transition", "cut", "copy", "paste"]], ["Keyframes", ["key"]], ["Bringing in", ["edit", "media"]], ["Tracks", ["track", "auto", "volume"]], ["Colour", ["node", "grade"]], ["Sound", ["sound", "clip"]], ["The rest", ["undo", "redo", "save", "keys"]]]
 
 const can = new Map<CommandId, Array<(n: number) => boolean | void>>()
 /** Says how something is done now. The one that said so last is asked first, and false passes it on. */
@@ -81,7 +83,7 @@ const down = new Set<string>()
 /** Whether a letter's key is down now, such as K, which turns J and L into single frames. */
 export const isDown = (key: string) => down.has(key)
 /** What stands on the key, whatever Alt and Shift make of it. Letters follow the person's own layout. */
-const CODES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Space: "Space" }
+const CODES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`", Space: "Space" }
 const keyOf = (e: KeyboardEvent) => /^Digit\d$/.test(e.code) ? e.code.slice(5) : CODES[e.code] ?? (/^[a-z]$/i.test(e.key) ? e.key : /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key)
 /** Listens for all keys while a page of the studio is open. Not while somebody types. */
 export const listen = (page: () => PageId) => {

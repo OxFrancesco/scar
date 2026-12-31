@@ -247,6 +247,7 @@ fn picks(t: Timeline, only: Vec<str>) -> Vec<Pick> {
             else { pick(mut o, t, c.first.to_f64() - 1.0, "before ${c.join}"); pick(mut o, t, c.first.to_f64() + c.lap * fps / 2.0, "${c.join} to $name"); pick(mut o, t, c.first.to_f64() + std.f64.ceil(c.lap * fps), "after ${c.join}") }
         } else { pick(mut o, t, 0.0, "start of $name") }
         if c.shot.keys.len() > 1 { for k in c.shot.keys { if k.t >= 0.0 && k.t <= c.len { pick(mut o, t, c.first.to_f64() + std.num.min(k.t * fps, c.frames.to_f64() - 1.0), "$name zoom ${shown(k.scale)}") } } }
+        for k in c.shot.moves.beats() { if k >= 0.0 && k <= c.len { pick(mut o, t, c.first.to_f64() + std.num.min(k * fps, c.frames.to_f64() - 1.0), "$name key") } }
         if i + 1 == t.clips.len() { pick(mut o, t, t.frames.to_f64() - 1.0, "end of $name") }
     }
     for i in 0..t.layers.len() {
@@ -256,6 +257,7 @@ fn picks(t: Timeline, only: Vec<str>) -> Vec<Pick> {
         // Coming in, the first frame shows next to nothing, so the first one with all of it is there too.
         pick(mut o, t, l.first.to_f64(), "$name first")
         if l.enter.kind > 0 { pick(mut o, t, l.first.to_f64() + std.f64.ceil(l.enter.seconds * fps), "$name in") }
+        for k in l.shot.moves.beats() { if k > 0.0 && l.first.to_f64() + k * fps < l.last.to_f64() - 1.0 { pick(mut o, t, l.first.to_f64() + k * fps, "$name key") } }
         pick(mut o, t, ((l.first + l.last) / 2).to_f64(), "$name middle")
         pick(mut o, t, l.last.to_f64() - 1.0, "$name last")
     }

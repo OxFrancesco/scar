@@ -54,26 +54,37 @@ pub fn core_bend(points: [f64], around: f64, mut out: [f64]) {
     let line = scar.bend_through(p, around, out.len)
     for i in 0..out.len { out[i] = line[i] }
 }
-/// Where the whole picture of clip or layer `who` lies on frame `n`, in pixels of the finished video: left, top, width and height. Nothing when it isn't on.
+/// Where the whole picture of clip or layer `who` lies on frame `n`, in pixels of the finished video, for the handles of a window: left, top, width and height
+/// as if it weren't turned, the way there from a place on the picture in parts of it (6 numbers of a matrix), and what an angle on it becomes: `a + b * angle`.
+/// Nothing when it isn't on.
 @export("core_lies")
 pub fn core_lies(h: u64, who: u32, n: u32) -> u32 {
     let c = std.hot.box_take<Core>(h)
     c.list.clear()
     c.reply = ""
-    if c.stage.len() > 0 { if c.stage[0].on_frame(who.to_u64(), n.to_u64()) is .Some(p) { let (kx, ky) = (c.stage[0].kx, c.stage[0].ky); for x in [p.x / kx, p.y / ky, p.w / kx, p.h / ky] { c.list.push(x) } } }
+    if c.stage.len() > 0 { c.list = c.stage[0].on_frame(who.to_u64(), n.to_u64()) }
     let k = c.list.len().to_u32()
     std.hot.box_put<Core>(h, move c)
     k
 }
-fn Stage.on_frame(s: Stage, who: u64, n: u64) -> Option<scar.Place> {
+fn Stage.on_frame(s: Stage, who: u64, n: u64) -> Vec<f64> {
     let fps = s.t.fps.to_f64()
     if who >= LAYERS {
         let i = who - LAYERS
-        if i >= s.t.layers.len() { return .None }
+        if i >= s.t.layers.len() { return [] }
         let l = s.t.layers[i]
-        if n < l.first || n >= l.last { return .None }
-        return .Some(s.lies(l.file, l.shot, (n - l.first).to_f64() / fps, l.shot.box))
+        return if n < l.first || n >= l.last { [] } else { s.picture_on(l.file, l.shot, (n - l.first).to_f64() / fps, if l.shot.moves.on { s.motion(i, n) } else { at_rest() }) }
     }
-    for c in s.t.clips { if c.place == who && n >= c.first && n < c.first + c.frames { return .Some(s.lies(c.file, c.shot, (n - c.first).to_f64() / fps, c.shot.box)) } }
-    .None
+    for c in s.t.clips { if c.place == who && n >= c.first && n < c.first + c.frames { return s.picture_on(c.file, c.shot, (n - c.first).to_f64() / fps, at_rest()) } }
+    []
+}
+fn at_rest() -> Motion { Motion { t: 0.0, opacity: 1.0, dx: 0.0, dy: 0.0, k: 1.0 } }
+fn Stage.picture_on(s: Stage, file: Option<u64>, shot: Shot, t: f64, e: Motion) -> Vec<f64> {
+    let l = s.lies(file, shot, t, shot.box)
+    let all = scar.Place { x: l.x / s.kx, y: l.y / s.ky, w: l.w / s.kx, h: l.h / s.ky }
+    let p = s.pose(shot.moves, shot.box, t, e)
+    let b = p.upright(all)
+    let m = scar.Matrix {}.scale(all.w, all.h).move_by(all.x, all.y).then(shot.moves.flipped(shot.box)).then(p.matrix())
+    let zero = shot.moves.turned(p, 0.0)
+    [b.x / s.kx, b.y / s.ky, b.w / s.kx, b.h / s.ky, m.a / s.kx, m.b / s.kx, m.c / s.kx, m.d / s.ky, m.e / s.ky, m.f / s.ky, zero, shot.moves.turned(p, 1.0) - zero]
 }

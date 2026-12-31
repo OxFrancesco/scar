@@ -69,6 +69,8 @@ let a = core.load(text, { past })                               // past: what lo
 
 **Asking.** `places()` pieces and layers in time, `words()` the text with what's cut and its pauses, `finds(recording)`, `boxes(n)` where layers lie on a frame, to tap them, `frame(n)` the draw list for `web/draw`, `sounds()` for the mix.
 
+**Where something is.** `pose("clips" or "layers", item, n)` gives its box, the matrix from there to the finished video, the values of `move` on that frame, the safe zone, and which part of its file shows. Handles and the inspector work from it, so none of those sums is in the page. `boxes(n)` has the upright box around what's turned.
+
 **Undo.** `undo(who)`, `redo(who)`, `past()`. "me" is the person. A file that an agent wrote goes in with `load(text, { who: "Claude" })`, and is undone by `undo("Claude")`.
 
 **The log.** `log(from)` gives what happened since a number, in order, with who did it and the clips it touched. Keep it beside the timeline and give it to `load`. An `n` that comes again replaces the one before. This is also what two devices would exchange one day.
