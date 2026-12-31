@@ -74,16 +74,20 @@ export class Player {
     const warm = module && plays.numbers.length ? Math.min(first, new Mixer(module).runIn(plays.numbers, RATE)) : 0; this.next = first - warm
     if (!this.silent) this.tell({ play: { run, from: first, warm, strips: Math.max(1, plays.numbers.length / STRIP - 1), numbers: plays.numbers } })
     const heard = new Promise<number>((r) => { this.began_ = r }), begin = Effect.runPromise(this.pictures.ask("play", { from })).catch(none)
-    if (this.silent) await begin; else { await Promise.all([this.lay(run, warm + BLOCK * RATE).catch(none), begin]); await this.lay(run, BLOCK * RATE).catch(none); const at = await Promise.race([heard, new Promise<undefined>((r) => setTimeout(r, 2000))]); if (at === undefined) this.silent = true; else this.start = at }
+    if (this.silent) await begin; else {
+      // All that's wanted ahead is asked for right away, so a page that's held up for a moment doesn't leave the speaker without sound.
+      const first = this.lay(run, warm + BLOCK * RATE).catch(none); this.ahead(run, from); await Promise.all([first, begin]); const at = await Promise.race([heard, new Promise<undefined>((r) => setTimeout(r, 2000))]); if (at === undefined) this.silent = true; else this.start = at
+    }
     if (run !== this.run) return
     this.began = performance.now()
     const beat = () => { if (run !== this.run) return; this.pictures.aside({ clock: { audible: this.now(), now: performance.timeOrigin + performance.now() } }); setTimeout(beat, 250) }
     beat()
     while (run === this.run && !this.silent) {
-      if (this.next >= this.total + RATE / 10 || this.next / RATE - this.at(c.currentTime) > AHEAD) { await new Promise((r) => setTimeout(r, 60)); continue }
-      await this.lay(run, BLOCK * RATE).catch(none)
+      this.ahead(run, this.at(c.currentTime)); await new Promise((r) => setTimeout(r, 60))
     }
   }
+  /** Asks for every block up to `AHEAD` seconds after second `now` of the video. */
+  private ahead(run: number, now: number) { while (this.next < this.total + RATE / 10 && this.next / RATE - now <= AHEAD) void this.lay(run, BLOCK * RATE).catch(() => undefined) }
   /** Lays the next block. After a change meanwhile it's no longer the next one. */
   private async lay(run: number, many: number) {
     const at = this.next, take = this.take, count = Math.round(many); this.next += count

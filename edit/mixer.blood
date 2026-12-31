@@ -40,9 +40,9 @@ fn Voice.level(a: Voice, t: f64) -> f64 {
     if db <= HUSH { 0.0 } else { std.f64.pow(10.0, db / 20.0) }
 }
 /// `x` on its way from 0 to 1, bent.
-fn bent(x: f64, bend: f64) -> f64 { if bend == 0.0 || x <= 0.0 || x >= 1.0 { x } else { std.f64.pow(x, std.f64.pow(4.0, -bend)) } }
+fn arched(x: f64, bend: f64) -> f64 { if bend == 0.0 || x <= 0.0 || x >= 1.0 { x } else { std.f64.pow(x, std.f64.pow(4.0, -bend)) } }
 /// Up at the start and down at the end.
-fn Voice.fades(a: Voice, t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { bent(unit(t / up), a.up_bend) } else { 1.0 }) * (if down > 0.0 { bent(unit((long - t) / down), a.down_bend) } else { 1.0 }) }
+fn Voice.fades(a: Voice, t: f64, long: f64, up: f64, down: f64) -> f64 { (if up > 0.0 { arched(unit(t / up), a.up_bend) } else { 1.0 }) * (if down > 0.0 { arched(unit((long - t) / down), a.down_bend) } else { 1.0 }) }
 /// How the desk gets this sound, on track `track`.
 fn Voice.route(a: Voice, track: u64) -> scar.Route { scar.Route { track, pan: a.pan, clean: a.clean, tone: a.tone } }
 
