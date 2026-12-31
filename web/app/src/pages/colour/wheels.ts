@@ -41,7 +41,7 @@ const wheel = (g: Grader, w: (typeof WHEELS)[number]) => {
   ring.addEventListener("keydown", (e) => { const d = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: 1, ArrowDown: -1 } as Record<string, number>)[(e as KeyboardEvent).key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const n = now(); h.live([n[0], n[1], n[2], clamp(n[3] + d * w.ring * ((e as KeyboardEvent).shiftKey ? 20 : 4), w.min, w.max)]); h.done() })
   const cells = (["Red", "Green", "Blue", "All"] as const).map((name, i) => { const c = number(`${w.name}, ${name.toLowerCase()}`, { min: w.min, max: Math.min(w.max, 4), step: 0.001, rest: rest[i]!, digits: 2 }, { live: (v) => { const n = [...now()]; n[i] = v; h.live(n as unknown as Four) }, done: h.done }); c.el.classList.add("cell", ["red", "green", "blue", "every"][i]!); return c })
   const face = el("div", "face"); face.append(ring, disc)
-  return { el: el("div", "wheel", el("h3", "", w.name), face, el("div", "cells", ...cells.map((c) => c.el))), show: () => {
+  return { el: el("div", "wheel", el("h3", "", w.name), el("div", "room", face), el("div", "cells", ...cells.map((c) => c.el))), show: () => {
     const v = now(), p = puckOf(v, rest[0], w.rim), l = Math.max(1, Math.hypot(p.x, p.y))
     puck.style.transform = `translate(-50%, -50%) translate(${p.x / l * 50}cqw, ${-p.y / l * 50}cqw)`; ticks.setAttribute("transform", `rotate(${(v[3] - rest[3]) / w.ring * 0.5})`); cells.forEach((c, i) => c.set(v[i]!)); disc.ariaValueText = cells.slice(0, 3).map((_, i) => v[i]!.toFixed(2)).join(", "); ring.setAttribute("aria-valuetext", v[3].toFixed(2))
   } }

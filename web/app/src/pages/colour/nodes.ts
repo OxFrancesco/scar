@@ -5,7 +5,7 @@ import { type CommandId, written } from "../commands.ts"
 import { bare, type Grader, type Node } from "./grader.ts"
 
 const titled = (name: string, c: CommandId) => `${name}  ${written(c)}`
-const lutName = (x: string) => x.replace(/^.*[\\/]/, "").replace(/\.cube$/i, "").replace(/(^|-)([a-z])/g, (_, d: string, c: string) => `${d ? " " : ""}${c.toUpperCase()}`)
+const lutName = (x: string) => x.replace(/^.*[\\/]/, "").replace(/\.cube$/i, "").replace(/(^|-)([a-z])/g, (_, d: string, c: string) => `${d ? " " : ""}${c.toUpperCase()}`).replace(/ (And) /g, " and ")
 /** What a node does, in a few words, for one without a name. */
 const does = (n: Node) => [n.outside && "Outside", n.pick && "Picked Colours", n.window && "Window", n.lut && lutName(n.lut), n.curves && "Curves", (n.lift || n.gamma || n.gain || n.offset) && "Wheels"].filter(Boolean).slice(0, 2).join(", ") || (bare(n) ? "" : "Corrector")
 
@@ -31,7 +31,7 @@ export const nodes = (g: Grader, node: HTMLElement) => {
     const t = g.target, n = g.node; none.hidden = !!t; body.hidden = !t; if (!t || dragged) return
     const now = JSON.stringify([t.who, g.nodes.map((x) => [x.name, x.off, x.join, does(x)])]); if (now !== drawn && !list.querySelector("input:not([readonly])")) { drawn = now; list.replaceChildren(...g.nodes.map(row)) }
     [...list.children].forEach((c, k) => { c.ariaCurrent = k === g.index ? "true" : null })
-    amount.set(n.amount ?? 1); join.set(n.join ?? "serial"); join.off(g.index === 0); outside.set(!!n.outside); outside.off(!n.pick && !n.window); look.hidden = !n.lut; table.textContent = n.lut ? lutName(n.lut) : ""; reset.disabled = bare(n.name ? { ...n, name: "" } : n); all.disabled = !t.json.grade; remove.disabled = g.nodes.length < 2 && bare(n)
+    amount.set(n.amount ?? 1); join.set(n.join ?? "serial"); join.off(g.index === 0); outside.set(!!n.outside); outside.el.hidden = !n.pick && !n.window; look.hidden = !n.lut; table.textContent = n.lut ? lutName(n.lut) : ""; reset.disabled = bare(n.name ? { ...n, name: "" } : n); all.disabled = !t.json.grade; remove.disabled = g.nodes.length < 2 && bare(n)
   })
 }
 export { lutName }

@@ -10,6 +10,7 @@ export class Scopes {
   private readonly all = new Map<number, Scope>()
   private gl: WebGL2RenderingContext | undefined; private small: { frame: WebGLFramebuffer; made: WebGLRenderbuffer } | undefined
   private waiting: { sync: WebGLSync; buffer: WebGLBuffer } | undefined; private spare: WebGLBuffer | undefined; private again: (() => void) | undefined
+  private mid: OffscreenCanvas | undefined
   private readonly pixels = new Uint8Array(W * H * 4); private had = false; private last = 0
   /** Light on a dark page, dark on a light one. */
   dark = true
@@ -47,8 +48,10 @@ export class Scopes {
 
   // ---- drawing one
   private show(s: Scope) {
-    const w = s.canvas.width, h = s.canvas.height; if (w < 8 || h < 8) return
-    if (s.kind === "histogram") return this.histogram(s, w, h)
+    const W1 = s.canvas.width, H1 = s.canvas.height; if (W1 < 8 || H1 < 8) return
+    if (s.kind === "histogram") return this.histogram(s, W1, H1)
+    // No finer than what's counted, or there would be rows and columns that nothing can fall into.
+    const wave = s.kind !== "vectorscope", w = wave ? Math.min(W1, s.kind === "parade" ? W * 3 : W) : W1, h = wave ? Math.min(H1, 256) : H1
     if (s.sum.length !== w * h * 3) { s.sum = new Float32Array(w * h * 3); s.image = new ImageData(w, h) } else s.sum.fill(0)
     const { sum } = s, p = this.pixels
     const dot = (x: number, y: number, r: number, g: number, b: number) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const k = (y * w + x) * 3; sum[k]! += r; sum[k + 1]! += g; sum[k + 2]! += b }
@@ -57,9 +60,9 @@ export class Scopes {
       const mid = [w / 2, h / 2] as const, far = Math.min(w, h) * 0.94; strong = 0.5 * (far * far) / 90000
       for (let i = 0; i < p.length; i += 4) { const r = p[i]! / 255, g = p[i + 1]! / 255, b = p[i + 2]! / 255, y = 0.2126 * r + 0.7152 * g + 0.0722 * b; dot(Math.round(mid[0] + (b - y) / 1.8556 * far), Math.round(mid[1] - (r - y) / 1.5748 * far), 0.35 + r, 0.35 + g, 0.35 + b) }
     } else {
-      const three = s.kind === "parade", wide = three ? Math.floor(w / 3) : w, each = W / wide; strong = 0.55 * (wide / W) * (h / 256); const top = h - 1
+      const three = s.kind === "parade", wide = three ? Math.floor(w / 3) : w, each = W / wide, room = (i: number) => ((i * 7919 >> 5) & 255) / 255 - 0.5; strong = 0.55 * (wide / W) * (h / 256); const top = h - 1
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4, at = Math.floor(x / each), r = p[i]!, g = p[i + 1]!, b = p[i + 2]!
+        const i = (y * W + x) * 4, at = Math.min(wide - 1, Math.floor(x / each)), j = room(i), r = p[i]! + j, g = p[i + 1]! + j, b = p[i + 2]! + j
         if (three) { dot(at, Math.round(top - r / 255 * top), 1, 0.18, 0.12); dot(at + wide, Math.round(top - g / 255 * top), 0.12, 0.8, 0.25); dot(at + wide * 2, Math.round(top - b / 255 * top), 0.15, 0.35, 1) }
         else dot(at, Math.round(top - (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 * top), 0.75, 0.75, 0.75)
       }
@@ -72,7 +75,9 @@ export class Scopes {
       const a = 1 - 1 / (1 + all * strong), f = (dark ? 255 : 190) / all
       o[i] = r * f; o[i + 1] = g * f; o[i + 2] = b * f; o[i + 3] = 18 + a * 237
     }
-    s.pen.clearRect(0, 0, w, h); s.pen.putImageData(s.image, 0, 0)
+    s.pen.clearRect(0, 0, W1, H1); if (w === W1 && h === H1) return s.pen.putImageData(s.image, 0, 0)
+    this.mid ??= new OffscreenCanvas(w, h); if (this.mid.width !== w || this.mid.height !== h) { this.mid.width = w; this.mid.height = h }
+    this.mid.getContext("2d")!.putImageData(s.image, 0, 0); s.pen.drawImage(this.mid, 0, 0, W1, H1)
   }
   private histogram(s: Scope, w: number, h: number) {
     const n = [new Float32Array(256), new Float32Array(256), new Float32Array(256)] as const, p = this.pixels, g = s.pen
