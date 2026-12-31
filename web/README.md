@@ -41,7 +41,7 @@ desk.cutter.place({ src: name }, "append", { also: [step.footage(name, ref)] }) 
 
 - The ways are `insert`, `overwrite`, `replace`, `top`, `ripple`, `fill` and `append`. `replace` needs `at`, the second the source viewer shows.
 - `desk.facts` has to know the file first. When something can't be done the answer is false, and `desk.refused` says why.
-- For dragging, set `desk.cutter.carried = [{ src, in, out }]` when a drag starts and `undefined` when it ends. The timeline does the rest: it shows where the file goes, and takes it. It works with the browser's own drag and drop, so `dragstart` needs `dataTransfer.setData`.
+- For dragging with the pointer, ask `seen.tracks.aimed(x, y, files, insert)` with every move: the timeline shows where the files go and says it as `{ at, video, audio }`, which `place` takes. Without files it shows nothing any more. The media pool does it so, in `pages/edit/drag.ts`. For the browser's own drag and drop, set `desk.cutter.carried = [{ src, in, out }]` when a drag starts and `undefined` when it ends.
 
 ## web/core: the timeline
 

@@ -63,6 +63,13 @@ export class Tracks {
   }
   private row(id: string) { return this.rows.find((r) => r.track.id === id) }
   private rowAt(y: number) { const at = y - RULER + this.top; return this.rows.find((r) => at >= r.y && at < r.y + r.h + 2) }
+  /** The track that something held at `y` goes to, also one that isn't there yet above and below all others. A new one that's shown on top moves the rest down, but
+   *  only for as long as the hand is at the top. */
+  private goal(y: number): string {
+    const all = this.k.tracks, first = this.rows[0], extra = first && !all.some((t) => t.id === first.track.id) ? first : undefined, at = y - RULER + this.top, next = (l: "V" | "A") => `${l}${Math.max(1, ...all.filter((t) => t.id !== "clips" && t.id[0] === l).map((t) => C.place(t.id))) + 1}`
+    if (at < (extra ? extra.h * 0.4 : 8)) return next("V"); const on = at + (extra ? extra.h + 2 : 0), rows = this.rows.filter((r) => all.some((t) => t.id === r.track.id)), last = rows[rows.length - 1]
+    return !last || on >= last.y + last.h + 2 ? next("A") : rows.filter((r) => on >= r.y).pop()?.track.id ?? next("V")
+  }
   /** For the tests: where a track lies on the page. */
   places() { const r = this.view.getBoundingClientRect(); return { x: r.left, y: r.top, w: this.W, h: this.H, left: this.left, pps: this.pps, rows: this.rows.map((q) => ({ id: q.track.id, y: r.top + RULER + q.y - this.top, h: q.h })), spent: this.spent, cost: this.k.cost } }
   private lay() {
@@ -150,7 +157,7 @@ export class Tracks {
       }
       if (mode === "slip" || mode === "slide") { if (mode === "slide") { const s = this.snap(mine.flatMap((t) => [t.start + n, C.end(t) + n]), keys); if (s) n += s.by; this.line = s?.at } const r = mode === "slip" ? C.slip(base, keys, -n) : C.slide(base, keys, n); k.show(r.things); say(p.x, p.y, frames(mode === "slip" ? -r.by : r.by)); if (!e.shiftKey) k.sidesOf(r.things, keys); return }
       if (mode === "move" && hit.k === "thing") {
-        const swap = more(e) && e.shiftKey, here = this.rowAt(p.y)?.track.id ?? (p.y < RULER + 6 - this.top ? `V${Math.max(...this.rows.filter((r) => r.track.id[0] === "V").map((r) => C.place(r.track.id))) + (this.lifted() ? 0 : 1)}` : `A${Math.max(1, ...this.rows.filter((r) => r.track.id[0] === "A").map((r) => C.place(r.track.id))) + (this.lifted() ? 0 : 1)}`)
+        const swap = more(e) && e.shiftKey, here = this.goal(p.y)
         const sound = C.heard(hit.t); let up = (here[0] === "V") === !sound ? C.place(here) - C.place(row0) : 0; if (swap) up = 0; if (e.shiftKey && !swap) n = 0; else { const s = this.snap(mine.flatMap((t) => [t.start + n, C.end(t) + n]), keys); if (s) n += s.by; this.line = s?.at; if (s?.at !== snapped && s) buzz(4); snapped = s?.at }
         const put = (up: number) => C.move(base!, keys, n, up, { copy: e.altKey && !swap, shuffle: swap ? k.follows : undefined, whole: k.snap }), r = put(up) ?? put(0); if (!r || r.some((t) => t.picked && k.isLocked(t.track))) return
         k.show(r); say(p.x, p.y, frames(n))
@@ -215,7 +222,7 @@ export class Tracks {
   /** Where a file that's held over the timeline would go. */
   private where(p: { x: number; y: number }, all: ReadonlyArray<Bring>) {
     const k = this.k, len = all.reduce((n, b) => { const f = this.d.facts.get(b.src); return n + Math.max(1, Math.round(((f?.kind === "picture" ? b.seconds ?? 5 : (b.out ?? f?.seconds ?? f?.sound?.seconds ?? 5) - (b.in ?? 0))) * this.fps)) }, 0); let start = Math.max(0, Math.round(this.frameAt(p.x))); const s = this.snap([start, start + len], new Set()); if (s) start = Math.max(0, start + s.by)
-    const id = this.rowAt(p.y)?.track.id ?? (p.y < RULER + 8 ? `V${Math.max(...k.tracks.filter((t) => t.id[0] === "V").map((t) => C.place(t.id))) + 1}` : `A${Math.max(1, ...k.tracks.filter((t) => t.id[0] === "A").map((t) => C.place(t.id))) + 1}`), sound = all.every((b) => b.only === "audio" || this.d.facts.get(b.src)?.kind === "sound"), n = Math.max(1, C.place(id))
+    const id = this.goal(p.y), sound = all.every((b) => b.only === "audio" || this.d.facts.get(b.src)?.kind === "sound"), n = Math.max(1, C.place(id))
     // A sound over the pictures goes on the first sound track, and a picture over the sounds on V1.
     return { at: start / this.fps, len, line: s?.at, video: sound ? undefined : id[0] === "V" ? id : "V1", audio: sound ? id[0] === "A" ? id : "A1" : id[0] === "V" && n > 1 ? `A${n - 1}` : undefined }
   }

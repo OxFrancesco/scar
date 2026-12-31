@@ -89,8 +89,8 @@ const keyOf = (e: KeyboardEvent) => /^Digit\d$/.test(e.code) ? e.code.slice(5) :
 export const listen = (page: () => PageId) => {
   const press = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null; if (t?.closest?.("input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=true]") || e.isComposing) return
-    // A slider, a list or a panel that has the focus keeps the keys it's worked with.
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && (/^(Arrow|Home|End|Page)/.test(e.key) && t?.closest?.("input, [role=slider], [role=radiogroup], [role=menu], [role=listbox], [role=tablist]") || /^( |Enter|Arrow.*)$/.test(e.key) && t?.closest?.(".pop, [role=dialog], [role=menu]"))) return
+    // A slider or a panel that has the focus keeps the keys it's worked with.
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (/^(Arrow|Home|End|Page)/.test(e.key) && t?.closest?.("input, [role=slider], [role=radiogroup], [role=menu]") || /^( |Enter|Arrow.*)$/.test(e.key) && t?.closest?.(".pop, [role=dialog], [role=menu]"))) return
     const key = keyOf(e); down.add(key.toUpperCase()); const mine = map.get(id({ mod: MAC ? e.metaKey : e.ctrlKey, alt: e.altKey, shift: e.shiftKey, key })); if (!mine || (MAC ? e.ctrlKey : e.metaKey)) return
     // A key that means something of its own on this page does that first.
     for (const k of [...mine].sort((a, b) => +!!b.on - +!!a.on)) {
