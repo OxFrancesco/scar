@@ -18,7 +18,7 @@ const over = (x: number, y: number): { readonly t: number; readonly how: How; re
 
 /** Starts to carry files. `from` is the canvas they're shown on, and `bin` what to do when they're let go over a bin. */
 export const carry = (room: Room, e: PointerEvent, srcs: ReadonlyArray<string>, from: HTMLCanvasElement, bin?: (id: string) => void) => {
-  const film = document.querySelector<HTMLElement>(".app .stage .picture"), ghost = el("div", "carried"), cv = el("canvas"), line = el("div", "falls"), pad = el("div", "edits"); let how: How | undefined, at: ReturnType<typeof over>, into: HTMLElement | null = null
+  const film = document.querySelector<HTMLElement>(".app .stage .picture"), ghost = el("div", "hauled"), cv = el("canvas"), line = el("div", "falls"), pad = el("div", "edits"); let how: How | undefined, at: ReturnType<typeof over>, into: HTMLElement | null = null
   cv.width = from.width; cv.height = from.height; if (from.width) cv.getContext("2d")!.drawImage(from, 0, 0); ghost.append(cv); if (srcs.length > 1) ghost.append(el("span", "num", String(srcs.length)))
   const cells = HOWS.map((h) => { const c = el("div", h === "overwrite" ? "wide-one" : "", icon(h), el("span", "", NAMES[h])); c.dataset.how = h; return c }); pad.append(...cells); document.body.append(pad, line, ghost)
   const lay = () => { const r = film?.getBoundingClientRect(); if (r) Object.assign(pad.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }); return r }

@@ -65,7 +65,7 @@ export const media: Fill = (room, node) => {
   // ---- drawing it
   const eye = new IntersectionObserver((all) => { for (const x of all) { const t = tiles.get((x.target as HTMLElement).dataset.src!); if (t) { t.near = x.isIntersecting; t.drawn = false } } wake() }, { root: null, rootMargin: "200px" })
   const tile = (i: Item): Tile => {
-    const cv = el("canvas"), at = el("i", "at"), name = el("span", "name"), more = el("span", "num"), part = el("i", "marked"), pic = el("div", "pic", cv, part, at), box = el("div", "tile", pic, name, more), t: Tile = { el: box, cv, at, name, more, part, drawn: false, near: false, over: undefined }
+    const cv = el("canvas"), at = el("i", "at"), name = el("span", "name"), more = el("span", "num"), part = el("i", "marked"), pic = el("div", "pic", cv, part, at), box = el("div", "item", pic, name, more), t: Tile = { el: box, cv, at, name, more, part, drawn: false, near: false, over: undefined }
     box.role = "option"; box.dataset.src = i.src; eye.observe(box); const now = () => itemsOf(doc()).find((x) => x.src === i.src) ?? i
     pic.onpointermove = (e) => { const r = pic.getBoundingClientRect(), f = room.pool.known(i.src)?.facts; if (f?.kind === "picture" || !f?.seconds || e.buttons) return; t.over = Math.min(Math.max(0, (e.clientX - r.left) / r.width), 0.999) * f.seconds; at.style.transform = `translateX(${e.clientX - r.left}px)`; at.style.opacity = "1"; if (f.kind === "video") exact(i.src, t.over); t.drawn = false; wake() }
     pic.onpointerleave = () => { t.over = undefined; t.drawn = false; at.style.opacity = "0"; forget(); wake() }
@@ -90,7 +90,7 @@ export const media: Fill = (room, node) => {
     t.part.style.display = long && (i.in !== undefined || i.out !== undefined) ? "block" : "none"; if (long) Object.assign(t.part.style, { left: `${100 * a / long}%`, width: `${100 * Math.max(0, b - a) / long}%` })
   }
   const folderOf = (id: string, name: string) => {
-    const label = el("span", "name", name), b = el("div", "tile bin-tile", el("div", "pic", icon("folder")), label, el("span", "num")); b.dataset.bin = id; b.role = "option"; b.tabIndex = -1; b.ondblclick = () => go(id)
+    const label = el("span", "name", name), b = el("div", "item bin-item", el("div", "pic", icon("folder")), label, el("span", "num")); b.dataset.bin = id; b.role = "option"; b.tabIndex = -1; b.ondblclick = () => go(id)
     const other = () => rename(label, name, (n) => save(call(bins(), id, n)))
     b.oncontextmenu = (e) => { e.preventDefault(); choices(e.clientX, e.clientY, [{ label: "Open", run: () => go(id) }, { label: "Rename", icon: "edit", run: other }, "line", { label: "Remove", icon: "bin", remove: true, run: () => save(dissolve(bins(), id)) }], name) }
     draggable(b, (e) => { const cv = el("canvas"); cv.width = 1; carry(room, e, [], cv, (to) => save(nest(bins(), id, to))) })

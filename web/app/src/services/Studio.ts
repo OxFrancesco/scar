@@ -42,6 +42,8 @@ interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project;
 interface Shape {
   readonly facts: Stream.Stream<Facts>
   readonly now: () => { readonly desk: Desk; readonly smalls: Smalls } | undefined
+  /** Fetches small files and fonts the open timeline asked for. */
+  readonly bring: (names: ReadonlyArray<string>) => Promise<boolean>
   /** Videos, pictures, sound, transcripts and a timeline, chosen or dropped together. */
   readonly start: (files: ReadonlyArray<Chosen>) => Effect.Effect<Opened, Problem>
   /** More files for a timeline that waits for them. */
@@ -282,7 +284,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const t = texts[w]; if (t) { core.file(w, t); stage.pictures.tell("give", { name: w, bytes: t }); return true }
         if (footage.want && !w.endsWith(" levels")) {
           const got = await Effect.runPromise(footage.want(projectId, w).pipe(Effect.orElseSucceed(() => undefined)))
-          if (got?.kind === "font") { core.font(w, got.family, got.src); core.file(got.src, got.bytes); stage.pictures.tell("give", { name: got.src, bytes: got.bytes }); return true }
+          if (got?.kind === "font") { core.font(w, got.family, got.src); core.file(got.src, got.bytes); stage.pictures.tell("give", { name: got.src, bytes: got.bytes }); stage.pictures.tell("give", { name: w, bytes: new TextEncoder().encode(`${got.family}\n${got.src}`) }); return true }
           if (got?.kind === "file") { small.set(w, got.bytes); core.file(w, got.bytes); stage.pictures.tell("give", { name: w, bytes: got.bytes }); return true }
         }
         return false
@@ -441,7 +443,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })).pipe(Effect.scoped), { signal })
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
-      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, start, add, open: openIt, order,
+      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
       close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
       found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* finding(o, files) }),
