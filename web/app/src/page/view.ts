@@ -2,7 +2,7 @@
 import type { Core, Place, Recording, Word } from "../../../core/core.ts"
 
 export type Json = Record<string, unknown>
-export interface Document { readonly size?: readonly [number, number]; readonly clips: ReadonlyArray<Json>; readonly layers?: ReadonlyArray<Json>; readonly audio?: ReadonlyArray<Json>; readonly words?: Record<string, string> }
+export interface Document { readonly size?: readonly [number, number]; readonly clips: ReadonlyArray<Json>; readonly layers?: ReadonlyArray<Json>; readonly audio?: ReadonlyArray<Json>; readonly words?: Record<string, string>; readonly tracks?: ReadonlyArray<Json>; readonly markers?: ReadonlyArray<Json> }
 
 export interface Clip { readonly index: number; readonly id: string; readonly address: string; readonly src: string; readonly in: number; readonly out: number; readonly zoom: number; readonly struck: ReadonlyArray<readonly [number, number]>; readonly json: Json }
 /** What's left of a clip between two struck parts. `from` and `to` are seconds of its file. */
@@ -10,11 +10,15 @@ export interface Piece { readonly key: string; readonly clip: Clip; readonly par
 export type Spot = "top" | "center" | "bottom"
 export interface Layer { readonly index: number; readonly id: string; readonly address: string; readonly kind: "title" | "picture" | "captions" | "other"; readonly text: string; readonly at: Spot; readonly start: number; readonly end: number; readonly json: Json }
 
+export interface Sound { readonly index: number; readonly id: string; readonly address: string; readonly start: number; readonly end: number; readonly json: Json }
+
 export interface View {
   readonly doc: Document
   readonly clips: ReadonlyArray<Clip>
   readonly pieces: ReadonlyArray<Piece>
   readonly layers: ReadonlyArray<Layer>
+  /** What's in `audio`. */
+  readonly sounds: ReadonlyArray<Sound>
   readonly music: { readonly address: string; readonly volume: number; readonly duck: boolean; readonly json: Json } | undefined
   readonly voice: number
   readonly seconds: number
@@ -44,13 +48,14 @@ export const viewOf = (core: Core, seconds: (src: string) => number, before?: Vi
     return { key: `${clip.id} ${part}`, clip, part, head, tail, start: p.start, end: p.end, from: p.from, to: p.to, rate: p.end > p.start && p.to > p.from ? (p.to - p.from) / (p.end - p.start) : 1 }
   })
   const layers = (doc.layers ?? []).map((json, index): Layer => { const p: Place | undefined = places.layers[index], at = str(json.at, "bottom"); return { index, json, id: str(json.id, `layers[${index}]`), address: address("layers", index, json), kind: KINDS[str(json.type)] ?? "other", text: str(json.text, str(json.src, str(json.type))), at: at === "top" || at === "center" ? at : "bottom", start: p?.start ?? 0, end: p?.end ?? 0 } })
+  const sounds = (doc.audio ?? []).map((json, index): Sound => { const p: Place | undefined = places.audio[index]; return { index, json, id: str(json.id, `audio[${index}]`), address: address("audio", index, json), start: p?.start ?? 0, end: p?.end ?? 0 } })
   const k = (doc.audio ?? []).findIndex((a) => !a.voice), song = doc.audio?.[k]
   const text = core.words(), words: Word[] = new Array(text.length), old = before?.words; let same = old?.length === text.length
   for (let i = 0; i < text.length; i++) { const w = words[i] = text.word(i), o = same ? old![i]! : undefined; if (o && (o.word !== w.word || o.recording !== w.recording)) same = false }
   // The names hang on the order alone, and most edits leave that as it is.
   const keys = same ? before!.keys as string[] : new Array<string>(text.length), rows = same ? before!.rows as Map<string, number> : new Map<string, number>()
   if (!same) for (let i = 0; i < text.length; i++) { const w = words[i]!, name = `${w.recording}.${w.word}`; let key = name; for (let n = 2; rows.has(key); n++) key = `${name}#${n}`; keys[i] = key; rows.set(key, i) }
-  return { doc, clips, pieces, layers, music: song && { address: address("audio", k, song), volume: gain(song.volume, 1), duck: !!song.duck, json: song }, voice: gain(doc.clips.find((c) => c.volume !== undefined)?.volume, 1), seconds: answer.seconds, fps: answer.fps, words, recordings: text.recordings, keys, rows }
+  return { doc, clips, pieces, layers, sounds, music: song && { address: address("audio", k, song), volume: gain(song.volume, 1), duck: !!song.duck, json: song }, voice: gain(doc.clips.find((c) => c.volume !== undefined)?.volume, 1), seconds: answer.seconds, fps: answer.fps, words, recordings: text.recordings, keys, rows }
 }
 
 export const pieceAt = (v: View, t: number) => { let lo = 0, hi = v.pieces.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (v.pieces[m]!.start <= t + 1e-6) lo = m; else hi = m - 1 } return v.pieces[lo] }
