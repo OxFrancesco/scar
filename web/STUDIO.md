@@ -44,7 +44,7 @@ Keep new Blood code in its own file under `edit/` and limit changes in `edit/sch
 | Area | Files | Timeline fields | Draw opcodes |
 |---|---|---|---|
 | Colour | `web/app/src/pages/colour/`, `edit/grade.blood`, `web/draw/grade.ts` | `grade` on clips, image and video layers, and adjustment layers | `20` (`GRADE`) |
-| Motion | `web/app/src/pages/edit/parts/transform.ts`, `parts/keys.ts`, `edit/handles.ts`, `edit/motion.blood` | `move`, `blend`, `mask`, `flip` | `25` (`CUT`), `26` (`SMEAR`) |
+| Motion | `web/app/src/pages/edit/parts/transform.ts`, `parts/keys.ts`, `web/app/src/pages/edit/handles.ts`, `edit/motion.blood` | `move`, `blend`, `mask`, `flip` | `25` (`CUT`), `26` (`SMEAR`) |
 | Effects | `web/app/src/pages/edit/parts/effects.ts`, `parts/key.ts`, `tabs/effects.ts`, `tabs/titles.ts`, `edit/effects.blood`, `web/draw/effects.ts` | `effects`, `key` | `30` (`FX`), `31` (`KEYED`), `32` (`AS_BELOW`) |
 | Timeline | `web/app/src/page/` (`cut.ts`, `cutter.ts`, `tracks.ts`, `keys.ts`, `asks.ts`, `timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`), `web/app/src/pages/commands.ts` | `track`, `tracks` (`name`, `lock`, `hide`), `markers`, `off`, `link`, `freeze`, audio `speed` | none |
 | Sound | `web/app/src/pages/sound/`, `web/app/src/pages/edit/parts/sound.ts`, `edit/mixer.blood`, `scar/mixer.blood`, `web/app/src/stage/speaker.ts`, `web/app/src/stage/sounds.ts` | `tracks` (`volume`, `pan`, `mute`, `solo`, `eq`, `gate`, `deesser`, `compressor`, `limiter`), `pan`, `levels`, `pitch`, `denoise`, `fadeInCurve`, `fadeOutCurve` | none |
@@ -52,11 +52,11 @@ Keep new Blood code in its own file under `edit/` and limit changes in `edit/sch
 
 ## Building and testing
 
-`web/core/build.sh` requires x86-64 Linux (it downloads the x86-64 `wasi-sdk`). On an ARM host, run builds, renders, and browser tests on the x86 build machine with `scar-box NAME 'commands'` and fetch outputs with `scar-box NAME --get out/shots/x.png DIR`.
+`web/core/build.sh` requires x86-64 Linux because it downloads the x86-64 `wasi-sdk`. On another architecture or OS, run the builds on an x86-64 Linux machine.
 
 - Rebuild WebAssembly after Blood changes: `./web/core/build.sh --no-html` (produces `web/build/core-small.wasm` and `web/build/mixer.wasm`) and `./web/core/build.sh` (produces `web/build/core.wasm` and `web/build/mixer.wasm`).
 - Build the browser app: `cd web/app && bun install && bun run build` (use `bun build.ts --dev` to expose `window.scar` for tools that inspect state).
 - Generate sample footage and a studio test timeline: `bash bench/clips.sh out/clips` and `bash web/prove/films/studio.sh out/film out/clips`.
 - Capture screenshots of all four pages: `node web/app/tools/pages.mjs out/film/film.json out/shots`.
 - End-to-end browser tests live in `web/app/tools/try-*.mjs` (`try-colour.mjs`, `try-effects.mjs`, `try-keys.mjs`, `try-media.mjs`, `try-motion.mjs`, `try-sound.mjs`, `try-timeline.mjs`, `try-undo.mjs`). They import `studio` from `web/app/tools/pages.mjs`, drive the real UI, and compare output frames or audio against `scar still` and `scar render`.
-- Core and server proofs: `cd web/prove && bun pc.ts ../../out/prove ../../out/shots` (requires footage from `web/prove/footage.sh`), `blood test scar`, `bench/cache/check.py`, `edit/prove/run.sh`, `edit/prove/desk.py`, `edit/prove/desk_cache.py`, and `web/prove/films/effects-check.py`.
+- Core and server proofs: `cd web/prove && bun pc.ts ../../out/prove ../../out/shots` (requires footage from `web/prove/footage.sh`), `python3 edit/prove/odd.py edit/scar out/prove`, `blood test scar`, `bench/cache/check.py`, `edit/prove/run.sh`, `edit/prove/desk.py`, `edit/prove/desk_cache.py`, and `web/prove/films/effects-check.py`.
