@@ -2,6 +2,7 @@
 import { Effect, Exit, Scope } from "effect"
 import { CLEAR, Core, type Facts, type Place, SOURCE } from "../../../core/core.ts"
 import { Draw, type Picture } from "../../../draw/draw.ts"
+import { bareOf } from "../../../draw/effects.ts"
 import type { Footage } from "../../../media/src/bytes.ts"
 import { fail } from "../../../media/src/errors.ts"
 import type { Disk } from "../../../media/src/mp4.ts"
@@ -9,6 +10,7 @@ import { Previews } from "../../../media/src/previews.ts"
 import { adopt, drop, Reader } from "../../../media/src/reader.ts"
 import { open, type Playing, type Source } from "../../../media/src/source.ts"
 import { answer, type Known, type StageCalls } from "./protocol.ts"
+import { Samples } from "./samples.ts"
 import { mix, openSound, type Sound } from "./sounds.ts"
 
 interface Video { readonly kind: "video"; readonly file: Footage; readonly source: Source; readonly scope: Scope.Closeable; previews: Previews | undefined; pair: Partial<Record<"a" | "b", ReturnType<Source["single"]>>>; /** A smaller copy with the same pictures. */ light: Source | undefined }
@@ -52,8 +54,9 @@ let stir = () => {}
 let want: { t: number; moving: boolean } | undefined, busy = false, playing: Player | undefined, last = 0
 const frameAt = (c: Core, t: number) => Math.min(Math.max(0, Math.floor(t * (c.answer?.fps ?? 30) + 1e-4)), Math.max(0, (c.answer?.frames ?? 1) - 1))
 
+let bare = false
 const put = (c: Core, d: Draw, n: number, quick?: Map<string, ImageBitmap>) => {
-  d.draw(c.frame(n), (file, t) => {
+  d.draw(bare ? bareOf(c.frame(n)) : c.frame(n), (file, t) => {
     const h = files.get(nameOf(c, file)), k = `${file} ${t}`
     if (h?.kind === "picture") return photoOf(h)
     if (h?.kind !== "video") return undefined
@@ -112,6 +115,11 @@ const sharpen = async (c: Core, d: Draw, n: number, need: ReadonlyArray<Need>) =
   } catch { /* It moved on, or the video itself can't be read here. The copy stays. */ } finally { stir = () => {} }
 }
 const show = (t: number, moving: boolean) => { want = { t, moving }; stir(); void run() }
+/** Samples for the panels, made when nothing else is asked for. */
+const samples = new Samples({
+  files: () => ({ whole, facts }), busy: () => busy || !!playing || !!want,
+  picture: async (name, t) => { const h = files.get(name), p = h?.kind === "video" ? await near(h, t) : undefined; return h?.kind === "picture" ? { ...photoOf(h), key: `photo ${name}` } : h?.kind === "video" && p ? { ...pictureOf(h, p.picture), key: `${name} ${p.time}`, close: () => p.picture.close() } : undefined },
+})
 /** After the timeline or the files changed, the same moment may look different. */
 const again = () => { for (const s of held.values()) drop(s.frame); held.clear(); if (!playing) show(want?.t ?? last, false) }
 
@@ -341,6 +349,17 @@ const { tell } = answer<StageCalls>({
     const [x, y] = await Promise.all([one(a, "a"), one(b, "b")]); return x || y ? { a: x, b: y } : null
   },
   small: async ({ file, t }) => { const h = files.get(file); return h?.kind === "picture" ? { picture: await createImageBitmap(h.image), time: t } : h?.kind === "video" ? await near(h, t) ?? null : null },
+  sample: (a, signal) => samples.make(a.text, a.times, a.width, signal),
+  bare: ({ on }) => { if (bare === on) return; bare = on; if (!playing) show(last, false) },
+  colour: ({ x, y }) => {
+    if (!canvas || !draw || !core?.answer?.ok || playing) return null
+    // A canvas keeps its picture only until the page shows it, so it's drawn once more.
+    const was = bare; bare = true; put(core, draw, frameAt(core, last)); bare = was
+    const c = new OffscreenCanvas(5, 5), g = c.getContext("2d", { willReadFrequently: true })!, w = canvas.width, h = canvas.height
+    g.drawImage(canvas, Math.min(Math.max(Math.round(x * w) - 2, 0), w - 5), Math.min(Math.max(Math.round(y * h) - 2, 0), h - 5), 5, 5, 0, 0, 5, 5); if (!bare) put(core, draw, frameAt(core, last))
+    const all = g.getImageData(0, 0, 5, 5).data, sum = [0, 0, 0]; for (let i = 0; i < all.length; i += 4) for (let k = 0; k < 3; k++) sum[k]! += all[i + k]!
+    return [sum[0]! / 25, sum[1]! / 25, sum[2]! / 25] as const
+  },
   rest: ({ on }) => { for (const v of files.values()) if (v.kind === "video") { if (on) { v.previews?.pause(); v.pair.a?.close(); v.pair.b?.close(); v.pair = {} } else v.previews?.go() } },
   poster: async ({ width }) => { if (!canvas || !draw || !core) return null; put(core, draw, frameAt(core, last)); const c = new OffscreenCanvas(width, Math.round(width * canvas.height / canvas.width)); c.getContext("2d")!.drawImage(canvas, 0, 0, c.width, c.height); return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }) },
   play: async ({ from }) => {

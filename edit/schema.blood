@@ -186,8 +186,9 @@ const SCHEMA: str = r##"{
       "enter": {"$ref": "#/$defs/motion"},
       "exit": {"$ref": "#/$defs/motion"},
       "opacity": {"$ref": "#/$defs/part"},
-      "html": {"type": "string", "description": "Markup with its own <style>. CSS animations start when the layer does. No scripts."},
+      "html": {"type": "string", "description": "Markup with its own <style>. CSS animations start when the layer does, and var(--layer) is how long it lasts. No scripts. A page that begins with <div data-rests=\"1.5\"> stands still from that second on, which draws faster."},
       "src": {"type": "string", "description": "A file with the markup, instead of `html`."},
+      "font": {"type": "string", "description": "What its text is set in where the markup names no font: a name from `fonts`, a .ttf or .otf file, or a font installed here."},
       "box": {"$ref": "#/$defs/box", "description": "The page's size and place. The whole video when left out."}}},
     "captions": {"type": "object", "additionalProperties": false, "required": ["type", "src"], "properties": {
       "type": {"const": "captions"},

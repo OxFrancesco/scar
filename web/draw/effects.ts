@@ -16,6 +16,13 @@ export interface Pen {
 /** The kinds in the list, as `edit/effects.blood` has them. */
 export const FX = 30, KEYED = 31, AS_BELOW = 32
 
+/** A list without them, for picking a colour from the picture as it was filmed. */
+export const bareOf = (list: Float64Array) => {
+  const o: Array<number> = []
+  for (let i = 0; i < list.length; i += 2 + list[i + 1]!) if (list[i] !== FX && list[i] !== KEYED) for (let k = i; k < i + 2 + list[i + 1]!; k++) o.push(list[k]!)
+  return Float64Array.from(o)
+}
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;

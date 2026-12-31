@@ -153,6 +153,11 @@ fn Stage.dress(mut s: Stage, dir: str, v: std.json.Value) needs { scar.Native, s
         if values.get(i) is .Str { value } { s.web.font(keys.get(i), full_path(dir, value.clone()), 0.0)? }
         if values.get(i) is .Object { keys: ws, values: fs } { for j in 0..ws.len() { if fs.get(j) is .Str { value } { s.web.font(keys.get(i), full_path(dir, value.clone()), std.num.parse_f64(ws.get(j)) catch { _ => 400.0 })? } } }
     } } }
+    for i in 0..s.t.layers.len() {
+        let f = s.t.layers[i].faces.clone()
+        if f.len() < 2 || f[0] == "" || f[1] == "" { continue }
+        if f[0] == f[1] { s.web.font(face_of("layers[$i]"), f[0], 0.0)? } else { s.web.font(face_of("layers[$i]"), f[0], 400.0)?; s.web.font(face_of("layers[$i]"), f[1], 700.0)? }
+    }
     let e = first_there(EMOJI_FONTS)
     if e != "" { s.web.font("emoji", e, 400.0)? }
 }

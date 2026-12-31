@@ -13,10 +13,10 @@ struct Keyed { x: f64, y: f64, long: f64, reach: f64, soft: f64, shrink: f64, fe
 struct Touch { key: Option<Keyed>, all: Vec<Fx> }
 fn Touch.is_none(t: Touch) -> bool { t.key is .None && t.all.len() == 0 }
 
-/// How the list for the page and the notes call them.
-const FX: u64 = 30
-const KEYED: u64 = 31
-const AS_BELOW: u64 = 32
+/// How the notes call them. The list for the page has the same without the hundred: Scar has notes of its own below that.
+const FX: u64 = 130
+const KEYED: u64 = 131
+const AS_BELOW: u64 = 132
 
 const FX_NAMES: [str; 12] = ["blur", "sharpen", "glow", "vignette", "grain", "chromatic-aberration", "pixelate", "mirror", "posterize", "edge-glow", "light-leak", "lens-distortion"]
 const FX_BLUR: u64 = 0
