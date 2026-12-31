@@ -1,5 +1,5 @@
 # Seconds of whole renders at 7163994 on 31 December 2026, each alone on an InstaBox machine with 8 processors, 16 GB and no graphics card.
-# Films: full size with the default settings. edit-first: day.json with an empty cache. edit-again: after one title changed. morning: a bundled project, both H.264 at CRF 14 with the veryfast preset, Remotion 4.0.553 with 4 and 8 pages at a time.
+# Films: full size with the default settings. edit-first: day.json with an empty cache. edit-again: after one title changed. morning: a bundled project, both H.264 at CRF 14 with the veryfast preset, Remotion 4.0.553 with 4 and 8 pages at a time. morning-ssim: how alike the two are, from ffmpeg, where 1 is identical.
 reel 1.521209115
 reel 1.500003197
 reel 1.485065951
@@ -50,3 +50,4 @@ morning-remotion-8 9.935364282
 morning-remotion-8 8.923795726
 morning-remotion-8 8.931491329
 morning-remotion-8 8.964226511
+morning-ssim 0.996349

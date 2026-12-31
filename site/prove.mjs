@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // prove.mjs URL [PICTURES_DIR]: uses everything on the page once in Chromium, on six kinds of screen, two at a time, and says what didn't work.
+// ONLY=desk,phone picks screens.
 //   ./build.sh && bunx wrangler dev --port 8799 & node prove.mjs http://127.0.0.1:8799/ /tmp/pictures
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -29,28 +30,55 @@ async function browser({ w, h, touch = false, dark = false, calm = false, scale 
 }
 
 async function use(kind) {
-  const k = SCREENS[kind], b = await browser(k), { js } = b, bad = []; let n = 0;
+  const b = await browser(SCREENS[kind]);
+  try { return await through(kind, SCREENS[kind], b); } catch (e) { console.log(`${kind}: ${e.message}`); return 1; } finally { await b.close(); }
+}
+
+async function through(kind, k, b) {
+  const { js } = b, bad = []; let n = 0;
   const is = (what, ok) => { if (!ok) bad.push(what); }, shot = (name) => b.shot(`${dir}/${kind}-${++n}-${name}.png`);
   const at = async (q, block = "center") => { await js(`document.querySelector(${JSON.stringify(q)}).scrollIntoView({ block: "${block}", behavior: "instant" })`); await wait(600); };
   const film = () => js(`document.querySelector(".made .on a").textContent`), said = () => js(`document.querySelector("[data-said]").textContent`), click = (q) => js(`document.querySelector(${JSON.stringify(q)}).click()`);
-  await b.c("Page.navigate", { url: address }); for (let i = 0; i < 100 && !(await js(`document.documentElement.classList.contains("cuts")`)); i++) await wait(50);
+  await b.c("Page.navigate", { url: address }); for (let i = 0; i < 200 && !(await js(`!!document.querySelector("html.cuts .films .on")`)); i++) await wait(50);
   await wait(700); is("the cutting starts", await js(`document.documentElement.classList.contains("cuts")`)); is("the first video plays, or stays still when asked", await js(`document.querySelector(".films .on").paused`) === !!k.calm); await shot("first");
   const one = await film(), [w, h] = [k.w, k.h];
   await b.drag([w * 0.8, h * 0.12], [w * 0.78, h * 0.14]); await wait(500); is("a short drag heals", await film() === one);
   await b.drag([w * 0.8, h * 0.12], k.touch ? [w * 0.2, h * 0.3] : [w * 0.5, h * 0.62], () => shot("line")); await wait(560); await shot("parting"); await wait(800);
   const two = await film(); is("a drag cuts to the next video", two !== one);
   await click("[data-cut]"); await wait(150); await click("[data-cut]"); await wait(1900); is("two quick cuts go on by two", ![one, two].includes(await film()));
-  if (!k.calm) { await click("[data-pause]"); await wait(150); is("the pause button stops the videos", await js(`[...document.querySelectorAll(".films video")].every((v) => v.paused)`)); }
+  if (!k.calm) {
+    await click("[data-cut]"); await wait(150); await click("[data-pause]"); await wait(150); await click("[data-pause]"); await wait(1900); is("a video paused and played again during a cut goes on", !(await js(`document.querySelector(".films .on").paused`)));
+    await click("[data-pause]"); await wait(150); is("the pause button stops the videos", await js(`[...document.querySelectorAll(".films video")].every((v) => v.paused)`));
+  }
+  if (k.touch) {
+    const before = await film(), touch = (type, ...points) => b.c("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    await touch("touchStart", [300, 100]); for (let i = 1; i < 9; i++) await touch("touchMove", [300 - i * 25, 100 + i * 4]); await touch("touchCancel"); await wait(1700); is("a drag that turns into scrolling cuts nothing", await film() === before);
+    await touch("touchStart", [300, 100]); await touch("touchMove", [270, 104]); await touch("touchStart", [262, 104], [60, 300]); await touch("touchMove", [255, 106], [60, 300]); await touch("touchEnd"); await wait(1700); is("a second finger doesn't take over", await film() === before);
+  }
   await at("[data-same] .film"); const [x, y, fw, fh] = await js(`(() => { const r = document.querySelector("[data-same] .film").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
   await b.drag([x + fw * 0.5, y + fh / 2], [x + fw * 0.3, y + fh / 2]); await wait(200); is("the comparison follows the hand", Math.abs(await js(`+document.querySelector("[data-where]").value`) - 30) <= 1); await shot("same");
+  if (k.touch) { await b.drag([x + fw * 0.8, y + fh * 0.7], [x + fw * 0.8, y + fh * 0.2]); await wait(200); is("scrolling past the comparison leaves it alone", Math.abs(await js(`+document.querySelector("[data-where]").value`) - 30) <= 1); }
   await at(".race h2", "start"); await click("[data-go]"); await wait(2500); const t = await js(`[...document.querySelector("tr[data-scar]").querySelectorAll(".t")].map((e) => parseFloat(e.textContent))`); is(`the race runs in real time (${t})`, t[1] > 2 && t[1] < 3.2); await shot("race");
   await at(".sheet"); await shot("frame"); is("the frame's number counts", k.calm || await js(`document.querySelector("output").textContent !== "n = 0"`));
   await at("[data-edit]"); await click("[data-change]"); await wait(1700); is(`the edit shows its new video (${await said()})`, /again/.test(await said()) && await js(`getComputedStyle(document.querySelectorAll("[data-edit] video")[1]).visibility === "visible"`));
   is("the changed word is in sight", await js(`(() => { const w = document.querySelector("[data-word]").getBoundingClientRect(), p = document.querySelector("[data-word]").closest("pre").getBoundingClientRect(); return w.right <= p.right && w.left >= p.left; })()`)); await shot("edit");
   await at("#install"); await shot("install"); is("nothing scrolls sideways", await js(`document.documentElement.scrollWidth <= innerWidth`)); is(`no errors (${b.errors.slice(0, 3)})`, !b.errors.length);
-  await b.close(); console.log(bad.length ? `${kind}: ${bad.map((x) => `NOT ${x}`).join(", ")}` : `${kind}: all good`); return bad.length;
+  console.log(bad.length ? `${kind}: ${bad.map((x) => `NOT ${x}`).join(", ")}` : `${kind}: all good`); return bad.length;
 }
 
-const todo = Object.keys(SCREENS); let failed = 0;
-await Promise.all([0, 1].map(async () => { for (let k; (k = todo.shift());) failed += await use(k).catch((e) => { console.log(`${k}: ${e.message}`); return 1; }); }));
+/** The same page with one file that never comes. */
+async function without(what, check) {
+  const b = await browser(SCREENS.desk);
+  try {
+    await b.c("Network.enable"); await b.c("Network.setBlockedURLs", { urls: [`*${what}*`] }); await b.c("Page.navigate", { url: address }); await wait(1800);
+    const ok = await check(b.js); console.log(`without ${what}: ${ok ? "all good" : "NOT usable"}`); return ok ? 0 : 1;
+  } catch (e) { console.log(`without ${what}: ${e.message}`); return 1; } finally { await b.close(); }
+}
+
+const only = process.env.ONLY, jobs = [...Object.keys(SCREENS).filter((k) => !only || only.split(",").includes(k)).map((k) => () => use(k)),
+  () => without("later.mp4", async (js) => { await js(`document.querySelector("[data-edit]").scrollIntoView()`); await wait(400); await js(`document.querySelector("[data-change]").click()`); await wait(1500);
+    return js(`!document.querySelector("[data-change]").disabled && document.querySelector("[data-word]").textContent === "Out at six" && /first render/.test(document.querySelector("[data-said]").textContent)`); }),
+  () => without(".wasm", (js) => js(`(async () => { const v = document.querySelector(".films video"), b = document.querySelector("[data-pause]"); if (v.paused || b.textContent !== "Pause") return false; b.click(); await new Promise((r) => setTimeout(r, 200)); return v.paused && b.textContent === "Play"; })()`))];
+let failed = 0;
+await Promise.all([0, 1].map(async () => { for (let job; (job = jobs.shift());) failed += await job(); }));
 process.exit(failed ? 1 : 0);

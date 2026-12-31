@@ -39,14 +39,15 @@ for (const box of $$("[data-player]")) {
     if (!way || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault(); line.value = Math.round((+line.value + way * 0.5) * 100) / 100; jump();
   });
-  /** Goes on with the other video from second `t`, once it has a picture to show. */
-  box.swap = (to, t) => new Promise((done) => {
-    const old = video; load(to);
-    const go = () => { video = to; to.classList.remove("other"); old.classList.add("other"); old.pause(); if (seen && !still.matches) { held = false; play(to); } state(); done(); };
+  /** Goes on with the other video from second `t`, once it has a picture to show. Fails when that takes too long. */
+  box.swap = (to, t) => new Promise((done, fail) => {
+    const old = video; let late = false; load(to);
+    const stop = () => { late = true; clearTimeout(clock); fail(); }, clock = setTimeout(stop, 12000); to.addEventListener("error", stop, { once: true }); if (to.error) return stop();
+    const go = () => { if (late) return; clearTimeout(clock); video = to; to.classList.remove("other"); old.classList.add("other"); old.pause(); if (seen && !still.matches) { held = false; play(to); } state(); done(); };
     const seek = () => { to.addEventListener("seeked", go, { once: true }); to.currentTime = t; };
     to.readyState > 0 ? seek() : to.addEventListener("loadedmetadata", seek, { once: true });
   });
-  new IntersectionObserver(([e], all) => { if (e.isIntersecting) { video.poster = video.dataset.poster; if (!still.matches) $$("video", box).forEach(load); all.disconnect(); } }, { rootMargin: "400px" }).observe(box);
+  new IntersectionObserver(([e], all) => { if (e.isIntersecting) { video.poster = video.dataset.poster; if (!still.matches) load(video); all.disconnect(); } }, { rootMargin: "400px" }).observe(box);
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen && !held) play(video); else if (!seen) video.pause(); }, { threshold: 0.3 }).observe($(".film", box));
 }
 
@@ -72,9 +73,12 @@ for (const box of $$("[data-race]")) {
 /* One word changes, and the new video comes after as long as Scar took to render it. */
 for (const box of $$("[data-edit]")) {
   const button = $("[data-change]"), said = $("[data-said]"), word = $("[data-word]", box), player = $("[data-player]", box), videos = $$("video", player), words = ["Out at six", "Out at nine"], again = +box.dataset.again;
-  let at = 0;
+  const heard = $("[data-heard]"); let at = 0;
+  // The other video is fetched once a hand or a key is on the button.
+  for (const what of ["pointerenter", "pointerdown", "focus"]) button.addEventListener(what, () => load(videos[1 - at]));
   button.addEventListener("click", async () => {
     if (button.disabled) return;
+    const was = said.textContent; heard.textContent = "";
     at = 1 - at; button.disabled = true; word.textContent = words[at]; word.classList.add("new");
     // On a phone the word lies beyond the edge of the code.
     const code = word.closest("pre"); code.scrollTo({ left: code.scrollLeft + word.getBoundingClientRect().right - code.getBoundingClientRect().right + 48, behavior: still.matches ? "instant" : "smooth" });
@@ -83,9 +87,14 @@ for (const box of $$("[data-edit]")) {
     const count = () => { if (!busy) return; said.textContent = `Rendering, ${Math.min(again, (performance.now() - from) / 1000).toFixed(1)} s`; requestAnimationFrame(count); };
     count();
     await new Promise((done) => setTimeout(done, again * 1000));
-    await player.swap(videos[at], 0.7);
-    busy = false; said.textContent = `Rendered again in ${again.toFixed(1)} s. Two of the three clips came from the cache.`;
-    word.classList.remove("new"); button.disabled = false; button.textContent = at ? "Change it back" : "Change the title";
+    try {
+      await player.swap(videos[at], 0.7);
+      heard.textContent = said.textContent = `Rendered again in ${again.toFixed(1)} s. Two of the three clips came from the cache.`;
+    } catch {
+      // The video didn't come, so everything is as it was, and the next press fetches it again.
+      videos[at].removeAttribute("src"); at = 1 - at; word.textContent = words[at]; said.textContent = was;
+    }
+    busy = false; word.classList.remove("new"); button.disabled = false; button.textContent = at ? "Change it back" : "Change the title";
   });
 }
 
@@ -135,40 +144,62 @@ const start = async () => {
 /* The videos behind the headline. Each cut shows the next one. */
 function hero(e, stage) {
   const box = $(".hero"), canvas = $("canvas", box), videos = $$(".films video", box), made = $$(".made p", box), pause = $("[data-pause]", box);
-  const list = videos.map((video) => { const still = new Image(); return { video, still }; }), me = stage(canvas, list), size = (i) => e.cut_film(me.s, i, videos[i].videoWidth || 1600, videos[i].videoHeight || 1000);
+  const list = videos.map((video) => { const still = new Image(); return { video, still }; }), me = stage(canvas, list), size = (i) => e.cut_film(me.s, i, videos[i].videoWidth || videos[i].width, videos[i].videoHeight || videos[i].height, +videos[i].dataset.focus);
   videos.forEach((v, i) => { size(i); v.addEventListener("loadedmetadata", () => { size(i); if (+v.dataset.start) v.currentTime = +v.dataset.start; }); });
-  let now = 0, frame = 0, seen = true, held = still.matches, touched = false, cutAt = performance.now();
-  const near = (i) => { const f = list[i % 5]; if (!f.still.src) f.still.src = f.video.dataset.poster || f.video.poster; if (!still.matches) load(f.video); };
+  // Whoever cuts, or saves data, gets no cuts by themselves.
+  let now = 0, named = 0, frame = 0, seen = true, held = still.matches, touched = !!navigator.connection?.saveData, cutAt = performance.now();
+  // A decoded video takes a lot of memory, so only the next one is loaded and one that's gone is let go. Until a video is there, its first picture stands in.
+  const picture = (i) => { const f = list[i % 5]; if (!f.still.src) f.still.src = f.video.dataset.poster || f.video.poster; }, near = (i) => { picture(i); if (!still.matches) load(videos[i % 5]); };
+  const leave = (v) => { v.pause(); v.classList.remove("on"); v.removeAttribute("src"); v.load(); };
   const step = (t) => {
-    frame = 0; me.use(); const said = e.cut_frame(me.s, t), top = said >> 1;
+    cancelAnimationFrame(frame); frame = 0; me.use(); const said = e.cut_frame(me.s, t), top = said >> 1;
     if (top !== now) {
-      videos[now].classList.remove("on"); videos[now].pause(); made[now].classList.remove("on");
-      const old = videos[now]; if (old.readyState) old.currentTime = +old.dataset.start; now = top;
-      videos[now].poster ||= videos[now].dataset.poster; videos[now].classList.add("on"); made[now].classList.add("on"); near(now + 1);
+      const old = videos[now]; now = top;
+      videos[now].poster ||= videos[now].dataset.poster; videos[now].classList.add("on"); leave(old); near(now + 1); picture(now + 2);
+      // It may have been paused while the picture parted.
+      if (videos[now].paused) run();
     }
     if (said & 1) wake();
   };
   const wake = () => { if (!frame) frame = requestAnimationFrame(step); };
   /** The videos that a cut shows start to run. */
-  const roll = () => { cutAt = performance.now(); for (const i of [1, 2, 3]) near(now + i); if (!held) videos.forEach((v, i) => { const k = (i - now + 5) % 5; if (k > 0 && k <= cuts() ) play(v); }); wake(); };
+  const roll = () => { cutAt = performance.now(); for (let i = 1; i <= cuts(); i++) near(now + i); picture(now + cuts() + 1); if (!held) videos.forEach((v, i) => { const k = (i - now + 5) % 5; if (k > 0 && k <= cuts()) play(v); }); wake(); };
   const cuts = () => Math.min(3, Math.max(1, busy.filter((t) => performance.now() - t < 1400).length)), busy = [];
-  const cut = (done) => { if (done) { busy.push(performance.now()); roll(); } };
+  const cut = (done) => { if (!done) return;
+    busy.push(performance.now()); roll();
+    // The name changes while the picture parts.
+    const next = named = (named + 1) % 5; setTimeout(() => made.forEach((m, i) => m.classList.toggle("on", i === next)), still.matches ? 100 : 480);
+  };
 
-  let hand = null;
-  const at = (ev) => { const r = canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
-  canvas.addEventListener("pointerdown", (ev) => { if (ev.button) return; hand = at(ev); near(now + 1); canvas.setPointerCapture(ev.pointerId); });
-  canvas.addEventListener("pointermove", (ev) => { if (!hand) return; e.cut_drag(me.s, ...hand, ...at(ev)); touched = true; wake(); });
-  const up = (ev) => { if (!hand) return; hand = null; const done = e.cut_drop(me.s, performance.now()); if (done && ev.pointerType !== "mouse") navigator.vibrate?.(8); cut(done); wake(); };
-  canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+  // One finger cuts, and a second one can't take over.
+  let hand = null, finger = 0;
+  const at = (ev) => { const r = canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, other = (ev) => !hand || ev.pointerId !== finger;
+  canvas.addEventListener("pointerdown", (ev) => { if (ev.button || hand) return; hand = at(ev); finger = ev.pointerId; near(now + 1); canvas.setPointerCapture(finger); });
+  canvas.addEventListener("pointermove", (ev) => { if (other(ev)) return; e.cut_drag(me.s, ...hand, ...at(ev)); wake(); });
+  canvas.addEventListener("pointerup", (ev) => {
+    if (other(ev)) return;
+    hand = null; const done = e.cut_drop(me.s, performance.now());
+    if (done) { touched = true; if (ev.pointerType !== "mouse") navigator.vibrate?.(8); }
+    cut(done); wake();
+  });
+  // The page scrolls or zooms instead, so the hairline heals and nothing is cut.
+  for (const what of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(what, (ev) => { if (other(ev)) return; hand = null; e.cut_heal(me.s, performance.now()); wake(); });
   // From a seeded walk, so it never cuts twice in the same place.
   let walk = 0.31; const alone = () => { walk = (walk + 0.618) % 1; cut(e.cut_auto(me.s, 0.34 + walk * 0.4, walk * 0.5 - 0.25, performance.now())); };
   $("[data-cut]", box).addEventListener("click", () => { touched = true; alone(); });
-  setInterval(() => { if (!touched && !held && seen && !document.hidden && performance.now() - cutAt > 5200 && videos[(now + 1) % 5].readyState > 2) alone(); }, 250);
+  // Not while a key is on something here, because the link under it would change.
+  setInterval(() => { if (!touched && !held && !hand && seen && !document.hidden && performance.now() - cutAt > 5200 && videos[(now + 1) % 5].readyState > 2 && !box.querySelector(":focus-visible")) alone(); }, 250);
 
-  const run = () => { if (held || !seen) videos.forEach((v) => v.pause()); else play(videos[now]); pause.textContent = held ? "Play" : "Pause"; };
+  const label = () => { pause.textContent = held ? "Play" : "Pause"; };
+  const run = () => {
+    label(); if (held || !seen) return videos.forEach((v) => v.pause());
+    // A phone that saves power may refuse, and then the button says so.
+    load(videos[now]); videos[now].play().catch((why) => { if (why.name === "NotAllowedError") { held = true; label(); } });
+  };
   pause.addEventListener("click", () => { held = !held; cutAt = performance.now(); run(); });
   new IntersectionObserver(([x]) => { seen = x.isIntersecting; cutAt = performance.now(); run(); }).observe(box);
-  new ResizeObserver(() => { me.fit(); wake(); }).observe(canvas);
+  // A new size empties the canvas, so it's drawn again at once.
+  new ResizeObserver(() => { me.fit(); step(performance.now()); }).observe(canvas);
   videos[0].addEventListener("playing", () => near(1), { once: true });
   if (still.matches) near(1);
   run();
@@ -178,22 +209,34 @@ function hero(e, stage) {
 function same(e, stage) {
   const box = $("[data-same]"), canvas = $("canvas", box), video = $("video", box), where = $("[data-where]", box), image = new Image();
   const list = []; list[5] = { video, still: image, half: 1 }; list[6] = { video, still: image, half: 2 };
-  const me = stage(canvas, list); e.cut_film(me.s, 5, 1600, 1000); e.cut_film(me.s, 6, 1600, 1000);
+  const me = stage(canvas, list); e.cut_film(me.s, 5, 1600, 1000, 0.5); e.cut_film(me.s, 6, 1600, 1000, 0.5);
   let x = where.value / 100, to = x, frame = 0;
   // A tap moves the cut there quickly, and a drag keeps it under the hand.
-  const paint = () => { frame = 0; x = still.matches || Math.abs(to - x) < 0.001 ? to : x + (to - x) * 0.35; me.use(); e.cut_same(me.s, x); names(); if (x !== to) wake(); };
+  const paint = () => { cancelAnimationFrame(frame); frame = 0; x = still.matches || Math.abs(to - x) < 0.001 ? to : x + (to - x) * 0.35; me.use(); e.cut_same(me.s, x); names(); if (x !== to) wake(); };
   // A name goes away when the cut has passed it, because it would stand on the other one's picture.
   const [left, right] = [$(".left", box), $(".right", box)], names = () => { const w = canvas.clientWidth, at = x * w - Math.min(canvas.clientHeight * 0.09, w * 0.06); left.classList.toggle("gone", at < left.offsetLeft + left.offsetWidth); right.classList.toggle("gone", at + 12 > right.offsetLeft); };
   const wake = () => { if (!frame) frame = requestAnimationFrame(paint); };
-  let down = false;
+  // A finger that goes up or down scrolls the page. Only a tap or a move to the side is for the cut.
+  let down = false, going = false, finger = 0, from = 0;
   const move = (ev) => { const r = canvas.getBoundingClientRect(); to = Math.max(0.04, Math.min(0.96, (ev.clientX - r.left) / r.width)); where.value = Math.round(to * 100); wake(); };
-  canvas.addEventListener("pointerdown", (ev) => { if (ev.button) return; down = true; canvas.setPointerCapture(ev.pointerId); move(ev); });
-  canvas.addEventListener("pointermove", (ev) => { if (down) { move(ev); x = to; } });
-  for (const what of ["pointerup", "pointercancel"]) canvas.addEventListener(what, () => { down = false; });
+  canvas.addEventListener("pointerdown", (ev) => { if (ev.button || down) return; down = true; finger = ev.pointerId; from = ev.clientX; going = ev.pointerType === "mouse"; canvas.setPointerCapture(finger); if (going) move(ev); });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!down || ev.pointerId !== finger) return;
+    if (!going && Math.abs(ev.clientX - from) < 8) return;
+    // The first move takes the cut to the hand, and from there it stays under it.
+    const caught = going && Math.abs(to - x) < 0.04; going = true; move(ev); if (caught) x = to;
+  });
+  canvas.addEventListener("pointerup", (ev) => { if (!down || ev.pointerId !== finger) return; if (!going) move(ev); down = false; });
+  for (const what of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(what, (ev) => { if (ev.pointerId === finger) down = false; });
   where.addEventListener("input", () => { to = where.value / 100; wake(); });
-  box.addEventListener("shown", wake); new ResizeObserver(() => { me.fit(); wake(); }).observe(canvas);
+  box.addEventListener("shown", wake); new ResizeObserver(() => { me.fit(); paint(); }).observe(canvas);
   new IntersectionObserver(([v], all) => { if (v.isIntersecting) { image.onload = wake; image.src = video.dataset.poster; all.disconnect(); } }, { rootMargin: "400px" }).observe(box);
 }
 
 // Without WebAssembly or a canvas the first video still plays, and nothing can be cut.
-start().catch((why) => { console.warn(why); root.classList.add("flat"); if (!still.matches) play($(".films video")); });
+start().catch((why) => {
+  console.warn(why); root.classList.add("flat");
+  const v = $(".films video"), button = $("[data-pause]"), label = () => { button.textContent = v.paused ? "Play" : "Pause"; };
+  v.addEventListener("play", label); v.addEventListener("pause", label); button.addEventListener("click", () => { v.paused ? play(v) : v.pause(); }); label();
+  if (!still.matches) play(v);
+});

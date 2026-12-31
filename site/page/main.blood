@@ -7,17 +7,18 @@ const FILE: str = "https://github.com/OxFrancesco/scar/blob/main"
 const HOME: str = "https://scar.buddytools.org"
 
 /// A film behind the headline. `start` is the second its first showing begins at, because some films open on an empty picture.
-struct Film { name: str, title: str, source: str, long: u64, start: f64 }
+/// `focus` is the part of its width that a narrow screen shows, from 0 to 1.
+struct Film { name: str, title: str, source: str, long: u64, high: u64, start: f64, focus: f64 }
 
 struct Site { out: str, renders: str, js: str, wasm: str, inter: str, mono: str, css: str }
 
 fn films() -> Vec<Film> {
     [
-        Film { name: "reel", title: "Forty turning tiles", source: "site/videos/reel/main.blood", long: 8, start: 0.0 }
-        Film { name: "space", title: "Black hole", source: "teaching/examples/space/main.blood", long: 10, start: 5.6 }
-        Film { name: "boat", title: "Boat at dawn", source: "site/videos/clips/main.blood", long: 6, start: 0.0 }
-        Film { name: "board", title: "Chalk on a blackboard", source: "teaching/examples/board/main.blood", long: 14, start: 4.0 }
-        Film { name: "lighthouse", title: "Lighthouse at night", source: "site/videos/clips/main.blood", long: 6, start: 0.0 }
+        Film { name: "reel", title: "Forty turning tiles", source: "site/videos/reel/main.blood", long: 8, high: 1000, start: 0.0, focus: 0.5 }
+        Film { name: "space", title: "Black hole", source: "teaching/examples/space/main.blood", long: 10, high: 900, start: 5.6, focus: 0.5 }
+        Film { name: "boat", title: "Boat at dawn", source: "site/videos/clips/main.blood", long: 6, high: 1000, start: 0.0, focus: 0.52 }
+        Film { name: "board", title: "Chalk on a blackboard", source: "teaching/examples/board/main.blood", long: 14, high: 900, start: 4.0, focus: 0.14 }
+        Film { name: "lighthouse", title: "Lighthouse at night", source: "site/videos/clips/main.blood", long: 6, high: 1000, start: 0.0, focus: 0.52 }
     ]
 }
 
@@ -60,7 +61,7 @@ fn player(s: Site, name: str, w: u64, h: u64, label: str, bar: str, second: str)
     """
 }
 
-fn hero(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+fn hero(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, Missing } {
     let all = ""
     let made = ""
     let all_films = films()
@@ -69,8 +70,8 @@ fn hero(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
         let still = video(s, "${f.name}.webp")?
         let on = if i == 0 { " class=\"on\"" } else { "" }
         let poster = if i == 0 { "poster" } else { "data-poster" }
-        all.push("<video${on} muted loop playsinline preload=\"none\" ${poster}=\"${still}\" data-src=\"${video(s, "${f.name}.mp4")?}\" data-start=\"${fixed(f.start, 1)}\" tabindex=\"-1\" aria-hidden=\"true\"></video>")
-        made.push("<p${on}><a href=\"${FILE}/${f.source}\">${f.title}</a> <span>${f.long} s of video, rendered in ${fixed(timed(s.renders, f.name), 1)} s</span></p>")
+        all.push("<video${on} muted loop playsinline preload=\"none\" ${poster}=\"${still}\" data-src=\"${video(s, "${f.name}.mp4")?}\" data-start=\"${fixed(f.start, 1)}\" data-focus=\"${fixed(f.focus, 2)}\" style=\"object-position:${fixed(f.focus * 100.0, 0)}% 50%\" width=\"1600\" height=\"${f.high}\" tabindex=\"-1\" aria-hidden=\"true\"></video>")
+        made.push("<p${on}><a href=\"${FILE}/${f.source}\">${f.title}</a> <span>${f.long} s of video, rendered in ${fixed(timed(s.renders, f.name)?, 1)} s</span></p>")
     }
     """
     <header class="hero">
@@ -98,25 +99,41 @@ fn table(name: str, rows: Vec<Row>) -> str {
     "${out}</tbody>"
 }
 
-fn race() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+const OWN: [[str; 2]; 8] = [["effects", "Picture effects"], ["mix", "Blur, captions and sound"], ["page", "Dashboard"], ["titles", "Titles"], ["footage", "Footage with titles"], ["credits", "Rolling credits"], ["slides", "Slides"], ["dots", "1,200 moving dots"]]
+
+/// The table, how many videos it has, and the longest render in it.
+struct Race { table: str, videos: u64, longest: f64 }
+
+fn race() -> Race needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, Missing } {
+    // The page says that Scar was faster everywhere, on the smaller and the larger machine too, so that has to be so.
+    for machine in ["4-cores", "16-cores"] {
+        let there = runs(std.sys.Fs.read_text("../bench/duel/results/${machine}/runs.jsonl")?)?
+        for p in OWN { faster(row(there, p[0], p[1], "blotion", ["remotion", "remotion-best"])?)? }
+    }
     let own = runs(std.sys.Fs.read_text("../bench/duel/results/8-cores/runs.jsonl")?)?
     let react = runs(std.sys.Fs.read_text("../bench/react/results/8-cores/runs.jsonl")?)?
     let ours: Vec<Row> = []
-    for p in [["effects", "Picture effects"], ["mix", "Blur, captions and sound"], ["page", "Dashboard"], ["titles", "Titles"], ["footage", "Footage with titles"], ["credits", "Rolling credits"], ["slides", "Slides"], ["dots", "1,200 moving dots"]] {
-        ours.push(row(own, p[0], p[1], "blotion", ["remotion", "remotion-best"]))
+    for p in OWN {
+        ours.push(row(own, p[0], p[1], "blotion", ["remotion", "remotion-best"])?)
     }
     let theirs: Vec<Row> = []
     for p in [["promo", "Promo"], ["phone", "3D phone"], ["mix", "Blur, captions and sound"], ["titles", "Titles"], ["page", "Dashboard"]] {
-        theirs.push(row(react, p[0], p[1], "scar", ["remotion-4", "remotion-8"]))
+        theirs.push(row(react, p[0], p[1], "scar", ["remotion-4", "remotion-8"])?)
     }
-    """
+    let longest = 0.0
+    for r in ours { faster(r)?; longest = std.num.max(longest, r.remotion) }
+    for r in theirs { faster(r)?; longest = std.num.max(longest, r.remotion) }
+    let text = """
     <table>
       <thead><tr><th scope="col">Video</th><td></td><th scope="col">Scar</th><th scope="col">Remotion</th><th scope="col">Lead</th><th scope="col" class="m">Scar's memory</th><th scope="col" class="m">Remotion's memory</th></tr></thead>
       ${table("The same Remotion project in both", theirs)}
       ${table("Written once for Scar and once for Remotion", ours)}
     </table>
     """
+    Race { table: text, videos: ours.len() + theirs.len(), longest }
 }
+
+fn faster(r: Row) fails { Missing } { if r.times() <= 1.0 { fail Missing { what: "Scar isn't faster in ${r.name}, but the page says so" } } }
 
 /// The lines of the example between its two marks, moved to the left edge, and how many lines the rest of the file has.
 fn example() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -131,7 +148,7 @@ fn example() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed 
     std.text.join(out, "\n")
 }
 
-fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, Missing } {
     // The line of a clip or title lights up while it's on, so each one carries its times.
     let day = std.sys.Fs.read_text("videos/day.json")?
     let c = std.json.Cursor.new(std.bytes.of_str(day))
@@ -152,8 +169,11 @@ fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.B
         let shown = coloured(l).replace("Out at six", "<span data-word>Out at six</span>")
         edit.push("<span class=\"row\"${when}>${shown}</span>\n")
     }
-    let first = timed(s.renders, "edit-first")
-    let again = timed(s.renders, "edit-again")
+    let first = timed(s.renders, "edit-first")?
+    let again = timed(s.renders, "edit-again")?
+    let race = race()?
+    let like = noted(s.renders, "morning-ssim")?
+    if like.len() != 1 { fail Missing { what: "morning-ssim has to be there once" } }
     let install = "git clone ${REPO} && cd scar\n./setup.sh && export PATH=\"$$HOME/.local/bin:$$PATH\"\n\nscar new edit.json talk.mp4 screen.mp4\nscar render edit.json out.mp4"
     let react = "./setup.sh react\n./scar.sh react src/index.tsx render out.mp4 --comp Main"
     let scene = "A sunrise over hills, with birds and a clock on frosted glass"
@@ -171,12 +191,12 @@ fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.B
       <section class="same">
         <div class="part">
           <h2>Render a Remotion project without Chrome</h2>
-          <p class="lead">Scar and Remotion 4.0.553 rendered the same project. The two videos match at 0.996 SSIM, where 1 is identical. Drag the cut to compare.</p>
+          <p class="lead">Scar and Remotion 4.0.553 rendered the same project. The two videos match at ${fixed(like[0], 3)} SSIM, where 1 is identical. Drag the cut to compare.</p>
         </div>
         <figure class="player" data-player data-same>
           <div class="film">
             <video muted loop playsinline preload="none" data-src="${video(s, "morning.mp4")?}" data-poster="${video(s, "morning.webp")?}" aria-label="${scene}"></video><noscript><img src="${video(s, "morning.webp")?}" alt="${scene}"></noscript><canvas aria-hidden="true"></canvas>
-            <p class="left"><b>Scar</b> <span>${fixed(timed(s.renders, "morning-scar"), 1)} s</span></p><p class="right"><b>Remotion</b> <span>${fixed(std.num.min(timed(s.renders, "morning-remotion-4"), timed(s.renders, "morning-remotion-8")), 1)} s</span></p>
+            <p class="left"><b>Scar</b> <span>${fixed(timed(s.renders, "morning-scar")?, 1)} s</span></p><p class="right"><b>Remotion</b> <span>${fixed(std.num.min(timed(s.renders, "morning-remotion-4")?, timed(s.renders, "morning-remotion-8")?), 1)} s</span></p>
             <input type="range" data-where min="4" max="96" value="56" aria-label="How much of the picture Scar's side covers">
           </div>
           ${bar(scene, 6.0, [], "")}
@@ -188,10 +208,10 @@ fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.B
       </section>
 
       <section class="part race" data-race>
-        <h2>Faster than Remotion in all 13 test videos</h2>
-        <div class="ask"><p class="lead">Each full bar is Remotion's time, and the coral part is Scar's. Start the race to watch the bars grow in real time, up to 48.6 s.</p><button type="button" class="button main" data-go>Race</button></div>
-        ${race()?}
-        <p class="lead small">All times on this page are medians of five or more whole renders run on cloud machines with 8 processors and no graphics card on 30 and 31 December 2026. Remotion 4.0.553 ran in two setups for each video, and the faster one counts. Memory is what the processes hold for themselves. Remotion can use a graphics card for some effects. Scar also won the second group on 4 and 16 processors, while the React group ran on 8 only. Scar's author wrote this benchmark, and every run and <a href="${FILE}/bench/duel/README.md">the method</a> are in the repo.</p>
+        <h2>Faster than Remotion in all ${race.videos} test videos</h2>
+        <div class="ask"><p class="lead">Each full bar is Remotion's time, and the coral part is Scar's. Start the race to watch the bars grow in real time, up to ${fixed(race.longest, 1)} s.</p><button type="button" class="button main" data-go>Race</button></div>
+        ${race.table}
+        <p class="lead small">All times on this page are medians of five or more whole renders run on cloud machines with 8 processors and no graphics card on 30 and 31 December 2026. Bundling the Remotion project and compiling Scar's programs happen beforehand, so neither side's time includes them. Remotion 4.0.553 ran in two setups for each video, and the faster one counts. Memory is what the processes hold for themselves. Remotion can use a graphics card for some effects. Scar also won the second group on 4 and 16 processors, while the React group ran on 8 only. Scar's author wrote this benchmark, and every run and <a href="${FILE}/bench/duel/README.md">the method</a> are in the repo.</p>
       </section>
 
       <section class="part">
@@ -211,7 +231,7 @@ fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.B
           <div class="code one"><pre tabindex="0"><code>${edit}</code></pre></div>
           ${player(s, "day", 720, 900, "A boat at dawn, a train on a bridge and a lighthouse at night, each with a title", bar("the three clips", end, cuts, ""), "later")?}
         </div>
-        <div class="try"><button type="button" class="button" data-change>Change the title</button><p class="lead" data-said>The first render of this ${fixed(end, 1)} s video took ${fixed(first, 1)} s.</p></div>
+        <div class="try"><button type="button" class="button" data-change>Change the title</button><p class="lead" data-said>The first render of this ${fixed(end, 1)} s video took ${fixed(first, 1)} s.</p><p class="heard" role="status" data-heard></p></div>
         <p class="lead small">It also supports captions, zooms, transitions, and music that gets quieter under a voice. See <a href="${FILE}/edit/AGENTS.md">every setting</a>, written so agents can use it too.</p>
       </section>
 
@@ -233,7 +253,7 @@ fn body(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.B
 
 const BOOT: str = "document.documentElement.classList.add(\"js\")"
 
-fn page(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+fn page(s: Site) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed, Missing } {
     let title = "Scar | Make videos with code, without a browser"
     let about = "Scar renders videos from code or one JSON file, without a browser or graphics card. An unofficial port of Remotion, written in Blood."
     """
@@ -290,7 +310,7 @@ fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     }
 }
 
-fn run() needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+fn run() needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, std.Malformed, Missing } {
     let args = std.os.args()
     let out = args[0].clone()
     copy("public", out)?
@@ -312,6 +332,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     try { run()?; 0 } catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("a file is missing or can't be written, run this in site/"); 1 }
         std.json.Bad { .. } => { std.sys.Stdio.eprintln("a file with measurements or day.json isn't good JSON"); 1 }
+        Missing { what } => { std.sys.Stdio.eprintln(what); 1 }
         std.Malformed { .. } => { std.sys.Stdio.eprintln("a file isn't good text"); 1 }
     }
 }

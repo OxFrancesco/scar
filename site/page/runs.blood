@@ -2,6 +2,9 @@ namespace page
 
 // The numbers on the page, worked out from every single run in the benchmark's own files.
 
+/// A number the page needs that the measurements don't give. The build stops then, so the page never shows a wrong one.
+pub struct Missing { what: str }
+
 pub struct Run { scene: str, side: str, seconds: f64, held: f64 }
 
 pub struct Row { name: str, scar: f64, remotion: f64, scar_held: f64, remotion_held: f64 }
@@ -19,21 +22,25 @@ pub fn runs(text: str) -> Vec<Run> fails { std.json.Bad } {
     out
 }
 
-pub fn middle(all: Vec<f64>) -> f64 {
+/// The middle of five values or more.
+fn middle(all: Vec<f64>, what: str) -> f64 fails { Missing } {
     let v = all.clone()
+    if v.len() < 5 { fail Missing { what: "${what} has ${v.len()} good runs, and five are the least" } }
     v.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
     let m = v.len() / 2
-    if v.len() == 0 { 0.0 } else if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 }
+    let x = if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 }
+    if x <= 0.0 { fail Missing { what: "${what} is ${x}" } }
+    x
 }
 
-fn seconds(all: Vec<Run>, scene: str, side: str) -> f64 { middle([r.seconds for r in all if r.scene == scene && r.side == side]) }
-fn held(all: Vec<Run>, scene: str, side: str) -> f64 { middle([r.held for r in all if r.scene == scene && r.side == side]) }
+fn seconds(all: Vec<Run>, scene: str, side: str) -> f64 fails { Missing } { middle([r.seconds for r in all if r.scene == scene && r.side == side], "${scene} with ${side}")? }
+fn held(all: Vec<Run>, scene: str, side: str) -> f64 fails { Missing } { middle([r.held for r in all if r.scene == scene && r.side == side], "the memory of ${scene} with ${side}")? }
 
 /// Scar against whichever way of running Remotion was fastest for this video.
-pub fn row(all: Vec<Run>, scene: str, name: str, ours: str, theirs: Vec<str>) -> Row {
+pub fn row(all: Vec<Run>, scene: str, name: str, ours: str, theirs: Vec<str>) -> Row fails { Missing } {
     let best = theirs[0].clone()
-    for t in theirs { if seconds(all, scene, t) < seconds(all, scene, best) { best = t.clone() } }
-    Row { name: name.clone(), scar: seconds(all, scene, ours), remotion: seconds(all, scene, best), scar_held: held(all, scene, ours), remotion_held: held(all, scene, best) }
+    for t in theirs { if seconds(all, scene, t)? < seconds(all, scene, best)? { best = t.clone() } }
+    Row { name: name.clone(), scar: seconds(all, scene, ours)?, remotion: seconds(all, scene, best)?, scar_held: held(all, scene, ours)?, remotion_held: held(all, scene, best)? }
 }
 
 /// `x` with `d` digits after the point.
@@ -53,11 +60,14 @@ pub fn memory(bytes: f64) -> str {
 }
 
 /// The middle time of a render in measured/renders.txt, whose lines are a name and seconds.
-pub fn timed(text: str, name: str) -> f64 {
+pub fn timed(text: str, name: str) -> f64 fails { Missing } { middle(noted(text, name)?, name)? }
+
+/// Every value in measured/renders.txt under one name.
+pub fn noted(text: str, name: str) -> Vec<f64> fails { Missing } {
     let all: Vec<f64> = []
     for line in text.lines() {
         let p = line.split(" ")
-        if p.len() == 2 && p[0] == name { all.push(std.num.parse_f64(p[1]) catch { std.Malformed { .. } => 0.0 }) }
+        if p.len() == 2 && p[0] == name { all.push(std.num.parse_f64(p[1]) catch { std.Malformed { .. } => fail Missing { what: "${name} has a bad number, ${p[1]}" } }) }
     }
-    middle(all)
+    all
 }

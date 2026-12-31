@@ -42,7 +42,8 @@ pub struct State {
     /// The hairline under the hand. `run` holds when it began to heal, or 0.
     line: Cut
     one: Cut, two: Cut, three: Cut
-    wide: [f64; 7], high: [f64; 7]
+    /// Each film's size, and which part of its width stays in sight on a narrow screen, from 0 to 1.
+    wide: [f64; 7], high: [f64; 7], focus: [f64; 7]
     now: u32, parts: u32, drawn: u32, calm: u32
 }
 
@@ -67,13 +68,13 @@ fn ease_in_out(x: f64) -> f64 { curve(x, 0.77, 0.0, 0.175, 1.0) }
 
 fn long(c: Cut) -> f64 { std.f64.sqrt((c.bx - c.ax) * (c.bx - c.ax) + (c.by - c.ay) * (c.by - c.ay)) }
 
-/// Fills the canvas with a film, as CSS's `object-fit: cover` does.
+/// Fills the canvas with a film, as CSS's `object-fit: cover` and `object-position` do.
 fn cover(s: State, which: u32) needs { Canvas } {
     let i = which.to_u64()
     let fw = if s.wide[i] > 0.0 { s.wide[i] } else { 16.0 }
     let fh = if s.high[i] > 0.0 { s.high[i] } else { 10.0 }
     let k = std.num.max(s.w / fw, s.h / fh)
-    Canvas.film(which, (s.w - fw * k) / 2.0, (s.h - fh * k) / 2.0, fw * k, fh * k)
+    Canvas.film(which, (s.w - fw * k) * s.focus[i], (s.h - fh * k) / 2.0, fw * k, fh * k)
 }
 
 /// The outline of a cut: two curves that meet in a point at both ends.
@@ -184,7 +185,7 @@ fn none() -> Cut { Cut { ax: 0.0, ay: 0.0, bx: 0.0, by: 0.0, at: 0.0, run: 0.0 }
 @export("cut_bytes") pub fn bytes() -> u32 { std.mem.size_of<State>().to_u32() }
 
 @export("cut_new") pub fn start(mut s: State, calm: u32) {
-    s = State { w: 1.0, h: 1.0, line: none(), one: none(), two: none(), three: none(), wide: [0.0; 7], high: [0.0; 7], now: 0, parts: 0, drawn: 0, calm }
+    s = State { w: 1.0, h: 1.0, line: none(), one: none(), two: none(), three: none(), wide: [0.0; 7], high: [0.0; 7], focus: [0.5; 7], now: 0, parts: 0, drawn: 0, calm }
 }
 
 @export("cut_size") pub fn size(mut s: State, w: f64, h: f64) {
@@ -192,9 +193,10 @@ fn none() -> Cut { Cut { ax: 0.0, ay: 0.0, bx: 0.0, by: 0.0, at: 0.0, run: 0.0 }
     s.h = h
 }
 
-@export("cut_film") pub fn film(mut s: State, which: u32, w: f64, h: f64) {
+@export("cut_film") pub fn film(mut s: State, which: u32, w: f64, h: f64, focus: f64) {
     s.wide[which.to_u64()] = w
     s.high[which.to_u64()] = h
+    s.focus[which.to_u64()] = focus
 }
 
 /// The hand went down at `a` and is at `b` now.
@@ -218,6 +220,13 @@ fn none() -> Cut { Cut { ax: 0.0, ay: 0.0, bx: 0.0, by: 0.0, at: 0.0, run: 0.0 }
     s.line.run = t
     s.drawn = 2
     0
+}
+
+/// The drag was called off, because the page scrolls or zooms instead. The hairline heals.
+@export("cut_heal") pub fn heal(mut s: State, t: f64) {
+    if s.drawn != 1 { return }
+    s.line.run = t
+    s.drawn = 2
 }
 
 /// A cut from the top edge down, without a hand. `x` and `lean` are parts of the width.
