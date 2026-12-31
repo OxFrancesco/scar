@@ -41,7 +41,7 @@ export const saysHow = (h: How) => isStill(h.kind) ? `${h.width} × ${h.height}`
 
 export const settings: Fill = (room, node) => {
   const d = room.desk, w = wishOf(d); let can: Can = { kinds: [], codecs: [] }, asked = "", over = false, offs: Array<() => void> = []
-  const top = el("div"), form = el("div"), foot = el("div", "deliver-foot"); node.append(top, form, foot)
+  const top = el("div"), form = el("div", "delivering"), foot = el("div", "deliver-foot"); node.append(top, form, foot)
   /** Changes a wish by hand, which is no preset any more. */
   const set = (more: Partial<Wish>, again = true) => { Object.assign(w, more, "preset" in more ? {} : { preset: "" }); settle(); if (again) draw(); else ends(); void ask() }
   /** Keeps what doesn't go together apart. */
