@@ -17,7 +17,7 @@ pub struct Load { pub waited: f64, pub cut: bool }
 pub fn Job.load(j: Job) -> Load { j.load }
 
 /// Asks for one frame after another until the video is done. Behind it is a dry run, then workers that draw, one encoder and one reader.
-pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
+pub struct Job { pub video: Video, cli: Cli, mode: Mode, n: u64, first: u64, last: u64, going: bool, keys: Vec<u64>, cues: Vec<Cue>, cue_at: Vec<u64>, sounds: Vec<Heard>, plan: Vec<Stretch>, kept: Kept, turn: u64, load: Load, watch: [u64; 2], shared: i64, enc: i64, side: bool, lined: bool, dir: str, small: Vec<Frame>, desk: Desk }
 
 /// Starts one of several videos that a program holds: the one `--comp` names, or the first. `Job.video.name` says which.
 /// `info` lists them all. Remotion's `<Composition>`s in one project.
@@ -57,7 +57,7 @@ pub fn Cli.start(move c: Cli, move v: Video) -> Job needs { Native, std.sys.Stdi
     if !c.full && (c.verb == "render" || c.verb == "sequence" || c.verb == "still") { Native.load_gentle() }
     let kept = Kept.start(c)?
     if kept.problem != "" { c.keep = "" }
-    Job { video: move v, cli: move c, mode: move mode, n: first, first, last, going: false, keys: [], cues: [], cue_at: [0], sounds: [], plan: [], kept, turn: 0, load: Load { waited: 0.0, cut: false }, watch: [0, 0], shared: 0, enc: 0, lined: false, dir: "", small: [], desk: Desk { asked: .None, sound: [], ready: false } }
+    Job { video: move v, cli: move c, mode: move mode, n: first, first, last, going: false, keys: [], cues: [], cue_at: [0], sounds: [], plan: [], kept, turn: 0, load: Load { waited: 0.0, cut: false }, watch: [0, 0], shared: 0, enc: 0, side: false, lined: false, dir: "", small: [], desk: Desk { asked: .None, sound: [], ready: false } }
 }
 
 /// The numbers of the frames that will be asked for, so a program can get them ready first. All of them for a preview, none for `info`.
@@ -192,7 +192,7 @@ fn Job.launch(mut j: Job, mut f: Frame) -> bool needs { Native, std.sys.Stdio, s
     if j.cli.verb == "sequence" { std.sys.Fs.create_dir(j.cli.out) catch { _ => () } }
     let cores = Native.cores().to_u64()
     if j.cli.space == "bt601" { let _ = Native.space(1) } else if j.cli.space == "bt2020-ncl" { let _ = Native.space(2) }
-    j.pick_encoder()?
+    if !only_sound { j.pick_encoder(f)? }
     j.shared = Native.shared()
     if j.shared < 0 { fail refused() }
     if j.kept.on { j.arrange(f, cores)?; if j.plan.len() == 0 { j.kept.idle = true } }
@@ -229,7 +229,7 @@ fn Frame.closed(mut f: Frame) {
 /// The others would be slow alone, so there every worker encodes a piece of the video.
 fn Job.lines_up(j: Job, f: Frame) -> bool {
     let c = codec_for(j.cli.codec, j.cli.out)
-    if j.cli.verb == "sequence" || f.alpha.len() > 0 || !(c == "h264" || c == "h265" || c.ends_with("_nvenc") || c.ends_with("_qsv") || c.ends_with("_amf")) { return false }
+    if j.cli.verb == "sequence" || f.alpha.len() > 0 || !(c == "h264" || c == "h265" || c.ends_with("_nvenc") || c.ends_with("_qsv") || c.ends_with("_amf") || c.ends_with("_chip")) { return false }
     for i in 0..j.count() { if j.shown(i).len > 16 { return false } }
     f.feeds.len() <= 500
 }
@@ -303,12 +303,12 @@ fn Job.height(j: Job, f: Frame) -> u64 { if j.cli.scale == 1.0 { f.h } else { ev
 
 /// How many encoders, threads for each, workers, and threads for each decoder.
 @derive(Copy)
-struct Crew { lanes: u64, threads: u64, jobs: u64, eyes: u64 }
+struct Crew { lanes: u64, threads: u64, jobs: u64, eyes: u64, chip: bool = false }
 
 /// What a crew takes. Measured: an encoder keeps about 75 bytes for every pixel and 12 more for each thread. A worker keeps about 10, and its own copy
 /// of every clip on screen. A reader keeps about 15 decoded pictures for each clip, and 3 more or less for each thread that isn't its second.
-/// `one` is the pixels of the video and `clips` the bytes of the decoded pictures on one frame.
-fn Crew.needs(c: Crew, one: f64, clips: f64) -> f64 { line_needs(one, c.lanes, c.threads, c.jobs) + clips * (c.lanes.to_f64() * (9.0 + 3.0 * c.eyes.to_f64()) + c.jobs.to_f64() * 1.25) }
+/// The video chip has room for eight pictures, 12 bytes for every pixel, whether it's encoding or not. `one` is the pixels of the video and `clips` the bytes of the decoded pictures on one frame.
+fn Crew.needs(c: Crew, one: f64, clips: f64) -> f64 { line_needs(one, if c.chip { c.lanes - 1 } else { c.lanes }, c.threads, c.jobs) + (if c.chip { one * 12.0 } else { 0.0 }) + clips * (c.lanes.to_f64() * (9.0 + 3.0 * c.eyes.to_f64()) + c.jobs.to_f64() * 1.25) }
 
 /// As many as the cores can use, or as few as the memory needs: where it's short, fewer finish slower instead of not at all. The threads and workers
 /// that the command line names stay, and of encoders it names the most there may be. An encoder's threads are part of the name of every piece in a
@@ -324,9 +324,9 @@ fn Job.crew(j: Job, f: Frame, cores: u64, lanes: u64, coarse: bool) -> Crew need
     // Up to Full HD a decoder takes two threads at most.
     let large = false
     for q in f.feeds { if q.w * q.hh > 1920 * 1088 { large = true } }
-    let c = Crew { lanes, threads: if set { j.cli.threads } else { threads_for(cores, lanes) }, jobs: if j.cli.jobs > 0 { j.cli.jobs } else { cores }, eyes: if large { most_eyes() } else { 2 } }
+    let c = Crew { lanes, threads: if set { j.cli.threads } else { threads_for(cores, if j.on_chip() { std.num.max(1, lanes - 1) } else { lanes }) }, jobs: if j.cli.jobs > 0 { j.cli.jobs } else { cores }, eyes: if large { most_eyes() } else { 2 }, chip: j.on_chip() }
     // The least that still gets on well.
-    let few = Crew { lanes: 1, threads: c.threads, jobs: if j.cli.jobs > 0 { c.jobs } else { std.num.min(c.jobs, 3) }, eyes: 2 }
+    let few = Crew { lanes: 1, threads: c.threads, jobs: if j.cli.jobs > 0 { c.jobs } else { std.num.min(c.jobs, 3) }, eyes: 2, chip: c.chip }
     while !set && few.threads > 1 && few.needs(one, clips) > hard { few.threads = if coarse { few.threads * 2 / 3 } else { few.threads - 1 } }
     c.threads = few.threads
     few.lanes = c.lanes
@@ -347,7 +347,7 @@ fn threads_for(cores: u64, lanes: u64) -> u64 { std.num.max(1, std.num.min(cores
 fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, std.sys.Stdio } fails { Refused } {
     let n = j.count()
     // One encoder keeps about eight cores busy. Each more costs as much memory as all the workers together.
-    let lanes = std.num.min(if j.cli.encoders > 0 { j.cli.encoders } else if j.kept.on { kept_lanes(cores) } else { std.num.max(1, (cores + 4) / 8) }, 8)
+    let lanes = j.most_lanes(cores)
     lanes = std.num.min(lanes, if j.kept.on { j.plan.len() } else { in_parts(j.plan, lanes).len() })
     // The names of the pieces need the threads, so with a cache they're settled already.
     if j.cli.threads == 0 { j.cli.threads = j.crew(f, cores, lanes, false).threads }
@@ -355,18 +355,22 @@ fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, s
     let w = j.width(f)
     let h = j.height(f)
     let clips = pic.to_f64() * most.to_f64()
-    j.load.waited = Native.load_enter((Crew { lanes: 1, threads: j.cli.threads, jobs: std.num.max(j.cli.jobs, 1), eyes: 2 }.needs((w * h).to_f64(), clips) + 60.0e6).to_i64(), cores.to_i32()).to_f64() / 1000.0
+    j.load.waited = Native.load_enter((Crew { lanes: 1, threads: j.cli.threads, jobs: std.num.max(j.cli.jobs, 1), eyes: 2, chip: j.on_chip() }.needs((w * h).to_f64(), clips) + 60.0e6).to_i64(), cores.to_i32()).to_f64() / 1000.0
     let asked = lanes
     let beside = Native.load_others().to_u64() + 1
     let c = j.crew(f, cores, std.num.max(1, (lanes + beside - 1) / beside), j.kept.on)
     lanes = c.lanes
-    if j.kept.on { j.kept.runs = in_runs(j.plan, lanes); lanes = std.num.min(lanes, j.kept.runs.len()) } else { j.plan = in_parts(j.plan, lanes); lanes = j.plan.len() }
+    // The chip and the encoders beside it aren't equally fast, so there are more parts than encoders, and whoever is done takes the next. A part starts
+    // with a whole picture, which is most of the file when little moves, so they're as long as an encoder goes on without one anyway.
+    let parts = if lanes > 1 && j.on_chip() { std.num.clamp(n / 250, lanes, 64) } else { lanes }
+    if j.kept.on { j.kept.runs = in_runs(j.plan, parts); lanes = std.num.min(lanes, j.kept.runs.len()) } else { j.plan = in_parts(j.plan, parts); lanes = std.num.min(lanes, j.plan.len()) }
     // All workers are there from the start, asleep, which costs next to nothing. How many of them draw can change.
     let jobs = if j.cli.jobs > 0 { j.cli.jobs } else { cores }
     let draw = std.num.min(c.jobs, (jobs + beside - 1) / beside)
     if lanes < asked || draw < jobs { j.load.cut = true }
     if j.kept.on { let left: u64 = 0; for s in j.plan { left += s.to - s.from }; jobs = std.num.max(1, std.num.min(jobs, left)); draw = std.num.min(draw, jobs) }
-    let slots = std.num.max(3, std.num.min(jobs / lanes + 2, 64))
+    // The chip can have all workers for itself. Places nobody uses take no memory.
+    let slots = std.num.max(3, std.num.min((if j.on_chip() { jobs } else { jobs / lanes }) + 2, 64))
     if Native.line_open(lanes.to_i32(), slots.to_i32(), n.to_i64(), bytes_of(w, h).to_i64(), std.num.min((slots + 2) * most + 2, 512).to_i32(), pic, jobs.to_i32()) < 0 { fail refused() }
     for i in 1..n { if j.keys[i] == j.keys[i - 1] { Native.line_same(i.to_i64()) } }
     for l in 0..lanes {
@@ -386,8 +390,10 @@ fn Job.start_line(mut j: Job, mut f: Frame, cores: u64) -> u64 needs { Native, s
 }
 
 fn Job.encode_lane(mut j: Job, l: i32, w: u64, h: u64) needs { Native } fails { Refused } {
+    j.side = l > 0 && j.on_chip()
     if j.kept.on { j.encode_pieces(l, w, h)?; return }
     loop {
+        if !j.goes_on(l)? { return }
         let t = Native.add(j.shared, 0, 1).to_u64()
         if t >= j.plan.len() { let _ = Native.line_close(l); return }
         j.n = j.plan[t].from
@@ -431,8 +437,24 @@ fn Job.read_lane(j: Job, mut f: Frame, l: i32) needs { Native } fails { Refused 
 /// The codec asked for, or the usual one for the kind of file.
 fn codec_for(asked: str, out: str) -> str { let kind = ending(out); if asked != "" { asked.clone() } else if kind == "webm" { "vp9" } else if kind == "mov" { "prores" } else { "h264" } }
 
-/// A graphics card's encoder, when one was asked for and works here.
-fn Job.pick_encoder(mut j: Job) needs { Native } fails { Refused } {
+/// Whether the computer's own video chip encodes, and the most encoders there may be. The chip takes one video at a time. With H.264, x264 can take
+/// parts of the video beside it, since a file can hold both. H.265 files have room for only one encoder's settings.
+fn Job.on_chip(j: Job) -> bool { j.cli.codec.ends_with("_chip") }
+fn Job.most_lanes(j: Job, cores: u64) -> u64 {
+    if j.cli.codec == "hevc_chip" { return 1 }
+    std.num.min(if j.cli.encoders > 0 { j.cli.encoders } else if j.on_chip() { if cores >= 4 { 2 } else { 1 } } else { kept_lanes(cores) }, 8)
+}
+/// Whether encoder `l` takes another part. One beside the chip only does while the chip has all it can take.
+fn Job.goes_on(j: Job, l: i32) -> bool needs { Native } fails { Refused } {
+    if !j.side { return true }
+    let r = Native.line_helps(l)
+    if r < 0 { fail refused() }
+    if r == 0 { let _ = Native.line_close(l) }
+    r > 0
+}
+
+/// A graphics card's encoder or the computer's video chip, when one was asked for and works here.
+fn Job.pick_encoder(mut j: Job, f: Frame) needs { Native } fails { Refused } {
     let c = codec_for(j.cli.codec, j.cli.out)
     if j.cli.hardware == "" || j.cli.hardware == "disable" || j.cli.verb == "sequence" { return }
     let kind = if c == "h264" { "h264" } else if c == "h265" { "hevc" } else if c == "av1" { "av1" } else { "" }
@@ -443,6 +465,14 @@ fn Job.pick_encoder(mut j: Job) needs { Native } fails { Refused } {
         let pix = std.bytes.of_str(if maker == "nvenc" { "yuv420p" } else { "nv12" })
         if Native.enc_works(b.view_of(), pix.view_of(), j.video.w.to_i32(), j.video.h.to_i32()) != 0 { j.cli.codec = name; return }
     } }
+    // The chip takes one kind of pixels, has no presets and none of x264's own options.
+    // Pictures that stand still cost x264 next to nothing, and the chip as much as any other. A video of mostly those is quicker and smaller without it.
+    let still: u64 = 0
+    for i in 1..j.count() { if j.keys[i] == j.keys[i - 1] { still += 1 } }
+    let suits = j.cli.hardware == "required" || still * 2 <= j.count()
+    if suits && (kind == "h264" || kind == "hevc") && (j.cli.pixels == "" || j.cli.pixels == "yuv420p") && j.cli.extra == "" && j.lines_up(f) {
+        if Native.enc_works(std.bytes.of_str("${kind}_chip").view_of(), std.bytes.of_str("yuv420p").view_of(), j.width(f).to_i32(), j.height(f).to_i32()) > 0 { j.cli.codec = "${kind}_chip"; return }
+    }
     if j.cli.hardware == "required" { fail Refused { why: "no graphics card here can encode $c" } }
 }
 
@@ -566,9 +596,12 @@ fn Job.step(mut j: Job, mut f: Frame) -> u64 needs { Native, std.sys.Stdio } fai
 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
+/// The chip's quality, from 1 to 100, that looks like x264's `crf`. Measured in 4K footage, graphics and text: it's a straight line.
+fn chip_quality(crf: str, other: f64) -> u64 { let q = if crf == "" { other } else { std.num.parse_f64(crf) catch { _ => other } }; std.num.clamp(71.5 - 2.0 * (q - 14.0), 1.0, 100.0).to_u64() }
+
 /// The encoder's name, the pixels it takes and its settings.
 fn Job.recipe(j: Job, glass: bool) -> (str, str, str) {
-    let c = codec_for(j.cli.codec, j.cli.out)
+    let c = if j.side { "h264" } else { codec_for(j.cli.codec, j.cli.out) }
     let name = ""
     let pix = "yuv420p"
     let opts = ""
@@ -580,6 +613,9 @@ fn Job.recipe(j: Job, glass: bool) -> (str, str, str) {
     else if c == "av1" { name = "libsvtav1"; opts = "crf=${if q == "" { "28" } else { q }}:preset=${if p == "" { "9" } else { p }}" }
     else if c == "prores" { name = "prores_ks"; opts = "profile=${if p == "" { if glass { "4444" } else { "hq" } } else { p }}:vendor=apl0"; pix = if glass { "yuva444p10le" } else { "yuv422p10le" } }
     else { name = c.clone() }
+    if c.ends_with("_chip") { opts = "quality=${chip_quality(q, if c == "h264_chip" { 14.0 } else { 20.0 })}:g=250" }
+    // Beside the chip its settings need another number, or one file can't hold both.
+    if j.side { opts.push(":x264-params=sps-id=1") }
     if c.ends_with("_nvenc") { opts = "cq=${if q == "" { "19" } else { q }}:preset=${if p == "" { "p4" } else { p }}" } else if c.ends_with("_qsv") || c.ends_with("_amf") { pix = "nv12" }
     // A bitrate takes the place of a quality.
     if j.cli.bitrate != "" { let keep = ""; for o in opts.split(":") { if !o.starts_with("crf=") && !o.starts_with("cq=") && !o.starts_with("b=") { if keep != "" { keep.push(":") }; keep.push(o) } }; opts = if keep == "" { "b=${j.cli.bitrate}" } else { "$keep:b=${j.cli.bitrate}" } }
@@ -595,7 +631,11 @@ fn Job.open_encoder(mut j: Job, w: u64, h: u64, glass: bool) needs { Native } fa
     let pb = std.bytes.of_str(pix)
     let ob = std.bytes.of_str(opts)
     let e = Native.enc_open(part.view_of(), nb.view_of(), pb.view_of(), ob.view_of(), w.to_i32(), h.to_i32(), j.video.fps.to_i32(), j.cli.every.to_i32(), j.cli.threads.to_i32(), if glass { 1 } else { 0 })
-    if e < 0 { fail refused() }
+    if e < 0 {
+        // Another program got to the chip first.
+        if name == "h264_chip" && j.cli.hardware != "required" { j.side = true; j.open_encoder(w, h, glass)?; j.side = false; return }
+        fail refused()
+    }
     j.enc = e
 }
 

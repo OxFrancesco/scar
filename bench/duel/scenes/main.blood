@@ -4,7 +4,10 @@ namespace duel
 
 const LINES: u64 = 90
 
-fn footage(mut f: scar.Frame, mut w: scar.Web, dir: str, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+/// Pages are laid out for Full HD. In a larger video, such as `--width 3840 --height 2160`, everything is drawn that much larger, not enlarged afterwards.
+fn sized(page: str, k: f64) -> str { if k == 1.0 { page.clone() } else { "<div style='position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;transform:scale($k)'>$page</div>" } }
+
+fn footage(mut f: scar.Frame, mut w: scar.Web, dir: str, k: f64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
     // Three clips of 200 frames. Each fills the picture and moves in slowly, with the next one in a corner and a name below.
     let i = n / 200
     let t = n % 200
@@ -12,15 +15,15 @@ fn footage(mut f: scar.Frame, mut w: scar.Web, dir: str, n: u64) needs { scar.Na
     let names: [str; 3] = ["Colour bars", "Fractal", "Life"]
     let at = t.to_f64() / 30.0
     let z = 1.0 + 0.12 * t.to_f64() / 200.0
-    f.video("$dir/${clips[i]}.mp4", at, scar.place(0, 0, 1920, 1080).zoom(z, 0.5, 0.5), scar.Look {})?
-    f.video("$dir/${clips[(i + 1) % 3]}.mp4", at, scar.place(1340, 90, 480, 270), scar.Look { radius: 24.0 })?
+    f.video("$dir/${clips[i]}.mp4", at, scar.place(0, 0, f.w, f.h).zoom(z, 0.5, 0.5), scar.Look {})?
+    f.video("$dir/${clips[(i + 1) % 3]}.mp4", at, scar.place((1340.0 * k).to_u64(), (90.0 * k).to_u64(), (480.0 * k).to_u64(), (270.0 * k).to_u64()), scar.Look { radius: 24.0 * k })?
     let x = scar.track(t.to_f64(), [0.0, 20.0], [-60.0, 0.0], scar.ease(.Cubic).out())
     let o = scar.track(t.to_f64(), [0.0, 20.0], [0.0, 1.0], scar.linear())
-    f.html(mut w, "<div style='position:absolute;left:100px;bottom:90px;background:rgba(17,18,20,.82);color:#fff;font:400 54px Bold;padding:22px 40px;border-radius:20px;opacity:$o;transform:translateX(${x}px)'>${names[i]}</div>")?
+    f.html(mut w, sized("<div style='position:absolute;left:100px;bottom:90px;background:rgba(17,18,20,.82);color:#fff;font:400 54px Bold;padding:22px 40px;border-radius:20px;opacity:$o;transform:translateX(${x}px)'>${names[i]}</div>", k))?
 }
 
-fn credits(mut f: scar.Frame, mut w: scar.Web, rows: str, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
-    f.html(mut w, "<div style='position:absolute;inset:0;background:#0d0f14;color:#e9ecf2;font-family:Bold;overflow:hidden'><div style='position:absolute;left:360px;width:1200px;top:0;transform:translateY(${1080.0 - n.to_f64() * 9.0}px)'>$rows</div></div>")?
+fn credits(mut f: scar.Frame, mut w: scar.Web, rows: str, k: f64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    f.html(mut w, sized("<div style='position:absolute;inset:0;background:#0d0f14;color:#e9ecf2;font-family:Bold;overflow:hidden'><div style='position:absolute;left:360px;width:1200px;top:0;transform:translateY(${1080.0 - n.to_f64() * 9.0}px)'>$rows</div></div>", k))?
 }
 fn rows() -> str {
     let o = ""
@@ -39,15 +42,15 @@ fn dots(mut f: scar.Frame, mut w: scar.Web, n: u64) needs { scar.Native, std.sys
         o = "$o<circle cx='${960.0 + r * std.f64.cos(a)}' cy='${540.0 + r * std.f64.sin(a)}' r='${4.0 + (i % 5).to_f64()}' fill='hsl($hue, 70%, 60%)'/>"
     }
     f.clear(scar.ink(0x101218))
-    f.svg(mut w, "<svg width='1920' height='1080' viewBox='0 0 1920 1080'>$o</svg>", scar.place(0, 0, 1920, 1080))?
+    f.svg(mut w, "<svg width='1920' height='1080' viewBox='0 0 1920 1080'>$o</svg>", scar.place(0, 0, f.w, f.h))?
 }
 
-fn effects(mut f: scar.Frame, still: scar.Pic, n: u64) fails { scar.Refused } {
+fn effects(mut f: scar.Frame, still: scar.Pic, k: f64, n: u64) fails { scar.Refused } {
     let t = n.to_f64()
-    f.picture(still, scar.place(0, 0, 1920, 1080), scar.Look {})
+    f.picture(still, scar.place(0, 0, f.w, f.h), scar.Look {})
     let s = f.sheet()
-    let _ = s.effect("blur", scar.Options.parse("{\"radius\": ${scar.track(t, [0.0, 90.0], [40.0, 0.0], scar.linear())}}")?)
-    let _ = s.effect("chromatic-aberration", scar.Options.parse("{\"amount\": ${6.0 + 6.0 * std.f64.sin(t / 10.0)}}")?)
+    let _ = s.effect("blur", scar.Options.parse("{\"radius\": ${k * scar.track(t, [0.0, 90.0], [40.0, 0.0], scar.linear())}}")?)
+    let _ = s.effect("chromatic-aberration", scar.Options.parse("{\"amount\": ${k * (6.0 + 6.0 * std.f64.sin(t / 10.0))}}")?)
     let _ = s.effect("vignette", scar.Options.parse("{}")?)
     f.lay_sheet(s)
 }
@@ -56,7 +59,7 @@ fn slides(mut f: scar.Frame, pics: Vec<scar.Pic>, n: u64) {
     // Ten pictures, six seconds each. The first half second mixes with the one before.
     let i = n / 180
     let t = n % 180
-    let all = scar.place(0, 0, 1920, 1080)
+    let all = scar.place(0, 0, f.w, f.h)
     if i > 0 && t < 15 { f.picture(pics[i - 1], all, scar.Look {}); f.picture(pics[i], all, scar.Look { opacity: t.to_f64() / 15.0 }) } else { f.picture(pics[i], all, scar.Look {}) }
 }
 
@@ -74,11 +77,12 @@ fn run() needs { scar.Native, std.sys.Host } fails { scar.Refused } {
     if j.video.name == "slides" { for i in 0..10u64 { pics.push(scar.Pic.load("$dir/s$i.png")?) } }
     if j.video.name == "effects" { pics.push(scar.Pic.load("$dir/s3.png")?) }
     let list = rows()
+    let k = j.video.w.to_f64() / 1920.0
     while j.next(mut f)? is .Some(n) {
-        if j.video.name == "footage" { footage(mut f, mut w, dir, n)? }
-        else if j.video.name == "credits" { credits(mut f, mut w, list, n)? }
+        if j.video.name == "footage" { footage(mut f, mut w, dir, k, n)? }
+        else if j.video.name == "credits" { credits(mut f, mut w, list, k, n)? }
         else if j.video.name == "dots" { dots(mut f, mut w, n)? }
-        else if j.video.name == "effects" { effects(mut f, pics[0], n)? }
+        else if j.video.name == "effects" { effects(mut f, pics[0], k, n)? }
         else { slides(mut f, pics, n) }
     }
 }

@@ -411,7 +411,8 @@ fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     for t in p.tasks { if t.kind == "export" && t.done == "" { fail stop("an export is running already") } }
     let out = p.free_name(stem_of(at), ".$end")
     let words: Vec<str> = [if p.root != "" { "${p.root}/edit/scar" } else { "scar" }, "render", at, out.clone(), "--progress", "--json"]
-    if flag(v, "draft") { words.push("--draft") }
+    // The computer's video chip helps where it can. Drafts are half as large and quicker without it.
+    if flag(v, "draft") { words.push("--draft") } else { words.push("--hardware-acceleration"); words.push("if-possible") }
     if num(v, "crf") is .Some(x) { if x >= 0.0 && x <= 51.0 { words.push("--crf"); words.push(shown(std.f64.floor(x))) } }
     let j = start(words, false)
     if j < 0 { fail stop("the export can't be started") }

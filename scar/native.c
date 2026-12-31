@@ -37,6 +37,7 @@
 #include <dlfcn.h>
 #include <libswresample/swresample.h>
 
+#include "chip.h"
 #include "keep.h"
 
 static _Thread_local char why[512];
@@ -639,6 +640,7 @@ static enum AVColorSpace space_tag(int rgb) { return rgb ? AVCOL_SPC_RGB : space
 // Whether an encoder is there and starts, for hardware ones that need the right card.
 int32_t scar_enc_works(const uint8_t *name, size_t n, const uint8_t *pix, size_t pn, int32_t w, int32_t h) {
   char *t = text_of(name, n), *pf = text_of(pix, pn);
+  if (strstr(t, "_chip")) { int ok = !strcmp(pf, "yuv420p") && chip_free(*t != 'h' || t[1] != '2', w, h); free(t); free(pf); return ok; }
   enum AVPixelFormat fm = av_get_pix_fmt(pf);
   free(pf);
   const AVCodec *k = avcodec_find_encoder_by_name(t);
@@ -651,7 +653,7 @@ int32_t scar_enc_works(const uint8_t *name, size_t n, const uint8_t *pix, size_t
   return e >= 0;
 }
 
-typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; int64_t base; } Enc;
+typedef struct { AVCodecContext *c; AVFrame *f; AVPacket *p; struct SwsContext *sws; FILE *out; int w, h, alpha; int64_t base; Chip *chip; int h265, told, fps, every; } Enc;
 
 static void put_nothing(void *o, uint8_t *d) { (void)o; (void)d; }
 
@@ -669,11 +671,65 @@ static int enc_flush(Enc *e) {
   }
 }
 
+// Writes what the video chip made as an encoder of ffmpeg's would have: the settings once, up front, and then only pictures.
+static int chip_wrote(void *with, const uint8_t *b, size_t n, int64_t pts, int key) {
+  Enc *e = with;
+  uint8_t *sets = malloc(n + 64), *rest = malloc(n + 64); size_t ns = 0, nr = 0;
+  if (!sets || !rest) { free(sets); free(rest); FAIL("out of memory"); }
+  size_t i = 0;
+  while (i + 3 <= n && (b[i] || b[i + 1] || b[i + 2] != 1)) i++;
+  while (i + 3 < n) {
+    size_t from = i + 3, to = from;
+    while (to < n && !(to + 3 <= n && !b[to] && !b[to + 1] && b[to + 2] == 1)) to++;
+    size_t end = to; while (to < n && end > from && !b[end - 1]) end--;
+    int kind = e->h265 ? b[from] >> 1 & 63 : b[from] & 31, set = e->h265 ? kind >= 32 && kind <= 34 : kind == 7 || kind == 8;
+    // Three bytes before each become four, so there may be one more for every unit than there was.
+    uint8_t **d = set ? &sets : &rest; size_t *k = set ? &ns : &nr;
+    uint8_t *more = realloc(*d, *k + 4 + end - from + 64);
+    if (!more) { free(sets); free(rest); FAIL("out of memory"); }
+    *d = more;
+    memcpy(more + *k, "\0\0\0\1", 4); memcpy(more + *k + 4, b + from, end - from); *k += 4 + end - from;
+    i = to;
+  }
+  int bad = 0;
+  if (!e->told) {
+    if (ns < 9) bad = 1;
+    // Where the profile and the level stand, behind the first start code.
+    int64_t m[11] = {e->h265 ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264, e->w, e->h, AV_PIX_FMT_YUV420P, e->h265 ? 1 : sets[5], e->h265 ? 0 : sets[7], ns, e->fps, 0, 24, e->every};
+    if (!bad) bad = fwrite(m, sizeof m, 1, e->out) != 1 || fwrite(sets, 1, ns, e->out) != ns;
+    e->told = 1;
+  }
+  int64_t m[5] = {pts, pts, key ? AV_PKT_FLAG_KEY : 0, nr, 0};
+  if (!bad) bad = fwrite(m, sizeof m, 1, e->out) != 1 || fwrite(rest, 1, nr, e->out) != nr;
+  free(sets); free(rest);
+  if (bad) FAIL("cannot write the video: %s", strerror(errno));
+  return 0;
+}
+// The number behind `key` in `a=1:b=20M`, or `other`.
+static int number_of(const char *opts, const char *key, int other) {
+  size_t k = strlen(key);
+  for (const char *at = opts; at && *at; at = strchr(at, ':'), at = at ? at + 1 : NULL) if (!strncmp(at, key, k)) {
+    char *end; double v = strtod(at + k, &end) * (*end == 'M' ? 1e6 : *end == 'k' || *end == 'K' ? 1e3 : 1);
+    return v < 0 ? 0 : v > 1e9 ? 1000000000 : (int)v;
+  }
+  return other;
+}
+
 // Opens an encoder whose packets go to `part`, to be joined by `scar_join`. `opts` is ffmpeg's own `key=value:key=value`.
 int64_t scar_enc_open(const uint8_t *part, size_t pn, const uint8_t *codec, size_t cn, const uint8_t *pix, size_t xn, const uint8_t *opts, size_t on,
                       int32_t w, int32_t h, int32_t fps, int32_t every, int32_t threads, int32_t alpha) {
   char *path = text_of(part, pn), *name = text_of(codec, cn), *pf = text_of(pix, xn), *o = text_of(opts, on);
   Enc *e = calloc(1, sizeof *e);
+  if (strstr(name, "_chip")) {
+    ChipWish wish = {.quality = number_of(o, "quality=", 62), .bitrate = number_of(o, "b=", 0), .gop = number_of(o, "g=", 250)};
+    e->w = w; e->h = h; e->fps = fps; e->every = every; e->h265 = !strncmp(name, "hevc", 4);
+    e->chip = chip_open(e->h265, w, h, fps, every, &wish);
+    if (e->chip && !(e->out = fopen(path, "wb"))) { chip_close(e->chip); e->chip = NULL; scar_say("cannot write %.300s: %s", path, strerror(errno)); }
+    free(path); free(name); free(pf); free(o);
+    if (!e->chip) { free(e); return -1; }
+    setvbuf(e->out, NULL, _IOFBF, 1 << 20);
+    return H(e);
+  }
   const AVCodec *k = avcodec_find_encoder_by_name(name);
   if (!k) FAIL("this ffmpeg has no encoder called %.60s", name);
   e->w = w; e->h = h; e->alpha = alpha;
@@ -719,6 +775,7 @@ int32_t scar_enc_frame(int64_t h, const uint8_t *px, size_t n, const uint8_t *al
   Enc *e = P(h);
   size_t a = (size_t)e->w * e->h;
   if (n < a * 3 / 2 || (e->alpha && an < a)) FAIL("the picture is too small");
+  if (e->chip) return chip_frame(e->chip, px, pts - e->base, chip_wrote, e);
   uint8_t *d[4] = {(uint8_t *)px, (uint8_t *)px + a, (uint8_t *)px + a + a / 4, e->alpha ? (uint8_t *)al : NULL};
   int ls[4] = {e->w, e->w / 2, e->w / 2, e->alpha ? e->w : 0};
   AVFrame *f = e->f;
@@ -747,6 +804,13 @@ void scar_enc_base(int64_t h, int64_t n) { ((Enc *)P(h))->base = n; }
 
 int32_t scar_enc_close(int64_t h) {
   Enc *e = P(h);
+  if (e->chip) {
+    int r = chip_end(e->chip, chip_wrote, e);
+    chip_close(e->chip);
+    if (fclose(e->out) && !r) { snprintf(why, sizeof why, "cannot finish the video: %s", strerror(errno)); r = -1; }
+    free(e);
+    return r;
+  }
   avcodec_send_frame(e->c, NULL);
   int r = enc_flush(e);
   if (fclose(e->out)) { snprintf(why, sizeof why, "cannot finish the video: %s", strerror(errno)); r = -1; }
@@ -1300,7 +1364,9 @@ static int line_wait(pthread_cond_t *c, int64_t most) {
 #define WAIT_FOR(c, ok) while (!(ok)) if (line_wait(&line->cv[c], A_WHILE)) { OPEN; FAIL("another worker stopped"); }
 
 // How far ahead of its encoder a lane is drawn: enough for the workers that are at it.
-static int line_ahead(void) { int n = (line->warm < line->limit ? line->warm : line->limit) / line->lanes + 3; return n < line->slots ? n : line->slots; }
+static int line_ahead(void) {
+  int at_it = 0; for (int l = 0; l < line->lanes; l++) at_it += line->lane[l].seg && !line->lane[l].closed;  // x264 may never join the chip
+  int n = (line->warm < line->limit ? line->warm : line->limit) / (at_it ? at_it : 1) + 3; return n < line->slots ? n : line->slots; }
 // The lane whose next picture is needed soonest, or -1. `open` is set when there's more to come.
 static int line_next(int *open) {
   int best = -1; int64_t near = INT64_MAX;
@@ -1379,6 +1445,23 @@ int32_t scar_line_begin(int32_t l, int64_t from, int64_t to) {
   return 0;
 }
 int32_t scar_line_close(int32_t l) { LOCK; line->lane[l].closed = 1; line_wake_all(); TELL(READER(l)); OPEN; return 0; }
+
+// Whether encoder `l`, which is x264, should take a stretch off the first one, which is the video chip. Drawing comes first, because the chip takes no
+// work from the processor: only when workers stand around is there room for x264. 1 when there is, and 0 once there's nothing left to help with.
+int32_t scar_line_helps(int32_t l) {
+  Lane *a = &line->lane[0];
+  LOCK;
+  for (int seen = 0, busy = 0;;) {
+    if (a->closed) { OPEN; return 0; }
+    if (line_wait(&line->cv[ENCODER(l)], 20000000ll)) { OPEN; FAIL("another worker stopped"); }
+    // At the start all wait for the first pictures.
+    if (a->seg < 2 && a->enc < a->from + 6) continue;
+    busy += line->busy;
+    if (++seen < 6) continue;
+    if (busy * 10 < seen * line->limit * 6) { OPEN; return 1; }
+    seen = busy = 0;
+  }
+}
 
 // A worker asks what to draw next, where the encoder will need it soonest. Below zero: -2 when all is drawn, -1 when something broke.
 int64_t scar_line_take(void) {

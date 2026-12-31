@@ -65,6 +65,7 @@ pub extern service Native {
     fn line_same(n: i64) = "scar_line_same"
     fn line_begin(lane: i32, from: i64, to: i64) -> i32 = "scar_line_begin"
     fn line_close(lane: i32) -> i32 = "scar_line_close"
+    fn line_helps(lane: i32) -> i32 = "scar_line_helps"
     fn line_take() -> i64 = "scar_line_take"
     fn line_give(px: [u8]) -> i32 = "scar_line_give"
     fn line_encode(lane: i32, n: i64, h: i64) -> i32 = "scar_line_encode"

@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: ["scar_*"]
         linux: Link {
-            c_sources: ["native.c", "type.c", "keep.c", "copy.c", "load.c"]
+            c_sources: ["native.c", "type.c", "keep.c", "copy.c", "load.c", "chip.c"]
             c_flags: ["-std=gnu2x", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
             libs: ["avformat", "avfilter", "avcodec", "swscale", "swresample", "avutil", "harfbuzz", "freetype", "m"]
         }

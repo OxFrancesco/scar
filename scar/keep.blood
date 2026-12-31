@@ -115,7 +115,7 @@ fn Job.arrange(mut j: Job, f: Frame, cores: u64) needs { Native, std.sys.Stdio }
     let whole = j.cli.scale == 1.0
     let glass = f.alpha.len() > 0
     // The number of threads is part of every piece's name, so it has to be settled now, with an eye on the memory.
-    if j.cli.threads == 0 { j.cli.threads = if j.lines_up(f) { j.crew(f, cores, if j.cli.encoders > 0 { std.num.min(j.cli.encoders, 8) } else { kept_lanes(cores) }, true).threads } else { j.apart_threads() } }
+    if j.cli.threads == 0 { j.cli.threads = if j.lines_up(f) { j.crew(f, cores, j.most_lanes(cores), true).threads } else { j.apart_threads() } }
     let (name, pix, opts) = j.recipe(glass)
     if j.cli.copying { j.copy_footage(f, name, pix) }
     // What's left between the copies.
@@ -250,6 +250,7 @@ fn in_runs(all: Vec<Stretch>, lanes: u64) -> Vec<Stretch> {
 /// An encoder's work: one run after the other, and in each a new start for every piece, so that each can be used again by itself.
 fn Job.encode_pieces(mut j: Job, l: i32, w: u64, h: u64) needs { Native } fails { Refused } {
     loop {
+        if !j.goes_on(l)? { return }
         let t = Native.add(j.shared, 0, 1).to_u64()
         if t >= j.kept.runs.len() { let _ = Native.line_close(l); return }
         let run = j.kept.runs[t]

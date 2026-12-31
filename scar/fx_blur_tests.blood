@@ -1,0 +1,37 @@
+namespace scar
+
+/// The exact curve, across and down, with an edge that goes on for ever.
+fn exact_blur(px: Vec<u8>, w: u64, h: u64, r: f64) -> Vec<f64> {
+    let m = std.f64.ceil(r).to_i64()
+    let k: Vec<f64> = []
+    let sum = 0.0f64
+    for i in 0 - m..=m { let t = i.to_f64() / r * 3.0; let v = std.f64.exp(0.0 - t * t / 2.0); k.push(v); sum += v }
+    let a: Vec<f64> = Vec.filled<f64>(w * h, 0.0)
+    for y in 0..h { for x in 0..w { let v = 0.0f64; for i in 0 - m..=m { v += k[(i + m).to_u64()] * px[y * w + std.num.clamp(x.to_i64() + i, 0, w.to_i64() - 1).to_u64()].to_f64() }; a[y * w + x] = v / sum } }
+    let b: Vec<f64> = Vec.filled<f64>(w * h, 0.0)
+    for y in 0..h { for x in 0..w { let v = 0.0f64; for i in 0 - m..=m { v += k[(i + m).to_u64()] * a[std.num.clamp(y.to_i64() + i, 0, h.to_i64() - 1).to_u64() * w + x] }; b[y * w + x] = v / sum } }
+    b
+}
+
+test "a wide blur keeps to the exact curve, up to the edges and in odd sizes" {
+    for (w, h, r) in [(161u64, 91u64, 32.0f64), (160, 90, 45.5), (97, 140, 70.0), (40, 33, 150.0)] {
+        // Grain, a hard edge and a bright border.
+        let px: Vec<u8> = []
+        let seed: u64 = 7
+        for y in 0..h { for x in 0..w { seed = seed * 16807 % 2147483647; let v: u64 = if x == 0 || y + 1 == h { 255 } else if x * 2 > w { 170 + seed % 60 } else { 20 + seed % 60 }; px.push(v.to_u8()) } }
+        let want = exact_blur(px, w, h, r)
+        let four: Vec<u8> = []
+        for v in px { four.push(v); four.push(255 - v); four.push(9); four.push(v) }
+        let (n, all) = (px.len(), four.len())
+        smear_plane(mut px.items.slice_mut(0, n), w, h, 1, r, true, true)
+        smear_plane(mut four.items.slice_mut(0, all), w * 4, h, 4, r, true, true)
+        let worst = 0.0f64
+        for i in 0..n {
+            worst = std.num.max(worst, std.f64.abs(px[i].to_f64() - want[i]))
+            worst = std.num.max(worst, std.f64.abs(four[i * 4].to_f64() - want[i]))
+            worst = std.num.max(worst, std.f64.abs(four[i * 4 + 1].to_f64() - 255.0 + want[i]))
+            assert four[i * 4 + 2] == 9
+        }
+        assert worst < 2.6
+    }
+}

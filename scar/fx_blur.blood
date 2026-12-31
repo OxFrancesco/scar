@@ -14,8 +14,9 @@ struct Pair { off: u64, k: u16 = 0, half: u16 = 0, fine: u16 = 0 }
 
 /// Every pixel a blur looks at, and the pixel itself, in groups of four that share `fine`. A place between two pixels counts for both.
 /// Places further than `end` are taken for it: past the longer side of the picture there's only its edge, however far a blur reaches.
-fn bell(r: f64, end: f64) -> Vec<Pair> {
-    let n = taps_of(r)
+/// With `all` it looks at every pixel there is, and otherwise at as many as Remotion does.
+fn bell(r: f64, end: f64, all: bool) -> Vec<Pair> {
+    let n = if all { std.num.max(std.f64.ceil(r).to_u64(), 1) } else { taps_of(r) }
     let sum = 1.0f64
     for i in 1..=n { sum += 2.0 * bell_at(n, i) }
     // The pixel itself counts in two halves, or it might not fit.
@@ -89,7 +90,70 @@ fn wipe_floats(mut t: [f32]) { for i in 0..t.len { t[i] = 0.0 } }
 /// The same blur all over, across, down or both. Edges go on for ever.
 fn Sheet.smear(mut s: Sheet, r: f64, across: bool, down: bool) { let n = s.px.len(); smear_plane(mut s.px.items.slice_mut(0, n), s.w * 4, s.h, 4, r, across, down) }
 /// The same for rows of `row` bytes, `each` of them a pixel.
-fn smear_plane(mut px: [u8], row: u64, h: u64, each: u64, r: f64, across: bool, down: bool) { smear_rows_by(mut px, row, h, each, [r.to_f32()], across, down) }
+fn smear_plane(mut px: [u8], row: u64, h: u64, each: u64, r: f64, across: bool, down: bool) {
+    if across && down && r >= WIDE && row >= each * 2 && h >= 2 { smear_wide(mut px, row, h, each, r) } else { smear_rows_by(mut px, row, h, each, [r.to_f32()], across, down) }
+}
+
+/// From this radius on a blur leaves nothing that a picture of half the size couldn't hold. So that one is blurred, by half as much, and enlarged again.
+/// It has a quarter of the pixels, and each looks at half as many others. The whole blur skips pixels when it's this wide, and this one looks at all of
+/// them: measured against the exact curve, no pixel is more than two steps off, where the whole one was up to ten off on a grainy photo.
+const WIDE: f64 = 32.0
+fn smear_wide(mut px: [u8], row: u64, h: u64, each: u64, r: f64) requires each > 0 && row >= each * 2 && h >= 2 {
+    let w = row / each
+    // Past the longer side there's only the edge, however far the blur reaches.
+    let reach = std.num.min(r, most_of(w, h).to_f64()) / 2.0
+    // It's the outermost pixel that goes on for ever, not what it becomes together with its neighbour. So the small picture has some of it around.
+    let m = std.f64.ceil(reach).to_u64() + 1
+    let (sw, sh) = ((w + 1) / 2, (h + 1) / 2)
+    let (line, rows) = ((sw + 2 * m) * each, sh + 2 * m)
+    let small: Vec<u8> = Vec.filled<u8>(line * rows, 0u8)
+    for y in 0..rows {
+        let at = if y < m { 0 } else { std.num.min((y - m) * 2, h - 1) }
+        let next = if y < m { 0 } else { std.num.min(at + 1, h - 1) }
+        let (a, b) = (px[at * row..at * row + row], px[next * row..next * row + row])
+        let to = y * line
+        quarter_rows(a, b, each, mut small.items.slice_mut(to + m * each, to + (m + sw) * each))
+        for c in 0..each {
+            let first = ((a[c].to_u16() + b[c].to_u16() + 1) >> 1).to_u8()
+            let last = ((a[row - each + c].to_u16() + b[row - each + c].to_u16() + 1) >> 1).to_u8()
+            for x in 0..m { small[to + x * each + c] = first; small[to + (m + sw + x) * each + c] = last }
+        }
+    }
+    let n = small.len()
+    let half = r / 2.0
+    if half >= WIDE { smear_wide(mut small.items.slice_mut(0, n), line, rows, each, half) } else {
+        let sum: Vec<u32> = Vec.filled<u32>(SPELL, 0u32)
+        smear_across(mut small.items.slice_mut(0, n), line, rows, each, [half.to_f32()], (m + 1) * each, reach, true, mut sum)
+        smear_down(mut small.items.slice_mut(0, n), line, rows, [half.to_f32()], m + 1, reach, true, mut sum)
+    }
+    // Each pixel lies a quarter of the way from the nearest small one to the next.
+    let wide = (sw + 2) * each
+    let mid: Vec<u16> = Vec.filled<u16>(wide, 0u16)
+    for y in 0..h {
+        let near = (m + y / 2) * line + (m - 1) * each
+        let far = if y % 2 == 0 { near - line } else { near + line }
+        let s = small.view_of()
+        lean_rows(mut mid.items.slice_mut(0, wide), s[near..near + wide], s[far..far + wide])
+        spread_row(mid.view_of(), each, mut px[y * row..y * row + row])
+    }
+}
+/// Four pixels to one. A last column without a neighbour counts twice.
+@overflow(wrap)
+fn quarter_rows(a: [u8], b: [u8], each: u64, mut d: [u8]) requires b.len == a.len {
+    let whole = a.len / (each * 2)
+    if each == 4 { for i in 0..whole { for c in 0..4u64 { let q = i * 8 + c; d[i * 4 + c] = ((a[q].to_u16() + a[q + 4].to_u16() + b[q].to_u16() + b[q + 4].to_u16() + 2) >> 2).to_u8() } } }
+    else { for i in 0..whole { for c in 0..each { let q = i * each * 2 + c; d[i * each + c] = ((a[q].to_u16() + a[q + each].to_u16() + b[q].to_u16() + b[q + each].to_u16() + 2) >> 2).to_u8() } } }
+    if whole * each < d.len { for c in 0..each { let q = whole * each * 2 + c; d[whole * each + c] = ((a[q].to_u16() + b[q].to_u16() + 1) >> 1).to_u8() } }
+}
+@overflow(wrap)
+fn lean_rows(mut d: [u16], a: [u8], b: [u8]) requires a.len == d.len && b.len == d.len { for i in 0..d.len { d[i] = a[i].to_u16() * 3 + b[i].to_u16() } }
+@overflow(wrap)
+fn spread_row(m: [u16], each: u64, mut d: [u8]) {
+    let whole = d.len / (each * 2)
+    if each == 4 { for i in 0..whole { for c in 0..4u64 { let q = (i + 1) * 4 + c; d[i * 8 + c] = ((m[q] * 3 + m[q - 4] + 8) >> 4).to_u8(); d[i * 8 + 4 + c] = ((m[q] * 3 + m[q + 4] + 8) >> 4).to_u8() } } }
+    else { for i in 0..whole { for c in 0..each { let q = (i + 1) * each + c; d[i * each * 2 + c] = ((m[q] * 3 + m[q - each] + 8) >> 4).to_u8(); d[i * each * 2 + each + c] = ((m[q] * 3 + m[q + each] + 8) >> 4).to_u8() } } }
+    if whole * each * 2 < d.len { for c in 0..each { let q = (whole + 1) * each + c; d[whole * each * 2 + c] = ((m[q] * 3 + m[q - each] + 8) >> 4).to_u8() } }
+}
 /// And with a radius of its own for every row, or the only one there is.
 fn smear_rows_by(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], across: bool, down: bool) {
     let far = 0.0f32
@@ -98,12 +162,12 @@ fn smear_rows_by(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], across
     let sum: Vec<u32> = Vec.filled<u32>(SPELL, 0u32)
     let end = most_of(row / each, h)
     let room = std.f32.ceil(least(far, end.to_f32())).to_u64() + 1
-    if across { smear_across(mut px, row, h, each, radii, room * each, end.to_f64(), mut sum) }
-    if down { smear_down(mut px, row, h, radii, room, end.to_f64(), mut sum) }
+    if across { smear_across(mut px, row, h, each, radii, room * each, end.to_f64(), false, mut sum) }
+    if down { smear_down(mut px, row, h, radii, room, end.to_f64(), false, mut sum) }
 }
 /// The pairs of a blur, ready to add up. `up` is what rounds the sum.
 struct Bell { r: f32, taps: Vec<Pair>, parts: Vec<u16>, up: u32 }
-fn Bell.of(r: f32, end: f64) -> Bell { let taps = if r > 0.0 { bell(r.to_f64(), end) } else { [] }; let parts = parts_of(taps); let up = rounding(taps); Bell { r, taps: move taps, parts: move parts, up } }
+fn Bell.of(r: f32, end: f64, all: bool) -> Bell { let taps = if r > 0.0 { bell(r.to_f64(), end, all) } else { [] }; let parts = parts_of(taps); let up = rounding(taps); Bell { r, taps: move taps, parts: move parts, up } }
 /// Half a step, and what the pairs lose on average. `half` is a whole number, so for a large part it comes to less than half of one.
 fn rounding(taps: Vec<Pair>) -> u32 {
     let lost = 0.0f64
@@ -114,13 +178,13 @@ fn rounding(taps: Vec<Pair>) -> u32 {
 const SPELL: u64 = 512
 
 /// `m` is the room a row needs on either side, and `end` the furthest place that counts.
-fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64, end: f64, mut sum: Vec<u32>) requires radii.len > 0 {
+fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64, end: f64, all: bool, mut sum: Vec<u32>) requires radii.len > 0 {
     let line: Vec<u8> = Vec.filled<u8>(row + 2 * m, 0u8)
-    let b = Bell.of(radii[0], end)
+    let b = Bell.of(radii[0], end, all)
     let four: Vec<u16> = Vec.filled<u16>(SPELL, 0u16)
     for y in 0..h {
         let r = radii[std.num.min(y, radii.len - 1)]
-        if r != b.r { b = Bell.of(r, end) }
+        if r != b.r { b = Bell.of(r, end, all) }
         if r <= 0.0 { continue }
         copy(mut line.items.slice_mut(m, m + row), px[y * row..y * row + row])
         for x in 0..m { line[x] = px[y * row + x % each]; line[m + row + x] = px[y * row + row - each + x % each] }
@@ -142,16 +206,16 @@ fn smear_across(mut px: [u8], row: u64, h: u64, each: u64, radii: [f32], m: u64,
     }
 }
 /// The rows a blur of the row at hand needs are kept as they were in `ring`: `2 m + 1` of them, or all when there are fewer.
-fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, end: f64, mut sum: Vec<u32>) requires radii.len > 0 {
+fn smear_down(mut px: [u8], row: u64, h: u64, radii: [f32], m: u64, end: f64, all: bool, mut sum: Vec<u32>) requires radii.len > 0 {
     let many = std.num.min(2 * m + 1, h)
-    let b = Bell.of(radii[0], end)
+    let b = Bell.of(radii[0], end, all)
     let four: Vec<u16> = Vec.filled<u16>(SPELL, 0u16)
     let ring: Vec<u8> = Vec.filled<u8>(row * many, 0u8)
     for y in 0..std.num.min(m, h) { copy(mut ring.items.slice_mut(y * row, y * row + row), px[y * row..y * row + row]) }
     for y in 0..h {
         if y + m < h { let to = (y + m) % many * row; copy(mut ring.items.slice_mut(to, to + row), px[(y + m) * row..(y + m) * row + row]) }
         let r = radii[std.num.min(y, radii.len - 1)]
-        if r != b.r { b = Bell.of(r, end) }
+        if r != b.r { b = Bell.of(r, end, all) }
         if r <= 0.0 { continue }
         let l = ring.view_of()
         let a: u64 = 0
