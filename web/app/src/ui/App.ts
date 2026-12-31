@@ -151,14 +151,14 @@ const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLE
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
   Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
     const go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
-    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() })]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
+    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() }), command("undo", () => void Queue.offerUnsafe(queue, says(Act.Undo()))), command("redo", () => void Queue.offerUnsafe(queue, says(Act.Redo())))]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
 const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "source", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
     const stage = yield* Stage, studio = yield* Studio, now = studio.now(), fill = pageOf(page)[slot]; if (!now || !fill) return
     const tell = (m: Message) => void Queue.offerUnsafe(queue, m)
-    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft), keep: (file) => Effect.runPromise(studio.keep(file).pipe(Effect.catch((p) => Effect.sync(() => { tell(failed(p)); return undefined })))) }
+    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft), table: () => Effect.runPromise(studio.table.pipe(Effect.catch((p: Problem) => Effect.sync(() => { tell(failed(p)); return undefined })))), keep: (file) => Effect.runPromise(studio.keep(file).pipe(Effect.catch((p) => Effect.sync(() => { tell(failed(p)); return undefined })))) }
     yield* Effect.acquireRelease(Effect.sync(() => fill(room, node)), (off) => Effect.sync(() => { off(); node.replaceChildren() })); yield* Effect.never
   })))
 /** A button with everything that can be done with a whole project. */
@@ -336,7 +336,7 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     Subscription.make("facts", Stream.unwrap(Effect.map(Studio, (s) => s.facts)).pipe(Stream.map((facts) => Message.ChangedFacts({ facts })))),
     HtmlSubscription.onWindow("resize", () => Message.ChangedSize({ size: sizeNow() })),
     ...(model.screen === "editor" ? [HtmlSubscription.shortcuts([
-      { key: "z", mod: true, message: says(Act.Undo()) }, { key: "z", mod: true, shift: true, message: says(Act.Redo()) }, { key: " ", message: says(Act.Play()) }, { key: "s", message: says(Act.Split()) }, { key: "Delete", message: says(Act.Erase()) }, { key: "Backspace", message: says(Act.Erase()) }, ...(model.panel ? [] : [{ key: "Escape", message: says(Act.Done()) }]),
+      { key: "z", mod: true, message: says(Act.Undo()) }, { key: "z", mod: true, shift: true, message: says(Act.Redo()) }, { key: "Z", mod: true, shift: true, message: says(Act.Redo()) }, { key: " ", message: says(Act.Play()) }, { key: "s", message: says(Act.Split()) }, { key: "Delete", message: says(Act.Erase()) }, { key: "Backspace", message: says(Act.Erase()) }, ...(model.panel ? [] : [{ key: "Escape", message: says(Act.Done()) }]),
       { key: "ArrowLeft", message: says(Act.Step({ by: -1 / 30 })) }, { key: "ArrowRight", message: says(Act.Step({ by: 1 / 30 })) }, { key: "ArrowLeft", shift: true, message: says(Act.Step({ by: -1 })) }, { key: "ArrowRight", shift: true, message: says(Act.Step({ by: 1 })) }, { key: "ArrowUp", message: says(Act.Jump({ to: "before" })) }, { key: "ArrowDown", message: says(Act.Jump({ to: "after" })) }, { key: "Home", message: says(Act.Back()) },
     ])] : []),
   ],

@@ -99,7 +99,9 @@ export const renamed = (doc: Parameters<typeof usedIn>[0], from: string, to: str
 /** The timeline with other names for its files, all at once. Names of small files, such as transcripts, count too. */
 export const relabelled = (text: string, names: ReadonlyMap<string, string>): string => {
   const to = (n: unknown) => typeof n === "string" ? names.get(n) ?? n : n, doc = JSON.parse(text) as Record<string, unknown>, keys = (r: unknown, f: (v: unknown) => unknown = (v) => v) => Object.fromEntries(Object.entries(r as object).map(([k, v]) => [to(k), f(v)]))
-  const item = (x: Json): Json => { const y = { ...x }; for (const k of ["src", "sound", "of", "font"]) if (k in y) y[k] = to(y[k]); if ("look" in y) y.look = look(y.look); return y }, look = (l: unknown) => typeof l === "string" ? to(l) : { ...l as Json, ...((l as Json).name ? { name: to((l as Json).name) } : {}) }
+  const item = (x: Json): Json => { const y = { ...x }; for (const k of ["src", "sound", "of", "font"]) if (k in y) y[k] = to(y[k]); if ("look" in y) y.look = look(y.look); if ("grade" in y) y.grade = tables(y.grade) as Json; return y }, look = (l: unknown) => typeof l === "string" ? to(l) : { ...l as Json, ...((l as Json).name ? { name: to((l as Json).name) } : {}) }
+  /** Every colour table that a grade names, in whichever node. */
+  const tables = (g: unknown): unknown => Array.isArray(g) ? g.map(tables) : g && typeof g === "object" ? Object.fromEntries(Object.entries(g).map(([k, v]) => [k, k === "lut" ? to(v) : tables(v)])) : g
   for (const k of ["clips", "layers", "audio"]) if (doc[k]) doc[k] = (doc[k] as Json[]).map(item); if (doc.look) doc.look = look(doc.look); if (doc.words) doc.words = keys(doc.words, to); if (doc.files) doc.files = keys(doc.files); if (doc.bins) doc.bins = (doc.bins as Bin[]).map((b) => b.files ? { ...b, files: keys(b.files) } : b)
   if (doc.fonts) doc.fonts = Object.fromEntries(Object.entries(doc.fonts as object).map(([k, v]) => [k, typeof v === "string" ? to(v) : Object.fromEntries(Object.entries(v as object).map(([w, f]) => [w, to(f)]))])); return JSON.stringify(doc)
 }

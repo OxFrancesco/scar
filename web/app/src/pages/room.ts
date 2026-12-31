@@ -28,6 +28,8 @@ export interface Room {
   /** Exports, one after the other, and what can be exported here at a size. */
   readonly queue: Queue
   readonly can: (width: number, height: number, fps: number) => Promise<Can>
+  /** Lets the person choose a colour table, a .cube file, and keeps it with the video. Gives its name in the timeline, or nothing. */
+  readonly table: () => Promise<string | undefined>
   /** Goes to another page. */
   readonly go: (page: PageId) => void
   /** Fetches what the core asked for with a change, such as a font that's installed on this computer. False when none of it can be had. */

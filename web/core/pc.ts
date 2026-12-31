@@ -102,7 +102,7 @@ export class Pc {
   async findBy(known: { readonly name: string; readonly size: number; readonly sum: string }) { return this.none(this.json<PcFile>("POST", "find", known)) }
   private none<A>(p: Promise<A>) { return p.catch((e) => { if (e instanceof PcError && e.status === 404) return undefined; throw e }) }
   /** Opens the computer's own dialog. Empty when nothing was chosen. */
-  async choose(kind?: "words" | "sound" | "folder") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
+  async choose(kind?: "words" | "sound" | "table" | "folder") { return (await this.json<{ files: ReadonlyArray<PcFile> }>("POST", "choose", { kind: kind ?? "" })).files }
   /** Writes a recording into the project's folder, in parts, under a name that's still free. */
   async keep(name: string, sound: Blob): Promise<PcFile> {
     const PART = 24 << 20; let file: PcFile | undefined

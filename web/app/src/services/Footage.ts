@@ -18,7 +18,7 @@ export const chosenName = (c: Chosen) => "pc" in c ? c.pc.name : c.file.name
 export const chosenMedia = (c: Chosen): MediaFile => "pc" in c ? c.media : c.file
 /** Where it stands: ready, waiting for the person's yes, or nowhere to be found. */
 export type Found = { readonly at: "here"; readonly file: MediaFile } | { readonly at: "asks" } | { readonly at: "gone" }
-export type Kind = "video" | "music" | "picture" | "transcript" | "any" | "folder"
+export type Kind = "video" | "music" | "picture" | "transcript" | "table" | "any" | "folder"
 export type Wanted =
   | { readonly kind: "font"; readonly family: string; readonly src: string; readonly bytes: Uint8Array }
   | { readonly kind: "file"; readonly bytes: Uint8Array }
@@ -53,7 +53,7 @@ export class Footage extends Context.Service<Footage, Shape>()("scar/Footage") {
 
 const TYPES: Record<Kind, Record<string, string[]>> = {
   video: { "video/*": [".mp4", ".mov", ".m4v", ".mkv", ".webm"], "image/*": [".png", ".jpg", ".jpeg", ".webp"], "application/json": [".json"], "text/plain": [".srt", ".vtt"], "audio/*": [".mp3", ".m4a", ".wav"], "application/octet-stream": [".scar"] },
-  music: { "audio/*": [".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"] }, picture: { "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"] }, transcript: { "application/json": [".json"], "text/plain": [".srt", ".vtt"] }, any: {}, folder: {},
+  music: { "audio/*": [".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"] }, picture: { "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"] }, transcript: { "application/json": [".json"], "text/plain": [".srt", ".vtt"] }, table: { "text/plain": [".cube"] }, any: {}, folder: {},
 }
 const MEDIA = /\.(mp4|mov|m4v|mkv|webm|png|jpe?g|webp|avif|gif|mp3|m4a|wav|aac|ogg|flac)$/i
 /** Whether a file looks like footage, for whole folders, which have all kinds of things in them. */
@@ -75,7 +75,7 @@ export const picked = async (kind: Kind, several: boolean): Promise<ReadonlyArra
   }
   const types = TYPES[kind], open = (window as { showOpenFilePicker?: Picker }).showOpenFilePicker
   if (open) {
-    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", any: "", folder: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
+    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", table: "Colour tables", any: "", folder: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
     return Promise.all(handles.map(async (handle) => ({ handle, file: await handle.getFile() })))
   }
   return new Promise((done) => {

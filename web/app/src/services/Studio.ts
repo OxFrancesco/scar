@@ -36,7 +36,7 @@ export type Opened = { readonly open: string } | { readonly gathering: Gathering
 
 /** The three styles for captions, in the timeline's own settings. */
 export const STYLES: ReadonlyArray<Json> = [{ color: "#ffffffd9", active: "#ffffff", shadow: 24 }, { color: "#ffffff", active: "#ffd84a", outline: 8, weight: 800 }, { color: "#ffffff", active: "#1d1c1a", plate: "#e8654f" }]
-const TEXTS = /\.(json|srt|vtt)$/i, base = (n: string) => n.replace(/^.*[\\/]/, ""), stem = (n: string) => base(n).replace(/\.\w+$/, "")
+const TEXTS = /\.(json|srt|vtt)$/i, TABLE = /\.cube$/i, base = (n: string) => n.replace(/^.*[\\/]/, ""), stem = (n: string) => base(n).replace(/\.\w+$/, "")
 
 interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project; readonly release: () => void; asks: ReadonlyArray<Ref>; /** Files that aren't here, also those that nothing in the video needs. */ readonly gone: Set<string>; /** Files that are listened to already, and those whose smaller copy was asked for. */ readonly queue: ReturnType<typeof makeQueue>; readonly heard: Set<string>; readonly lit: Set<string>; /** Aborted once it's closed. */ readonly over: AbortController }
 interface Shape {
@@ -51,6 +51,8 @@ interface Shape {
   readonly open: (id: string) => Effect.Effect<Opened, Problem>
   readonly close: Effect.Effect<void>
   readonly add: (files: ReadonlyArray<Chosen>) => Effect.Effect<void, Problem>
+  /** Lets the person choose a colour table and keeps it with the video. Gives the name a timeline has for it. */
+  readonly table: Effect.Effect<string | undefined, Problem>
   /** Takes in a recording without putting it anywhere: its name in the timeline, and the step that says what the file is. */
   readonly keep: (f: File) => Effect.Effect<{ readonly src: string; readonly known: Step } | undefined, Problem>
   /** The files that are missing, shown again. */
@@ -293,12 +295,12 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       }
     }
     /** Which files a timeline names, as it writes them. */
-    const named = (text: string) => { const j = JSON.parse(text) as { clips: Json[]; layers?: Json[]; audio?: Json[]; words?: Record<string, string> }, all = new Set<string>(); for (const x of [...j.clips, ...j.layers ?? [], ...j.audio ?? []]) for (const k of ["src", "sound", "of"]) if (typeof x[k] === "string") all.add(x[k]); for (const [a, b] of Object.entries(j.words ?? {})) { all.add(a); all.add(b) } return [...all] }
+    const named = (text: string) => { const j = JSON.parse(text) as { clips: Json[]; layers?: Json[]; audio?: Json[]; words?: Record<string, string> }, all = new Set<string>(); for (const x of [...j.clips, ...j.layers ?? [], ...j.audio ?? []]) for (const k of ["src", "sound", "of"]) if (typeof x[k] === "string") all.add(x[k]); for (const [a, b] of Object.entries(j.words ?? {})) { all.add(a); all.add(b) } for (const [, n] of text.matchAll(/"([^"\\]+\.cube)"/gi)) all.add(n!); return [...all] }
     const tryGather: Effect.Effect<Opened, Problem> = Effect.gen(function* () {
       const w = waiting!, need = named(w.text), by = new Map(w.files.map((c) => [chosenName(c).toLowerCase(), c])), missing = need.filter((n) => !by.has(base(n).toLowerCase()))
       if (missing.length) return { gathering: { name: w.name, missing } } as Opened
       const used: Record<string, Used> = {}, texts: Record<string, Uint8Array> = {}, facts = new Map<string, FileFacts>()
-      for (const n of need) { const c = by.get(base(n).toLowerCase())!; if (TEXTS.test(n)) texts[n] = yield* transcript(c); else { const ref = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
+      for (const n of need) { const c = by.get(base(n).toLowerCase())!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const ref = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
       waiting = undefined; return yield* put(w.name, w.text, used, texts, facts)
     })
     const locked = (id: string) => Effect.callback<boolean>((resume) => { if (!navigator.locks) return resume(Effect.succeed(true)); void navigator.locks.request(`scar ${id}`, { ifAvailable: true }, (l) => { resume(Effect.succeed(!!l)); return l ? new Promise<void>((done) => { unlock?.(); unlock = done }) : undefined }) })
@@ -357,6 +359,13 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
       }
       later(true)
+    })
+    const table: Shape["table"] = Effect.gen(function* () {
+      const o = open, c = (yield* footage.choose("table", false))[0]; if (!o || !c) return undefined
+      const cname = chosenName(c); if (!TABLE.test(cname)) return yield* problem(`${cname} isn't a colour table`, "Choose a file that ends in .cube.")
+      // Served by the computer, it keeps the name it has there, because the export reads it from the disk.
+      const ref = yield* footage.add(c), name = footage.srcOf?.(ref) ?? free(cname, (n) => n in o.project.texts || n in o.project.files), bytes = yield* transcript(c)
+      o.desk.core.file(name, bytes); stage.pictures.tell("give", { name, bytes }); o.project = { ...o.project, texts: { ...o.project.texts, [name]: bytes } }; return name
     })
     const round = (x: number) => Math.round(x * 1000) / 1000
 
@@ -450,7 +459,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })).pipe(Effect.scoped), { signal })
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
-      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, keep, open: openIt, order,
+      facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, bring: async (names) => { const o = open; if (!o) return false; const give = giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts); let any = false; for (const n of names) any = await give(n) || any; return any }, start, add, table, keep, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
       close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
       found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* finding(o, files) }),

@@ -415,7 +415,7 @@ fn Pc.choose(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     let title = "Scar"
     let words: Vec<str> = []
     let kind = text(v, "kind")
-    let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
+    let ends: str = if kind == "words" { "*.json *.srt *.vtt" } else if kind == "table" { "*.cube" } else if kind == "sound" { "*.mp3 *.wav *.m4a *.flac *.ogg *.aac" } else { "*.mp4 *.mov *.mkv *.webm *.m4v *.png *.jpg *.jpeg *.webp *.avif *.gif *.svg *.mp3 *.wav *.m4a *.flac *.ogg *.aac" }
     if kind == "folder" {
         if program("zenity") { words = ["zenity", "--file-selection", "--directory", "--title=$title", "--filename=${p.dir}/"] }
         else if program("kdialog") { words = ["kdialog", "--title", title.clone(), "--getexistingdirectory", p.dir.clone()] }
