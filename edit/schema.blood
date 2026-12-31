@@ -63,7 +63,7 @@ const SCHEMA: str = r##"{
       "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 32, "description": "One after another: each changes what the one before made."}},
       "description": "Colour correction in nodes. It comes before `look`."},
     "wheel": {"type": "array", "items": {"type": "number", "minimum": -4, "maximum": 16}, "minItems": 4, "maxItems": 4},
-    "curve": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -360, "maximum": 720}, "minItems": 2, "maxItems": 2}},
+    "bend": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -360, "maximum": 720}, "minItems": 2, "maxItems": 2}},
     "range": {"type": "array", "items": {"$ref": "#/$defs/part"}, "minItems": 2, "maxItems": 3},
     "node": {"type": "object", "additionalProperties": false, "properties": {
       "name": {"type": "string"},
@@ -84,12 +84,12 @@ const SCHEMA: str = r##"{
       "highlights": {"type": "number", "minimum": -100, "maximum": 100, "description": "Bright parts lighter or darker, without the rest."},
       "shadows": {"type": "number", "minimum": -100, "maximum": 100, "description": "Dark parts lighter or darker. Black stays black."},
       "curves": {"type": "object", "additionalProperties": false, "properties": {
-        "master": {"$ref": "#/$defs/curve", "description": "Points [from, to], each 0 to 1, for red, green and blue alike."},
-        "red": {"$ref": "#/$defs/curve"}, "green": {"$ref": "#/$defs/curve"}, "blue": {"$ref": "#/$defs/curve"},
-        "hueHue": {"$ref": "#/$defs/curve", "description": "Points [hue in degrees, degrees to turn it by]. Red is 0, green 120 and blue 240."},
-        "hueSaturation": {"$ref": "#/$defs/curve", "description": "Points [hue, how strong it stays]. 1 leaves it."},
-        "hueLuminance": {"$ref": "#/$defs/curve", "description": "Points [hue, how much lighter it gets]. 0 leaves it, -0.5 is half as light."},
-        "luminanceSaturation": {"$ref": "#/$defs/curve", "description": "Points [brightness from 0 to 1, how strong colours stay there]."}}},
+        "master": {"$ref": "#/$defs/bend", "description": "Points [from, to], each 0 to 1, for red, green and blue alike."},
+        "red": {"$ref": "#/$defs/bend"}, "green": {"$ref": "#/$defs/bend"}, "blue": {"$ref": "#/$defs/bend"},
+        "hueHue": {"$ref": "#/$defs/bend", "description": "Points [hue in degrees, degrees to turn it by]. Red is 0, green 120 and blue 240."},
+        "hueSaturation": {"$ref": "#/$defs/bend", "description": "Points [hue, how strong it stays]. 1 leaves it."},
+        "hueLuminance": {"$ref": "#/$defs/bend", "description": "Points [hue, how much lighter it gets]. 0 leaves it, -0.5 is half as light."},
+        "luminanceSaturation": {"$ref": "#/$defs/bend", "description": "Points [brightness from 0 to 1, how strong colours stay there]."}}},
       "lut": {"type": "string", "description": "A .cube file, or a look by name, after everything else in this node."},
       "pick": {"type": "object", "additionalProperties": false, "properties": {
         "hue": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 360}, "minItems": 2, "maxItems": 3, "description": "The middle, the width and how far it fades out on each side, in degrees."},
