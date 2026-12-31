@@ -1,0 +1,14 @@
+namespace edit
+
+// The media pool: everything a project has to work with, also what no clip shows. It lies in `bins`, which only the editor reads. Renders leave it alone.
+
+/// The names of all files in the bins, each once.
+fn pooled(v: std.json.Value) -> Vec<str> {
+    let o: Vec<str> = []
+    for i in 0..many(v, "bins") {
+        if nth(v, "bins", i).get_view("files") is .Some(f) { if f is .Object { keys, .. } { for k in 0..keys.len() { let name = keys.get(k).clone(); if !o.contains(name) { o.push(name) } } } }
+    }
+    o
+}
+/// Looks into the files of the bins too, for whoever shows them. One that's missing is no mistake of the timeline.
+fn Desk.pool(mut d: Desk, v: std.json.Value) needs { Probe, std.sys.Fs } { for name in pooled(v) { let _ = d.look(name) } }

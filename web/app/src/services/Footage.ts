@@ -1,6 +1,6 @@
 // Files of a video, named by what's in them. Where the bytes are is this service's business alone: here, on the person's own device.
 import { Context, Effect, Layer } from "effect"
-import { type Known, sumOf } from "../../../core/core.ts"
+import { type Facts, type Known, sumOf } from "../../../core/core.ts"
 import type { PcFile } from "../../../core/pc.ts"
 import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import { type Problem, problem } from "./Problem.ts"
@@ -11,13 +11,13 @@ export type { MediaFile }
 export type Ref = Known
 /** A file somebody chose: from the browser, or straight from the computer when served by `scar edit`. */
 export type Chosen =
-  | { readonly file: File; readonly handle?: FileSystemFileHandle | undefined }
+  | { readonly file: File; readonly handle?: FileSystemFileHandle | undefined; /** The folders it lay in, when a whole one was chosen. */ readonly folders?: ReadonlyArray<string> }
   | { readonly pc: PcFile; readonly media: MediaFile }
 export const chosenName = (c: Chosen) => "pc" in c ? c.pc.name : c.file.name
 export const chosenMedia = (c: Chosen): MediaFile => "pc" in c ? c.media : c.file
 /** Where it stands: ready, waiting for the person's yes, or nowhere to be found. */
 export type Found = { readonly at: "here"; readonly file: MediaFile } | { readonly at: "asks" } | { readonly at: "gone" }
-export type Kind = "video" | "music" | "picture" | "transcript" | "any"
+export type Kind = "video" | "music" | "picture" | "transcript" | "any" | "folder"
 export type Wanted =
   | { readonly kind: "font"; readonly family: string; readonly src: string; readonly bytes: Uint8Array }
   | { readonly kind: "file"; readonly bytes: Uint8Array }
@@ -31,6 +31,8 @@ interface Shape {
   readonly remove: (ref: Ref) => Effect.Effect<void, Problem>
   /** How the computer names this file in a timeline, when served by `scar edit`. */
   readonly srcOf?: (ref: Ref) => string | undefined
+  /** What the computer says is in it, for a video that this browser can't open. */
+  readonly factsOf?: (ref: Ref) => Facts | undefined
   /** Fetches a small file or font the core asked for, when served by `scar edit`. */
   readonly want?: (project: string, name: string) => Effect.Effect<Wanted | undefined, Problem>
   /** A smaller copy of a large video, for looking at while editing, when there is or can be one. It may take minutes. */
@@ -42,21 +44,34 @@ export class Footage extends Context.Service<Footage, Shape>()("scar/Footage") {
 
 const TYPES: Record<Kind, Record<string, string[]>> = {
   video: { "video/*": [".mp4", ".mov", ".m4v", ".mkv", ".webm"], "image/*": [".png", ".jpg", ".jpeg", ".webp"], "application/json": [".json"], "text/plain": [".srt", ".vtt"], "audio/*": [".mp3", ".m4a", ".wav"] },
-  music: { "audio/*": [".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"] }, picture: { "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"] }, transcript: { "application/json": [".json"], "text/plain": [".srt", ".vtt"] }, any: {},
+  music: { "audio/*": [".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"] }, picture: { "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"] }, transcript: { "application/json": [".json"], "text/plain": [".srt", ".vtt"] }, any: {}, folder: {},
+}
+const MEDIA = /\.(mp4|mov|m4v|mkv|webm|png|jpe?g|webp|avif|gif|mp3|m4a|wav|aac|ogg|flac)$/i
+/** Whether a file looks like footage, for whole folders, which have all kinds of things in them. */
+export const isMedia = (name: string) => MEDIA.test(name) && !name.startsWith(".")
+interface Folder { readonly name: string; readonly values: () => AsyncIterable<FileSystemHandle> }
+/** All footage in a folder and those inside it, 2000 files at most. */
+export const inFolder = async (dir: FileSystemDirectoryHandle, folders: ReadonlyArray<string> = [dir.name], all: Chosen[] = []): Promise<ReadonlyArray<Chosen>> => {
+  for await (const h of (dir as unknown as Folder).values()) { if (all.length >= 2000 || h.name.startsWith(".")) continue; if (h.kind === "directory") await inFolder(h as FileSystemDirectoryHandle, [...folders, h.name], all); else if (isMedia(h.name)) all.push({ handle: h as FileSystemFileHandle, file: await (h as FileSystemFileHandle).getFile(), folders }) }
+  return all
 }
 type Picker = (o: object) => Promise<FileSystemFileHandle[]>
 interface Permitted { queryPermission?: (o: object) => Promise<PermissionState>; requestPermission?: (o: object) => Promise<PermissionState> }
 interface Row extends Ref { readonly handle?: FileSystemFileHandle | undefined; readonly blob?: Blob; readonly copied?: boolean }
 
 export const picked = async (kind: Kind, several: boolean): Promise<ReadonlyArray<Chosen>> => {
+  if (kind === "folder") {
+    const pick = (window as { showDirectoryPicker?: (o: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker
+    if (pick) { const dir = await pick({ id: "footage" }).catch((e: Error) => { if (e.name === "AbortError") return undefined; throw e }); return dir ? inFolder(dir) : [] }
+  }
   const types = TYPES[kind], open = (window as { showOpenFilePicker?: Picker }).showOpenFilePicker
   if (open) {
-    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", any: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
+    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", any: "", folder: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
     return Promise.all(handles.map(async (handle) => ({ handle, file: await handle.getFile() })))
   }
   return new Promise((done) => {
-    const i = document.createElement("input"); i.type = "file"; i.multiple = several; i.hidden = true; if (kind !== "any") i.accept = Object.entries(types).flatMap(([t, e]) => [t, ...e]).join(",")
-    const end = (files: ReadonlyArray<File>) => { i.remove(); done(files.map((file) => ({ file }))) }; i.onchange = () => end([...i.files ?? []]); i.oncancel = () => end([]); document.body.append(i); i.click()
+    const i = document.createElement("input"); i.type = "file"; i.multiple = several; i.hidden = true; if (kind === "folder") i.webkitdirectory = true; else if (kind !== "any") i.accept = Object.entries(types).flatMap(([t, e]) => [t, ...e]).join(",")
+    const end = (files: ReadonlyArray<File>) => { i.remove(); done(files.map((file) => ({ file }))) }; i.onchange = () => end([...i.files ?? []].filter((f) => kind !== "folder" || isMedia(f.name))); i.oncancel = () => end([]); document.body.append(i); i.click()
   })
 }
 

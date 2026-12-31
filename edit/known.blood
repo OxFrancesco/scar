@@ -66,6 +66,7 @@ fn do_files(mut a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop
     if note { hold(a[0])? }
     let v = read_json(a[0])?
     let (d, _) = load(v, folder(a[0]))
+    d.pool(v)
     let say = ""
     let list = ""
     let table = std.json.object()

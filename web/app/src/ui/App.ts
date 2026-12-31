@@ -9,6 +9,7 @@ import { Bench, type Part, type Size, isOpen } from "../page/lanes.ts"
 import { clock, picture, ticking } from "../page/picture.ts"
 import { TextPage } from "../page/text.ts"
 import { command, listen, written } from "../pages/commands.ts"
+import { showTab } from "../pages/edit/index.ts"
 import { PAGES, pageOf } from "../pages/index.ts"
 import type { Room } from "../pages/room.ts"
 import { Export, ExportHere, type Ready } from "../services/Export.ts"
@@ -149,14 +150,14 @@ const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLE
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
   Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
     const go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
-    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id)))]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
+    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() })]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
-const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
+const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "source", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
     const stage = yield* Stage, studio = yield* Studio, now = studio.now(), fill = pageOf(page)[slot]; if (!now || !fill) return
     const tell = (m: Message) => void Queue.offerUnsafe(queue, m)
-    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft) }
+    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft) }
     yield* Effect.acquireRelease(Effect.sync(() => fill(room, node)), (off) => Effect.sync(() => { off(); node.replaceChildren() })); yield* Effect.never
   })))
 const MountClock = Mount.makeStream("scar/Clock", { args: {} }, (node: HTMLElement) =>
@@ -173,9 +174,10 @@ const Whole = Mount.make("scar/Whole", { args: {} }, (node: HTMLInputElement) =>
 const WatchDrops = Mount.makeStream("scar/Drops", { args: {} }, (_node: HTMLElement) =>
   Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
     let over = false; const set = (o: boolean) => { if (o !== over) { over = o; Queue.offerUnsafe(queue, Message.DraggedOver({ over: o })) } }, has = (e: DragEvent) => [...e.dataTransfer?.types ?? []].includes("Files")
-    const drag = (e: DragEvent) => { if (has(e)) { e.preventDefault(); set(true) } }, leave = (e: DragEvent) => { if (!e.relatedTarget) set(false) }
+    /** Parts of a page that take files themselves. */ const taken = (e: DragEvent) => !!(e.target as Element | null)?.closest?.("[data-drops]")
+    const drag = (e: DragEvent) => { if (has(e)) { e.preventDefault(); set(!taken(e)) } }, leave = (e: DragEvent) => { if (!e.relatedTarget) set(false) }
     const drop = async (e: DragEvent) => {
-      if (!has(e)) return; e.preventDefault(); set(false); type Item = DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }
+      if (!has(e)) return; e.preventDefault(); set(false); if (taken(e)) return; type Item = DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }
       const all = [...e.dataTransfer?.items ?? []].filter((i) => i.kind === "file").map((i: Item) => ({ file: i.getAsFile(), handle: i.getAsFileSystemHandle?.().catch(() => null) })), files: Chosen[] = []
       for (const x of all) { const h = await x.handle; if (x.file) files.push({ file: x.file, ...(h?.kind === "file" ? { handle: h as FileSystemFileHandle } : {}) }) } if (files.length) Queue.offerUnsafe(queue, Message.DroppedFiles({ files }))
     }
@@ -259,10 +261,10 @@ const panels = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
 const notice = (h: H, m: Model) => m.notice && h.div.class("notice").attr("role", "alert").children(h.div(h.b(m.notice.title), m.notice.words && h.p(m.notice.words)), h.div.class("pair").children(m.notice.undo ? Button(h, { label: "Undo", kind: "secondary", press: Message.PressedFix() }) : m.notice.fix === "find" ? Button(h, { label: "Choose the file", kind: "secondary", press: Message.PressedFix() }) : m.notice.fix === "export" ? Button(h, { label: "Export again", kind: "secondary", press: Message.PressedFix() }) : null, Button(h, { label: "Close", icon: "close", only: true, press: Message.ClosedNotice() })))
 
 const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) => {
-  const wide = m.size === "wide", page = pageOf(wide ? m.page : "edit"), slot = (s: "left" | "side" | "below") => page[s] && h.div.class(`slot ${s}`).key(`${page.id} ${s}`).onMount(MountSlot({ page: page.id, slot: s })), text = f.speech && page.id === "edit", args = { size: m.size, speech: f.speech }, part = (p: Part) => h.div.class(p).key(`${p} ${m.size} ${f.speech}`).onMount(MountPart({ part: p, ...args })), some = f.missing.length === 1 ? f.missing[0]! : `${f.missing.length} files`
-  return h.div.key(`editor ${f.id}`).class(`app ${wide ? "wide" : "hand"} ${m.size} ${text || !wide && f.speech ? "speech" : "mute"} ${f.height > f.width ? "upright" : ""} ${wide ? `${page.left && !text ? "has-left" : ""} ${page.side ? "has-side" : ""} ${page.below ? "has-below" : ""}` : ""}`).style({ "--shape": String(f.width / f.height) }).children(
+  const wide = m.size === "wide", page = pageOf(wide ? m.page : "edit"), slot = (s: "left" | "source" | "side" | "below") => page[s] && h.div.class(`slot ${s}`).key(`${page.id} ${s}`).onMount(MountSlot({ page: page.id, slot: s })), text = f.speech && page.id === "edit", args = { size: m.size, speech: f.speech }, part = (p: Part) => h.div.class(p).key(`${p} ${m.size} ${f.speech}`).onMount(MountPart({ part: p, ...args })), some = f.missing.length === 1 ? f.missing[0]! : `${f.missing.length} files`
+  return h.div.key(`editor ${f.id}`).class(`app ${wide ? "wide" : "hand"} ${m.size} ${text || !wide && f.speech ? "speech" : "mute"} ${f.height > f.width ? "upright" : ""} ${wide ? `${page.left ? "has-left" : ""} ${page.side ? "has-side" : ""} ${page.below ? "has-below" : ""}` : ""}`).style({ "--shape": String(f.width / f.height) }).children(
     h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(f.name)), wide && h.nav.class("pages").key(`pages ${page.id}`).attr("aria-label", "Pages").onMount(MountKeys({ page: page.id })).children(...PAGES.map((p) => h.button.key(p.id).attrs({ type: "button", title: `${p.name}  ${written(`page.${p.id}`)}`, ...(p.id === page.id ? { "aria-current": "page" as const } : {}) }).on("click", Message.PickedPage({ page: p.id })).children(p.name))), h.div(wide && history(h, f), h.span.attr("id", "go-export").children(Button(h, { label: "Export", kind: "default", press: opens("export") })))),
-    wide && !text && slot("left"), wide && slot("side"),
+    wide && slot("left"), wide && slot("source"), wide && slot("side"),
     (wide ? text : f.speech) && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`The words end at ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Go on", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f).map((t) => h.span.key(t.id).children(Button(h, t))))),
     h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.missing.length > 0 && h.div.class("lost").children(h.b(f.asks ? `Your browser asks before it opens ${some} again` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Open it" : "Choose the file", kind: "secondary", press: Message.PressedFix() })))),
     wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),

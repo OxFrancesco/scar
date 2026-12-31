@@ -17,7 +17,8 @@ export interface Exported { readonly name: string; readonly bytes: number; reado
 export interface StageCalls {
   screen: { args: { canvas: OffscreenCanvas; height: number }; done: void }
   size: { args: { height: number }; done: void }
-  add: { args: { name: string; file: Footage }; done: Known }
+  /** `as` says what the video is that this file is only a smaller copy of, when that one can't be shown itself. */
+  add: { args: { name: string; file: Footage; as?: Facts; /** Only to be looked at by itself: no small pictures of it are made. */ alone?: boolean }; done: Known }
   drop: { args: { name: string }; done: void }
   /** A smaller copy of a video that was added, with the same pictures at the same moments. It takes the video's place everywhere but in exports. */
   light: { args: { name: string; file: Footage }; done: boolean }

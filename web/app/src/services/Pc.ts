@@ -29,6 +29,15 @@ const PC_MODELS: ReadonlyArray<{ readonly id: ModelId; readonly whisper: string;
   { id: "better", whisper: "small.en", bytes: 488e6 },
 ]
 
+/** What a file that's gone was, as far as the timeline tells: as long as the last moment that's used, and as large as the video. So the rest can be worked on. */
+const guessed = (text: string, src: string): Facts => {
+  try {
+    const doc = JSON.parse(text) as { size?: [number, number]; fps?: number; clips?: ReadonlyArray<Record<string, unknown>>; layers?: ReadonlyArray<Record<string, unknown>>; audio?: ReadonlyArray<Record<string, unknown>> }, num = (x: unknown) => typeof x === "number" ? x : 0
+    const seconds = Math.max(1, ...[...doc.clips ?? [], ...doc.layers ?? [], ...doc.audio ?? []].filter((x) => x.src === src || x.sound === src).map((x) => Math.max(num(x.out), num(x.in) + (num(x.end) - num(x.start)) * (num(x.speed) || 1)))) + 1, [width, height] = doc.size ?? [1920, 1080], sound = { codec: "aac", channels: 2, rate: 48000, seconds }
+    return /\.(png|jpe?g|webp|avif|gif|svg)$/i.test(src) ? { kind: "picture", width, height } : /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(src) ? { kind: "sound", seconds, sound } : { kind: "video", width, height, fps: doc.fps ?? 30, seconds, sound }
+  } catch { return { kind: "video" } }
+}
+
 export const PcLayers = (pc: Pc) => {
   const marks = new Map<string, string>()
   const bySum = new Map<string, PcFile>()
@@ -43,13 +52,13 @@ export const PcLayers = (pc: Pc) => {
   }
   const toProject = (p: PcProject): Project => {
     marks.set(p.name, p.mark)
-    const files: Record<string, Used> = {}
+    const files: Record<string, Used> = {}, known = (() => { try { return (JSON.parse(p.text) as { files?: Record<string, Ref> }).files ?? {} } catch { return {} } })()
     for (const f of p.files) {
       if (f.id !== null) {
         remember(f)
         files[f.src] = { ref: { sum: f.sum, size: f.size, name: f.name }, facts: stripOffset(f.facts) }
       } else {
-        files[f.src] = { ref: { sum: "", size: 0, name: f.src }, facts: { kind: "video" } }
+        files[f.src] = { ref: known[f.src] ?? { sum: "", size: 0, name: f.src }, facts: guessed(p.text, f.src) }
       }
     }
     return { id: p.name, name: stem(p.name), changed: Date.now(), seconds: 0, timeline: p.text, files, texts: {}, at: 0 }
@@ -123,7 +132,7 @@ export const PcLayers = (pc: Pc) => {
     choose: (kind, several) => Effect.tryPromise({
       try: async (): Promise<ReadonlyArray<Chosen>> => {
         try {
-          const got = await pc.choose(kind === "transcript" ? "words" : kind === "music" ? "sound" : undefined)
+          const got = await pc.choose(kind === "transcript" ? "words" : kind === "music" ? "sound" : kind === "folder" ? "folder" : undefined)
           return got.map((f) => ({ pc: f, media: remember(f) }))
         } catch (e) {
           if (e instanceof PcError && e.status === 501) return picked(kind, several)
@@ -154,6 +163,7 @@ export const PcLayers = (pc: Pc) => {
     allow: () => Effect.void,
     remove: () => Effect.void,
     srcOf: (ref) => ref.sum ? bySum.get(ref.sum)?.src : undefined,
+    factsOf: (ref) => { const f = ref.sum ? bySum.get(ref.sum)?.facts : undefined; return f ? stripOffset(f) : undefined },
     want: (project, name) => tryPc(async (): Promise<Wanted | undefined> => {
       const hit = await pc.find(project, name)
       if (!hit) return undefined

@@ -192,6 +192,7 @@ fn nth(v: std.json.Value, k: str, i: u64) -> view std.json.Value from { v } { if
 fn Desk.timeline(mut d: Desk, v: std.json.Value) -> Timeline needs { Probe, std.sys.Fs, std.sys.Process } {
     let t = Timeline { w: 0.0, h: 0.0, fps: 0, frames: 0, seconds: 0.0, back: d.colour(v, "background", "") ?? Colour { rgb: 0, a: 1.0 }, clips: [], wholes: [], heard_from: [], layers: [], tracks: [] }
     d.known = known_in(v)
+    for name in pooled(v) { d.named.push(full_path(d.dir, name)) }
     // Size and speed come from the first clip that has any. What's wrong with it is told further down.
     let first: Option<u64> = .None
     for i in 0..many(v, "clips") { let s = text(nth(v, "clips", i), "src"); if s != "" && first is .None { let f = d.look(s); if d.files[f].video { first = .Some(f) } } }

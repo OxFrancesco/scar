@@ -282,7 +282,7 @@ const inTurn = <A>(f: () => Promise<A>): Promise<A> => { const p = turn.then(f, 
 const { tell } = answer<StageCalls>({
   screen: (a) => inTurn(async () => { canvas = a.canvas; height = a.height; draw = undefined; await fit(); again() }),
   size: (a) => inTurn(async () => { height = a.height; await fit(); again() }),
-  add: async ({ name, file }): Promise<Known> => {
+  add: async ({ name, file, as, alone }): Promise<Known> => {
     await letGo(name)
     const isImage = file instanceof Blob ? file.type.startsWith("image/") : /\.(png|jpe?g|webp|avif|gif)$/i.test(file.name ?? "")
     if (isImage) {
@@ -293,15 +293,15 @@ const { tell } = answer<StageCalls>({
       files.set(name, { kind: "picture", file, image }); facts.set(name, f); core?.facts(name, f)
       return { facts: f, playable: true, codec: f.codec! }
     }
-    const scope = Effect.runSync(Scope.make()), source = await Effect.runPromise(Effect.exit(Effect.provideService(open(file), Scope.Scope, scope)))
+    const scope = Effect.runSync(Scope.make()), source = await Effect.runPromise(Effect.exit(Effect.provideService(open(file, !!as), Scope.Scope, scope)))
     if (Exit.isFailure(source)) {
       await Effect.runPromise(Scope.close(scope, Exit.void))
       const s = await openSound(file); s.close(); files.set(name, { kind: "sound", file }); facts.set(name, s.facts); core?.facts(name, s.facts)
       return { facts: s.facts, playable: s.playable, codec: s.codec }
     }
-    const s = source.value, x = s.facts, f: Facts = { kind: "video", width: x.width, height: x.height, rotation: x.rotation, codec: x.codec, hdr: x.hdr, seconds: x.length, fps: x.fps, sound: x.sound && { codec: x.sound.codec, channels: x.sound.channels, rate: x.sound.rate, seconds: x.length } }
+    const s = source.value, x = s.facts, f: Facts = as ?? { kind: "video", width: x.width, height: x.height, rotation: x.rotation, codec: x.codec, hdr: x.hdr, seconds: x.length, fps: x.fps, sound: x.sound && { codec: x.sound.codec, channels: x.sound.channels, rate: x.sound.rate, seconds: x.length } }
     const v: Video = { kind: "video", file, source: s, scope, previews: undefined, pair: {}, light: undefined }; files.set(name, v); facts.set(name, f); core?.facts(name, f)
-    if (x.playable) v.previews = await Previews.open(s, file).then((p) => { void p.make().catch(() => {}); return p }, () => undefined)
+    if (x.playable && !alone) v.previews = await Previews.open(s, file).then((p) => { void p.make().catch(() => {}); return p }, () => undefined)
     return { facts: f, playable: x.playable, codec: x.codec }
   },
   drop: ({ name }) => letGo(name),

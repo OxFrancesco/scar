@@ -7,7 +7,7 @@ export const Fix = Schema.Literals(["find", "allow", "export", "none"])
 export class Problem extends Schema.TaggedError<Problem>()("Problem", { title: Schema.String, words: Schema.String, fix: Fix }) {}
 export const problem = (title: string, words: string, fix: typeof Fix.Type = "none") => new Problem({ title, words, fix })
 
-const CODECS: ReadonlyArray<readonly [RegExp, string]> = [[/^(hvc1|hev1)/, "HEVC (H.265)"], [/^av01/, "AV1"], [/^vp09/, "VP9"], [/^avc/, "H.264"], [/^(ap|pro)/, "ProRes"], [/^(ec-3|ac-3)/, "Dolby Digital"]]
+const CODECS: ReadonlyArray<readonly [RegExp, string]> = [[/^(hvc1|hev1)/, "HEVC (H.265)"], [/^av01/, "AV1"], [/^vp09/, "VP9"], [/^avc/, "H.264"], [/^(ap|pro)/, "ProRes"], [/^(ec-3|ac-3|eac3|ac3)/, "Dolby Digital"], [/^h264/, "H.264"], [/^hevc/, "HEVC (H.265)"], [/^vp9/, "VP9"], [/^(mp4a|aac)/, "AAC"], [/^pcm/, "PCM"], [/^mp3/, "MP3"], [/^opus/i, "Opus"], [/^flac/i, "FLAC"], [/^png/, "PNG"], [/^jpe?g|^mjpeg/, "JPEG"], [/^webp/, "WebP"]]
 export const codecName = (c: string) => CODECS.find(([r]) => r.test(c))?.[1] ?? c
 export const unplayable = (name: string, codec: string) => problem(`This browser can't play ${name}`, `It's compressed as ${codecName(codec)}, which this browser or device doesn't know. Chrome on a newer computer often does. Otherwise save the video as H.264 and open that.`)
 export const noRoom = (need: number) => problem("There's no room on this device", `The video needs about ${size(need)}. Delete something, or choose a smaller size, and export again.`, "export")
