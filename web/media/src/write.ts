@@ -41,16 +41,17 @@ export interface Progress {
 
 export interface Written extends Progress { readonly resumedAt: number; readonly copied: number; /** The colours the encoder says it wrote. */ readonly colours: VideoColorSpaceInit | undefined; readonly hardware: string }
 
-const RATE = 48000
+export const RATE = 48000
 /** Seconds between keyframes, which is what a stop can lose. */
-const PIECE = 2
+export const PIECE = 2
 /** Pictures the encoder may hold at once. In 4K each takes 12 to 33 MB. */
-const WAITING = 6
+export const WAITING = 6
 
-const strings = { avc: ["avc1.640034", "avc1.640033", "avc1.4d0033", "avc1.42e033"], hevc: ["hvc1.1.6.L153.B0", "hvc1.1.6.L156.B0"], av1: ["av01.0.13M.08"] } as const
+export type Codec = "avc" | "hevc" | "av1" | "vp9" | "vp8"
+const strings = { avc: ["avc1.640034", "avc1.640033", "avc1.4d0033", "avc1.42e033"], hevc: ["hvc1.1.6.L153.B0", "hvc1.1.6.L156.B0"], av1: ["av01.0.13M.08"], vp9: ["vp09.00.51.08", "vp09.00.41.08"], vp8: ["vp8"] } as const
 
 /** The first setting this browser takes, with the video chip when it can. */
-export const pictureSettings = async (codec: "avc" | "hevc" | "av1", width: number, height: number, fps: number, bitrate: number): Promise<VideoEncoderConfig | undefined> => {
+export const pictureSettings = async (codec: Codec, width: number, height: number, fps: number, bitrate: number): Promise<VideoEncoderConfig | undefined> => {
   for (const hardwareAcceleration of ["prefer-hardware", "no-preference"] as const) {
     for (const c of strings[codec]) {
       const config: VideoEncoderConfig = {
@@ -66,11 +67,11 @@ export const pictureSettings = async (codec: "avc" | "hevc" | "av1", width: numb
 
 /** AAC through the browser, or through a small WebAssembly encoder where the browser has none (Linux and Firefox). */
 let registered = false
-const soundEncoder = async (onPacket: (data: Uint8Array, description: Uint8Array | undefined) => void) => {
+export const soundEncoder = async (onPacket: (data: Uint8Array, description: Uint8Array | undefined) => void, bitrate = 192000) => {
   if (!registered && !await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: RATE, bitrate: 192000 })) registerAacEncoder()
   registered = true
   const source = new AudioSampleSource({
-    codec: "aac", bitrate: 192000,
+    codec: "aac", bitrate,
     onEncodedPacket: (p, meta) => { const d = meta?.decoderConfig?.description; onPacket(p.data, d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))) }
   })
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new NullTarget() })
@@ -96,11 +97,12 @@ const soundEncoder = async (onPacket: (data: Uint8Array, description: Uint8Array
 }
 
 /** How many samples late sound comes out after encoding and decoding, which differs from browser to browser. Found with a click. */
-let measured: Promise<{ skip: number; description: number[] }> | undefined
-const delay = () => measured ??= (async () => {
+const measured = new Map<number, Promise<{ skip: number; description: number[] }>>()
+export const delay = (bitrate = 192000) => { let m = measured.get(bitrate); if (!m) measured.set(bitrate, m = measure(bitrate)); return m }
+const measure = async (bitrate: number) => {
   const packets: Uint8Array[] = []
   let description: Uint8Array | undefined
-  const e = await soundEncoder((p, d) => { packets.push(p.slice()); description ??= d?.slice() })
+  const e = await soundEncoder((p, d) => { packets.push(p.slice()); description ??= d?.slice() }, bitrate)
   const click = new Float32Array(16384); click[8192] = 0.9
   await e.add(click, click); await e.flush()
   if (!description) throw fail("encoder", "The sound encoder said nothing about its settings")
@@ -115,11 +117,11 @@ const delay = () => measured ??= (async () => {
   packets.forEach((data, i) => d.decode(new EncodedAudioChunk({ type: "key", timestamp: i * 21333, data })))
   await d.flush(); d.close()
   return { skip: Math.max(0, where - 8192), description: Array.from(description) }
-})()
+}
 
-const EACH = 1024
+export const EACH = 1024
 /** How many packets an encoder needs before what it writes fits onto what another one wrote before a stop. */
-const RUN_IN = 4
+export const RUN_IN = 4
 
 const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: AbortSignal): Promise<Written> => {
   let mp4: Mp4 | undefined, encoder: VideoEncoder | undefined, sound: Awaited<ReturnType<typeof soundEncoder>> | undefined

@@ -506,7 +506,11 @@ fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Door, std.sys.Hos
     if end == "" { end = "mp4" }
     if !["mp4", "mov", "webm", "mkv", "wav", "mp3", "m4a", "flac", "png", "jpg", "webp"].to_vec().contains(end) { fail stop("exports are mp4, mov, webm, mkv, wav, mp3, m4a, flac, png, jpg or webp, not $end") }
     for t in p.tasks { if t.kind == "export" && t.done == "" { fail stop("an export is running already") } }
-    let out = p.free_name(stem_of(at), ".$end")
+    let called = text(v, "name")
+    if called == "" { called = stem_of(at) }
+    for c in bytes(called) { if c < 32 || c == '/' || c == '\\' || c == 127 { fail stop("a file's name has no line breaks and no slashes") } }
+    if called.starts_with(".") || called.starts_with("-") || called.len() > 150 { fail stop("$called isn't a name for a file") }
+    let out = p.free_name(called, ".$end")
     let me = if p.root != "" { "${p.root}/edit/scar" } else { "scar" }
     let words: Vec<str> = [me.clone(), "render", at.clone(), out.clone(), "--progress", "--json"]
     if end == "png" || end == "jpg" || end == "webp" { words = [me, "still", at, shown(std.num.max(num(v, "at") ?? 0.0, 0.0)), out.clone(), "--json"] }

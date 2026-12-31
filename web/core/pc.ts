@@ -30,6 +30,8 @@ export type PcCodec = "h264" | "h265" | "av1" | "vp9" | "prores"
 /** What an export can be. Without a size, a rate or a range it's the timeline's own. `from` and `to` are its first and last frame at that rate, `at` the second
  *  of a still, and `crf` the quality, where less is better. */
 export interface PcOrder {
+  /** What to call the file, without its ending. The timeline's name when left out. */
+  readonly name?: string
   readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "mp3" | "m4a" | "flac" | "png" | "jpg" | "webp"; readonly codec?: PcCodec; readonly profile?: "proxy" | "lt" | "standard" | "hq" | "4444"; readonly draft?: boolean
   readonly crf?: number; readonly bitrate?: number; readonly audioBitrate?: number; readonly width?: number; readonly height?: number; readonly fps?: number; readonly from?: number; readonly to?: number; readonly muted?: boolean; readonly at?: number
 }

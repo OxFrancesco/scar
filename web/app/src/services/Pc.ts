@@ -1,8 +1,9 @@
 // The services backed by `scar edit` on this computer: timelines on disk, footage read in parts over localhost, whisper.cpp, and the native engine.
 import { Effect, Layer, Queue, Stream } from "effect"
 import { type Facts, sumOf } from "../../../core/core.ts"
-import { type Job, Pc, PcError, type PcFile, type PcProject, type WordsJob } from "../../../core/pc.ts"
-import { Export, type Order } from "./Export.ts"
+import { type Job, Pc, type PcCodec, type PcOrder, PcError, type PcFile, type PcProject, type WordsJob } from "../../../core/pc.ts"
+import { type Can, Export, type Order } from "./Export.ts"
+import type { How } from "./Queue.ts"
 import { type Chosen, Footage, type Found, type MediaFile, picked, type Ref, type Wanted } from "./Footage.ts"
 import { Nobody } from "./Later.ts"
 import { type Problem, problem } from "./Problem.ts"
@@ -29,6 +30,15 @@ const PC_MODELS: ReadonlyArray<{ readonly id: ModelId; readonly whisper: string;
   { id: "better", whisper: "small.en", bytes: 488e6 },
 ]
 
+/** An order in the words of the native engine. Less is better in its scales of quality, and each codec has one of its own. */
+const CRF = { h264: { small: 24, good: 18, best: 14 }, h265: { small: 28, good: 22, best: 18 }, av1: { small: 38, good: 30, best: 22 }, vp9: { small: 36, good: 28, best: 20 } } as const
+const asked = (h: How, name: string): PcOrder => {
+  const about = { kind: h.kind as NonNullable<PcOrder["kind"]>, name: name.replace(/\.\w+$/, "") }
+  if (h.at !== undefined) return { ...about, at: h.at, width: h.width, height: h.height }
+  const range = h.from === undefined && h.to === undefined ? {} : { fps: h.fps, from: Math.round((h.from ?? 0) * h.fps), to: Math.max(0, Math.round((h.to ?? 86400) * h.fps) - 1) }
+  if (/^(wav|mp3|m4a|flac)$/.test(h.kind)) return { ...about, ...range, ...(h.kind === "wav" || h.kind === "flac" ? {} : { audioBitrate: h.soundBits }) }
+  const codec = h.codec ?? "h264"; return { ...about, ...range, codec, width: h.width, height: h.height, fps: h.fps, ...(codec === "prores" ? { profile: h.profile ?? "hq" } : h.bitrate ? { bitrate: h.bitrate } : { crf: CRF[codec][h.quality] }), ...(h.sound ? { audioBitrate: h.soundBits } : { muted: true }) }
+}
 /** What a file that's gone was, as far as the timeline tells: as long as the last moment that's used, and as large as the video. So the rest can be worked on. */
 const guessed = (text: string, src: string): Facts => {
   try {
@@ -229,6 +239,7 @@ export const PcLayers = (pc: Pc) => {
     })),
   }))
 
+  let can: Promise<ReadonlyArray<PcCodec>> | undefined
   const exporter = Layer.succeed(Export, Export.of({
     bytes: (o: Order) => (o.width * o.height * o.fps * 0.08 + 192e3) / 8 * o.seconds * 1.04,
     shares: false,
@@ -237,7 +248,7 @@ export const PcLayers = (pc: Pc) => {
       let jobId: number | undefined
       void (async () => {
         try {
-          jobId = await pc.export(o.projectId, { kind: "mp4", ...(o.draft ? { draft: true } : {}) })
+          jobId = await pc.export(o.projectId, o.how ? asked(o.how, o.name) : { kind: "mp4", ...(o.draft ? { draft: true } : {}) })
           const began = performance.now()
           while (!stop.signal.aborted) {
             const s: Job = await pc.job(jobId)
@@ -260,7 +271,8 @@ export const PcLayers = (pc: Pc) => {
       })()
       return Effect.sync(() => { stop.abort(); if (jobId !== undefined) void pc.stop(jobId).catch(() => {}) })
     }),
-    save: () => Effect.void,
+    save: () => Effect.void, forget: () => Effect.void,
+    can: () => Effect.promise(() => can ??= pc.can().catch(() => { can = undefined; return ["h264" as const] })).pipe(Effect.map((codecs): Can => ({ codecs, kinds: ["mp4", "mov", "mkv", ...(codecs.includes("vp9") || codecs.includes("av1") ? ["webm" as const] : []), "wav", "mp3", "m4a", "flac", "png", "jpg", "webp"] }))),
     share: () => Effect.succeed(false),
   }))
 

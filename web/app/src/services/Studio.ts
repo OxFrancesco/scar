@@ -1,12 +1,13 @@
 // Opens a video and keeps it: brings the files to the workers and the core, saves after every change, and tells the page what it needs to draw.
-import { Context, Effect, Fiber, Layer, PubSub, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, PubSub, Semaphore, Stream } from "effect"
 import { type Answer, Core, type Facts as FileFacts, type Happened, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { looking, seen } from "../page/looking.ts"
 import { type Json, type Spot, pieceAt } from "../page/view.ts"
 import { Smalls } from "../page/smalls.ts"
 import type { ExportProgress } from "../stage/protocol.ts"
-import { type Order, Export, type Ready } from "./Export.ts"
+import { type Can, type Order, Export, type Ready } from "./Export.ts"
+import { type How, makeQueue, type Queue } from "./Queue.ts"
 import { type Chosen, chosenMedia, chosenName, Footage, type MediaFile, type Ref } from "./Footage.ts"
 import { type Brought, type Pool, binsOf, folder as folderIn, gathered, put as putIn, renamed, usedIn } from "./Pool.ts"
 import { type Problem, explain, problem, unplayable } from "./Problem.ts"
@@ -36,7 +37,7 @@ export type Opened = { readonly open: string } | { readonly gathering: Gathering
 export const STYLES: ReadonlyArray<Json> = [{ color: "#ffffffd9", active: "#ffffff", shadow: 24 }, { color: "#ffffff", active: "#ffd84a", outline: 8, weight: 800 }, { color: "#ffffff", active: "#1d1c1a", plate: "#e8654f" }]
 const TEXTS = /\.(json|srt|vtt)$/i, base = (n: string) => n.replace(/^.*[\\/]/, ""), stem = (n: string) => base(n).replace(/\.\w+$/, "")
 
-interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project; readonly release: () => void; asks: ReadonlyArray<Ref>; /** Files that aren't here, also those that nothing in the video needs. */ readonly gone: Set<string>; /** Files that are listened to already, and those whose smaller copy was asked for. */ readonly heard: Set<string>; readonly lit: Set<string>; /** Aborted once it's closed. */ readonly over: AbortController }
+interface Open { readonly desk: Desk; readonly smalls: Smalls; project: Project; readonly release: () => void; asks: ReadonlyArray<Ref>; /** Files that aren't here, also those that nothing in the video needs. */ readonly gone: Set<string>; /** Files that are listened to already, and those whose smaller copy was asked for. */ readonly queue: ReturnType<typeof makeQueue>; readonly heard: Set<string>; readonly lit: Set<string>; /** Aborted once it's closed. */ readonly over: AbortController }
 interface Shape {
   readonly facts: Stream.Stream<Facts>
   readonly now: () => { readonly desk: Desk; readonly smalls: Smalls } | undefined
@@ -55,6 +56,9 @@ interface Shape {
   readonly rename: (name: string) => Effect.Effect<void>
   /** The media pool of the open video. `say` hears what went wrong. */
   readonly pool: (say: (p: Problem) => void) => Pool
+  /** The exports of the open video that wait, run or are done. */
+  readonly queue: () => Queue | undefined
+  readonly can: (width: number, height: number, fps: number) => Promise<Can>
   readonly order: (height: number, draft?: boolean) => Order | undefined
   readonly export: (height: number, on: (p: ExportProgress) => void, draft?: boolean) => Effect.Effect<Ready, Problem>
 }
@@ -180,12 +184,12 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>, initialSave = true) {
       yield* closeNow
-      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), heard: new Set(), lit: new Set(), release: () => {} }
+      const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), queue: makeQueue(rendering, (r) => void Effect.runPromise(exporter.save(r)), (r) => void Effect.runPromise(exporter.forget(r))), heard: new Set(), lit: new Set(), release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) }
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
       const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       let watcher: Fiber.Fiber<void, never> | undefined
-      seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close() } }
+      seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close(); o.queue.close() } }
       const mine = open; tend(mine)
       if (projects.watch) watcher = yield* Effect.forkDetach(projects.watch(project.id).pipe(Stream.runForEach((next) => applyExternal(mine, next)), Effect.ignore))
       const give = giver(project.id, core, facts, project.texts); desk.letters = () => fonts(core, give); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
@@ -383,13 +387,19 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const o = open, a = o?.desk.core.answer; if (!o || !a) return undefined; const h = Math.min(height, a.height), text = o.desk.core.text(); let n = 5381; for (let i = 0; i < text.length; i++) n = (n * 33 ^ text.charCodeAt(i)) >>> 0
       return { projectId: o.project.id, name: `${o.project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "video"}.mp4`, height: h, width: Math.round(a.width * h / a.height), fps: a.fps, seconds: a.seconds, print: `${n} ${text.length} ${h} ${Object.values(o.project.files).map((u) => u.ref.sum).join(" ")}`, ...(draft ? { draft } : {}) }
     }
+    /** One of the queue: the timeline as it is now goes to whoever renders here. Only one runs at a time, also when the Export button asks. */
+    const turns = yield* Semaphore.make(1)
+    const rendering = (name: string, how: How, on: (part: number) => void, signal: AbortSignal) => Effect.runPromise(turns.withPermits(1)(Effect.gen(function* () {
+      const o = order(Infinity); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find")
+      yield* save; const seconds = Math.max(0, Math.min(o.seconds, how.to ?? o.seconds) - (how.from ?? 0)); return yield* exporter.run({ ...o, name: `${name}.${how.kind}`, height: how.height, width: how.width, fps: how.fps, seconds, print: `${o.print} ${JSON.stringify(how)}`, how }, (p) => on(p.part))
+    })).pipe(Effect.scoped), { signal })
     looking(stage.pictures); yield* Effect.addFinalizer(() => closeNow)
     return Studio.of({
       facts: Stream.fromPubSub(news), now: () => open && { desk: open.desk, smalls: open.smalls }, start, add, open: openIt, order,
       gather: Effect.fn("Studio.gather")(function* (files) { if (!waiting) return yield* start(files); waiting.files.push(...files); return yield* tryGather }),
       close: Effect.gen(function* () { yield* closeNow; unlock?.(); unlock = undefined }),
       found: Effect.fn("Studio.found")(function* (files) { const o = open; if (o) yield* finding(o, files) }),
-      allow: Effect.gen(function* () { const o = open; if (!o) return; yield* footage.allow(o.asks); yield* allowed(o) }), pool,
+      allow: Effect.gen(function* () { const o = open; if (!o) return; yield* footage.allow(o.asks); yield* allowed(o) }), pool, queue: () => open?.queue, can: (w, h, fps) => Effect.runPromise(exporter.can(w, h, fps)),
       write: (model) => Stream.unwrap(Effect.gen(function* () {
         const o = open, talk = o && talkOf(o), file = talk && here.get(talk); if (!o || !talk || !file) return Stream.fail(problem("There's nothing to listen to", "Open a video with sound first."))
         // The small pictures wait, so that the speech model has the memory and the processor.
@@ -397,7 +407,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         return words.make({ file, ref: o.project.files[talk]!.ref }, model).pipe(Stream.tap((h) => "loading" in h ? Effect.void : Effect.sync(() => take(o, talk, h.json, h.said, h.src))), Stream.ensuring(Effect.sync(() => { stage.pictures.tell("rest", { on: false }); if (open === o) tell() })))
       })),
       rename: (name) => Effect.sync(() => { if (open && name.trim()) { open.project = { ...open.project, name: name.trim() }; tell(); later(true) } }),
-      export: Effect.fn("Studio.export")(function* (height, on, draft) { const o = order(height, draft); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find"); open.desk.halt(); yield* save; return yield* exporter.run(o, on) }),
+      export: Effect.fn("Studio.export")(function* (height, on, draft) { const o = order(height, draft); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); if (open.desk.missing.size) return yield* problem(`${[...open.desk.missing].join(", ")} isn't here`, "The export needs the original. Find it first, then export.", "find"); open.desk.halt(); yield* save; return yield* turns.withPermits(1)(exporter.run(o, on)) }),
     })
   }))
 }

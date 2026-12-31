@@ -3,7 +3,8 @@
 import type { Desk } from "../page/desk.ts"
 import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, StageCalls } from "../stage/protocol.ts"
-import type { Order } from "../services/Export.ts"
+import type { Can, Order } from "../services/Export.ts"
+import type { Queue } from "../services/Queue.ts"
 import type { Pool } from "../services/Pool.ts"
 import type { Smalls } from "../page/smalls.ts"
 
@@ -23,6 +24,9 @@ export interface Room {
   /** Every file of the project, also what the video doesn't show, and small pictures of them. */
   readonly pool: Pool
   readonly smalls: Smalls
+  /** Exports, one after the other, and what can be exported here at a size. */
+  readonly queue: Queue
+  readonly can: (width: number, height: number, fps: number) => Promise<Can>
   /** Goes to another page. */
   readonly go: (page: PageId) => void
   /** Says that something went wrong, in plain words. */

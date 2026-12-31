@@ -1,6 +1,7 @@
 // What the page and its two workers say to each other. Every question has a number and gets one answer, or an error in words.
 import type { Facts, Play } from "../../../core/core.ts"
 import type { Footage } from "../../../media/src/bytes.ts"
+import type { Made } from "../../../media/src/deliver.ts"
 import type { Part } from "../../../words/src/make.ts"
 import type { ModelId } from "../../../words/src/models.ts"
 
@@ -9,7 +10,15 @@ export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full
 /** What's in a file somebody chose, and whether this browser can show it. */
 export interface Known { readonly facts: Facts; readonly playable: boolean; readonly codec: string }
 export interface Side { readonly file: string; readonly t: number }
-export interface ExportOptions { readonly name: string; readonly height: number; readonly print: string }
+export type Codec = "avc" | "hevc" | "av1" | "vp9" | "vp8"
+/** The finished video. Without the rest it's an MP4 in H.264 at the timeline's own rate, all of it. `from` and `to` are frames at the rate `fps`, the last one
+ *  not included, and `bitrate` is bits a second. For a picture `kind` says its form, and `from` which frame. */
+export interface ExportOptions {
+  readonly name: string; readonly height: number; readonly print: string; readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "m4a" | "ogg" | "flac" | "png" | "jpg" | "webp"; readonly codec?: Codec; readonly fps?: number; readonly from?: number; readonly to?: number
+  readonly bitrate?: number; readonly muted?: boolean; readonly soundBits?: number; /** How many work at once. As many as this device is good for when left out. */ readonly lanes?: number
+}
+/** What a helper needs to draw a film by itself. */
+export interface Helping { readonly text: string; readonly height: number; readonly fps?: number | undefined; readonly base: number; readonly config: VideoEncoderConfig; readonly first: number; readonly count: number }
 export interface ExportProgress { readonly part: number; readonly bytes: number; readonly speed: number }
 export interface Exported { readonly name: string; readonly bytes: number; readonly seconds: number; /** Pictures taken over as they were filmed, of how many. */ readonly copied: number; readonly frames: number }
 
@@ -36,6 +45,10 @@ export interface StageCalls {
   play: { args: { from: number }; done: void }
   stop: { args: null; done: { shown: number; late: number } }
   export: { args: ExportOptions; done: Exported; say: ExportProgress }
+  /** Encodes a stretch of a film for the worker that writes it. */
+  make: { args: Helping; done: void; say: Made }
+  /** What this browser can encode at a size, and which sound it can write. */
+  can: { args: { width: number; height: number; fps: number }; done: { readonly codecs: ReadonlyArray<Codec>; readonly sounds: ReadonlyArray<"wav" | "m4a" | "ogg" | "flac"> } }
   /** An export that was stopped and can go on. */
   unfinished: { args: { name: string; print: string }; done: boolean }
 }
