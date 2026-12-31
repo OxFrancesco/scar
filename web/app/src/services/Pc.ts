@@ -7,7 +7,7 @@ import type { How } from "./Queue.ts"
 import { type Chosen, Footage, type Found, type MediaFile, picked, type Ref, type Wanted } from "./Footage.ts"
 import { Nobody } from "./Later.ts"
 import { type Problem, problem } from "./Problem.ts"
-import { type Project, Projects, type Used } from "./Projects.ts"
+import { type Project, Projects, type Used, type Version } from "./Projects.ts"
 import { type Heard, type Model, type ModelId, Words } from "./Words.ts"
 
 const stem = (n: string) => n.replace(/^.*[\\/]/, "").replace(/\.\w+$/, "")
@@ -104,6 +104,10 @@ export const PcLayers = (pc: Pc) => {
     past: (id) => tryPc(() => pc.past(id), "Couldn't read undo history").pipe(Effect.orElseSucceed(() => [])),
     keepPast: (id, delta, all) => tryPc(() => pc.keepPast(id, all ?? delta), "Couldn't save undo history").pipe(Effect.asVoid, Effect.ignore),
     remove: () => Effect.fail(problem("Delete the file in your folder", "Scar doesn't remove timeline files from your computer.")),
+    rename: (id, name) => tryPc(async () => { const to = `${name.replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.\s]+|\s+$/g, "").slice(0, 150) || "video"}.json`; if (to === id) return id; const mark = await pc.rename(id, to); marks.delete(id); marks.set(to, mark); return to }, `${stem(id)} can't be renamed`),
+    duplicate: (id, name) => tryPc(async () => { const { text } = await pc.open(id), { projects: all } = await pc.projects(), taken = new Set(all.map((p) => p.name.toLowerCase())), base = name.replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^\.+/, "") || "video"; let to = `${base}.json`; for (let i = 2; taken.has(to.toLowerCase()); i++) to = `${base} ${i}.json`; const r = await pc.save(to, text, "new"); if ("conflict" in r) throw new Error(`${to} is there already`); return to }, `${stem(id)} can't be duplicated`),
+    versions: (id) => tryPc(() => pc.versions<Version>(id), "Couldn't read the versions").pipe(Effect.orElseSucceed(() => [])),
+    keepVersions: (id, all) => tryPc(() => pc.keepVersions(id, all), "The version wasn't kept").pipe(Effect.asVoid),
     newId: (name) => tryPc(async () => {
       const { projects: all } = await pc.projects()
       const taken = new Set(all.map((p) => p.name.toLowerCase()))
@@ -185,6 +189,7 @@ export const PcLayers = (pc: Pc) => {
       const bytes = await pc.bytes(hit.id)
       return { kind: "file", bytes }
     }, `Couldn't read ${name}`),
+    keep: (file, name, ref, on) => tryPc(async () => { remember(await pc.keep(name, file, ref, on)) }, `${name} can't be put into the project's folder`),
     light: (ref, signal) => Effect.promise(async () => {
       const f = ref.sum ? bySum.get(ref.sum) : undefined; if (!f) return undefined
       // Without one the video itself is shown, as before.

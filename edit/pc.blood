@@ -370,7 +370,8 @@ fn Pc.keep(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, st
     std.sys.Fs.rename(part, out) catch { _ => fail stop("$name can't be put into ${p.dir}") }
     if p.allow(out, named_from(p.dir, out)) is .Some(i) { give_json(a, p.told(i, true)) } else { fail stop("$name is gone") }
 }
-const MEDIA: [str; 21] = ["mp4", "mov", "mkv", "webm", "m4v", "png", "jpg", "jpeg", "webp", "avif", "gif", "svg", "mp3", "wav", "m4a", "flac", "ogg", "aac", "json", "srt", "vtt"]
+/// What a page may put into the folder: footage, and the small files that a timeline names.
+const MEDIA: [str; 24] = ["mp4", "mov", "mkv", "webm", "m4v", "png", "jpg", "jpeg", "webp", "avif", "gif", "svg", "mp3", "wav", "m4a", "flac", "ogg", "aac", "json", "srt", "vtt", "cube", "ttf", "otf"]
 
 /// Finds a file for the page. By the name that a timeline uses, or `fc-match …` for a font, as the core asks for them. Or by its content, for one that
 /// somebody chose in the browser, which tells no paths: then it has to lie in the project's folder or in one where videos usually are.
@@ -435,7 +436,7 @@ fn footage_in(at: str, deep: u64, mut left: u64, mut o: Vec<str>) needs { std.sy
         left -= 1
         if e.name.starts_with(".") { continue }
         let end = lower(e.name).split(".")
-        if e.kind is .File { if MEDIA.to_vec().contains(end[end.len() - 1]) && !["json", "srt", "vtt"].to_vec().contains(end[end.len() - 1]) { o.push("$at/${e.name}") } } else if e.kind is .Dir { if deep > 0 { footage_in("$at/${e.name}", deep - 1, mut left, mut o) } }
+        if e.kind is .File { if MEDIA.to_vec().contains(end[end.len() - 1]) && !["json", "srt", "vtt", "cube", "ttf", "otf"].to_vec().contains(end[end.len() - 1]) { o.push("$at/${e.name}") } } else if e.kind is .Dir { if deep > 0 { footage_in("$at/${e.name}", deep - 1, mut left, mut o) } }
     }
 }
 fn program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if d != "" && (std.sys.Fs.exists("$d/$name") catch { _ => false }) { return true } }; false }

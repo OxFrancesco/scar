@@ -96,3 +96,10 @@ export const renamed = (doc: Parameters<typeof usedIn>[0], from: string, to: str
   for (const k of ["words", "files"] as const) { const was = (doc as { readonly words?: Record<string, unknown>; readonly files?: Record<string, unknown> })[k]; if (was && from in was) steps.push(step.set(k, keys(was))) }
   steps.push(step.set("bins", binsOf(doc).map((b) => b.files ? { ...b, files: keys(b.files) } : b))); return steps
 }
+/** The timeline with other names for its files, all at once. Names of small files, such as transcripts, count too. */
+export const relabelled = (text: string, names: ReadonlyMap<string, string>): string => {
+  const to = (n: unknown) => typeof n === "string" ? names.get(n) ?? n : n, doc = JSON.parse(text) as Record<string, unknown>, keys = (r: unknown, f: (v: unknown) => unknown = (v) => v) => Object.fromEntries(Object.entries(r as object).map(([k, v]) => [to(k), f(v)]))
+  const item = (x: Json): Json => { const y = { ...x }; for (const k of ["src", "sound", "of", "font"]) if (k in y) y[k] = to(y[k]); if ("look" in y) y.look = look(y.look); return y }, look = (l: unknown) => typeof l === "string" ? to(l) : { ...l as Json, ...((l as Json).name ? { name: to((l as Json).name) } : {}) }
+  for (const k of ["clips", "layers", "audio"]) if (doc[k]) doc[k] = (doc[k] as Json[]).map(item); if (doc.look) doc.look = look(doc.look); if (doc.words) doc.words = keys(doc.words, to); if (doc.files) doc.files = keys(doc.files); if (doc.bins) doc.bins = (doc.bins as Bin[]).map((b) => b.files ? { ...b, files: keys(b.files) } : b)
+  if (doc.fonts) doc.fonts = Object.fromEntries(Object.entries(doc.fonts as object).map(([k, v]) => [k, typeof v === "string" ? to(v) : Object.fromEntries(Object.entries(v as object).map(([w, f]) => [w, to(f)]))])); return JSON.stringify(doc)
+}

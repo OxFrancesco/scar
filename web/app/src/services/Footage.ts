@@ -32,6 +32,8 @@ interface Shape {
   readonly remove: (ref: Ref) => Effect.Effect<void, Problem>
   /** How the computer names this file in a timeline, when served by `scar edit`. */
   readonly srcOf?: (ref: Ref) => string | undefined
+  /** Puts a file that came inside of a project where the computer keeps this one's footage. */
+  readonly keep?: (file: Blob, name: string, ref: Ref, on?: (bytes: number) => void) => Effect.Effect<void, Problem>
   /** What the computer says is in it, for a video that this browser can't open. */
   readonly factsOf?: (ref: Ref) => Facts | undefined
   /** Fetches a small file or font the core asked for, when served by `scar edit`. */
@@ -48,7 +50,7 @@ interface Shape {
 export class Footage extends Context.Service<Footage, Shape>()("scar/Footage") {}
 
 const TYPES: Record<Kind, Record<string, string[]>> = {
-  video: { "video/*": [".mp4", ".mov", ".m4v", ".mkv", ".webm"], "image/*": [".png", ".jpg", ".jpeg", ".webp"], "application/json": [".json"], "text/plain": [".srt", ".vtt"], "audio/*": [".mp3", ".m4a", ".wav"] },
+  video: { "video/*": [".mp4", ".mov", ".m4v", ".mkv", ".webm"], "image/*": [".png", ".jpg", ".jpeg", ".webp"], "application/json": [".json"], "text/plain": [".srt", ".vtt"], "audio/*": [".mp3", ".m4a", ".wav"], "application/octet-stream": [".scar"] },
   music: { "audio/*": [".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"] }, picture: { "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"] }, transcript: { "application/json": [".json"], "text/plain": [".srt", ".vtt"] }, any: {}, folder: {},
 }
 const MEDIA = /\.(mp4|mov|m4v|mkv|webm|png|jpe?g|webp|avif|gif|mp3|m4a|wav|aac|ogg|flac)$/i
