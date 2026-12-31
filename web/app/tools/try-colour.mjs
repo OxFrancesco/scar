@@ -20,8 +20,10 @@ const begin = async (part, doc = FILM, scheme = "dark") => {
   const clock = async () => { const [m, x] = (await t.locator(".clock b").innerText()).split(":"); return +m * 60 + +x }
   /** The page's picture beside the command's, both made small: how far they're apart on average, of 255, and at the worst spot. */
   const same = async (what, at, most = 2.2) => {
-    await wait(700); const film_ = t.locator(".picture canvas.film"), hide = await t.addStyleTag({ content: ".picture .over, .picture .chosen { visibility: hidden !important }" }); await wait(150); await film_.screenshot({ path: `${shots}/_${part}-page.png` }); await hide.evaluate((e) => e.remove())
-    execFileSync(`${root}/edit/scar`, ["still", film, String(at), `${shots}/_${part}-still.png`]); const a = raw(`${shots}/_${part}-page.png`, ""), b = raw(`${shots}/_${part}-still.png`, ""); let sum = 0, worst = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > worst) worst = d }
+    // On a busy computer the picture can be late. It has eight seconds to become the right one, and how long it took is said when that was long.
+    await wait(700); execFileSync(`${root}/edit/scar`, ["still", film, String(at), `${shots}/_${part}-still.png`]); const b = raw(`${shots}/_${part}-still.png`, ""), film_ = t.locator(".picture canvas.film"), hide = await t.addStyleTag({ content: ".picture .over, .picture .chosen { visibility: hidden !important }" }), from = Date.now(); let a, sum, worst
+    for (;;) { await wait(150); await film_.screenshot({ path: `${shots}/_${part}-page.png` }); a = raw(`${shots}/_${part}-page.png`, ""); sum = worst = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > worst) worst = d } if (sum / a.length < most || Date.now() - from > 8000) break }
+    await hide.evaluate((e) => e.remove()); if (Date.now() - from > 2500) what += ` (after ${((Date.now() - from) / 1000).toFixed(1)} s)`
     ok(what, sum / a.length < most, `${(sum / a.length).toFixed(2)} of 255 apart on average, ${worst} at most`)
   }
   const shot = (name) => t.screenshot({ path: `${shots}/${part}-${name}.png` }), press = (k) => t.keyboard.press(k), tab = (name) => t.locator(".tabs button", { hasText: name }).click(), button = (name) => t.getByRole("button", { name, exact: false }).first()
