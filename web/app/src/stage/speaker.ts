@@ -78,3 +78,14 @@ class Speaker extends AudioWorkletProcessor {
   }
 }
 registerProcessor("speaker", Speaker)
+
+/** Takes down what a microphone hears, on the same clock. */
+class Listener extends AudioWorkletProcessor {
+  private x = new Float32Array(2048); private n = 0; private at = 0
+  process(ins: Float32Array[][]) {
+    const all = ins[0]; if (!all?.length) return true
+    for (let i = 0; i < all[0]!.length; i++) { if (!this.n) this.at = currentFrame + i; let v = 0; for (const c of all) v += c[i]!; this.x[this.n++] = v / all.length; if (this.n === this.x.length) { this.port.postMessage({ x: this.x, at: this.at / sampleRate }, [this.x.buffer]); this.x = new Float32Array(2048); this.n = 0 } }
+    return true
+  }
+}
+registerProcessor("listener", Listener as never)

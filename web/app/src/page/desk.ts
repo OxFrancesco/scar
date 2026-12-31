@@ -8,7 +8,7 @@ import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from
 import { Player } from "./player.ts"
 import { type Clip, type Json, type Layer, type Piece, type View, fileTime, pieceAt, spoken, stretchesOf, timeOf, viewOf } from "./view.ts"
 
-export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music" }
+export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music"; /** Its address, when it isn't the first piece of music. */ readonly id?: string }
   /** Rows of the text, first and last. `cut` are struck ones, side by side. */
   | { readonly kind: "words" | "cut"; readonly a: string; readonly b: string } | null
 export type News = "edit" | "live" | "sel" | "files" | "open" | "time"
@@ -27,6 +27,8 @@ export class Desk {
   /** How loud each file is, every 10 ms. */
   readonly levels = new Map<string, Float32Array>()
   readonly facts = new Map<string, FileFacts>()
+  /** What a page's own timeline shows, in seconds, while there is one. */
+  shows: (() => readonly [number, number]) | undefined
   /** Files the timeline names that aren't here. */
   readonly missing = new Set<string>()
   /** What went wrong with the last change, in the core's words. */
@@ -107,6 +109,8 @@ export class Desk {
   select(sel: Sel) { this.sel = sel; this.tell("sel") }
   clip(id: string): Clip | undefined { return this.view.clips.find((c) => c.id === id) }
   layer(id: string): Layer | undefined { return this.view.layers.find((l) => l.id === id) }
+  /** Whether there is this piece of audio, or any music without a name. */
+  private sounds(id?: string) { return id === undefined ? !!this.view.music : (this.view.doc.audio ?? []).some((a, i) => a.id === id || `audio[${i}]` === id) }
   get chosen(): Clip | undefined { const s = this.sel; return s?.kind === "clip" ? this.clip(s.id) : undefined }
   /** The rows of the text that are chosen. Those of a clip when a clip is. */
   range(): readonly [number, number] | null {
@@ -116,7 +120,7 @@ export class Desk {
     let a = -1, b = -1; for (let i = 0; i < v.words.length; i++) { const w = v.words[i]!; if (w.clip === c.index && w.at) { if (a < 0) a = i; b = i } }
     return a < 0 ? null : [a, b]
   }
-  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.view.music || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
+  private check() { const s = this.sel; if (s?.kind === "clip" && !this.clip(s.id) || s?.kind === "layer" && !this.layer(s.id) || s?.kind === "music" && !this.sounds(s.id) || (s?.kind === "words" || s?.kind === "cut") && !this.range()) this.sel = null }
   /** The words of each recording as they were said. They only change with a transcript, not with an edit. */
   spoken(src: string) { return (this.said ??= spoken(this.view)).get(src) }
 

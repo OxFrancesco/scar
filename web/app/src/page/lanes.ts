@@ -24,7 +24,7 @@ export class Bench {
   /** Puts one part into its place on the page, and gives back how to take it out. */
   attach(part: Part, node: HTMLElement): () => void {
     const { desk: d, size, speech } = this, folds = size === "phone" && speech, wide = size === "wide"
-    if (part === "all") return overview(d, node, () => this.line?.range() ?? [0, 0])
+    if (part === "all") return overview(d, node, () => d.shows?.() ?? this.line?.range() ?? [0, 0])
     if (part === "roller") return roller(d, node)
     if (part === "track") {
       const lanes = folds ? SHUT : (speech ? (l: Lanes) => l : mute)(wide ? DESK : size === "fold" && speech ? FOLD : HAND), t = this.line = new Timeline(d, this.smalls, { pps: wide ? 104 : 96, min: wide ? 2 : 3, max: wide ? 420 : 320, lifted: wide ? 40 : 26, font: wide ? 13.5 : 14, lanes }, node)

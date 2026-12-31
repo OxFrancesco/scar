@@ -43,7 +43,16 @@ export class Player {
   pitches(out: Float32Array<ArrayBuffer>) { if (!this.spectrum || !this.on) return false; this.spectrum.getFloatFrequencyData(out); return true }
   /** Measures the loudness from here on. */
   fresh() { this.tell({ fresh: true }) }
+  /** Listens to a microphone on the clock that plays, and gives back how to stop. `hear` gets its samples with the context's second of the first. */
+  async listen(stream: MediaStream, hear: (x: Float32Array, time: number) => void) {
+    await this.ready(); const c = this.context!, from = c.createMediaStreamSource(stream), n = new AudioWorkletNode(c, "listener", { numberOfInputs: 1, numberOfOutputs: 0 })
+    n.port.onmessage = ({ data }: MessageEvent<{ x: Float32Array; at: number }>) => hear(data.x, data.at); from.connect(n)
+    return () => { from.disconnect(); n.port.onmessage = null }
+  }
+  /** How much later than the clock says it's heard. */
+  get late() { const c = this.context; return c ? c.outputLatency || c.baseLatency || 0 : 0 }
   get sound() { return this.context }
+  get begun() { return this.start > 0 }
 
   /** The moment that's heard now. What's been handed over takes a while to the speaker. */
   now() {
