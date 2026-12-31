@@ -9,7 +9,7 @@ How it stands on the others, so that nothing is built twice:
 - **On the page itself** runs one `Core` (core-small.wasm). It owns the open timeline: every change, words, places, undo. After each change the page hands `core.text()` to the worker.
 - **In one worker** (`web/app/src/stage/`) run a second `Core`, `Draw`, and the `Source`s of web/media. It turns `core.frame(n)` into pictures: exact ones when the playhead stands, previews while a finger moves, and playback on the clock of the sound. The app writes this loop, on `Source.picture`, `Source.play`, `Previews` and `Draw.draw`. Media: please don't build a second one. If you find a faster way to feed `Draw`, change it there or say so here.
 - **In a second worker** the sound is read from `core.sounds()` and `Source.sound`, every track by itself, half a second at a time. `Mixdown` (`stage/sounds.ts`) also makes the finished mix, for exports and for measuring.
-- **Where sound is played**, an audio worklet (`stage/speaker.ts`) runs the mixing desk over those tracks, set by `core.desk()`. So a fader that's pulled is heard within 21 ms, and nothing clicks.
+- **Where sound is played**, an audio worklet (`stage/speaker.ts`) runs the mixing desk over those tracks, set by `core.desk()`. So a fader that's pulled is heard within 21 ms, and nothing clicks. J, L and slow playing go the same way: `Player.play(from, until, plays, speed)` asks for the same tracks, squeezes them or turns them round, and the pictures come one by one from `show`.
 - **The desk is one program**, `scar/mixer.blood` with `scar/voice.blood`. `scar render` has it built in, and `build.sh` makes `mixer.wasm` of it for the page (`web/core/mixer.ts`). `web/app/tools/try-sound.mjs` compares both, sample by sample, and works the Sound page by hand. `edit/prove/desk.py` measures every part of a strip, and `edit/prove/desk_cache.py` shows that the render cache notices each setting.
 
 ### Local and cloud
@@ -31,7 +31,7 @@ Until the timeline has a place for it, `src` stays the name (`talk.mp4`), and th
 
 ### Putting files on tracks
 
-`desk.cutter` is the cutting room: tools, what's picked, In and Out, the tracks, and everything that's done with them. `place` puts a file, or several in a row, where Resolve would. One call is one undo.
+`desk.cutter` is the cutting room: tools, what's picked, In and Out, the tracks, and everything that's done with them. `place` puts a file, or several in a row, where Resolve would. One call is one undo. Which track a layer or a sound lies on comes from `core.desk()`, for the timeline as for the mixer.
 
 ```ts
 desk.cutter.place({ src: "talk.mp4", in: 3.2, out: 7 }, "insert")                      // at In, or at the playhead

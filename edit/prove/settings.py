@@ -18,7 +18,7 @@ def sums(name, f, *more):
 def put(which, i, **k): return lambda f: f[which][i].update(k)
 def freeze(f): c = f["clips"][1]; del c["out"]; c.update(freeze=True, duration=2)
 WHAT = [("a clip off", put("clips", 1, off=True), "va"), ("a layer off", put("layers", 0, off=True), "v"), ("a title off", put("layers", 1, off=True), "v"), ("a sound off", put("audio", 0, off=True), "a"), ("a frozen clip", freeze, "va"), ("a frozen layer", put("layers", 0, freeze=True), "v"),
-        ("a sound at another speed", put("audio", 0, speed=1.5), "a"), ("V2 hidden", lambda f: f.update(tracks=[{"id": "V2", "hide": True}]), "v"), ("V1 hidden", lambda f: f.update(tracks=[{"id": "V1", "hide": True}]), "v"), ("a gap", lambda f: f["clips"].__setitem__(1, {"duration": 2}), "va"),
+        ("a sound at another speed", put("audio", 0, speed=1.5), "a"), ("V2 hidden", lambda f: f.update(tracks=[{"id": "V2", "hide": True}]), "v"), ("V2 hidden, with a layer that only finds itself there", lambda f: ([l.pop("track") for l in f["layers"]], f.update(tracks=[{"id": "V2", "hide": True}])), "v"), ("a sound off that's alone on its track, with a fader", lambda f: (f["audio"][0].update(off=True), f.update(tracks=[{"id": "A1", "volume": "3dB"}])), "a"), ("V1 hidden", lambda f: f.update(tracks=[{"id": "V1", "hide": True}]), "v"), ("a gap", lambda f: f["clips"].__setitem__(1, {"duration": 2}), "va"),
         ("a link, a lock and markers", lambda f: (f["clips"][0].update(link="x"), f["audio"][0].update(link="x"), f.update(tracks=[{"id": "V2", "lock": True, "name": "B"}], markers=[{"t": 1, "color": "red", "note": "n"}])), "")]
 first = sums("base", film(lambda f: None))
 def one(q):
