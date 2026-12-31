@@ -1,0 +1,87 @@
+namespace mixer
+
+// The mixing desk for a page: `scar/mixer.blood` and `scar/voice.blood` as a small program of their own, for the thread that plays sound and for the workers.
+// Handles are numbers, sound has both sides in turn, and nothing here waits or asks for anything.
+
+/// A desk with these numbers. `listens` 1 measures loudness too.
+@export("mixer_new")
+pub fn mixer_new(desk: [f64], rate: f64, listens: u32) -> u64 { std.hot.box_new<scar.Board>(scar.Board.new(desk, rate, listens != 0)) }
+@export("mixer_end")
+pub fn mixer_end(h: u64) { let b = std.hot.box_take<scar.Board>(h); let _ = b.many() }
+@export("mixer_set")
+pub fn mixer_set(h: u64, desk: [f64], at_once: u32) { let b = std.hot.box_take<scar.Board>(h); b.set(desk, at_once != 0); std.hot.box_put<scar.Board>(h, move b) }
+/// Runs every track through its strip and their sum through the main one. `x` has the tracks one after another, and `out` gets the sum.
+@export("mixer_run")
+pub fn mixer_run(h: u64, mut x: [f32], mut out: [f32]) {
+    let b = std.hot.box_take<scar.Board>(h)
+    for i in 0..out.len { out[i] = 0.0 }
+    for k in 0..b.many() {
+        b.strip(k, mut x[k * out.len..(k + 1) * out.len])
+        for i in 0..out.len { out[i] = out[i] + x[k * out.len + i] }
+    }
+    b.finish(mut out)
+    std.hot.box_put<scar.Board>(h, move b)
+}
+/// Copies from now on what strip `i` gives. `mixer_heard` hands over what came since the last time.
+@export("mixer_tap")
+pub fn mixer_tap(h: u64, i: u32) { let b = std.hot.box_take<scar.Board>(h); b.listen_to(i.to_u64()); std.hot.box_put<scar.Board>(h, move b) }
+@export("mixer_heard")
+pub fn mixer_heard(h: u64, mut out: [f32]) -> u32 {
+    let b = std.hot.box_take<scar.Board>(h)
+    let x = b.heard()
+    let n = std.num.min(x.len(), out.len)
+    for i in 0..n { out[i] = x[i] }
+    std.hot.box_put<scar.Board>(h, move b)
+    n.to_u32()
+}
+/// Six numbers for each strip, and after those of the main one its loudness: over 400 ms, over 3 s, of everything, the range, the true peak in dB, and the most.
+@export("mixer_looks")
+pub fn mixer_looks(h: u64, mut out: [f64]) {
+    let b = std.hot.box_take<scar.Board>(h)
+    let x = b.looks()
+    for v in loud_numbers(b.loud) { x.push(v) }
+    for i in 0..std.num.min(out.len, x.len()) { out[i] = x[i] }
+    std.hot.box_put<scar.Board>(h, move b)
+}
+fn loud_numbers(l: scar.Loud) -> [f64; 6] { [l.now, l.short, l.whole(), l.range(), if l.peak <= 0.000001 { -120.0 } else { 20.0 * std.f64.log10(l.peak) }, l.most] }
+/// Forgets the loudness so far.
+@export("mixer_fresh")
+pub fn mixer_fresh(h: u64) { let b = std.hot.box_take<scar.Board>(h); b.afresh(); std.hot.box_put<scar.Board>(h, move b) }
+@export("mixer_run_in")
+pub fn mixer_run_in(desk: [f64], rate: f64) -> u32 { scar.run_in(desk, rate).to_u32() }
+@export("mixer_flat")
+pub fn mixer_flat(desk: [f64]) -> u32 { if scar.is_flat(desk) { 1 } else { 0 } }
+/// The curve of the equaliser with these 31 numbers, in dB at each of `at`.
+@export("mixer_curve")
+pub fn mixer_curve(eq: [f64], at: [f64], rate: f64, mut out: [f64]) { scar.curve_of(eq, at, rate, mut out) }
+
+/// Only the loudness meter, for one sound by itself.
+@export("loud_new")
+pub fn loud_new(rate: f64) -> u64 { std.hot.box_new<scar.Loud>(scar.Loud.new(rate)) }
+@export("loud_add")
+pub fn loud_add(h: u64, x: [f32]) { let l = std.hot.box_take<scar.Loud>(h); let w: Vec<f64> = []; for v in x { w.push(v.to_f64()) }; l.add(w.view_of()); std.hot.box_put<scar.Loud>(h, move l) }
+/// Its numbers, as in `mixer_looks`. It's gone afterwards.
+@export("loud_end")
+pub fn loud_end(h: u64, mut out: [f64]) { let l = std.hot.box_take<scar.Loud>(h); let n = loud_numbers(l); for i in 0..std.num.min(out.len, n.len) { out[i] = n[i] } }
+
+/// Takes noise out of one stretch, as `scar.clean` says.
+@export("voice_clean")
+pub fn voice_clean(x: [f32], from: u32, to: u32, amount: f64, mut out: [f32]) { scar.clean(x, from.to_u64(), to.to_u64(), amount, mut out) }
+@export("voice_clean_size")
+pub fn voice_clean_size() -> u32 { scar.CLEAN.to_u32() }
+@export("voice_clean_room")
+pub fn voice_clean_room() -> u32 { scar.CLEAN_ROOM.to_u32() }
+
+/// Another pitch, beginning with sample `at`.
+@export("pitch_new")
+pub fn pitch_new(tone: f64, at: f64) -> u64 { std.hot.box_new<scar.Pitch>(scar.Pitch.new(tone, at.to_u64())) }
+@export("pitch_next")
+pub fn pitch_next(h: u64) -> f64 { let p = std.hot.box_take<scar.Pitch>(h); let n = p.next().to_f64(); std.hot.box_put<scar.Pitch>(h, move p); n }
+@export("pitch_wants")
+pub fn pitch_wants(h: u64, count: u32) -> u32 { let p = std.hot.box_take<scar.Pitch>(h); let n = p.wants(count.to_u64()).to_u32(); std.hot.box_put<scar.Pitch>(h, move p); n }
+@export("pitch_give")
+pub fn pitch_give(h: u64, x: [f32]) { let p = std.hot.box_take<scar.Pitch>(h); p.give(x); std.hot.box_put<scar.Pitch>(h, move p) }
+@export("pitch_take")
+pub fn pitch_take(h: u64, mut out: [f32]) { let p = std.hot.box_take<scar.Pitch>(h); p.take(mut out); std.hot.box_put<scar.Pitch>(h, move p) }
+@export("pitch_end")
+pub fn pitch_end(h: u64) { let p = std.hot.box_take<scar.Pitch>(h); let _ = p.next() }

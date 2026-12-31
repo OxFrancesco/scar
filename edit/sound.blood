@@ -4,8 +4,8 @@ namespace edit
 
 /// One stretch of a sound: from frame `first`, starting `at` seconds into its file. `gains` has a value for each frame, and one more
 /// when the sound runs on under what follows. `exact` is how many seconds it lasts when it ends at a word that was struck: pictures come in whole
-/// frames, but a word mustn't lose its end to that. It fades from second `out` on.
-struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool, exact: Option<f64> = .None, out: f64 = 0.0, route: scar.Route = scar.plain_route() }
+/// frames, but a word mustn't lose its end to that. It fades from second `out` on. `of` says what it is the sound of: 0 a clip, 1 a layer or 2 a piece of audio, and `item` which one.
+struct Play { path: str, first: u64, frames: u64, at: f64, rate: f64, gains: Vec<f64>, filter: str, long: f64, clip: bool, exact: Option<f64> = .None, out: f64 = 0.0, route: scar.Route = scar.plain_route(), of: u64 = 0, item: u64 = 0 }
 
 /// How long two sounds overlap where one takes over from the other, in seconds. Long enough to hide the step, too short to hear a word.
 const SEAM: f64 = 0.012
@@ -28,7 +28,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
         let next: f64 = if i + 1 < t.clips.len() { t.clips[i + 1].lap } else { 0.0 }
         // The clip's own sound may start apart from its pictures. Another file is taken to start with them.
         let shift = if c.file is .Some(q) { if q == k { files[k].offset } else { 0.0 } } else { 0.0 }
-        let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true, route: c.voice.route(0) }
+        let p = Play { path: files[k].path.clone(), first: c.first, frames: c.frames, at: c.from + shift, rate: c.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: true, route: c.voice.route(0), of: 0, item: c.place }
         let w = t.wholes[c.place]
         if i + 1 < w.head + w.parts || c.to < w.to { p.exact = .Some((c.to - c.from) / c.speed) }
         // Sound leaves on the frame where the next clip's transition is over.
@@ -47,17 +47,19 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
         } }
         o.push(move p)
     }
-    for l in t.layers {
+    for i in 0..t.layers.len() {
+        let l = t.layers[i]
         let .Some(k) = l.file else { continue }
         if l.kind != "video" || !files[k].sound || l.gain <= 0.0 || l.last <= l.first || !all && !t.hears(l.strip) { continue }
-        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false, route: l.voice.route(l.strip) }
+        let p = Play { path: files[k].path.clone(), first: l.first, frames: l.last - l.first, at: l.from + files[k].offset, rate: l.speed, gains: [], filter: "", long: files[k].sound_seconds, clip: false, route: l.voice.route(l.strip), of: 1, item: i }
         // Its own fades take the place of those that come with the picture.
         let (up, down) = (if l.voice.up >= 0.0 { l.voice.up } else { l.enter.seconds }, if l.voice.down >= 0.0 { l.voice.down } else { l.exit.seconds })
         for n in 0..p.frames + 1 { p.gains.push(l.gain * l.voice.fades(n.to_f64() / fps, l.end - l.start, up, down) * l.voice.level(n.to_f64() / fps)) }
         o.push(move p)
     }
     let speech = t.speech(files, o, keep)?
-    for q in t.tracks {
+    for j in 0..t.tracks.len() {
+        let q = t.tracks[j]
         if !all && !t.hears(q.strip) { continue }
         let first = std.f64.floor(q.start * fps + 0.5).to_u64()
         let last = std.num.min(std.f64.floor(q.end * fps + 0.5).to_u64(), t.frames)
@@ -66,7 +68,7 @@ fn Timeline.plays(t: Timeline, files: Vec<File>, r: Range, keep: str, all: bool)
         let round = if q.loops { std.num.max(std.f64.floor((f.sound_seconds - q.from) * fps).to_u64(), 1) } else { t.frames + 1 }
         let n = first
         while n < last {
-            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false, route: q.how.route(q.strip) }
+            let p = Play { path: f.path.clone(), first: n, frames: std.num.min(round, last - n), at: q.from, rate: 1.0, gains: [], filter: "", long: f.sound_seconds, clip: false, route: q.how.route(q.strip), of: 2, item: j }
             for i in 0..p.frames + 1 {
                 let s = (n + i).to_f64() / fps
                 let g = q.gain * q.how.fades(s - q.start, q.end - q.start, q.fade_in, q.fade_out) * q.how.level(s - q.start)

@@ -164,3 +164,22 @@ fn Timeline.desk_needed(t: Timeline) -> Vec<f64> {
     if !t.hears(o.len() / scar.STRIP - 1) { o[last] = 0.0 }
     if scar.is_flat(o.view_of()) { [] } else { o }
 }
+
+/// `tracks[A1].volume` as `tracks[0].volume`, whichever number that track has in the list. One that isn't in it yet is added, unless something is only to be
+/// taken out. Then there's nothing to do, and the address is empty.
+fn track_named(v: std.json.Value, address: str, out: bool) -> (std.json.Value, str) {
+    if !address.starts_with("tracks[") { return (v.clone(), address.clone()) }
+    let end = address.find("]") catch { _ => return (v.clone(), address.clone()) }
+    let id = "${address[7..end]}"
+    let number: Option<u64> = try std.num.parse_u64(id)
+    if number is .Some(_) { return (v.clone(), address.clone()) }
+    let rest = "${address[end + 1..address.len()]}"
+    let all = listed_in(v, "tracks")
+    for i in 0..all.len() { if text(all[i], "id") == id { return (v.clone(), "tracks[$i]$rest") } }
+    if out { return (v.clone(), "") }
+    let one = std.json.object()
+    one.push("id", .Str { value: id.clone() })
+    let n = all.len()
+    all.push(one.finish())
+    (with(v, "tracks", .Some(list_of(move all))) catch { _ => v.clone() }, "tracks[$n]$rest")
+}

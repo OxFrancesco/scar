@@ -501,6 +501,8 @@ fn Turning.look(mut t: Turning) -> Seen {
     if t.next.len() > 0 { let q = t.next[0].seen; t.next[0].seen = unseen(); s = Seen { l: std.num.max(s.l, q.l), r: std.num.max(s.r, q.r), gate: std.num.min(s.gate, q.gate), hiss: std.num.min(s.hiss, q.hiss), press: std.num.min(s.press, q.press), limit: 0.0 } }
     s
 }
+/// Begins to measure the loudness anew.
+pub fn Board.afresh(mut m: Board) { m.loud = Loud.new(m.rate) }
 /// How many samples before a moment the desk has to start for that moment to sound as if it had run from the beginning.
 pub fn run_in(desk: [f64], rate: f64) -> u64 {
     let ms: f64 = 250.0

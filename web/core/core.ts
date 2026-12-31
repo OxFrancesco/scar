@@ -35,6 +35,7 @@ interface Exports {
   readonly core_html: (h: bigint, layer: number, t: number, w: number, hh: number, out: number, n: number) => number
   readonly core_look: (h: bigint, hi: number, lo: number, side: number, out: number, n: number) => number
   readonly core_sounds: (h: bigint) => number
+  readonly core_desk: (h: bigint) => number
 }
 
 /** What a file holds, as `scar probe` tells it. Sizes are upright and times are seconds. */
@@ -84,7 +85,23 @@ export interface Play {
   /** Whether its first 12 ms come in from silence, and the second after its start from which 12 ms go out. */
   readonly fadesIn: boolean
   readonly fadesOutAt: number
+  /** Which strip of the mixing desk it's on, from -1 left to 1 right, how much noise is taken out, and its pitch, 2 being an octave up. */
+  readonly track: number
+  readonly pan: number
+  readonly clean: number
+  readonly tone: number
+  /** What it is the sound of, and which one of the list. */
+  readonly of: "clips" | "layers" | "audio"
+  readonly item: number
   readonly gains: Float32Array
+}
+/** The mixing desk. `numbers` has the 54 of `scar.STRIP` for every strip, `main` being the last. */
+export interface MixingDesk {
+  readonly strips: ReadonlyArray<string>
+  readonly numbers: Float64Array
+  /** The track of each layer and of each piece of audio, and when that plays. */
+  readonly layers: ReadonlyArray<string>
+  readonly audio: ReadonlyArray<{ readonly on: string; readonly start: number; readonly end: number }>
 }
 /** `item` is which clip or layer of the list. A clip with struck words has a place for each piece that's left. `from` and `to` are seconds of its file. */
 export interface Place { readonly start: number; readonly end: number; readonly first: number; readonly last: number; readonly item: number; readonly from: number; readonly to: number }
@@ -362,11 +379,16 @@ export class Core {
     const n = this.run(() => this.wasm.core_sounds(this.h))
     const b = this.list(n), all: Array<Play> = []
     for (let i = 0; i < n;) {
-      const k = b[i + 7]!
-      all.push({ file: b[i]!, first: b[i + 1]!, frames: b[i + 2]!, at: b[i + 3]!, rate: b[i + 4]!, fadesIn: b[i + 5] === 1, fadesOutAt: b[i + 6]!, gains: Float32Array.from(b.subarray(i + 8, i + 8 + k)) })
-      i += 8 + k
+      const k = b[i + 13]!
+      all.push({ file: b[i]!, first: b[i + 1]!, frames: b[i + 2]!, at: b[i + 3]!, rate: b[i + 4]!, fadesIn: b[i + 5] === 1, fadesOutAt: b[i + 6]!, track: b[i + 7]!, pan: b[i + 8]!, clean: b[i + 9]!, tone: b[i + 10]!, of: (["clips", "layers", "audio"] as const)[b[i + 11]!]!, item: b[i + 12]!, gains: Float32Array.from(b.subarray(i + 14, i + 14 + k)) })
+      i += 14 + k
     }
     return all
+  }
+  /** How the tracks are mixed. */
+  desk(): MixingDesk {
+    const n = this.wasm.core_desk(this.h), numbers = n ? Float64Array.from(this.list(n)) : new Float64Array()
+    return { ...JSON.parse(this.reply(this.wasm.core_said(this.h))) as Omit<MixingDesk, "numbers">, numbers }
   }
   /** Bytes the core holds. */
   get memory() { return this.wasm.memory.buffer.byteLength }

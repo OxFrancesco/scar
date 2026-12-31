@@ -35,3 +35,9 @@ lib=$kit/$sdk/share/wasi-sysroot/lib/wasm32-wasip1
 printf '#!/bin/sh\n# %s\nexec "%s" "$@" "%s" "%s" "%s" "%s" "%s" "%s" --gc-sections --strip-all --allow-multiple-definition\n' "$(cat "$ob"/{shelf,stubs}.o "$ob/type.a" | cksum)" "$kit/$sdk/bin/wasm-ld" "$ob/shelf.o" "$ob/stubs.o" "$ob/type.a" "$lib/libsetjmp.a" "$lib/libc.a" "$(find "$kit/$sdk/lib/clang" -name libclang_rt.builtins*.a | grep -m1 wasip1/)" > "$ob/ld.sh"; chmod +x "$ob/ld.sh"
 (cd "$ws" && BLOOD_WASM_LD=$ob/ld.sh blood build edit --emit cdylib --target wasm32-unknown-unknown --opt "${OPT:-3}" -o "$out")
 ls -l "$out" | awk '{print $5, $9}'
+# The mixing desk by itself, small enough for the thread that plays sound. It's the same source again, and needs nothing but arithmetic.
+desk=$root/web/build/ws-desk${less:+-small}; rm -rf "$desk"; mkdir -p "$desk/scar" "$desk/mixer"; cp "$root"/scar/{mixer,voice}.blood "$desk/scar/"; cp "$here/mixer.blood" "$desk/mixer/"
+echo 'Workspace { members: ["scar", "mixer"] }' > "$desk/workspace.blood"; echo 'Package { name: "scar" }' > "$desk/scar/package.blood"
+echo 'Package { name: "mixer", entry: "mixer.mixer_new", deps: [Dep { name: "scar" }], ffi: Ffi { symbols: ["mixer_*", "loud_*", "voice_*", "pitch_*"] } }' > "$desk/mixer/package.blood"
+(cd "$desk" && BLOOD_WASM_LD=$ob/ld.sh blood build mixer --emit cdylib --target wasm32-unknown-unknown --opt 3 -o "$desk/mixer.wasm") && mv "$desk/mixer.wasm" "$root/web/build/mixer.wasm"
+ls -l "$root/web/build/mixer.wasm" | awk '{print $5, $9}'

@@ -615,7 +615,8 @@ fn do_set(a: Vec<str>) -> Reply needs { Probe, std.sys.Host } fails { Stop } {
         let x = typed(a[i + 1])
         // Words that JSON would take for something else stay words where the format wants words.
         if !x.is_null() { for k in [".text", ".html", ".id", ".src", ".font", ".color"] { if a[i].ends_with(k) && !(x is .Str { .. }) { x = .Str { value: a[i + 1].clone() } } } }
-        touched.push(written(steps_to(o, a[i])?))
+        let (_, at) = track_named(o, a[i], x.is_null())
+        if at != "" { touched.push(written(steps_to(o, at)?)) }
         o = put(o, a[i], if x.is_null() { .None } else { .Some(x) })?
         ids.push(a[i].clone())
         i += 2
