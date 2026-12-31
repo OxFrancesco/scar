@@ -68,7 +68,7 @@ export const settings: Fill = (room, node) => {
     form.replaceChildren(...parts); ends()
   }
   const at = () => frameAt(d.time, d.view.fps, d.view.seconds), spot = (which: "in" | "out") => { const b = button(`${which === "in" ? "In" : "Out"}  ${written(which === "in" ? "mark.in" : "mark.out")}`, () => mark(d, which === "in" ? { in: at()[0] } : { out: at()[1] }), { icon: which === "in" ? "mark_in" : "mark_out", only: true }), t = el("button", "num"); t.type = "button"; t.onclick = () => { const m = marks(d)[which]; if (m !== undefined) d.seek(which === "in" ? m : m - 1 / d.view.fps) }; return { b, t } }
-  const a = spot("in"), b = spot("out"), ends_ = el("div", "ends", a.b, a.t, el("span"), b.t, b.b)
+  const a = spot("in"), b = spot("out"), ends_ = el("div", "from-to", a.b, a.t, el("span"), b.t, b.b)
   /** What changes while something is held or played. */
   const ends = () => {
     const [from, to] = range(d), h = howOf(d, w), long = w.marked ? to - from : d.view.seconds; a.t.textContent = clock(from); b.t.textContent = clock(to)

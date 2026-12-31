@@ -101,7 +101,7 @@ export const media: Fill = (room, node) => {
     const at = here(), files = shown(), inner = query ? [] : bins().filter((b) => b.id !== MASTER && parentOf(bins(), b.id) === at), trail = query ? [] : pathOf(bins(), at)
     const k = JSON.stringify([at, left.rows, query, files.map((i) => i.src), inner, trail.map((b) => [b.id, b.name])])
     if (k !== key || all) {
-      key = k; grid.classList.toggle("rows", left.rows); view.replaceChildren(icon(left.rows ? "grid" : "rows"))
+      key = k; grid.classList.toggle("as-rows", left.rows); view.replaceChildren(icon(left.rows ? "grid" : "rows"))
       path.replaceChildren(...(trail.length > 1 ? trail.flatMap((b, i) => { const x = el("button", "", binName(b)); x.type = "button"; x.dataset.bin = b.id; x.onclick = () => go(b.id); if (i === trail.length - 1) x.ariaCurrent = "true"; return i ? [el("span", "", "/"), x] : [x] }) : []))
       const want = new Set(files.map((i) => i.src)); for (const [s, t] of tiles) if (!want.has(s)) { eye.unobserve(t.el); t.el.remove(); tiles.delete(s) }
       grid.replaceChildren(...inner.sort((a, b) => NAMES.compare(binName(a), binName(b))).map((b) => folderOf(b.id, binName(b))), ...files.map((i) => { let t = tiles.get(i.src); if (!t) tiles.set(i.src, t = tile(i)); t.drawn = false; return t.el }), ...(!files.length && !inner.length ? [el("p", "nothing", query ? "Nothing has these words in its name." : "This bin is empty.")] : []))
