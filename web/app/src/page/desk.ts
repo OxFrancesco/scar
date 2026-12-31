@@ -171,7 +171,7 @@ export class Desk {
   cancel() { if (this.changedNow) this.taken(this.core.undo()); this.changedNow = false; this.commit() }
   private back(redo: boolean) {
     this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a)) return
-    this.count(); this.now = clamp(here ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
+    this.count(); this.now = clamp(here && !this.cutter.on ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
   }
   undo() { if (this.canUndo) this.back(false) }
   redo() { if (this.canRedo) this.back(true) }

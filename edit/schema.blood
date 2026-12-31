@@ -107,7 +107,6 @@ const SCHEMA: str = r##"{
       "name": {"type": "string"},
       "lock": {"type": "boolean", "description": "For the editor: nothing on it can be changed by hand."},
       "hide": {"type": "boolean", "description": "What's on it isn't shown. Only layers that name it with `track` count."},
-      "height": {"type": "number", "minimum": 20, "maximum": 400, "description": "For the editor: how tall it's drawn."},
       "mute": {"type": "boolean"},
       "solo": {"type": "boolean", "description": "Only tracks that have this are heard."},
       "volume": {"$ref": "#/$defs/gain"},

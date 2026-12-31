@@ -3,10 +3,10 @@ import type { Desk } from "./desk.ts"
 import { Glide, type Mover, Spring, calm, clamp, hold, loop, wake } from "./feel.ts"
 import type { Smalls } from "./smalls.ts"
 import { type Lanes, Timeline, between, overview, roller } from "./timeline.ts"
+import { Tracks } from "./tracks.ts"
 
 export type Size = "phone" | "fold" | "wide"
 export type Part = "track" | "all" | "roller" | "handle"
-const DESK: Lanes = { time: [0, 18], layers: [24, 28], pics: [60, 76], wave: [136, 20], words: [156, 28], music: [192, 32] }
 const HAND: Lanes = { time: [0, 20], layers: [28, 32], pics: [70, 92], wave: [162, 22], words: [184, 36], music: [228, 34] }
 const FOLD: Lanes = { time: [0, 18], layers: [22, 28], pics: [56, 74], wave: [130, 18], words: [148, 32], music: [188, 30] }
 /** Folded away on a phone: the pictures and the voice, still under the fixed playhead. */
@@ -19,15 +19,16 @@ let kept: Mover = new Glide(0, 300)
 /** Whether it's open on a phone. It stays as it was left when the Fold opens and closes. */
 export const isOpen = () => kept.to > 0.5
 export class Bench {
-  private line: Timeline | undefined
+  private line: Timeline | Tracks | undefined
   constructor(private readonly desk: Desk, private readonly smalls: Smalls, private readonly size: Size, private readonly speech: boolean, private readonly said: (open: boolean) => void) {}
   /** Puts one part into its place on the page, and gives back how to take it out. */
   attach(part: Part, node: HTMLElement): () => void {
     const { desk: d, size, speech } = this, folds = size === "phone" && speech, wide = size === "wide"
     if (part === "all") return overview(d, node, () => this.line?.range() ?? [0, 0])
     if (part === "roller") return roller(d, node)
+    if (part === "track" && wide) { const t = this.line = new Tracks(d, this.smalls, node); return () => t.close() }
     if (part === "track") {
-      const lanes = folds ? SHUT : (speech ? (l: Lanes) => l : mute)(wide ? DESK : size === "fold" && speech ? FOLD : HAND), t = this.line = new Timeline(d, this.smalls, { pps: wide ? 104 : 96, min: wide ? 2 : 3, max: wide ? 420 : 320, lifted: wide ? 40 : 26, font: wide ? 13.5 : 14, lanes }, node)
+      const lanes = folds ? SHUT : (speech ? (l: Lanes) => l : mute)(size === "fold" && speech ? FOLD : HAND), t = this.line = new Timeline(d, this.smalls, { pps: 96, min: 3, max: 320, lifted: 26, font: 14, lanes }, node)
       const app = node.closest<HTMLElement>(".app")!, put = (x: number) => { const c = Math.max(0, x), k = clamp(c, 0, 1); t.open = k; t.o.lanes = between(SHUT, OPEN, k); app.style.setProperty("--track", `${62 + 114 * c}px`); app.style.setProperty("--roller", `${48 * k}px`) }
       if (!folds) { app.style.removeProperty("--track"); app.style.removeProperty("--roller"); return () => t.close() }
       put(kept.x); const off = loop((dt) => { const b = kept.step(dt, 0.002); if (kept.x !== shown) { shown = kept.x; put(shown) } return b }); let shown = kept.x

@@ -37,9 +37,12 @@ const nameOf = (c: Core, file: number) => c.answer?.files[file] ?? ""
 const eye = (v: Video) => v.light ?? v.source
 /** The copy is gone or broken, such as when somebody emptied its folder. The video takes its place again. */
 const dim = (v: Video, copy: Source) => { if (v.light !== copy) return; v.light = undefined; v.pair.a?.close(); v.pair.b?.close(); v.pair = {} }
+/** A name for every file that was opened. Its number in the timeline changes when clips do, and the graphics chip mustn't take one file's picture for another's. */
+const marks = new WeakMap<Held, number>(); let marked = 0
+const markOf = (h: Held) => { let n = marks.get(h); if (n === undefined) marks.set(h, n = ++marked); return n }
 /** A small copy stands upright already. Its pictures have the same times as the video's, so their names say which they are. */
-const pictureOf = (v: Video, f: VideoFrame | ImageBitmap, from = eye(v)): Picture => ({ image: f, width: from.facts.width, height: from.facts.height, ...(f instanceof VideoFrame ? { turn: from.facts.rotation, key: `${from === v.source ? "" : "light "}${f.timestamp}` } : { key: `small ${Math.random()}` }) })
-const photoOf = (p: Photo): Picture => ({ image: p.image, width: p.image.width, height: p.image.height, key: "photo" })
+const pictureOf = (v: Video, f: VideoFrame | ImageBitmap, from = eye(v)): Picture => ({ image: f, width: from.facts.width, height: from.facts.height, ...(f instanceof VideoFrame ? { turn: from.facts.rotation, key: `${markOf(v)} ${from === v.source ? "" : "light "}${f.timestamp}` } : { key: `small ${Math.random()}` }) })
+const photoOf = (p: Photo): Picture => ({ image: p.image, width: p.image.width, height: p.image.height, key: `photo ${markOf(p)}` })
 
 // ---- at a standstill, and under a finger
 

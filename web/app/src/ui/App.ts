@@ -8,6 +8,7 @@ import { Act, act } from "../page/acts.ts"
 import { Bench, type Part, type Size, isOpen } from "../page/lanes.ts"
 import { clock, picture, ticking } from "../page/picture.ts"
 import { TextPage } from "../page/text.ts"
+import { keysOf } from "../page/keys.ts"
 import { command, listen, written } from "../pages/commands.ts"
 import { PAGES, pageOf } from "../pages/index.ts"
 import type { Room } from "../pages/room.ts"
@@ -147,9 +148,9 @@ const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLE
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) { const stage = yield* Stage, now = (yield* Studio).now(); if (now) yield* Effect.acquireRelease(Effect.sync(() => picture(now.desk, stage.pictures, node, (id) => Queue.offerUnsafe(queue, Message.OpenedPanel({ panel: now.desk.layer(id)?.kind === "captions" ? "captions" : "layer" })))), (off) => Effect.sync(off)); yield* Effect.never })))
 /** The studio's keys while a page is open, and those that go to another. */
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
-  Stream.callback<Message>(Effect.fnUntraced(function* (queue) {
-    const go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
-    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id)))]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
+  Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
+    const d = (yield* Studio).now()?.desk, go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
+    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("media.import", () => void Queue.offerUnsafe(queue, Message.PressedAdd({ kind: "video" }))), ...(d ? [keysOf(d, { act: (act) => void Queue.offerUnsafe(queue, Message.Acted({ act })) })] : [])]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
 const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
@@ -190,8 +191,8 @@ const says = (a: Act) => Message.Acted({ act: a }), opens = (panel: Panel) => Me
 interface Tool { readonly id: string; readonly icon: Icon; readonly label: string; readonly press: Message; readonly off?: boolean; readonly remove?: boolean; readonly on?: boolean; readonly keys?: string }
 
 /** What can be done with what's chosen. */
-const toolsFor = (f: Facts): ReadonlyArray<Tool> => {
-  const split: Tool = { id: "split", icon: "split", label: "Split", keys: "S", press: says(Act.Split()) }, bin = (off = false): Tool => ({ id: "bin", icon: "bin", label: "Delete", keys: "Del", remove: true, off, press: says(Act.Erase()) }), title: Tool = { id: "title", icon: "title", label: "Title", press: says(Act.Title()) }, hear: Tool = { id: "hear", icon: "play", label: "Hear it", press: says(Act.Hear()) }
+const toolsFor = (f: Facts, wide = false): ReadonlyArray<Tool> => {
+  const split: Tool = { id: "split", icon: "split", label: "Split", keys: wide ? written("split") : "S", press: says(Act.Split()) }, bin = (off = false): Tool => ({ id: "bin", icon: "bin", label: "Delete", keys: "Del", remove: true, off, press: says(Act.Erase()) }), title: Tool = { id: "title", icon: "title", label: "Title", press: says(Act.Title()) }, hear: Tool = { id: "hear", icon: "play", label: "Hear it", press: says(Act.Hear()) }
   switch (f.sel) {
     case "clip": return [split, bin(f.clips < 2), { id: "zoom", icon: "zoom", label: "Closer", on: f.zoomed, press: says(Act.Closer()) }]
     case "words": return [{ id: "cut", icon: "cut", label: "Cut", keys: "Del", press: says(Act.Erase()) }, title, hear]
@@ -214,7 +215,7 @@ const thumb = (h: H, f: Facts, m: Model) => {
   return h.nav.class("bar").style({ "--places": String(all.length + 1) }).children(...all.slice(0, half).map(cell), h.div.key("play").children(play(h, f, true)), ...all.slice(half).map((x, i) => cell(x, i + half)))
 }
 const toolRow = (h: H, f: Facts, m: Model) => h.div.class("tools").children(
-  h.div(...(f.sel === "words" || f.sel === "cut" ? toolsFor({ ...f, sel: "none" }) : f.sel === "none" ? toolsFor(f) : [...toolsFor(f), DONE]).map((t) => h.span.key(t.id).attr("id", `tool-${t.id}`).children(Button(h, t)))), play(h, f, false),
+  h.div(...(f.sel === "words" || f.sel === "cut" ? toolsFor({ ...f, sel: "none" }, true) : f.sel === "none" ? toolsFor(f, true) : [...toolsFor(f, true), DONE]).map((t) => h.span.key(t.id).attr("id", `tool-${t.id}`).children(Button(h, t)))), play(h, f, false),
   h.div(f.speech && Button(h, { label: "Show cut words", on: m.all, press: Message.ToggledCuts() }), time(h, f)))
 const time = (h: H, f: Facts) => h.div.class("clock").children(h.b.onMount(MountClock({})), h.span(clock(f.seconds, false)))
 const history = (h: H, f: Facts) => h.div.class("pair").children(Button(h, { label: "Undo", icon: "undo", only: true, off: !f.canUndo, press: says(Act.Undo()) }), Button(h, { label: "Redo", icon: "redo", only: true, off: !f.canRedo, press: says(Act.Redo()) }))
@@ -264,7 +265,7 @@ const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
   return h.div.key(`editor ${f.id}`).class(`app ${wide ? "wide" : "hand"} ${m.size} ${text || !wide && f.speech ? "speech" : "mute"} ${f.height > f.width ? "upright" : ""} ${wide ? `${page.left && !text ? "has-left" : ""} ${page.side ? "has-side" : ""} ${page.below ? "has-below" : ""}` : ""}`).style({ "--shape": String(f.width / f.height) }).children(
     h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(f.name)), wide && h.nav.class("pages").key(`pages ${page.id}`).attr("aria-label", "Pages").onMount(MountKeys({ page: page.id })).children(...PAGES.map((p) => h.button.key(p.id).attrs({ type: "button", title: `${p.name}  ${written(`page.${p.id}`)}`, ...(p.id === page.id ? { "aria-current": "page" as const } : {}) }).on("click", Message.PickedPage({ page: p.id })).children(p.name))), h.div(wide && history(h, f), h.span.attr("id", "go-export").children(Button(h, { label: "Export", kind: "default", press: opens("export") })))),
     wide && !text && slot("left"), wide && slot("side"),
-    (wide ? text : f.speech) && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`The words end at ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Go on", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f).map((t) => h.span.key(t.id).children(Button(h, t))))),
+    (wide ? text : f.speech) && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`The words end at ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Go on", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f, true).map((t) => h.span.key(t.id).children(Button(h, t))))),
     h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.missing.length > 0 && h.div.class("lost").children(h.b(f.asks ? `Your browser asks before it opens ${some} again` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Open it" : "Choose the file", kind: "secondary", press: Message.PressedFix() })))),
     wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),
     m.size === "phone" && f.speech && KitButton(h, { props: { disabled: false }, onPress: Message.Did() }).class("handle").key("handle").attrs({ "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
@@ -318,7 +319,9 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
   subscriptions: ({ model }) => [
     Subscription.make("facts", Stream.unwrap(Effect.map(Studio, (s) => s.facts)).pipe(Stream.map((facts) => Message.ChangedFacts({ facts })))),
     HtmlSubscription.onWindow("resize", () => Message.ChangedSize({ size: sizeNow() })),
-    ...(model.screen === "editor" ? [HtmlSubscription.shortcuts([
+    // Wide screens have Resolve's keys, from pages/commands.ts.
+    ...(model.screen === "editor" && model.size === "wide" && !model.panel ? [HtmlSubscription.shortcuts([{ key: "Escape", message: says(Act.Done()) }])] : []),
+    ...(model.screen === "editor" && model.size !== "wide" ? [HtmlSubscription.shortcuts([
       { key: "z", mod: true, message: says(Act.Undo()) }, { key: "z", mod: true, shift: true, message: says(Act.Redo()) }, { key: " ", message: says(Act.Play()) }, { key: "s", message: says(Act.Split()) }, { key: "Delete", message: says(Act.Erase()) }, { key: "Backspace", message: says(Act.Erase()) }, ...(model.panel ? [] : [{ key: "Escape", message: says(Act.Done()) }]),
       { key: "ArrowLeft", message: says(Act.Step({ by: -1 / 30 })) }, { key: "ArrowRight", message: says(Act.Step({ by: 1 / 30 })) }, { key: "ArrowLeft", shift: true, message: says(Act.Step({ by: -1 })) }, { key: "ArrowRight", shift: true, message: says(Act.Step({ by: 1 })) }, { key: "ArrowUp", message: says(Act.Jump({ to: "before" })) }, { key: "ArrowDown", message: says(Act.Jump({ to: "after" })) }, { key: "Home", message: says(Act.Back()) },
     ])] : []),

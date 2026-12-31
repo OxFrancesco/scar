@@ -7,6 +7,8 @@ import { wake } from "./feel.ts"
 const KEEP = matchMedia("(pointer: coarse)").matches ? 140 : 320, AT_ONCE = 3
 export class Smalls {
   private readonly have = new Map<string, ImageBitmap>(); private readonly none = new Set<string>(); private wanted: Array<{ key: string; file: string; t: number }> = []; private busy = 0
+  /** Goes up with every picture that comes. */
+  turn = 0
   constructor(private readonly pictures: Line<StageCalls>) {}
   /** The picture close to second `t` of a file, or one a little further off until it's there. */
   get(file: string, t: number): ImageBitmap | undefined {
@@ -20,11 +22,11 @@ export class Smalls {
     while (this.busy < AT_ONCE) {
       const w = this.wanted.pop(); if (!w) return
       this.busy++
-      Effect.runPromise(this.pictures.ask("small", { file: w.file, t: w.t })).then((x) => { if (!x) { this.none.add(w.key); return } this.have.get(w.key)?.close(); this.have.set(w.key, x.picture); if (this.have.size > KEEP) { const [old, b] = this.have.entries().next().value!; b.close(); this.have.delete(old) } wake() }, () => { this.none.add(w.key) }).finally(() => { this.busy--; this.next() })
+      Effect.runPromise(this.pictures.ask("small", { file: w.file, t: w.t })).then((x) => { if (!x) { this.none.add(w.key); return } this.have.get(w.key)?.close(); this.have.set(w.key, x.picture); this.turn++; if (this.have.size > KEEP) { const [old, b] = this.have.entries().next().value!; b.close(); this.have.delete(old) } wake() }, () => { this.none.add(w.key) }).finally(() => { this.busy--; this.next() })
     }
   }
   /** A file came back or changed. */
-  forget(file: string) { for (const [k, b] of this.have) if (k.startsWith(`${file} `)) { b.close(); this.have.delete(k) } for (const k of this.none) if (k.startsWith(`${file} `)) this.none.delete(k) }
+  forget(file: string) { this.turn++; for (const [k, b] of this.have) if (k.startsWith(`${file} `)) { b.close(); this.have.delete(k) } for (const k of this.none) if (k.startsWith(`${file} `)) this.none.delete(k) }
   close() { for (const b of this.have.values()) b.close(); this.have.clear(); this.wanted = [] }
 }
 

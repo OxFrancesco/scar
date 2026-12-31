@@ -33,6 +33,8 @@ const SPEEDS = [1, 2, 4, 8, 16, 32]
 const ROLL = 2, none: ReadonlySet<string> = new Set()
 
 export class Cutter {
+  /** The timeline with tracks is on the screen. */
+  on = false
   tool: Tool = "select"
   /** The Trim tool moves whole clips along between their neighbours, or shows another part of them. */
   slides = true
@@ -56,7 +58,8 @@ export class Cutter {
   held: ReadonlyArray<Thing> | undefined
   private board: { readonly things: ReadonlyArray<Thing>; readonly long: number } | undefined
   private made: { readonly view: View; readonly files: number; readonly cut: Cut; readonly tracks: ReadonlyArray<Track> } | undefined
-  private base: Cut | undefined; private readonly touched = new Set<string>(); private wanted: { things: ReadonlyArray<Thing> } | undefined; private cost = 0; private last = 0; private timer = 0
+  private base: Cut | undefined; private readonly touched = new Set<string>(); private wanted: { things: ReadonlyArray<Thing> } | undefined; /** How long the last change took while something was held, in ms. */
+  cost = 0; private took = 0; private timer = 0
   private mine: Sel = null; private files = 0; private readonly offs: Array<() => void> = []
 
   constructor(private readonly d: Desk) {
@@ -135,16 +138,16 @@ export class Cutter {
     this.edges = edges.flatMap((e) => { const key = names.get(e.key); return key ? [{ key, side: e.side }] : [] }); this.changed()
   }
   /** Something is held from here on. `show` says how it looks now, as often as the hand moves, and `drop` lets go. All of it is one change. */
-  hold() { this.base = this.cut; this.touched.clear(); this.last = 0; this.d.begin(); return this.base }
+  hold() { this.base = this.cut; this.touched.clear(); this.d.begin(); return this.base }
   show(things: ReadonlyArray<Thing>) {
     if (!this.base) return; this.held = things; this.wanted = { things }
-    // The file follows as fast as it can without holding up the hand.
-    const wait = this.last + Math.max(0, this.cost * 4 - 16) - performance.now(); clearTimeout(this.timer); if (wait <= 0) this.live(); else this.timer = window.setTimeout(() => this.live(), wait)
+    // The film follows with every movement while that's quick. In a long one it waits until the hand rests, because what's drawn here doesn't need it.
+    clearTimeout(this.timer); if (this.took < 4 && this.cut.things.length < 400) this.live(); else this.timer = window.setTimeout(() => this.live(), 140)
     this.changed()
   }
   private live() {
     const b = this.base, w = this.wanted; if (!b || !w) return true; this.wanted = undefined; const t0 = performance.now(), all = C.steps(b, w.things, this.touched)
-    for (const s of all) this.touched.add(s[1]!); const good = !all.length || this.d.live(all); this.last = performance.now(); this.cost = this.last - t0; return good
+    for (const s of all) this.touched.add(s[1]!); const good = !all.length || this.d.live(all); this.took = performance.now() - t0; this.cost = Math.max(this.cost, this.took); return good
   }
   drop(o: { readonly pick?: boolean; readonly keep?: boolean } = {}) {
     clearTimeout(this.timer); const things = this.held, was = this.picked, edges = this.edges; if (!this.base) return
@@ -347,7 +350,10 @@ export class Cutter {
   }
 
   // ---- In, Out and markers
-  mark(side: Side | "both", f: number | undefined = this.frame) { const last = Math.max(0, this.total - 1); if (side !== "out") { this.in = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.out < this.in) this.out = undefined } if (side !== "in") { this.out = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.in > this.out) this.in = undefined } this.changed(); return true }
+  /** Sets In or Out, or takes them away. */
+  unmark(side: Side | "both") { return this.set2(side, undefined) }
+  mark(side: Side) { return this.set2(side, this.frame) }
+  private set2(side: Side | "both", f: number | undefined) { const last = Math.max(0, this.total - 1); if (side !== "out") { this.in = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.out < this.in) this.out = undefined } if (side !== "in") { this.out = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.in > this.out) this.in = undefined } this.changed(); return true }
   markAround(all: ReadonlyArray<Thing>) { if (!all.length) return false; this.in = Math.min(...all.map((t) => t.start)); this.out = Math.max(...all.map(C.end)) - 1; this.changed(); return true }
   get markers(): ReadonlyArray<Marker> { return (this.d.view.doc.markers ?? []) as unknown as ReadonlyArray<Marker> }
   private markerAt(f = this.frame) { return this.markers.findIndex((m) => { const a = Math.round(m.t * this.fps); return f >= a && f <= a + Math.max(0, Math.round((m.duration ?? 0) * this.fps) - 1) }) }
@@ -360,7 +366,7 @@ export class Cutter {
     if (had || open) { if (this.d.player.on) this.d.halt(); this.set_({ ask: { what: "marker", index: i } }) } return true
   }
   editMarker(i = this.markerAt()) { if (i < 0) return false; this.d.halt(); this.set_({ ask: { what: "marker", index: i } }); return true }
-  changeMarker(i: number, m: Partial<Marker>, together?: string) { return this.setMarkers(this.markers.map((x, k) => k === i ? Object.fromEntries(Object.entries({ ...x, ...m }).filter(([, v]) => v !== undefined && v !== "")) as unknown as Marker : x), together) }
+  changeMarker(i: number, m: { readonly [K in keyof Marker]?: Marker[K] | undefined }, together?: string) { return this.setMarkers(this.markers.map((x, k) => k === i ? Object.fromEntries(Object.entries({ ...x, ...m }).filter(([, v]) => v !== undefined && v !== "")) as unknown as Marker : x), together) }
   removeMarker(i = this.markerAt()) { if (i < 0) return false; this.ask = undefined; return this.setMarkers(this.markers.filter((_, k) => k !== i)) }
   goMarker(to: -1 | 1) { const at = this.frame, all = this.markers.map((m) => Math.round(m.t * this.fps)).sort((a, b) => a - b), f = to < 0 ? all.filter((x) => x < at).pop() : all.find((x) => x > at); if (f !== undefined) this.go(f); return true }
 
@@ -375,8 +381,8 @@ export class Cutter {
   /** Trims while time passes: what's chosen moves as fast as the video would play. */
   live_(rate: number) {
     if (!this.edges.length && !this.picked.size) return false; if (this.trimming) { this.trimming.rate = Math.sign(rate) === Math.sign(this.trimming.rate) ? rate * (Math.abs(this.trimming.rate) >= Math.abs(rate) ? Math.min(32, Math.abs(this.trimming.rate) * 2) / Math.abs(rate) : 1) : rate; return true }
-    const base = this.hold(); let gone = 0, shown = 0; const t = { rate, off: () => {} }; this.trimming = t
-    t.off = loop((dt) => { gone += dt * this.fps * t.rate; const n = Math.trunc(gone); if (n !== shown) { shown = n; const r = this.nudged(base, n); if (r) { this.show(r); this.sidesOf(r) } } return true }); return true
+    const base = this.hold(); let gone = 0, shown = 0, last = performance.now(); const t = { rate, off: () => {} }; this.trimming = t
+    t.off = loop(() => { const now = performance.now(); gone += (now - last) / 1000 * this.fps * t.rate; last = now; const n = Math.trunc(gone); if (n !== shown) { shown = n; const r = this.nudged(base, n); if (r) { this.show(r); this.sidesOf(r) } } return true }); return true
   }
   /** Stops playing, or trimming while playing. */
   halt() { const t = this.trimming; if (t) { this.trimming = undefined; t.off(); this.drop(); return true } if (!this.d.player.on) return false; this.d.halt(); this.d.let(0); this.changed(); return true }
@@ -396,13 +402,13 @@ export class Cutter {
 
   // ---- tracks
   private setTracks(all: ReadonlyArray<Json>, more: ReadonlyArray<Step> = []) { return this.d.edit([...more, step.set("tracks", all.length ? all : null)], { at: this.d.time }) }
-  /** Changes how a whole track is set: its name, `lock`, `hide`, `mute`, `solo`, `height`, and what the mixer has. What lies on it is told so, because the film goes by that. */
+  /** Changes how a whole track is set: its name, `lock`, `hide`, `mute`, `solo`, and what the mixer has. What lies on it is told so, because the film goes by that. */
   setTrack(ids: string | ReadonlyArray<string>, o: Json, together?: string) {
     const list = [...(this.d.view.doc.tracks ?? [])], own = typeof ids === "string" ? [ids] : ids, more: Step[] = []
     for (const id of own) {
       const i = list.findIndex((t) => t.id === id), next: Record<string, unknown> = { ...(list[i] ?? { id }), ...o }; for (const [k, v] of Object.entries(next)) if (v === undefined || v === false || v === "") delete next[k]
       if (Object.keys(next).length > 1 || this.needs(id)) { if (i < 0) list.push(next); else list[i] = next } else if (i >= 0) list.splice(i, 1)
-      if (!Object.keys(o).every((k) => ["name", "lock", "height"].includes(k))) for (const t of this.cut.things) if (t.track === id && (t.kind === "layer" || t.kind === "audio") && t.json.track !== id) more.push(step.set(`${t.kind === "layer" ? "layers" : "audio"}[${t.index}].track`, id))
+      if (!Object.keys(o).every((k) => ["name", "lock"].includes(k))) for (const t of this.cut.things) if (t.track === id && (t.kind === "layer" || t.kind === "audio") && t.json.track !== id) more.push(step.set(`${t.kind === "layer" ? "layers" : "audio"}[${t.index}].track`, id))
     }
     return this.d.edit([...more, step.set("tracks", list.length ? list : null)], { at: this.d.time, ...(together ? { together } : {}) })
   }

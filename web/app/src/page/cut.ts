@@ -39,7 +39,7 @@ export interface Thing {
   readonly picked?: boolean
 }
 export interface Cut { readonly fps: number; readonly things: ReadonlyArray<Thing>; readonly view: View }
-export interface Track { readonly id: string; readonly name: string; readonly lock: boolean; readonly hide: boolean; readonly mute: boolean; readonly solo: boolean; readonly height: number | undefined }
+export interface Track { readonly id: string; readonly name: string; readonly lock: boolean; readonly hide: boolean; readonly mute: boolean; readonly solo: boolean }
 export type Side = "in" | "out"
 /** An end of a thing. */
 export interface Edge { readonly key: string; readonly side: Side }
@@ -94,7 +94,7 @@ export const read = (v: View, facts: (src: string) => { readonly seconds?: numbe
 export const tracksOf = (c: Cut): ReadonlyArray<Track> => {
   const said = new Map((c.view.doc.tracks ?? []).map((t) => [text(t.id), t])); let v = 1, a = 1
   for (const id of [...said.keys(), ...c.things.map((t) => t.track)]) if (/^V\d+$/.test(id)) v = max(v, place(id)); else if (/^A\d+$/.test(id)) a = max(a, place(id))
-  const one = (id: string): Track => { const t = said.get(id); return { id, name: text(t?.name), lock: !!t?.lock, hide: !!t?.hide, mute: !!t?.mute, solo: !!t?.solo, height: typeof t?.height === "number" ? t.height : undefined } }
+  const one = (id: string): Track => { const t = said.get(id); return { id, name: text(t?.name), lock: !!t?.lock, hide: !!t?.hide, mute: !!t?.mute, solo: !!t?.solo } }
   return [...Array.from({ length: v }, (_, i) => one(`V${v - i}`)), one("clips"), ...Array.from({ length: a }, (_, i) => one(`A${i + 1}`))]
 }
 
@@ -114,7 +114,8 @@ const halves = () => { const known = new Map<Json, readonly [Json, Json]>(); ret
 /** Cuts what lies across frame `at` in two. Whatever comes later of the same clip goes with the second half. */
 const across = (all: ReadonlyArray<Thing>, at: number, fps: number, which: (t: Thing) => boolean): Thing[] => {
   const hit = new Set(all.filter((t) => which(t) && at > t.start && at < end(t)).map((t) => `${t.kind} ${t.group}`)); if (!hit.size) return [...all]
-  const n = ++fresh, of = halves(), second = (t: Thing, x: Partial<Thing> = {}): Thing => ({ ...t, ...x, group: `${t.group}/${n}`, link: t.link && `${t.link}/${n}`, json: of(t.json)[1] })
+  // Named after the frame, so that a picture and its sound still belong together when they're cut one after the other.
+  const n = `@${at}`, of = halves(), second = (t: Thing, x: Partial<Thing> = {}): Thing => ({ ...t, ...x, group: `${t.group}/${n}`, link: t.link && `${t.link}/${n}`, json: of(t.json)[1] })
   return all.flatMap((t) => {
     if (!hit.has(`${t.kind} ${t.group}`) || !which(t)) return [t]
     if (end(t) <= at) return [{ ...t, json: of(t.json)[0] }]; if (t.start >= at) return [second(t)]
@@ -194,15 +195,22 @@ export const carried = (mine: ReadonlyArray<Thing>, by: number, up: number, o: {
     if (x.kind !== t.kind && !x.link && mine.some((y) => y.own === t.own && y.key !== t.key)) { news.push({ ...x, link: `${word(t.src)}/${n}${t.own}`, lead: 0, open: false }); continue }
     news.push(!by && !o.copy ? x : { ...x, lead: 0, open: false })
   }
+  // A clip that comes down to the main track takes its sound with it, when nothing else was done to that.
+  for (const [i, p] of news.entries()) {
+    if (p.kind !== "clip" || !p.link || mine[i]!.kind === "clip") continue; const twins = news.filter((x) => x.link === p.link), k = news.findIndex((x) => x.link === p.link && x.kind === "audio" && x.src === p.src && x.start === p.start && x.len === p.len && x.rate === p.rate && near(x.from, p.from, 1e-3) && x.off === p.off && Object.keys(x.json).every((q) => PLAIN.has(q)))
+    if (k < 0 || twins.length !== 2) continue; const s = news[k]!, { volume: _v, link: _l, ...json } = p.json; news[i] = { ...p, link: "", json }; news[k] = { ...s, kind: "sound", track: "clips", own: p.own, group: p.group, link: "", index: p.index, json: s.json.volume === undefined ? json : { ...json, volume: s.json.volume } }
+  }
   return news
 }
+/** What a sound has that was only ever the sound of a clip. */
+const PLAIN = new Set(["id", "src", "volume", "track", "link", "in", "start", "end", "clip", "voice", "speed", "off"])
 /** Moves things over time and between tracks, and covers what's there. */
-export const move = (c: Cut, keys: Keys, by: number, up: number, o: { readonly copy?: boolean; readonly only?: "video" | "audio" | undefined; /** Swaps places instead of covering what's there. */ readonly shuffle?: Follows | undefined } = {}): Thing[] | undefined => {
+export const move = (c: Cut, keys: Keys, by: number, up: number, o: { readonly copy?: boolean; readonly only?: "video" | "audio" | undefined; /** Swaps places instead of covering what's there. */ readonly shuffle?: Follows | undefined; /** Then only between two others, and never into the middle of one. */ readonly whole?: boolean | undefined } = {}): Thing[] | undefined => {
   const mine = c.things.filter((t) => keys.has(t.key)); if (!mine.length) return undefined; const d = max(by, -min(...mine.map((t) => t.start))), news = carried(mine, d, up, o); if (!news) return undefined
   const rest = unpicked(o.copy ? c.things : c.things.filter((t) => !keys.has(t.key)))
   if (!o.shuffle) return lay(rest, news, c.fps)
   // Out of the row first, then in between again.
-  const a = min(...mine.map((t) => t.start)), b = max(...mine.map(end)), to = a + d, closed = closing(rest, a, b, new Set(mine.map((t) => t.track)), o.shuffle), at = to > a ? min(to, max(a, ...closed.map(end))) : to
+  const a = min(...mine.map((t) => t.start)), b = max(...mine.map(end)), to = a + d, closed = closing(rest, a, b, new Set(mine.map((t) => t.track)), o.shuffle), row = new Set(mine.map((t) => t.track)), ends = [0, ...closed.filter((t) => row.has(t.track)).flatMap((t) => [t.start, end(t)])], at = o.whole ? ends.reduce((p, q) => Math.abs(q - to) < Math.abs(p - to) ? q : p) : to > a ? min(to, max(a, ...closed.map(end))) : to
   return insert({ ...c, things: closed }, news.map((t) => ({ ...t, start: t.start - to + at })), at, o.shuffle)
 }
 
@@ -340,7 +348,7 @@ export const steps = (c: Cut, now: ReadonlyArray<Thing>, all: ReadonlySet<string
     if (t.kind === "sound") { if (p && fits(p, t)) { with_.set(p.own, t); continue } let link = t.link; const pic = p ?? now.find((x) => x.own === t.own && video(x)); if (pic && !link) { link = pic.link || `${word(pic.json.id ? text(pic.json.id) : pic.src)}/${pic.key}`; tie.set(pic.key, link) } alone.push({ ...t, ...loose(t), track: t.track === "clips" ? "" : t.track, link: link || "" }); continue }
     // A sound that came back to its clip, and nothing else was done to it.
     const back = t.link && !same(t, was.get(t.key)) || t.link && clips.some((x) => x.link === t.link && !was.has(x.key)) ? clips.find((x) => x.link === t.link && x.src === t.src && x.json.volume === 0 && fits(x, t) && !with_.has(x.own)) : undefined
-    if (back && Object.keys(t.json).every((k) => ["id", "src", "volume", "track", "link", "in", "start", "end", "clip", "voice", "speed", "off"].includes(k)) && now.filter((x) => x.link === t.link).length === 2) { with_.set(back.own, { ...t, kind: "sound" }); tie.set(back.key, "") } else alone.push(t)
+    if (back && Object.keys(t.json).every((k) => PLAIN.has(k)) && now.filter((x) => x.link === t.link).length === 2) { with_.set(back.own, { ...t, kind: "sound" }); tie.set(back.key, "") } else alone.push(t)
   }
 
   // The clips in a row.

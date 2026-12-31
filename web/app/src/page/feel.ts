@@ -55,6 +55,8 @@ export const buzz = (ms = 5) => { try { if (navigator.userActivation?.hasBeenAct
 
 type Loop = (dt: number) => boolean | void;
 const loops = new Map<Loop, boolean>();
+/** For the tests: hears how long everything that's drawn took in each frame. */
+export const meter: { heard?: ((ms: number) => void) | undefined } = {};
 let last = 0, on = false, asked = false;
 /** Runs until it has nothing left to do. `wake` starts it again. */
 export function loop(f: Loop, stays = false) { loops.set(f, stays); wake(); return () => void loops.delete(f); }
@@ -66,6 +68,7 @@ function frame() {
   last = t; asked = false;
   let busy = false;
   for (const f of [...loops.keys()]) if (f(dt)) busy = true;
+  meter.heard?.(now() - t);
   if (busy || asked) requestAnimationFrame(frame); else on = false;
 }
 

@@ -28,6 +28,16 @@ const ICONS = {
   video: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["path", {"d": "M10.5 9.25v5.5l4.5-2.75Z"}]]},
   music: {"body": [["circle", {"cx": "7.25", "cy": "16.75", "r": "2.5"}], ["circle", {"cx": "16.75", "cy": "14.75", "r": "2.5"}]], "lines": [["path", {"d": "M9.75 16.75V7l9.5-2v9.75"}]], "detail": [["path", {"d": "M9.75 10.25l9.5-2"}]]},
   share: {"body": [["path", {"d": "M8 10.5H6.75A2 2 0 0 0 4.75 12.5v5.25a2 2 0 0 0 2 2h10.5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2H16"}]], "detail": [["path", {"d": "M12 14.5V4M8.5 7.25 12 4l3.5 3.25"}]]},
+  arrow: {"body": [["path", {"d": "M6.25 4.5v13.2l3.6-3.3 2.35 5.1 2.6-1.2-2.35-5 4.8-.5Z"}]]},
+  trim: {"lines": [["path", {"d": "M8.5 5H5v14h3.5M15.5 5H19v14h-3.5"}]], "detail": [["path", {"d": "M12 3.5v17"}]]},
+  blade: {"body": [["path", {"d": "M4.25 8.25h15.5v7.5H4.25Z"}]], "detail": [["path", {"d": "M8 12h2.5M13.5 12H16"}]], "lines": [["path", {"d": "M12 8.25v1.5M12 14.25v1.5"}]]},
+  magnet: {"body": [["path", {"d": "M5 5.5v6.75a7 7 0 0 0 14 0V5.5h-4.25v6.75a2.75 2.75 0 0 1-5.5 0V5.5Z"}]], "detail": [["path", {"d": "M5 9h4.25M14.75 9H19"}]]},
+  link: {"lines": [["path", {"d": "M10 7.5H7.75a4.5 4.5 0 0 0 0 9H10M14 7.5h2.25a4.5 4.5 0 0 1 0 9H14"}]], "detail": [["path", {"d": "M8.75 12h6.5"}]]},
+  lock: {"body": [["rect", {"x": "5.25", "y": "10.75", "width": "13.5", "height": "9", "rx": "2.25"}]], "lines": [["path", {"d": "M8.25 10.5V8a3.75 3.75 0 0 1 7.5 0v2.5"}]], "detail": [["path", {"d": "M12 14v2.5"}]]},
+  open: {"body": [["rect", {"x": "5.25", "y": "10.75", "width": "13.5", "height": "9", "rx": "2.25"}]], "lines": [["path", {"d": "M8.25 10.5V7.25a3.75 3.75 0 0 1 7.2-1.5"}]]},
+  eye: {"body": [["path", {"d": "M3.75 12S6.75 6.25 12 6.25 20.25 12 20.25 12 17.25 17.75 12 17.75 3.75 12 3.75 12Z"}]], "detail": [["circle", {"cx": "12", "cy": "12", "r": "2.25"}]]},
+  hidden: {"body": [["path", {"d": "M3.75 12S6.75 6.25 12 6.25 20.25 12 20.25 12 17.25 17.75 12 17.75 3.75 12 3.75 12Z"}]], "detail": [["path", {"d": "M5 19 19 5"}]]},
+  auto: {"lines": [["path", {"d": "M4.5 12H17M12.5 7.25 17.25 12l-4.75 4.75"}]], "detail": [["path", {"d": "M20 6.5v11"}]]},
 } satisfies Record<string, Layers>
 export type Icon = keyof typeof ICONS
 const SVG = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" as const }
