@@ -2,7 +2,8 @@
 // page's picture with `scar still` for every one of them. CLIPS is what web/prove/films/effects.sh made. PART is some of effects, more, key, transitions,
 // transitions2, titles, titles2, hands, alone and speed. Left out, all but speed run side by side: that one wants the computer to itself. Needs a page built with --dev.
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { studio } from "./pages.mjs"
 const root = resolve(new URL("../../..", import.meta.url).pathname), SCAR = `${root}/edit/scar`, [, , clips, shots, ...parts] = process.argv, PARTS = ["effects", "more", "key", "transitions", "transitions2", "titles", "titles2", "hands", "alone"]
@@ -11,7 +12,7 @@ if (parts.length !== 1) {
   await Promise.all((parts.length ? parts : PARTS).map(async (p, i) => { await new Promise((r) => setTimeout(r, i * 700)); await new Promise((done) => { let said = ""; const x = spawn(process.execPath, [new URL(import.meta.url).pathname, clips, shots, p]); x.stdout.on("data", (d) => { said += d }); x.stderr.on("data", (d) => { said += d }); x.on("exit", (c) => { bad += c ? 1 : 0; console.log(`== ${p}\n${said.trim()}`); done() }) }) }))
   console.log(bad ? `${bad} parts went wrong` : "everything in the page works and looks like the render"); process.exit(bad ? 1 : 0)
 }
-const part = parts[0], dir = `/tmp/try-effects-${process.pid}`; mkdirSync(dir, { recursive: true }); for (const f of ["a.mp4", "b.mp4", "green.mp4"]) cpSync(`${clips}/${f}`, `${dir}/${f}`)
+const part = parts[0], dir = `${tmpdir()}/try-effects-${process.pid}`; mkdirSync(dir, { recursive: true }); process.on("exit", () => rmSync(dir, { recursive: true, force: true })); for (const f of ["a.mp4", "b.mp4", "green.mp4"]) cpSync(`${clips}/${f}`, `${dir}/${f}`)
 const film = `${dir}/film.json`, start = { size: [1280, 720], fps: 30, clips: [{ id: "one", src: "b.mp4", in: 1, out: 6 }, { id: "two", src: "a.mp4", in: 0, out: 5 }, { id: "three", src: "b.mp4", in: 6, out: 9 }] }
 if (part === "key") start.layers = [{ id: "person", type: "video", src: "green.mp4", start: 0, end: 4 }]
 writeFileSync(film, JSON.stringify(start))
@@ -19,7 +20,7 @@ let bad = 0, own; const ok = (what, good, more = "") => { if (!good) bad++; cons
 /** The page in a browser by itself, handed out like any web site: nobody runs `scar edit`, and the browser makes the export. */
 const alone = async () => {
   const port = 4800 + process.pid % 900; own = spawn("bun", [`${root}/web/app/serve.ts`, String(port)], { stdio: "ignore" }); execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", `${dir}/b.mp4`, "-t", "3", "-c", "copy", `${dir}/trip.mp4`]); await new Promise((r) => setTimeout(r, 900))
-  const { createRequire } = await import("node:module"), { chromium } = createRequire(`${root}/web/prove/`)("playwright-core"), b = await chromium.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }), t = await b.newPage({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true }), wrong = []
+  const { createRequire } = await import("node:module"), { chromium } = createRequire(`${root}/web/prove/`)("playwright-core"), b = await chromium.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", args: ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }), t = await b.newPage({ viewport: { width: 1600, height: 1200 }, acceptDownloads: true }), wrong = []
   t.on("pageerror", (e) => wrong.push(e.message)); await t.addInitScript(() => { delete window.showOpenFilePicker; delete Window.prototype.showOpenFilePicker; delete window.showSaveFilePicker; delete Window.prototype.showSaveFilePicker })
   await t.goto(`http://localhost:${port}/`); const [f] = await Promise.all([t.waitForEvent("filechooser"), t.getByRole("button", { name: "Open a video", exact: true }).first().click()]); await f.setFiles(`${dir}/trip.mp4`); await t.getByRole("button", { name: /^play$/i }).waitFor({ timeout: 20000 }); await t.waitForTimeout(1500)
   return { t, wrong, end: async () => { await b.close(); own.kill() } }
