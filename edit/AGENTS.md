@@ -165,6 +165,31 @@ Look at `scar still` after a change, and compare it with one where the grade is 
 
 `key` takes a screen out before colours and effects. `color` is the screen as it was filmed: pick it from a frame, because it's hardly ever pure green. More `reach` takes more away, `softness` keeps hair, `shrink` and `feather` clean the edge, and `spill` takes the screen's light off the person. What lies below shows through: for a clip that's its `color`, so put the person into a `video` layer over the new background. `"view": "mask"` shows what stays in white, also in a render, so take it out again.
 
+## Moving, cropping, masks and blending
+
+Clips and layers all take these, on top of `box`, `at`, `zoom`, `enter` and `exit`:
+
+```json
+{"id": "face", "type": "video", "src": "talk.mp4", "box": [1200, 200, 480, 270], "blend": "screen", "flip": "across",
+ "move": {"x": [{"t": 0, "v": -300}, {"t": 1, "v": 0, "ease": "out"}], "scale": 1.2, "rotation": 8, "blur": 0.5},
+ "mask": {"shape": "ellipse", "width": 0.8, "height": 0.9, "soft": 40}}
+```
+
+| Setting | Meaning |
+|---|---|
+| `move` | `x` and `y` in pixels from its place, `scale` with `scaleX` and `scaleY` on top of it, `rotation` in degrees clockwise, `anchorX` and `anchorY` (0 to 1 across its box, the point it turns and grows around), `opacity`, `cropLeft`, `cropRight`, `cropTop`, `cropBottom` and `cropSoft`. Each is a number or a list of keys |
+| `move.blur` | Motion blur while its keys move it: 0.5 looks like film. `enter`, `exit` and `zoom` don't blur |
+| `flip` | `across`, `down` or `both` |
+| `mask` | `rectangle`, `ellipse` or `polygon`. `x`, `y`, `width`, `height` and `points` are parts of the box it belongs to, `soft` and `radius` pixels |
+| `blend` | Only for layers: `multiply`, `screen`, `overlay`, `soft-light`, `hard-light`, `add`, `darken`, `lighten`, `difference`, `color-dodge`, `color-burn` |
+
+- A key is `{"t", "v", "ease"}`. `t` is seconds from the start of the clip or layer, as in `zoom`, and `ease` how it gets there from the key before.
+- `crop` picks the part of the file that fills the box. The crops in `move` cut the sides off and leave the rest where it is. A `cropSoft` below 0 fades inside of the cut, above 0 outside.
+- With `effects`, a picture is made at the size of its box and then moved, so a `scale` far above 1 gets soft. Make the `box` larger instead. A green screen alone stays sharp. Captions and pages are enlarged like pictures too. A `text` layer is drawn at the size it shows, so it stays sharp.
+- The windows of a `grade` move, grow and turn with their picture.
+- On an adjustment layer, `move` and `mask` say which part of the video it counts for. The picture below stays where it is.
+- For a slow zoom over a whole clip, use two keys in `zoom`, on its first and its last second.
+
 ## Sound
 
 Clips bring their own. `audio` adds music, effects and recorded voice: `src`, `start`, `end`, `in`, `volume`, `fadeIn`, `fadeOut`, `loop`, `clip`. `duck` turns it down while somebody speaks, by 12 dB for `true` or as much as `"-20dB"` says. Speech is what's heard in the clips, and any audio with `"voice": true`. Joins overlap by 12 ms, so they don't click.
@@ -204,4 +229,4 @@ Sound goes through gate, de-esser, compressor and equaliser, then volume and pan
 - It writes no GIFs, though it can show them, and reads no HEIC photos.
 - Sound at another `speed` can be up to about 20 ms off the picture.
 - Loops of music are cut to whole frames, so a beat can slip by up to a frame each round.
-- A `sheet` shows the last frame before and the first after each cut, the keys of zooms, and each layer's first, middle and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.
+- A `sheet` shows the last frame before and the first after each cut, the keys of zooms and moves, and each layer's first, middle and last frame. `--at 1,2.5` picks your own, `--only cuts`, `layers` or ids fewer.

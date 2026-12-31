@@ -29,7 +29,7 @@ fn Near.of(all: Vec<(u64, u64)>, frames: u64) -> Near {
 fn Near.at(p: Near, n: u64) -> (u64, u64) { let k = n / STEP; if k < p.parts.len() && p.parts[k].1 > 0 { p.parts[k] } else { (0, 0) } }
 
 /// What a layer needs besides its numbers. `area` is where its text lies.
-struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, near: Near = Near { parts: [] }, quiet: Vec<(f64, f64)>, lut: Option<u64> }
+struct Art { lines: Vec<LineArt>, area: Option<scar.Place> = .None, plate: Option<scar.Place>, pic: Option<u64>, said: Vec<Line>, near: Near = Near { parts: [] }, quiet: Vec<(f64, f64)>, lut: Option<u64>, level: f64 = 1.0 }
 
 /// The whole video, ready to be drawn at any frame. `k` is how much smaller than asked it's drawn, for drafts and sheets. Letters are measured and placed,
 /// but only drawn once a frame shows them, by `Stage.letter`.
@@ -38,7 +38,7 @@ struct Stage { t: Timeline, files: Vec<File>, w: u64, h: u64, kx: f64, ky: f64, 
 fn even(x: f64) -> u64 { std.num.max(std.f64.floor(x / 2.0 + 0.5).to_u64() * 2, 16) }
 
 /// The largest zoom a picture gets, so it's kept sharp enough.
-fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.num.max(z, k.scale) }; z }
+fn Shot.closest(s: Shot) -> f64 { let z: f64 = 1.0; for k in s.keys { z = std.num.max(z, k.scale) }; z * s.moves.largest() }
 
 /// `art` is off for a check, which measures text and reads captions and colour tables but draws nothing.
 fn Stage.new(mut d: Desk, move t: Timeline, v: std.json.Value, k: f64, art: bool) -> Stage needs { scar.Native, Probe, std.sys.Fs } fails { scar.Refused } {
@@ -55,7 +55,8 @@ fn Stage.letter(mut s: Stage, mut type: Letters, n: u64, most: u64) needs { scar
     for i in 0..s.t.layers.len() {
         if n < s.t.layers[i].first || n >= s.t.layers[i].last { continue }
         if s.t.layers[i].kind == "text" && s.t.layers[i].type.font != "" {
-            if s.arts[i].lines.len() == 0 { let l = s.t.layers[i].clone(); let slot = type.slot(l.type.font)?; s.arts[i].lines = s.draw_text(type.type, l, slot)? }
+            let z = s.level(i, n)
+            if s.arts[i].lines.len() == 0 || s.arts[i].level != z { let l = s.t.layers[i].clone(); let slot = type.slot(l.type.font)?; s.arts[i].lines = s.draw_text(type.type, l, slot, z)?; s.arts[i].level = z }
             s.seen(Drawn { layer: i, line: 0 })
             now += 1
         }
@@ -211,9 +212,10 @@ fn Stage.set_text(s: Stage, mut d: Desk, type: scar.Setter, l: Layer, slot: u64,
     if r.wide > l.width + 1.0 { d.warn(path, "$path has a word wider than its width of ${shown(l.width)}. Make size smaller than ${shown(l.type.size * l.width / r.wide)}") }
     else if x < z.x - 1.0 || y < z.y - 1.0 || x + bw > z.x + z.w + 1.0 || y + bh > z.y + z.h + 1.0 { d.warn(path, "$path reaches out of the safe zone, which is ${shown(z.x)} to ${shown(z.x + z.w)} across and ${shown(z.y)} to ${shown(z.y + z.h)} down here") }
 }
-fn Stage.draw_text(s: Stage, type: scar.Setter, l: Layer, slot: u64) -> Vec<LineArt> needs { scar.Native } fails { scar.Refused } {
+/// `z` is how much larger than the frame shows it, for text that `move` makes larger.
+fn Stage.draw_text(s: Stage, type: scar.Setter, l: Layer, slot: u64, z: f64) -> Vec<LineArt> needs { scar.Native } fails { scar.Refused } {
     let r = s.rows(type, l, slot)?
-    let k = s.ky
+    let k = s.ky * z
     let f = l.type.font_at(slot, k)
     let o: Vec<LineArt> = []
     for i in 0..r.text.len() {
@@ -221,7 +223,7 @@ fn Stage.draw_text(s: Stage, type: scar.Setter, l: Layer, slot: u64) -> Vec<Line
         let ink = type.set(r.text[i], f, r.step * k, 0.0)?
         let edge: Option<scar.Stamp> = if l.type.outline > 0.0 { .Some(type.letters(r.text[i], f, r.step * k)?.stroke(scar.Pen { width: l.type.outline * 2.0 * k })) } else { .None }
         let shade: Option<scar.Stamp> = if l.type.shadow > 0.0 { .Some(if edge is .Some(e) { e.blur(l.type.shadow * k) } else { ink.blur(l.type.shadow * k) }) } else { .None }
-        o.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((r.x + l.pad + (r.wide - r.widths[i]) * l.align) * s.kx + 0.5), y: std.f64.floor((r.y + l.pad + r.step * i.to_f64()) * k + 0.5) })
+        o.push(LineArt { ink: move ink, edge: move edge, shade: move shade, x: std.f64.floor((r.x + l.pad + (r.wide - r.widths[i]) * l.align) * s.kx * z + 0.5), y: std.f64.floor((r.y + l.pad + r.step * i.to_f64()) * k + 0.5) })
     }
     o
 }
@@ -422,6 +424,7 @@ fn Stage.lay_captions(s: Stage, mut d: Desk, type: scar.Setter, mut said: Said, 
     let step = l.type.size * l.type.line
     let high = step * l.lines.to_f64()
     let (x, y) = l.spot.corner(s.t.w, s.t.h, l.width, high)
+    a.area = .Some(scar.Place { x, y, w: l.width, h: high })
     let k = s.ky
     let style = scar.CaptionStyle { font: l.type.font_at(slot, k), x: (x + l.width / 2.0) * s.kx, y: (y + high / 2.0) * k, width: l.width * k * 1.04, line: l.type.line, rgb: l.type.color.rgb, active: if l.active is .Some(c) { c.rgb } else { l.type.color.rgb }, plate: if l.mark is .Some(c) { c.rgb } else { 0 }, outline: l.type.outline * k, outline_rgb: l.type.edge.rgb, shadow: l.type.shadow * k, pop: l.pop }
     // A line may start on a cut close by, and the one before it ends there. So lines and clips change together, and an edit in one clip leaves the
@@ -541,23 +544,25 @@ fn Stage.clip(s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native }
     let fps = s.t.fps.to_f64()
     // Counted in whole frames from the clip's first one, so moving a clip changes none of its numbers and a cache knows its pictures again.
     let t = (n - c.first).to_f64() / fps
-    f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
     let at = if c.file is .Some(_) { s.moment(n - c.first, c.from, c.to, c.speed) } else { 0.0 }
-    let g = s.grading(c.nodes, c.place)
-    if !c.fx.is_none() { s.touched_clip(mut f, i, n, at, t)? } else {
-        if c.file is .Some(k) {
-            // Bars and the background beside a picture aren't graded with it.
-            if g is .Some(_) && c.is_apart(s.t.w, s.t.h, .Some((c.shot.source(s.files[k]).w, c.shot.source(s.files[k]).h))) {
-                let own = f.open()
-                s.lay(mut own, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
-                s.grade(mut own, g, s.lies(c.file, c.shot, t, c.shot.box))
-                f.close(move own, scar.Look {})
-            } else {
-                s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
-                s.grade(mut f, g, s.lies(c.file, c.shot, t, c.shot.box))
-            }
-        } else { s.grade(mut f, g, s.lies(.None, c.shot, t, c.shot.box)) }
-        s.graded(mut f, c.grade, s.clip_luts[i])
+    if c.shot.moves.on { s.clip_moved(mut f, i, n, at, t)? } else {
+        f.clear(scar.ink(if c.color is .Some(q) { q.rgb } else { s.t.back.rgb }))
+        let g = s.grading(c.nodes, c.place)
+        if !c.fx.is_none() { s.touched_clip(mut f, i, n, at, t)? } else {
+            if c.file is .Some(k) {
+                // Bars and the background beside a picture aren't graded with it.
+                if g is .Some(_) && c.is_apart(s.t.w, s.t.h, .Some((c.shot.source(s.files[k]).w, c.shot.source(s.files[k]).h))) {
+                    let own = f.open()
+                    s.lay(mut own, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+                    s.grade(mut own, g, s.lies(c.file, c.shot, t, c.shot.box))
+                    f.close(move own, scar.Look {})
+                } else {
+                    s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)?
+                    s.grade(mut f, g, s.lies(c.file, c.shot, t, c.shot.box))
+                }
+            } else { s.grade(mut f, g, s.lies(.None, c.shot, t, c.shot.box)) }
+            s.graded(mut f, c.grade, s.clip_luts[i])
+        }
     }
     let show = fades(t + 0.5 / fps, c.len, c.fade_in, c.fade_out)
     if show < 1.0 { f.rect(scar.place(0, 0, s.w, s.h), scar.ink(s.t.back.rgb), scar.Look { opacity: 1.0 - show }) }
@@ -604,6 +609,7 @@ fn Stage.motion(s: Stage, i: u64, n: u64) -> Motion {
     Motion { t, opacity: s.t.layers[i].opacity * p, dx, dy, k }
 }
 fn Stage.layer(mut s: Stage, mut f: scar.Frame, i: u64, n: u64) needs { scar.Native, std.sys.Fs } fails { scar.Refused } {
+    if s.t.layers[i].shot.moves.on { s.layer_moved(mut f, i, n)?; return }
     let fps = s.t.fps.to_f64()
     let m = s.motion(i, n)
     let (t, opacity, dx, dy, k) = (m.t, m.opacity, m.dx, m.dy, m.k)

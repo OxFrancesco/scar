@@ -33,7 +33,7 @@ export const button = (label: string, press: () => void, o: { icon?: Icon; kind?
 /** A part of a panel under its name. */
 export const section = (name: string, ...children: Child[]) => el("section", "part", el("h2", "", name), ...children)
 
-export interface Range { readonly min: number; readonly max: number; readonly step?: number; /** Where a double click puts it. */ readonly rest?: number; readonly digits?: number; readonly unit?: string }
+export interface Range { readonly min: number; readonly max: number; readonly step?: number; /** Where a double click puts it. */ readonly rest?: number; readonly digits?: number; readonly unit?: string; /** How far a pixel of dragging goes. The whole range takes 300 when left out. */ readonly per?: number }
 const fit = (v: number, r: Range) => { const s = r.step ?? 0.01; return +Math.min(r.max, Math.max(r.min, Math.round(v / s) * s)).toFixed(6) }
 const says = (v: number, r: Range) => `${v.toFixed(r.digits ?? Math.max(0, -Math.floor(Math.log10(r.step ?? 0.01))))}${r.unit ?? ""}`
 
@@ -44,8 +44,10 @@ export const number = (label: string, r: Range, h: Hand<number>): Control<number
   const show = (v: number) => { now = v; if (document.activeElement !== input || held) input.value = says(v, r) }
   const put = (v: number) => { const n = fit(v, r); if (n !== now) { show(n); h.live(n) } }
   box.onpointerdown = (e) => { if (e.button || input.disabled || document.activeElement === input) return; e.preventDefault(); held = true; moved = false; from = now; x = e.clientX; box.setPointerCapture(e.pointerId) }
-  box.onpointermove = (e) => { if (!held) return; const d = e.clientX - x; if (!moved && Math.abs(d) < 3) return; moved = true; put(from + d * (r.max - r.min) / (e.shiftKey ? 3000 : 300)) }
+  box.onpointermove = (e) => { if (!held) return; const d = e.clientX - x; if (!moved && Math.abs(d) < 3) return; moved = true; put(from + d * (r.per ?? (r.max - r.min) / 300) / (e.shiftKey ? 10 : 1)) }
   const end = () => { if (!held) return; held = false; if (moved) h.done(); else { input.focus(); input.select() } }; box.onpointerup = end; box.onpointercancel = end
+  // A click on a label goes to its field, and one that ends a drag mustn't: the next key would type into it.
+  box.onclick = (e) => { if (moved) { e.preventDefault(); moved = false } }
   box.ondblclick = () => { if (r.rest === undefined) return; input.blur(); put(r.rest); h.done() }
   const typed = () => { const v = parseFloat(input.value.replace(",", ".")); if (Number.isFinite(v)) { put(v); h.done() } input.value = says(now, r) }
   input.onblur = typed

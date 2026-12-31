@@ -120,6 +120,93 @@ void main() {
   o_color = vec4(clamp(mix(s, texture(u_look, (s * (n - 1.0) + 0.5) / n).rgb, u_amount), 0.0, 1.0) * c.a, c.a);
 }`
 
+/** A group laid on what's below, mixed as `one` in `scar/warp.blood` does it. Both are multiplied by how solid they are. */
+export const BLEND = `${HEAD}
+uniform sampler2D u_a, u_b;
+uniform int u_mode;
+uniform float u_opacity;
+float one(float b, float s) {
+  if (u_mode == 1) return b * s;
+  if (u_mode == 2) return b + s - b * s;
+  if (u_mode == 3) return b <= 0.5 ? 2.0 * b * s : 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+  if (u_mode == 4) return min(b, s);
+  if (u_mode == 5) return max(b, s);
+  if (u_mode == 6) return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s));
+  if (u_mode == 7) return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s);
+  if (u_mode == 8) return s <= 0.5 ? 2.0 * b * s : 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+  if (u_mode == 9) {
+    if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
+    return b + (2.0 * s - 1.0) * (d - b);
+  }
+  if (u_mode == 10) return abs(b - s);
+  return s;
+}
+void main() {
+  vec4 d = texelFetch(u_a, ivec2(gl_FragCoord.xy), 0), c = texelFetch(u_b, ivec2(gl_FragCoord.xy), 0);
+  float a = c.a * u_opacity;
+  if (a <= 0.0) { o_color = d; return; }
+  vec3 b = d.a > 0.0 ? clamp(d.rgb / d.a, 0.0, 1.0) : vec3(0), s = clamp(c.rgb / c.a, 0.0, 1.0);
+  float solid = d.a * (1.0 - a) + a;
+  if (u_mode == 16) { o_color = vec4(min(b * d.a + s * a, 1.0), solid); return; }
+  vec3 x = vec3(one(b.r, s.r), one(b.g, s.g), one(b.b, s.b));
+  o_color = vec4(s * a * (1.0 - d.a) + b * d.a * (1.0 - a) + x * a * d.a, solid);
+}`
+
+/** The same as `cut_row` in `scar/cutout.blood`, which says what the numbers are. */
+export const CUTOUT = `${HEAD}
+uniform sampler2D u_a;
+uniform float u_n[30];
+uniform vec2 u_points[64];
+float ramp(float x) { float t = clamp(x, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+float side(float d, float soft, float g) { return soft > g ? ramp(d / soft + 1.0) : soft < -g ? ramp(-d / soft) : clamp(d / g + 0.5, 0.0, 1.0); }
+float depth(vec2 q) {
+  if (u_n[19] > 2.5) {
+    int many = int(u_n[29]);
+    float best = 1e18;
+    bool in_ = false;
+    for (int i = 0, j = many - 1; i < many; j = i++) {
+      vec2 a = u_points[i], b = u_points[j], e = b - a, w = q - a, d = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+      best = min(best, dot(d, d));
+      if ((a.y > q.y) != (b.y > q.y) && q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x) in_ = !in_;
+    }
+    return in_ ? sqrt(best) : -sqrt(best);
+  }
+  vec2 d = q - vec2(u_n[20], u_n[21]), h = vec2(u_n[22], u_n[23]), p = abs(vec2(d.x * u_n[25] + d.y * u_n[26], d.y * u_n[25] - d.x * u_n[26]));
+  if (u_n[19] > 1.5) { float k = length(p / h), m = length(p / h / h); return m <= 1e-6 ? min(h.x, h.y) : k * (1.0 - k) / m; }
+  vec2 o = p - h + u_n[24];
+  return u_n[24] - length(max(o, 0.0)) - min(max(o.x, o.y), 0.0);
+}
+void main() {
+  vec4 c = texelFetch(u_a, ivec2(gl_FragCoord.xy), 0);
+  vec2 p = gl_FragCoord.xy, q = vec2(u_n[0] * p.x + u_n[1] * p.y + u_n[2], u_n[3] * p.x + u_n[4] * p.y + u_n[5]), g = vec2(u_n[6], u_n[7]);
+  vec4 b = vec4(u_n[9], u_n[10], u_n[11], u_n[12]), k = vec4(u_n[14], u_n[15], u_n[16], u_n[17]);
+  float r = u_n[13], soft = u_n[18], a;
+  if (r > 0.0) {
+    vec2 d = max(b.xy + r - q, q - b.zw + r), f = clamp((r - d) / g + 0.5, 0.0, 1.0);
+    a = d.x > 0.0 && d.y > 0.0 ? clamp((r - length(d)) / max(g.x, g.y) + 0.5, 0.0, 1.0) : f.x * f.y;
+  } else { vec2 f = clamp(min(q - b.xy, b.zw - q) / g + 0.5, 0.0, 1.0); a = f.x * f.y; }
+  a *= side(q.x - k.x, soft, g.x) * side(k.z - q.x, soft, g.x) * side(q.y - k.y, soft, g.y) * side(k.w - q.y, soft, g.y);
+  if (u_n[19] > 0.5) {
+    float d = depth(q), m = u_n[27] > u_n[8] ? ramp(d / u_n[27] + 0.5) : clamp(d / u_n[8] + 0.5, 0.0, 1.0);
+    a *= u_n[28] > 0.5 ? 1.0 - m : m;
+  }
+  o_color = c * a;
+}`
+
+/** What `Frame.smear` in `scar/cutout.blood` does. */
+export const SMEAR = `${HEAD}
+uniform sampler2D u_a;
+uniform vec2 u_size;
+uniform vec3 u_ways[64];
+uniform int u_many;
+void main() {
+  vec4 sum = vec4(0);
+  vec3 p = vec3(gl_FragCoord.xy, 1);
+  for (int i = 0; i < u_many; i++) sum += texture(u_a, vec2(dot(u_ways[i * 2], p), dot(u_ways[i * 2 + 1], p)) / u_size);
+  o_color = sum / float(u_many);
+}`
+
 /** As it is, stretched over the target. */
 export const COPY = `${HEAD}
 uniform sampler2D u_a;

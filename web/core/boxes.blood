@@ -20,8 +20,17 @@ fn Core.lay_boxes(mut c: Core, n: u64) needs { scar.Native, std.sys.Fs } fails {
         let m = c.stage[0].motion(i, n)
         let area: Option<scar.Place> = if l.kind == "text" { c.stage[0].arts[i].area } else if l.kind == "captions" { c.stage[0].said_on(i, n) } else { .Some(l.shot.box) }
         let .Some(p) = area else { continue }
+        if l.shot.moves.on { let q = c.stage[0].around(i, p, m); for x in [i.to_f64(), q.0.x, q.0.y, q.0.w, q.0.h, q.1] { c.list.push(x) }; continue }
         for x in [i.to_f64(), p.x + m.dx + p.w * (1.0 - m.k) / 2.0, p.y + m.dy + p.h * (1.0 - m.k) / 2.0, p.w * m.k, p.h * m.k, m.opacity] { c.list.push(x) }
     }
+}
+/// The upright box around `p`, which belongs to a layer that's moved, and how solid that is.
+fn Stage.around(s: Stage, i: u64, p: scar.Place, e: Motion) -> (scar.Place, f64) {
+    let o = s.pose(s.t.layers[i].shot.moves, s.home(i), e.t, e)
+    let m = o.matrix()
+    let (x0, y0, x1, y1) = (1.0e18f64, 1.0e18f64, -1.0e18f64, -1.0e18f64)
+    for c in [(p.x, p.y), (p.x + p.w, p.y), (p.x, p.y + p.h), (p.x + p.w, p.y + p.h)] { let (x, y) = m.at(c.0, c.1); x0 = std.num.min(x0, x); y0 = std.num.min(y0, y); x1 = std.num.max(x1, x); y1 = std.num.max(y1, y) }
+    (scar.Place { x: x0 / s.kx, y: y0 / s.ky, w: (x1 - x0) / s.kx, h: (y1 - y0) / s.ky }, o.opacity)
 }
 /// The box around the words of a captions layer that are on.
 fn Stage.said_on(s: Stage, i: u64, n: u64) -> Option<scar.Place> {
