@@ -1,0 +1,522 @@
+namespace edit
+
+// Effects on a clip or a layer, and the green screen. What a setting comes to on a frame is worked out here once, as plain numbers. They go into the
+// notes of the dry run, so a cache sees every one of them and the page gets them in its list, and `drawn` below draws from the same ones. `web/draw/effects.ts`
+// does the same sums on the graphics chip, so a change to one is a change to both.
+
+/// An effect with its settings at full size, in the order `numbers` reads them.
+struct Fx { kind: u64, a: Vec<f64> }
+/// The colour that goes, as a direction in the plane of colours (`x` towards blue, `y` towards red) and how strong it is there.
+@derive(Copy)
+struct Keyed { x: f64, y: f64, long: f64, reach: f64, soft: f64, shrink: f64, feather: f64, spill: f64, mask: bool }
+/// All that's done to a picture once it's laid: the green screen first, then colours, then the effects in their order.
+struct Touch { key: Option<Keyed>, all: Vec<Fx> }
+fn Touch.is_none(t: Touch) -> bool { t.key is .None && t.all.len() == 0 }
+
+/// How the notes call them. The list for the page has the same without the hundred: Scar has notes of its own below that.
+const FX: u64 = 130
+const KEYED: u64 = 131
+const AS_BELOW: u64 = 132
+
+const FX_NAMES: [str; 12] = ["blur", "sharpen", "glow", "vignette", "grain", "chromatic-aberration", "pixelate", "mirror", "posterize", "edge-glow", "light-leak", "lens-distortion"]
+const FX_BLUR: u64 = 0
+const FX_SHARPEN: u64 = 1
+const FX_GLOW: u64 = 2
+const FX_VIGNETTE: u64 = 3
+const FX_GRAIN: u64 = 4
+const FX_FRINGE: u64 = 5
+const FX_BLOCKS: u64 = 6
+const FX_MIRROR: u64 = 7
+const FX_STEPS: u64 = 8
+const FX_EDGES: u64 = 9
+const FX_LEAK: u64 = 10
+const FX_LENS: u64 = 11
+
+// ---- reading
+
+fn tint_of(c: u32, up: u32) -> f64 { ((c >> up) & 255).to_f64() / 255.0 }
+fn one(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+fn Desk.touch(mut d: Desk, v: std.json.Value, path: str) -> Touch {
+    let t = Touch { key: d.keyed(v, path), all: [] }
+    for i in 0..many(v, "effects") {
+        let q = nth(v, "effects", i)
+        let at = "$path.effects[$i]"
+        if has(q, "on") && !flag(q, "on") { continue }
+        let name = text(q, "type")
+        for k in 0..12u64 { if FX_NAMES[k] == name { t.all.push(Fx { kind: k, a: d.settings(q, k, at) }) } }
+    }
+    t
+}
+fn Desk.settings(mut d: Desk, q: std.json.Value, kind: u64, at: str) -> Vec<f64> {
+    if kind == FX_BLUR { return [(num(q, "radius") ?? 20.0)] }
+    if kind == FX_SHARPEN { return [(num(q, "amount") ?? 1.0), (num(q, "radius") ?? 2.0)] }
+    if kind == FX_GLOW { return [(num(q, "strength") ?? 0.8), (num(q, "radius") ?? 40.0), (num(q, "threshold") ?? 0.6)] }
+    if kind == FX_VIGNETTE {
+        let (cx, cy) = (0.5f64, 0.5f64)
+        if q.get_view("center") is .Some(p) { if p is .List { items } { if items.len() == 2 { cx = as_num(items.get(0)) ?? 0.5; cy = as_num(items.get(1)) ?? 0.5 } } }
+        let c = (d.colour(q, "color", at) ?? Colour { rgb: 0, a: 1.0 }).rgb
+        return [(num(q, "amount") ?? 0.6), (num(q, "size") ?? 0.6), (num(q, "softness") ?? 0.7), (num(q, "roundness") ?? 1.0), cx, cy, tint_of(c, 16), tint_of(c, 8), tint_of(c, 0)]
+    }
+    if kind == FX_GRAIN { return [(num(q, "amount") ?? 0.25), (num(q, "size") ?? 1.5), one(flag(q, "color"))] }
+    if kind == FX_FRINGE { return [(num(q, "amount") ?? 8.0), (num(q, "angle") ?? 0.0)] }
+    if kind == FX_BLOCKS { return [(num(q, "size") ?? 24.0)] }
+    if kind == FX_MIRROR {
+        let side = text(q, "side")
+        let p = (num(q, "position") ?? 0.5)
+        // Scar counts upwards from the bottom here.
+        let down = side == "top" || side == "bottom"
+        return [one(down), if down { 1.0 - p } else { p }, one(side == "right" || side == "top")]
+    }
+    if kind == FX_STEPS { return [(num(q, "levels") ?? 6.0)] }
+    if kind == FX_EDGES {
+        let c = d.colour(q, "color", at)
+        let rgb = if c is .Some(x) { x.rgb } else { 0 }
+        return [(num(q, "strength") ?? 1.5), (num(q, "width") ?? 2.0), (num(q, "radius") ?? 16.0), (num(q, "picture") ?? 0.2), one(c is .None), tint_of(rgb, 16), tint_of(rgb, 8), tint_of(rgb, 0)]
+    }
+    if kind == FX_LEAK { return [(num(q, "strength") ?? 0.6), (num(q, "speed") ?? 1.0), (num(q, "seed") ?? 0.0), (num(q, "hue") ?? 0.0)] }
+    [(num(q, "amount") ?? 0.4)]
+}
+fn Desk.keyed(mut d: Desk, v: std.json.Value, path: str) -> Option<Keyed> {
+    let .Some(k) = v.get_view("key") else { return .None }
+    if has(k, "on") && !flag(k, "on") { return .None }
+    let c = (d.colour(k, "color", "$path.key") ?? Colour { rgb: 0x00c853, a: 1.0 }).rgb
+    let (r, g, b) = (tint_of(c, 16), tint_of(c, 8), tint_of(c, 0))
+    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    let (x, y) = ((b - l) / 1.8556, (r - l) / 1.5748)
+    let long = std.f64.hypot(x, y)
+    if long < 0.03 { d.bad("$path.key.color", "$path.key.color is nearly grey. The screen needs a colour of its own, such as green or blue"); return .None }
+    let mask = text(k, "view") == "mask"
+    if mask { d.warn("$path.key.view", "$path.key shows its mask instead of the picture, also in the finished video. Take view out when it's right") }
+    .Some(Keyed { x: x / long, y: y / long, long, reach: num(k, "reach") ?? 0.6, soft: num(k, "softness") ?? 0.2, shrink: num(k, "shrink") ?? 0.0, feather: num(k, "feather") ?? 0.0, spill: num(k, "spill") ?? 0.8, mask })
+}
+
+// ---- what a setting comes to on one frame. `k` is how much smaller than asked the video is drawn, `t` seconds, `n` the frame.
+
+/// How much of an edge that was blurred by one pixel is left `x` pixels inside of it.
+fn within(x: f64) -> f64 { 1.0 / (1.0 + std.f64.exp(-1.702 * x)) }
+
+fn Keyed.numbers(c: Keyed, k: f64) -> Vec<f64> {
+    let mid = 1.0 - c.reach
+    let from = std.num.max(mid - c.soft / 2.0, 0.02)
+    let to = std.num.max(mid + c.soft / 2.0, from + 0.01)
+    let (shrink, feather) = (c.shrink * k, c.feather * k)
+    let sigma = std.f64.abs(shrink) + feather / 2.0
+    if sigma < 0.3 { return [c.x, c.y, 1.0 / c.long, from, to, 0.0, 1.0, 0.0, c.spill, one(c.mask)] }
+    // The edge is blurred, and then made as steep as it should be, further in or out.
+    let (lo, hi) = (within((shrink - feather / 2.0 - 0.5) / sigma), within((shrink + feather / 2.0 + 0.5) / sigma))
+    let up = 1.0 / (hi - lo)
+    [c.x, c.y, 1.0 / c.long, from, to, sigma, up, 0.0 - lo * up, c.spill, one(c.mask)]
+}
+
+/// A number from 0 to 1 that's always the same for the same seed.
+fn chance(seed: f64, i: u64) -> f64 { let h = std.hash.wymix(seed.to_bits() ^ 0x9E37_79B9_7F4A_7C15, std.hash.wymix(i + 1, 0xD6E8_FEB8_6659_FD93)); (h >> 40).to_f64() / 16777216.0 }
+
+/// Grain finer than a pixel is the average of several, and so it's weaker. A small preview shows about as much of it as the finished video, looked at from further away.
+fn Fx.numbers(x: Fx, k: f64, t: f64, n: u64) -> Vec<f64> {
+    let a = x.a
+    if x.kind == FX_BLUR { return [a[0] / 2.0 * k] }
+    if x.kind == FX_SHARPEN { return [a[0], a[1] * k] }
+    if x.kind == FX_GLOW { return [a[0], a[1] / 2.0 * k, std.num.min(a[2], 0.99)] }
+    if x.kind == FX_VIGNETTE { return [a[0], a[1], a[1] + std.num.max(a[2], 0.001), a[3], a[4], a[5], a[6], a[7], a[8]] }
+    if x.kind == FX_GRAIN { let s = a[1] * k; return [a[0] * std.num.min(s, 1.0), std.num.max(s, 1.0), n.to_f64(), a[2]] }
+    if x.kind == FX_FRINGE { let (s, c) = std.f64.sin_cos(a[1] * std.f64.PI / 180.0); return [a[0] * k * c, 0.0 - a[0] * k * s, a[0] * k, a[1]] }
+    if x.kind == FX_BLOCKS { return [std.num.max(std.f64.floor(a[0] * k * 64.0 + 0.5) / 64.0, 1.0)] }
+    if x.kind == FX_STEPS { return [std.f64.floor(a[0] + 0.5) - 1.0] }
+    if x.kind == FX_EDGES { return [a[0], std.num.max(std.f64.floor(a[1] * k + 0.5), 1.0), a[2] / 2.0 * k, a[3], a[4], a[5], a[6], a[7]] }
+    if x.kind == FX_LENS { let q = if a[0] > 0.0 { a[0] } else { a[0] * 0.33 }; return [q, if q > 0.0 { 1.0 / (1.0 + q) } else { 1.0 }] }
+    if x.kind == FX_LEAK {
+        // Four soft lights that wander along the edges, in the colours of film that saw daylight.
+        let o: Vec<f64> = [a[0]]
+        let (sn, cs) = std.f64.sin_cos(a[3] * std.f64.PI / 180.0)
+        for i in 0..4u64 {
+            let q: [f64; 8] = [0.0; 8]
+            for j in 0..8u64 { q[j] = chance(a[2], i * 8 + j) }
+            let w = t * a[1] * (0.35 + 0.4 * q[0])
+            let side = if i % 2 == 0 { q[1] * 0.25 - 0.1 } else { 1.1 - q[1] * 0.25 }
+            let far = 0.28 + 0.3 * q[2]
+            o.push(side + 0.16 * std.f64.sin(w + q[3] * 2.0 * std.f64.PI))
+            o.push(q[4] + 0.22 * std.f64.sin(w * 0.7 + q[5] * 2.0 * std.f64.PI))
+            o.push(1.0 / far)
+            o.push(1.0 / (far * (1.1 + q[6])))
+            let shine = 0.75 + 0.25 * std.f64.sin(w * 1.3 + q[7] * 2.0 * std.f64.PI)
+            let (r, g, b) = if i == 0 { (1.0f64, 0.42f64, 0.10f64) } else if i == 1 { (1.0f64, 0.22f64, 0.08f64) } else if i == 2 { (1.0f64, 0.68f64, 0.26f64) } else { (0.85f64, 0.16f64, 0.24f64) }
+            let (m, z) = ((r + g + b) / 3.0 * (1.0 - cs), sn * 0.57735027)
+            for c in [r * cs + m + (g - b) * z, g * cs + m + (b - r) * z, b * cs + m + (r - g) * z] { o.push(std.num.clamp(c, 0.0, 1.0) * shine) }
+        }
+        return o
+    }
+    a.clone()
+}
+
+// ---- where on the frame
+
+/// The part of the frame a picture lies on, in whole pairs of pixels, or `.None` when nothing is left of it. Effects stay inside.
+fn inward(p: scar.Place, w: u64, h: u64) -> Option<scar.Place> {
+    let x0 = std.f64.ceil(std.num.max(p.x - 0.01, 0.0) / 2.0) * 2.0
+    let y0 = std.f64.ceil(std.num.max(p.y - 0.01, 0.0) / 2.0) * 2.0
+    let x1 = std.f64.floor(std.num.min(p.x + p.w + 0.01, w.to_f64()) / 2.0) * 2.0
+    let y1 = std.f64.floor(std.num.min(p.y + p.h + 0.01, h.to_f64()) / 2.0) * 2.0
+    if x1 - x0 < 4.0 || y1 - y0 < 4.0 { .None } else { .Some(scar.Place { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }) }
+}
+/// What of a clip or layer shows at `t`: its box, or less when the picture doesn't fill it.
+fn Stage.shows(s: Stage, file: Option<u64>, shot: Shot, t: f64) -> Option<scar.Place> {
+    let b = times(shot.box, s.kx, s.ky)
+    let .Some(k) = file else { return inward(scar.place(0, 0, s.w, s.h), s.w, s.h) }
+    if shot.blurred { return inward(b, s.w, s.h) }
+    let q = shot.source(s.files[k])
+    let win = shot.seen(q, t)
+    let (kx, ky) = (b.w / win.w, b.h / win.h)
+    let (x0, y0) = (std.num.max(b.x + (q.x - win.x) * kx, b.x), std.num.max(b.y + (q.y - win.y) * ky, b.y))
+    let (x1, y1) = (std.num.min(b.x + (q.x + q.w - win.x) * kx, b.x + b.w), std.num.min(b.y + (q.y + q.h - win.y) * ky, b.y + b.h))
+    inward(scar.Place { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, s.w, s.h)
+}
+/// Whether that's the whole frame, so nothing has to be cut out for it.
+fn Stage.fills(s: Stage, p: scar.Place) -> bool { p.x == 0.0 && p.y == 0.0 && p.w == s.w.to_f64() && p.h == s.h.to_f64() }
+
+/// A clip with a green screen or effects, over what the frame has already.
+fn Stage.touched_clip(s: Stage, mut f: scar.Frame, i: u64, n: u64, at: f64, t: f64) needs { scar.Native } fails { scar.Refused } {
+    let c = s.t.clips[i]
+    let area = s.shows(c.file, c.shot, t)
+    let when = c.from / c.speed + t
+    let (nodes, lies) = (s.grading(c.nodes, c.place), s.lies(c.file, c.shot, t, c.shot.box))
+    let straight = if area is .Some(p) { s.fills(p) && c.shot.radius <= 0.0 && c.fx.key is .None } else { false }
+    if straight {
+        if c.file is .Some(k) { s.lay(mut f, k, s.clip_pics[i], c.shot, at, t, c.shot.box, 1.0)? }
+        s.grade(mut f, nodes, lies)
+        s.graded(mut f, c.grade, s.clip_luts[i])
+        s.touch(mut f, c.fx, area, when, n - c.first)
+        return
+    }
+    let g = f.open()
+    if c.file is .Some(k) { s.lay(mut g, k, s.clip_pics[i], Shot { radius: 0.0, ..c.shot.clone() }, at, t, c.shot.box, 1.0)? }
+    s.key(mut g, c.fx.key, area)
+    s.grade(mut g, nodes, lies)
+    s.graded(mut g, c.grade, s.clip_luts[i])
+    s.touch(mut g, c.fx, area, when, n - c.first)
+    f.close(move g, scar.Look { inside: .Some(times(c.shot.box, s.kx, s.ky)), radius: c.shot.radius * s.ky })
+}
+/// The same for a picture or a video over the clips. It's made where it rests and then moves as a whole, so an effect doesn't swim while it comes in.
+fn Stage.touched_layer(s: Stage, mut f: scar.Frame, i: u64, n: u64, file: u64, at: f64, m: Motion) needs { scar.Native } fails { scar.Refused } {
+    let l = s.t.layers[i]
+    let o = l.shot.box
+    let area = s.shows(.Some(file), l.shot, m.t)
+    let g = f.open()
+    s.lay(mut g, file, s.arts[i].pic, Shot { radius: 0.0, ..l.shot.clone() }, at, m.t, o, 1.0)?
+    s.key(mut g, l.fx.key, area)
+    s.grade(mut g, s.grading(l.nodes, LAYERS + i), s.lies(.Some(file), l.shot, m.t, o))
+    s.graded(mut g, l.grade, s.arts[i].lut)
+    s.touch(mut g, l.fx, area, l.from / l.speed + m.t, n - l.first)
+    let still = m.k == 1.0 && m.dx == 0.0 && m.dy == 0.0
+    let now = scar.Place { x: o.x + m.dx + o.w * (1.0 - m.k) / 2.0, y: o.y + m.dy + o.h * (1.0 - m.k) / 2.0, w: o.w * m.k, h: o.h * m.k }
+    f.close(move g, scar.Look { opacity: m.opacity, inside: .Some(times(now, s.kx, s.ky)), radius: l.shot.radius * s.ky, matrix: if still { .None } else { .Some(scar.Matrix {}.scale(m.k, m.k).around((o.x + o.w / 2.0) * s.kx, (o.y + o.h / 2.0) * s.ky).move_by(m.dx * s.kx, m.dy * s.ky)) } })
+}
+/// An adjustment layer: everything below it, once more with its colours and effects.
+fn Stage.adjusted(s: Stage, mut f: scar.Frame, i: u64, n: u64, m: Motion) {
+    let l = s.t.layers[i]
+    if m.opacity <= 0.0 { return }
+    let b = times(l.shot.box, s.kx, s.ky)
+    let area = inward(b, s.w, s.h)
+    let .Some(p) = area else { return }
+    let nodes = s.grading(l.nodes, LAYERS + i)
+    if m.opacity >= 1.0 && l.shot.radius <= 0.0 && s.fills(p) { s.grade(mut f, nodes, b); s.graded(mut f, l.grade, s.arts[i].lut); s.touch(mut f, l.fx, area, m.t, n - l.first); return }
+    let g = as_below(mut f)
+    s.grade(mut g, nodes, b)
+    s.graded(mut g, l.grade, s.arts[i].lut)
+    s.touch(mut g, l.fx, area, m.t, n - l.first)
+    f.close(move g, scar.Look { opacity: m.opacity, inside: .Some(b), radius: l.shot.radius * s.ky })
+}
+/// A group that starts out as what's on the frame.
+fn as_below(mut f: scar.Frame) -> scar.Frame {
+    let g = if f.alpha.len() > 0 { f.open() } else { f.open_solid() }
+    if g.noted(AS_BELOW, []) { return g }
+    let (n, m) = (f.px.len(), f.alpha.len())
+    let _ = std.slice.copy_bytes(mut g.px.items.slice_mut(0, n), f.px.view_of())
+    if m > 0 { let _ = std.slice.copy_bytes(mut g.alpha.items.slice_mut(0, m), f.alpha.view_of()) }
+    g
+}
+
+fn told_of(first: [f64], p: scar.Place, n: Vec<f64>) -> Vec<f64> { let o: Vec<f64> = []; for x in first { o.push(x) }; for x in [p.x, p.y, p.w, p.h] { o.push(x) }; for x in n { o.push(x) }; o }
+
+fn Stage.key(s: Stage, mut f: scar.Frame, key: Option<Keyed>, area: Option<scar.Place>) {
+    let .Some(c) = key else { return }
+    let .Some(p) = area else { return }
+    let n = c.numbers(s.ky)
+    if f.noted(KEYED, told_of([], p, n).view_of()) { return }
+    on_part(mut f, p) { g => { let q = g.sheet(); keyed_out(mut q, n.view_of()); g.lay_sheet(q) } }
+}
+fn Stage.touch(s: Stage, mut f: scar.Frame, fx: Touch, area: Option<scar.Place>, t: f64, frame: u64) {
+    if fx.all.len() == 0 { return }
+    let .Some(p) = area else { return }
+    let all = [(x.kind, x.numbers(s.ky, t, frame)) for x in fx.all]
+    if f.plan { for x in all { let _ = f.noted(FX, told_of([x.0.to_f64()], p, x.1).view_of()) }; return }
+    on_part(mut f, p) { g => drawn(mut g, all) }
+}
+
+/// Lets `how` work on a part of the frame as if it were all of it. Past its edges lies its own last pixel and nothing else.
+fn on_part(mut f: scar.Frame, p: scar.Place, how: (mut scar.Frame) -> ()) {
+    let (x, y, w, h) = (p.x.to_u64(), p.y.to_u64(), p.w.to_u64(), p.h.to_u64())
+    if w == f.w && h == f.h { how(mut f); return }
+    let g = f.open_sized(w, h, f.alpha.len() > 0)
+    for back in [false, true] {
+        if back { how(mut g) }
+        for q in 0..4u64 {
+            if q == 3 && f.alpha.len() == 0 { continue }
+            let k: u64 = if q == 0 || q == 3 { 1 } else { 2 }
+            let (all, one) = (f.w * f.h, w * h)
+            let (from, to) = if q == 1 { (all, one) } else if q == 2 { (all * 5 / 4, one * 5 / 4) } else { (0u64, 0u64) }
+            let m = w / k
+            for r in 0..h / k {
+                let a = from + (y / k + r) * (f.w / k) + x / k
+                let b = to + r * m
+                if q == 3 { if back { let _ = std.slice.copy_bytes(mut f.alpha.items.slice_mut(a, a + m), g.alpha.view_of()[b..b + m]) } else { let _ = std.slice.copy_bytes(mut g.alpha.items.slice_mut(b, b + m), f.alpha.view_of()[a..a + m]) } }
+                else if back { let _ = std.slice.copy_bytes(mut f.px.items.slice_mut(a, a + m), g.px.view_of()[b..b + m]) } else { let _ = std.slice.copy_bytes(mut g.px.items.slice_mut(b, b + m), f.px.view_of()[a..a + m]) }
+            }
+        }
+    }
+    f.take_back(mut g)
+    f.keep(move g)
+}
+
+// ---- drawing
+
+/// One effect after another. Blur and sharpen work on the video's own planes, the rest on red, green and blue, and a sheet is kept between those.
+fn drawn(mut f: scar.Frame, all: Vec<(u64, Vec<f64>)>) {
+    let held: Vec<scar.Sheet> = []
+    for x in all {
+        let n = x.1.view_of()
+        if x.0 == FX_BLUR || x.0 == FX_SHARPEN {
+            if held.len() > 0 { f.lay_sheet(held[0]); held.clear() }
+            if x.0 == FX_BLUR { soft_frame(mut f, n[0]) } else { sharp_frame(mut f, n[0], n[1]) }
+            continue
+        }
+        if held.len() == 0 { held.push(f.sheet()) }
+        if x.0 == FX_GLOW { glowing(mut held[0], n) }
+        else if x.0 == FX_VIGNETTE { shaded(mut held[0], n) }
+        else if x.0 == FX_GRAIN { grainy(mut held[0], n) }
+        else if x.0 == FX_FRINGE { held[0].chromatic_aberration(scar.ChromaticAberration { amount: n[2], angle: n[3] }) }
+        else if x.0 == FX_BLOCKS { blocky(mut held[0], n[0]) }
+        else if x.0 == FX_MIRROR { held[0].mirror(scar.Mirror { direction: if n[0] > 0.5 { "vertical" } else { "horizontal" }, position: n[1], invert: n[2] > 0.5 }) }
+        else if x.0 == FX_STEPS { stepped(mut held[0], n[0]) }
+        else if x.0 == FX_EDGES { edged(mut held[0], n) }
+        else if x.0 == FX_LEAK { leaking(mut held[0], n) }
+        else if x.0 == FX_LENS { bent(mut held[0], n) }
+    }
+    if held.len() > 0 { f.lay_sheet(held[0]) }
+}
+
+/// `Frame.blur` lets what's see-through fade out at the edges. Here a picture that was cut off there stays solid.
+fn soft_frame(mut f: scar.Frame, sigma: f64) {
+    let (n, w, h) = (f.w * f.h, f.w, f.h)
+    let k = scar.Scratch.new()
+    scar.soften_any(mut f.px.items.slice_mut(0, n), w, h, sigma, .Same, mut k)
+    scar.soften_any(mut f.px.items.slice_mut(n, n * 5 / 4), w / 2, h / 2, sigma / 2.0, .Same, mut k)
+    scar.soften_any(mut f.px.items.slice_mut(n * 5 / 4, n * 3 / 2), w / 2, h / 2, sigma / 2.0, .Same, mut k)
+    if f.alpha.len() > 0 { scar.soften_any(mut f.alpha.items.slice_mut(0, n), w, h, sigma, .Same, mut k) }
+}
+/// What a blur takes away is added once more, to the light alone, so no edge gets a colour.
+fn sharp_frame(mut f: scar.Frame, much: f64, sigma: f64) {
+    let n = f.w * f.h
+    let soft: Vec<u8> = f.px.view_of()[0..n].to_vec()
+    let k = scar.Scratch.new()
+    scar.soften_any(mut soft.items.slice_mut(0, n), f.w, f.h, std.num.max(sigma, 0.3), .Same, mut k)
+    let m = (much * 256.0).to_i32()
+    if f.alpha.len() > 0 { let a = f.alpha.view_of(); for i in 0..n { let v = f.px[i].to_i32(); let q = v + (((v - soft[i].to_i32()) * m + 128) >> 8); f.px[i] = std.num.clamp(q, 16, 16 + a[i].to_i32() * 219 / 255).to_u8() } }
+    else { sharp_row(mut f.px.items.slice_mut(0, n), soft.view_of(), m) }
+}
+@overflow(wrap)
+fn sharp_row(mut p: [u8], s: [u8], m: i32) requires s.len == p.len {
+    for i in 0..p.len { let v = p[i].to_i32(); let q = v + (((v - s[i].to_i32()) * m + 128) >> 8); p[i] = (if q < 16 { 16 } else if q > 235 { 235 } else { q }).to_u8() }
+}
+
+fn light_of(p: scar.Px) -> f32 { 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b }
+
+/// Half the size: four pixels to one.
+fn half_of(s: scar.Sheet) -> scar.Sheet {
+    let (w, h) = (s.w / 2, s.h / 2)
+    let o: Vec<u8> = Vec.filled<u8>(w * h * 4, 0u8)
+    let row = s.w * 4
+    for y in 0..h { scar.quarter_rows(s.px.view_of()[y * 2 * row..y * 2 * row + row], s.px.view_of()[(y * 2 + 1) * row..(y * 2 + 1) * row + row], 4, mut o.items.slice_mut(y * w * 4, y * w * 4 + w * 4)) }
+    scar.Sheet { w, h, px: move o, plan: false, mark: 0 }
+}
+fn glowing(mut s: scar.Sheet, n: [f64]) {
+    let (k, t) = (n[0].to_f32(), n[2].to_f32())
+    let b = half_of(s)
+    b.shade_own { _, _, p => { let l = if p.a > 0.0 { light_of(p) / p.a } else { 0.0 }; p.scale(scar.sat((l - t) / (1.0 - t))) } }
+    b.smear(n[1] * 1.5, true, true)
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    // Light on light, as in a darkroom: it never gets brighter than white.
+    s.shade_own { x, y, p => {
+        let q = b.at(x / w, y / h).scale(k)
+        let a = scar.sat(p.a + q.a * (1.0 - p.a))
+        scar.Px { r: lit(p.r, q.r), g: lit(p.g, q.g), b: lit(p.b, q.b), a }
+    } }
+}
+@inline(always)
+fn lit(a: f32, b: f32) -> f32 { let q = scar.sat(b); a + q * (1.0 - a) }
+
+fn shaded(mut s: scar.Sheet, n: [f64]) {
+    let (k, from, to, round) = (n[0].to_f32(), n[1].to_f32(), n[2].to_f32(), n[3].to_f32())
+    let (cx, cy, r, g, b) = (n[4].to_f32(), n[5].to_f32(), n[6].to_f32(), n[7].to_f32(), n[8].to_f32())
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    s.shade_own { x, y, p => {
+        let dx = std.f32.abs(x / w - cx) * 2.0
+        let dy = std.f32.abs(y / h - cy) * 2.0
+        let box = if dx > dy { dx } else { dy }
+        let m = scar.smoothstep(from, to, box + (std.f32.sqrt(dx * dx + dy * dy) - box) * round) * k
+        scar.Px { r: p.r + (r * p.a - p.r) * m, g: p.g + (g * p.a - p.g) * m, b: p.b + (b * p.a - p.b) * m, a: p.a }
+    } }
+}
+
+/// The same number for a place on every machine, from -1 to 1 and mostly near 0, as grain is.
+@inline(always)
+@overflow(wrap)
+fn speck_at(x: u32, y: u32, seed: u32) -> f32 {
+    let h = (x * 0x9E37_79B1) ^ (y * 0x85EB_CA77) ^ (seed * 0xC2B2_AE3D)
+    h = (h ^ (h >> 15)) * 0x2C1B_3C6D
+    h = (h ^ (h >> 12)) * 0x297A_2D39
+    h = h ^ (h >> 15)
+    ((h & 0xFFFF).to_i32() + (h >> 16).to_i32() - 65535).to_f32() / 65535.0
+}
+@inline(always)
+fn grain_at(x: f32, y: f32, seed: u32) -> f32 {
+    let (ix, iy) = (std.f32.floor(x), std.f32.floor(y))
+    let (fx, fy) = (x - ix, y - iy)
+    let (u, v) = (ix.to_u32(), iy.to_u32())
+    let a = speck_at(u, v, seed)
+    if fx == 0.0 && fy == 0.0 { return a }
+    let t = a + (speck_at(u + 1, v, seed) - a) * fx
+    let c = speck_at(u, v + 1, seed)
+    t + (c + (speck_at(u + 1, v + 1, seed) - c) * fx - t) * fy
+}
+fn grainy(mut s: scar.Sheet, n: [f64]) {
+    let (k, size, seed, tinted) = ((n[0] * 0.5).to_f32(), n[1].to_f32(), n[2].to_u32(), n[3] > 0.5)
+    s.shade_own { x, y, p => {
+        let (u, v) = ((x - 0.5) / size, (y - 0.5) / size)
+        // Film has the most of it between black and white.
+        let l = light_of(p) * 2.0 - p.a
+        let m = k * (p.a - 0.7 * l * l)
+        let a = grain_at(u, v, seed * 3)
+        let (b, c) = if tinted { (grain_at(u, v, seed * 3 + 1), grain_at(u, v, seed * 3 + 2)) } else { (a, a) }
+        scar.Px { r: held_in(p.r + a * m, p.a), g: held_in(p.g + b * m, p.a), b: held_in(p.b + c * m, p.a), a: p.a }
+    } }
+}
+@inline(always)
+fn held_in(x: f32, a: f32) -> f32 { if x < 0.0 { 0.0 } else if x > a { a } else { x } }
+
+fn block_edge(i: u64, size: f64, end: u64) -> u64 { std.num.min(std.f64.floor(i.to_f64() * size).to_u64(), end) }
+/// Blocks in the average colour of what they cover, from the top left on. Sizes needn't be whole.
+fn blocky(mut s: scar.Sheet, size: f64) {
+    if size < 1.5 { return }
+    let (w, h) = (s.w, s.h)
+    let across = std.f64.ceil(w.to_f64() / size).to_u64()
+    let sums: Vec<u32> = Vec.filled<u32>(across * 4, 0u32)
+    let j: u64 = 0
+    while block_edge(j, size, h) < h {
+        let (y0, y1) = (block_edge(j, size, h), block_edge(j + 1, size, h))
+        for q in mut sums { q = 0 }
+        for y in y0..y1 { for i in 0..across { for x in block_edge(i, size, w)..block_edge(i + 1, size, w) { let at = (y * w + x) * 4; for c in 0..4u64 { sums[i * 4 + c] += s.px[at + c].to_u32() } } } }
+        for i in 0..across {
+            let (x0, x1) = (block_edge(i, size, w), block_edge(i + 1, size, w))
+            let many = ((x1 - x0) * (y1 - y0)).to_u32()
+            if many == 0 { continue }
+            for c in 0..4u64 { let v = ((sums[i * 4 + c] + many / 2) / many).to_u8(); for y in y0..y1 { for x in x0..x1 { s.px[(y * w + x) * 4 + c] = v } } }
+        }
+        j += 1
+    }
+}
+
+fn stepped(mut s: scar.Sheet, top: f64) {
+    let k = top.to_f32()
+    s.shade_own { _, _, p => { let q = p.whole(); scar.Px { r: std.f32.floor(q.r * k + 0.5) / k, g: std.f32.floor(q.g * k + 0.5) / k, b: std.f32.floor(q.b * k + 0.5) / k, a: q.a }.times_alpha() } }
+}
+
+/// Lines where the picture gets lighter or darker, with a shine around them.
+fn edged(mut s: scar.Sheet, n: [f64]) {
+    let (w, h) = (s.w, s.h)
+    let far = n[1].to_u64()
+    let much = n[0].to_f32()
+    let light: Vec<f32> = Vec.filled<f32>(w * h, 0.0f32)
+    for i in 0..w * h { light[i] = (0.2126 * s.px[i * 4].to_f32() + 0.7152 * s.px[i * 4 + 1].to_f32() + 0.0722 * s.px[i * 4 + 2].to_f32()) / 255.0 }
+    let line: Vec<u8> = Vec.filled<u8>(w * h, 0u8)
+    for y in 0..h {
+        let (a, b, c) = ((if y > far { y - far } else { 0 }) * w, y * w, std.num.min(y + far, h - 1) * w)
+        for x in 0..w {
+            let (l, r) = (if x > far { x - far } else { 0 }, std.num.min(x + far, w - 1))
+            let gx = light[a + r] + 2.0 * light[b + r] + light[c + r] - light[a + l] - 2.0 * light[b + l] - light[c + l]
+            let gy = light[c + l] + 2.0 * light[c + x] + light[c + r] - light[a + l] - 2.0 * light[a + x] - light[a + r]
+            line[b + x] = (scar.sat((std.f32.sqrt(gx * gx + gy * gy) - 0.08) * much) * 255.0 + 0.5).to_u8()
+        }
+    }
+    let soft = line.clone()
+    let k = scar.Scratch.new()
+    scar.soften_any(mut soft.items.slice_mut(0, w * h), w, h, n[2], .Same, mut k)
+    let (keep, own, r, g, b) = (n[3].to_f32(), n[4] > 0.5, n[5].to_f32(), n[6].to_f32(), n[7].to_f32())
+    s.shade_rows({ y, v => { let at = y.to_u64() * w; for x in 0..w { v[x] = scar.sat(line[at + x].to_f32() / 255.0 + soft[at + x].to_f32() / 255.0 * 1.6) } } }) { _, _, p, m => {
+        // In its own colour it's the pixel's, as bright as it gets.
+        let top = if p.r > p.g { if p.r > p.b { p.r } else { p.b } } else if p.g > p.b { p.g } else { p.b }
+        let up = p.a / (if top > 0.02 { top } else { 0.02 })
+        let c = if own { scar.Px { r: p.r * up, g: p.g * up, b: p.b * up } } else { scar.Px { r: r * p.a, g: g * p.a, b: b * p.a } }
+        scar.Px { r: held_in(p.r * keep + c.r * m.r, p.a), g: held_in(p.g * keep + c.g * m.r, p.a), b: held_in(p.b * keep + c.b * m.r, p.a), a: p.a }
+    } }
+}
+
+fn leaking(mut s: scar.Sheet, n: [f64]) {
+    let v: [f32; 29] = [0.0f32; 29]
+    for i in 0..29u64 { v[i] = n[i].to_f32() }
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    s.shade_own { x, y, p => {
+        let (r, g, b) = (0.0f32, 0.0f32, 0.0f32)
+        for i in 0..4u64 {
+            let q = 1 + i * 7
+            let (dx, dy) = ((x / w - v[q]) * v[q + 2], (y / h - v[q + 1]) * v[q + 3])
+            let m = scar.exp32(0.0 - scar.least(dx * dx + dy * dy, 40.0) * 1.4426950)
+            r += v[q + 4] * m; g += v[q + 5] * m; b += v[q + 6] * m
+        }
+        let k = v[0]
+        scar.Px { r: p.r + scar.sat(r * k) * (p.a - p.r), g: p.g + scar.sat(g * k) * (p.a - p.g), b: p.b + scar.sat(b * k) * (p.a - p.b), a: p.a }
+    } }
+}
+
+/// Further out it looks further away, or less far. The corners stay corners, so no gap opens.
+fn bent(mut s: scar.Sheet, n: [f64]) {
+    let (k, up) = (n[0].to_f32(), n[1].to_f32())
+    let (w, h) = (s.w.to_f32(), s.h.to_f32())
+    let all = w * w + h * h
+    s.shade { from, x, y, _ => {
+        let (dx, dy) = (x * 2.0 - w, y * 2.0 - h)
+        let m = (1.0 + k * (dx * dx + dy * dy) / all) * up
+        from.at(0.5 + dx * m / w / 2.0, 0.5 + dy * m / h / 2.0)
+    } }
+}
+
+/// Takes the colour of a screen out. How much of it a pixel has counts along the screen's own colour, less what it leans to either side, so skin and
+/// yellow stay and a badly lit corner of the screen goes all the same.
+fn keyed_out(mut s: scar.Sheet, n: [f64]) {
+    let (kx, ky, k, from, to) = (n[0].to_f32(), n[1].to_f32(), n[2].to_f32(), n[3].to_f32(), n[4].to_f32())
+    let (w, many) = (s.w, s.w * s.h)
+    let left: Vec<u8> = Vec.filled<u8>(many, 0u8)
+    for i in 0..many {
+        let p = scar.px_at(s.px.view_of(), i * 4)
+        if p.a <= 0.0 { continue }
+        let l = light_of(p)
+        let (cb, cr) = ((p.b - l) / p.a / 1.8556, (p.r - l) / p.a / 1.5748)
+        let much = (cb * kx + cr * ky - std.f32.abs(cr * kx - cb * ky)) * k
+        left[i] = ((1.0 - scar.smoothstep(from, to, much)) * p.a * 255.0 + 0.5).to_u8()
+    }
+    if n[5] > 0.0 { let t = scar.Scratch.new(); scar.soften_any(mut left.items.slice_mut(0, many), w, s.h, n[5], .Same, mut t) }
+    let (up, add, spill, mask) = (n[6].to_f32(), n[7].to_f32(), n[8].to_f32(), n[9] > 0.5)
+    s.shade_rows({ y, v => { let at = y.to_u64() * w; for x in 0..w { v[x] = scar.sat(left[at + x].to_f32() / 255.0 * up + add) } } }) { _, _, p, m => {
+        // Never more solid than it was.
+        let a = if m.r < p.a { m.r } else { p.a }
+        if mask { scar.Px { r: a, g: a, b: a, a: 1.0 } } else {
+            let q = p.whole()
+            let l = light_of(q)
+            let (cb, cr) = ((q.b - l) / 1.8556, (q.r - l) / 1.5748)
+            let over = cb * kx + cr * ky - 0.5 * std.f32.abs(cr * kx - cb * ky)
+            let gone = (if over > 0.0 { over } else { 0.0 }) * spill
+            let (db, dr) = (gone * kx, gone * ky)
+            scar.Px { r: scar.sat(q.r - 1.5748 * dr) * a, g: scar.sat(q.g + 0.187324 * db + 0.468124 * dr) * a, b: scar.sat(q.b - 1.8556 * db) * a, a }
+        }
+    } }
+}

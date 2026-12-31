@@ -81,7 +81,7 @@ export class Grader {
   get items(): ReadonlyArray<Target> {
     const v = this.desk.view
     return [...v.clips.map((c): Target => { const own = v.pieces.filter((p) => p.clip.index === c.index); return { who: c.index, id: c.id, address: c.address, json: c.json, start: own[0]?.start ?? 0, end: own.at(-1)?.end ?? 0, clip: c, layer: undefined } }),
-      ...v.layers.filter((l) => l.json.type === "video" || l.json.type === "image").map((l): Target => ({ who: LAYERS + l.index, id: l.id, address: l.address, json: l.json, start: l.start, end: l.end, clip: undefined, layer: l }))]
+      ...v.layers.filter((l) => l.json.type === "video" || l.json.type === "image" || l.json.type === "adjustment").map((l): Target => ({ who: LAYERS + l.index, id: l.id, address: l.address, json: l.json, start: l.start, end: l.end, clip: undefined, layer: l }))]
   }
   /** The layer that's chosen, while it's on. Otherwise the clip under the playhead. */
   get target(): Target | undefined {

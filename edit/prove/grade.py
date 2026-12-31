@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """grade.py DIR: draws graded frames with `scar still` and compares every pixel with the same sums written out in numpy, without tables. DIR has what
-web/prove/films/scene.py made. With --films it only writes two timelines there with all of
+web/prove/films/scene.py made. With --films it only writes three timelines there with all of
 these grades, for web/prove/compare.ts, which looks whether the page draws the same. It also looks whether films without a grade stay as they are and whether the render cache notices every setting."""
 import concurrent.futures as cf, json, os, subprocess, sys, tempfile, numpy as np
 d = os.path.abspath(sys.argv[1]); scar = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scar"); W, H = 960, 540; t = tempfile.mkdtemp(prefix="scar-grade-"); bad = []
@@ -77,6 +77,11 @@ if "--films" in sys.argv:
     for part in (0, 1):
         some = list(G.items())[part::2]; clips = [{"id": k, "src": "scene.mp4", "in": .5, "out": 1.5, "grade": {"nodes": n}, **({"zoom": [{"t": 0, "scale": 1}, {"t": 1, "scale": 1.8, "x": .3, "y": .5}]} if i % 2 else {"box": [60, 40, 800, 440], "radius": 30})} for i, (k, n) in enumerate(some)]
         json.dump({"size": [W, H], "fps": 30, "background": "#808080", "clips": clips, "layers": [{"id": "over", "type": "video", "src": "scene.mp4", "box": [700, 330, 240, 135], "radius": 20, "opacity": .8, "enter": "pop", "grade": {"nodes": G["pick"] + G["round"]}}, {"id": "still", "type": "image", "src": "scene.png", "box": [10, 330, 240, 135], "grade": {"nodes": G["curves"]}}]}, open(f"{d}/all{part}.json", "w"))
+    # Together with a green screen, which goes before the grade, and with effects, which come after it: on clips, on layers, and on what an adjustment changes.
+    screen, fx = {"color": "#5f8f3a", "shrink": 1}, [{"type": "vignette"}, {"type": "glow", "strength": .4}]; small = {"type": "video", "src": "scene.mp4", "box": [620, 300, 300, 169], "radius": 20, "enter": "pop"}
+    clips = [{"effects": fx, "grade": {"nodes": G["wheels"] + G["round"]}}, {"key": screen, "color": "#203060", "grade": {"nodes": G["wheels"] + G["pick"]}}, {"key": screen, "color": "#203060", "effects": fx, "grade": {"nodes": G["round"]}, "look": "golden-hour", "zoom": [{"t": 0, "scale": 1}, {"t": 1, "scale": 1.7, "x": .3, "y": .5}]}, {"effects": fx, "box": [60, 40, 700, 394], "radius": 30, "grade": {"nodes": G["box"]}}]
+    layers = [{**small, "start": 0, "end": 1, "key": screen, "effects": fx, "grade": {"nodes": G["round"]}}, {**small, "start": 1, "end": 3, "key": screen, "grade": {"nodes": G["colour"]}}, {**small, "type": "image", "src": "scene.png", "start": 3, "end": 4, "effects": fx, "grade": {"nodes": G["hues"]}}, {"type": "adjustment", "start": 2, "end": 3, "box": [100, 60, 400, 300], "radius": 40, "opacity": .8, "grade": {"nodes": G["round"]}}, {"type": "adjustment", "start": 3, "end": 4, "effects": [{"type": "grain"}], "grade": {"nodes": G["curves"]}}]
+    json.dump({"size": [W, H], "fps": 30, "clips": [{"id": f"c{i}", "src": "scene.mp4", "in": .5, "out": 1.5, **c} for i, c in enumerate(clips)], "layers": layers}, open(f"{d}/all2.json", "w"))
     sys.exit()
 pool = cf.ThreadPoolExecutor(8); plain = still("plain"); drawn = {k: pool.submit(still, k, grade={"nodes": n}) for k, n in G.items()}
 for k, n in G.items():

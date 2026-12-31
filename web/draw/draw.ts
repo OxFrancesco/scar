@@ -1,5 +1,6 @@
 // Draws a frame's list from the core with WebGL2. It keeps textures of what's drawn often and gives back what hasn't been used for a while.
 import { BLUR, CLEAR, CLOSE, type Core, DRAWING, GRADE, HTML, JOIN, LOOK, OPEN, RECT, SOURCE, STAMP, TONE } from "../core/core"
+import { AS_BELOW, FX, type Pen, touch } from "./effects"
 import { GRADED, Grades } from "./grade"
 import * as shaders from "./shaders"
 
@@ -274,10 +275,11 @@ export class Draw {
     const o = this.take(a.w, a.h, false)
     if (kind === 4 || kind === 7) {
       this.into(o); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT)
-      const w = a.w, h = a.h, look = (m: ReadonlyArray<number>) => new Float64Array([1, 0, 0, 0, -1, -1, ...m, 0, 1])
+      // The eye is 1000 pixels of the finished video away, however small this one is.
+      const w = a.w, h = a.h, deep = 1000 * w / (this.core.answer?.width ?? w), look = (m: ReadonlyArray<number>) => new Float64Array([1, 0, 0, 0, -1, -1, ...m, 0, 1])
       const lay = (t: Target, m: ReadonlyArray<number>) => this.lay({ kind: 2, textures: [t.texture], bytes: 0, used: 0, key: "" }, undefined, [0, 0, w, h], look(m), 0, o, [w, h])
-      if (kind === 4) { const turn = p < 0.5 ? p * 180 : p * 180 - 180; lay(p < 0.5 ? a : b, around(tilt(-dy * turn, dx * turn, 1000), w / 2, h / 2)) }
-      else { const old = () => lay(a, face(w, h, dx, dy, p, false)), next = () => lay(b, face(w, h, dx, dy, p, true)); if (p < 0.5) { next(); old() } else { old(); next() } }
+      if (kind === 4) { const turn = p < 0.5 ? p * 180 : p * 180 - 180; lay(p < 0.5 ? a : b, around(tilt(-dy * turn, dx * turn, deep), w / 2, h / 2)) }
+      else { const old = () => lay(a, face(w, h, dx, dy, p, false, deep)), next = () => lay(b, face(w, h, dx, dy, p, true, deep)); if (p < 0.5) { next(); old() } else { old(); next() } }
     } else {
       this.bind(a.texture, b.texture)
       this.whole(`join ${kind}`, shaders.joins[kind] ?? shaders.joins[1]!, o, (q) => {
@@ -361,6 +363,7 @@ export class Draw {
       else if (kind === CLOSE && top > 0) { stack.pop(); this.lay({ kind: 2, textures: [t.texture], bytes: 0, used: 0, key: "" }, undefined, [0, 0, w, h], l, a, stack[top - 1]!, [w, h]); this.give(t) }
       else if (kind === JOIN && top > 0) { stack.pop(); stack[top - 1] = this.join(stack[top - 1]!, t, l[a]!, l[a + 1]!, l[a + 2]!, l[a + 3]!) }
       else if (kind === BLUR) stack[top] = this.blur(t, l[a]!)
+      else if (kind! >= FX && kind! <= AS_BELOW) stack[top] = touch(this as unknown as Pen, l, i, t, stack[top - 1])
       else if (kind === TONE) {
         const o = this.take(w, h, t.open), b = box(l, a + 12)
         this.bind(t.texture)
@@ -435,10 +438,10 @@ const tilt = (x: number, y: number, deep: number) => {
   return [cy, 0, 0, sx * sy, cx, 0, sy * cx / deep, -sx / deep, 1]
 }
 /** One side of the cube, as `cube_face` in `scar/transition.blood` folds it. */
-const face = (w: number, h: number, x: number, y: number, p: number, next: boolean) => {
+const face = (w: number, h: number, x: number, y: number, p: number, next: boolean, deep: number) => {
   const sideways = x !== 0, long = sideways ? w : h, forth = x + y > 0, hinge = forth ? p * long : (1 - p) * long
   const turn = (next ? 1 - p : p) * Math.PI / 2, s = Math.sin(turn), c = Math.cos(turn), near = forth !== next, at = near ? 0 : long, away = near ? 1 : -1
-  const m = sideways ? [c, 0, hinge - at * c - w / 2, 0, 1, -h / 2, away * s / 1000, 0, 1 - away * at * s / 1000] : [1, 0, -w / 2, 0, c, hinge - at * c - h / 2, 0, away * s / 1000, 1 - away * at * s / 1000]
+  const m = sideways ? [c, 0, hinge - at * c - w / 2, 0, 1, -h / 2, away * s / deep, 0, 1 - away * at * s / deep] : [1, 0, -w / 2, 0, c, hinge - at * c - h / 2, 0, away * s / deep, 1 - away * at * s / deep]
   return then(m, [1, 0, w / 2, 0, 1, h / 2, 0, 0, 1])
 }
 /** What a film burn works out once a frame, from `Burn.new` in `scar/gl.blood`. */
