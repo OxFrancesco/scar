@@ -8,9 +8,9 @@ How it stands on the others, so that nothing is built twice:
 
 - **On the page itself** runs one `Core` (core-small.wasm). It owns the open timeline: every change, words, places, undo. After each change the page hands `core.text()` to the worker.
 - **In one worker** (`web/app/src/stage/`) run a second `Core`, `Draw`, and the `Source`s of web/media. It turns `core.frame(n)` into pictures: exact ones when the playhead stands, previews while a finger moves, and playback on the clock of the sound. The app writes this loop, on `Source.picture`, `Source.play`, `Previews` and `Draw.draw`. Media: please don't build a second one. If you find a faster way to feed `Draw`, change it there or say so here.
-- **In a second worker** the sound is read from `core.sounds()` and `Source.sound`, every track by itself, half a second at a time. `Mixdown` (`stage/sounds.ts`) also makes the finished mix, for exports and for measuring.
-- **Where sound is played**, an audio worklet (`stage/speaker.ts`) runs the mixing desk over those tracks, set by `core.desk()`. So a fader that's pulled is heard within 21 ms, and nothing clicks. J, L and slow playing go the same way: `Player.play(from, until, plays, speed)` asks for the same tracks, squeezes them or turns them round, and the pictures come one by one from `show`.
-- **The desk is one program**, `scar/mixer.blood` with `scar/voice.blood`. `scar render` has it built in, and `build.sh` makes `mixer.wasm` of it for the page (`web/core/mixer.ts`). `web/app/tools/try-sound.mjs` compares both, sample by sample, and works the Sound page by hand. `edit/prove/desk.py` measures every part of a strip, and `edit/prove/desk_cache.py` shows that the render cache notices each setting.
+- **In a second worker**, the audio loader reads `core.sounds()` and `Source.sound` per track, half a second at a time. `Mixdown` in `web/app/src/stage/sounds.ts` also renders the full mix for exports and loudness measurement.
+- **In the audio output thread**, an AudioWorklet (`web/app/src/stage/speaker.ts`) runs the mixing desk over those tracks using `core.desk()`. Fader changes take effect within 21 ms without clicks. J, L, and slow playback use the same path: `Player.play(from, until, plays, speed)` in `web/app/src/page/player.ts` resamples or reverses the tracks while `show` fetches matching video frames.
+- **One mixing desk runs in both engines.** `scar/mixer.blood` and `scar/voice.blood` compile into `scar render`, and `web/core/build.sh` compiles the same source to `mixer.wasm` for `web/core/mixer.ts`. `web/app/tools/try-sound.mjs` compares both outputs sample by sample and exercises the Sound page. `edit/prove/desk.py` measures each strip processor, and `edit/prove/desk_cache.py` checks that the render cache invalidates for every mixer setting.
 
 ### Local and cloud
 
@@ -31,7 +31,7 @@ Until the timeline has a place for it, `src` stays the name (`talk.mp4`), and th
 
 ### Putting files on tracks
 
-`desk.cutter` is the cutting room: tools, what's picked, In and Out, the tracks, and everything that's done with them. `place` puts a file, or several in a row, where Resolve would. One call is one undo. Which track a layer or a sound lies on comes from `core.desk()`, for the timeline as for the mixer.
+`desk.cutter` owns editing tools, selection, In and Out marks, track targeting, and timeline edits. `place` adds one file or a list of files using Resolve's edit rules, and records each call as one undo step. Track assignments for layers and audio come from `core.desk()`, shared by the timeline and the mixer.
 
 ```ts
 desk.cutter.place({ src: "talk.mp4", in: 3.2, out: 7 }, "insert")                      // at In, or at the playhead
@@ -39,9 +39,9 @@ desk.cutter.place({ src: "talk.mp4", in: 3.2, out: 7, only: "video" }, "overwrit
 desk.cutter.place({ src: name }, "append", { also: [step.footage(name, ref)] })        // a file that's new in this video
 ```
 
-- The ways are `insert`, `overwrite`, `replace`, `top`, `ripple`, `fill` and `append`. `replace` needs `at`, the second the source viewer shows.
-- `desk.facts` has to know the file first. When something can't be done the answer is false, and `desk.refused` says why.
-- For dragging with the pointer, ask `seen.tracks.aimed(x, y, files, insert)` with every move: the timeline shows where the files go and says it as `{ at, video, audio }`, which `place` takes. Without files it shows nothing any more. The media pool does it so, in `pages/edit/drag.ts`. For the browser's own drag and drop, set `desk.cutter.carried = [{ src, in, out }]` when a drag starts and `undefined` when it ends.
+- Supported modes are `insert`, `overwrite`, `replace`, `top`, `ripple`, `fill`, and `append`. `replace` requires `at`, the source viewer's current second.
+- `desk.facts` must know the file first. If an edit cannot run, `place` returns `false` and `desk.refused` explains why.
+- For pointer drags, call `seen.tracks.aimed(x, y, files, insert)` on each pointer move. The timeline highlights the landing zone and returns `{ at, video, audio }` for `place`. Pass no files to clear the highlight, as `web/app/src/pages/edit/drag.ts` does for the media pool. For native browser drag and drop, set `desk.cutter.carried = [{ src, in, out }]` on drag start and `undefined` on drag end.
 
 ## web/core: the timeline
 
@@ -69,7 +69,7 @@ let a = core.load(text, { past })                               // past: what lo
 
 **Asking.** `places()` pieces and layers in time, `words()` the text with what's cut and its pauses, `finds(recording)`, `boxes(n)` where layers lie on a frame, to tap them, `frame(n)` the draw list for `web/draw`, `sounds()` for the mix.
 
-**Where something is.** `pose("clips" or "layers", item, n)` gives its box, the matrix from there to the finished video, the values of `move` on that frame, the safe zone, and which part of its file shows. Handles and the inspector work from it, so none of those sums is in the page. `boxes(n)` has the upright box around what's turned.
+**Geometry.** `pose("clips" or "layers", item, n)` returns the item's box, its transform matrix to output video coordinates, evaluated `move` values on frame `n`, safe zone, and visible source region. Viewer handles and the inspector read `pose` directly rather than recomputing transforms in JavaScript. `boxes(n)` returns axis-aligned bounding boxes around rotated items.
 
 **Undo.** `undo(who)`, `redo(who)`, `past()`. "me" is the person. A file that an agent wrote goes in with `load(text, { who: "Claude" })`, and is undone by `undo("Claude")`.
 
@@ -90,9 +90,9 @@ When `scar edit` serves the page, `Pc.connect()` gives a line to the computer, a
 | Projects | `projects()`, `open(name)`, `save(name, text, mark)`, `changed(name, mark)` which waits for a change by somebody else, `past(name)`, `keepPast(name, log)`. `Pc.asked()` is the one the person named |
 | Footage | `find(project, name)` for what the core wants, `findBy(sumOf(file))` for a file chosen in the browser, so nothing is copied, `choose()` for the computer's own dialog, `source(id)` an address and headers that take `Range`, `bytes(id)` |
 | Words | `models()`, `writeDown(id, { model, language })` |
-| Export | `export(project, how)` renders the saved file with the native engine, into the project's folder |
+| Export | `export(project, how)` renders the saved timeline with the native engine into the project folder |
 | Jobs | `job(n)`, `stop(n)` for the last two |
-| Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for the codecs the computer writes, `unpack(name, blob, sum)` puts footage out of a saved project into the folder |
+| Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for supported native codecs, and `unpack(name, blob, sum)` to extract bundled footage into the project folder |
 
 A timeline can only be saved when all files in it were named by the file on the disk or came from `findBy`, `choose` or `writeDown`. `save` answers `{ conflict }` when the file has changed since `mark`: load what it holds with `who`, and save again.
 
@@ -102,7 +102,7 @@ What `web/media` would need for footage on the PC: `open()` and `listen()` for `
 
 Proofs: `web/prove/all.sh`.
 
-**Effects.** `edit/effects.blood` works out every effect's numbers for a frame and draws them for renders. `web/draw/effects.ts` draws from the same numbers. Films with all of them come from `web/prove/films/effects.sh` and `titles.ts`, for `compare.ts`. `web/prove/films/effects-check.py` changes every setting once and looks whether the cache notices, and `web/app/tools/try-effects.mjs` tries it all in the page.
+**Effects.** `edit/effects.blood` computes per-frame effect parameters and renders them natively. `web/draw/effects.ts` renders in WebGL2 from the same parameters. `web/prove/films/effects.sh` and `web/prove/films/titles.ts` build test timelines for `web/prove/compare.ts`. `web/prove/films/effects-check.py` changes each setting to verify cache invalidation, and `web/app/tools/try-effects.mjs` tests effects, green screen, transitions, and titles in the browser.
 
 ## web/media (files, pictures, sound, writing)
 
@@ -121,17 +121,17 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 
 `web/media/page` tries the parts on a real device: `web/core/build.sh --no-html`, then `bun install`, `bun run build` and `bun run serve` in `web/media`.
 
-### The export by several hands
+### Multi-worker export
 
-`web/media/src/deliver.ts` writes what the page exports. It cuts the film into stretches, and helpers, each another one of `stage.js`, decode, draw and encode a stretch by themselves. It joins what comes back in order, copies what can be copied, and mixes the sound beside it. Two helpers keep a video chip busy, up to six work where the processor encodes, and where it has to draw too, the writer does it all itself, because several would wait for the same graphics. `slowUploads` in `web/draw/uploads.ts` tries with one picture whether pictures get to the graphics side sooner plane by plane. An MP4 goes on after a stop. `write.ts` stays for the proofs. `node web/app/tools/speed-export.mjs DIST` measures it.
+`web/media/src/deliver.ts` drives browser exports. It splits the timeline into chunks and spawns worker copies of `stage.js` to decode, draw, and encode chunks in parallel, reassembles outputs in order, copies unchanged H.264 spans directly, and mixes audio alongside. It uses 2 workers for hardware video encoders, up to 6 for software encoders at 4 MP or below (4 above 4 MP), and 1 when software WebGL draws most frames so workers do not contend for the CPU. `slowUploads` in `web/draw/uploads.ts` probes one frame to decide whether plane-by-plane texture uploads are faster. MP4 exports write a progress log and resume after cancellation. `web/media/src/write.ts` remains for the proof scripts, and `node web/app/tools/speed-export.mjs DIST` benchmarks export throughput.
 
-### Smaller copies without a computer behind the page
+### Browser proxy copies
 
-`web/app/src/services/Lighter.ts` decides which videos need one and `stage/copier.ts` makes them, one at a time, never while something plays or is exported. They lie in the page's storage under `light/`, called by the footage's sum, with an empty `SUM.ok` beside each that's whole.
+`web/app/src/services/Lighter.ts` selects videos that need a smaller proxy in standalone browser mode, and `web/app/src/stage/copier.ts` generates them one at a time while playback and export are idle. Proxies live in browser OPFS storage under `light/<sum>`, with an empty `light/<sum>.ok` marker once complete.
 
-### A project as one file
+### Single-file project bundles
 
-`web/app/src/services/Bundle.ts` writes a zip with nothing pressed: `project.json`, `timeline.json`, `media/` and `files/`. Unpacked by anything, `scar render timeline.json` works. Opened by the page, footage is read where it lies in the file.
+`web/app/src/services/Bundle.ts` writes an uncompressed zip containing `project.json`, `timeline.json`, `media/`, and `files/`. After extracting the zip, `scar render timeline.json` runs without changes. When opened in the browser, Scar reads footage directly from its byte ranges inside the zip.
 
 ## web/words (speech to text on the device)
 
