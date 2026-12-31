@@ -281,17 +281,17 @@ export const slide = (c: Cut, keys: Keys, d: number): { readonly things: Thing[]
 }
 /** Another speed, or another length, for whole things. Those side by side stay so. Without `follows` a longer one covers what's after it, and a shorter one leaves a gap. */
 const resized = (c: Cut, news: ReadonlyMap<string, Thing>, follows: Follows | undefined): Thing[] => {
-  const chains: Array<{ old: number; now: number; track: string; things: Thing[] }> = []
+  const chains: Array<{ from: number; old: number; now: number; track: string; things: Thing[] }> = []
   for (const t of c.things.filter((t) => news.has(t.key)).sort((a, b) => a.start - b.start)) {
-    const n = news.get(t.key)!; let k = chains.find((x) => x.track === t.track && x.old === t.start); if (!k) chains.push(k = { old: t.start, now: t.start, track: t.track, things: [] })
+    const n = news.get(t.key)!; let k = chains.find((x) => x.track === t.track && x.old === t.start); if (!k) chains.push(k = { from: t.start, old: t.start, now: t.start, track: t.track, things: [] })
     k.things.push({ ...n, start: k.now }); k.now += n.len; k.old = end(t)
   }
   const rest = c.things.filter((t) => !news.has(t.key)); if (!follows) return lay(rest, chains.flatMap((k) => k.things), c.fps)
-  // The picture says how far the rest moves, and what ends with it moves once.
-  const ends = new Map<number, { by: number; tracks: Set<string>; mine: Set<string> }>()
-  for (const k of [...chains].sort((a, b) => Number(b.track[0] === "V") - Number(a.track[0] === "V"))) { const e = ends.get(k.old) ?? { by: k.now - k.old, tracks: new Set<string>(), mine: new Set<string>() }; e.tracks.add(k.track); for (const t of k.things) e.mine.add(t.key); ends.set(k.old, e) }
+  // The picture says how far the rest moves. A sound that goes along with it, also when it ends a little earlier or later, doesn't move the rest again.
+  const ends: Array<{ from: number; at: number; by: number; tracks: Set<string>; mine: Set<string> }> = []
+  for (const k of [...chains].sort((a, b) => Number(b.track[0] === "V") - Number(a.track[0] === "V"))) { let e = ends.find((x) => x.from < k.old && k.from < x.at); if (!e) ends.push(e = { from: k.from, at: k.old, by: k.now - k.old, tracks: new Set<string>(), mine: new Set<string>() }); e.tracks.add(k.track); for (const t of k.things) e.mine.add(t.key) }
   let all = [...rest, ...chains.flatMap((k) => k.things)]
-  for (const [at, e] of [...ends].sort((a, b) => b[0] - a[0])) all = push(all, at, e.by, e.tracks, follows, e.mine)
+  for (const e of ends.sort((a, b) => b.at - a.at)) all = push(all, e.at, e.by, e.tracks, follows, e.mine)
   return all
 }
 const frames = (t: Pick<Thing, "from" | "to" | "rate">, fps: number) => max(1, floor((t.to - t.from) / t.rate * fps + 0.5))
@@ -339,9 +339,18 @@ const same = (a: Thing, b: Thing | undefined) => !!b && a.kind === b.kind && a.s
 const crossing = (c: Cut, now: ReadonlyArray<Thing>): ReadonlyArray<Thing> => {
   const old = c.things.filter((t) => t.kind === "audio" && t.lead), ends = new Map<string, Thing>(); if (!old.length && !now.some((t) => t.lead)) return now
   for (const t of now) ends.set(`${t.track} ${end(t)}`, t); const ends_ = (t: Thing) => ends.get(`${t.track} ${t.start}`), of = (k: string, was: string) => k === was || k.startsWith(`${was}/`), less = (t: Thing, lead: number, side: "fadeIn" | "fadeOut"): Thing => near(numb(t.json[side], 0), lead / c.fps, 1.5 / c.fps) ? { ...t, json: put(t.json, { [side]: undefined, [`${side}Curve`]: undefined }) } : t
-  let all = now.map((t) => { const p = t.lead ? ends_(t) : undefined, lead = p ? min(t.lead, p.len + p.lead) : 0; return lead === t.lead ? t : { ...t, lead } })
+  let all = now.map((t) => { const p = t.lead ? ends_(t) : undefined, lead = p ? min(t.lead, p.len + p.lead - 1) : 0; return lead === t.lead ? t : { ...t, lead } })
   for (const q of old) { const p = before(c, q), n = all.find((t) => t.key === q.key); if (n?.lead) continue; all = all.map((t) => t.key === q.key ? less(t, q.lead, "fadeIn") : p && of(t.key, p.key) && t.track === p.track ? less(t, q.lead, "fadeOut") : t) }
   return all
+}
+
+/** Two things that ran into each other on a track, such as when a cut closed up before one of them, don't stay there: the later one in the list goes to the next
+ *  track with room. Those that lay over each other before are left alone. `total` is where things end that end with the video. */
+const beside = (c: Cut, now: ReadonlyArray<Thing>, total: number): ReadonlyArray<Thing> => {
+  const was = new Map(c.things.map((t) => [t.key, t])), rows = new Map<string, Thing[]>(), stop = (t: Thing) => t.open ? max(total, end(t)) : end(t), meet = (a: Thing, b: Thing) => a.start < stop(b) && b.start < stop(a)
+  const before_ = (a: Thing, b: Thing) => { const p = was.get(a.key), q = was.get(b.key); return !!p && !!q && p.track === q.track && meet(p, q) }, order = [...now].sort((a, b) => (a.index < 0 ? 1e9 : a.index) - (b.index < 0 ? 1e9 : b.index) || a.start - b.start), to = new Map<Thing, string>()
+  for (const t of order) { if (!t.track) continue; const p = t.lead ? now.find((x) => x.track === t.track && end(x) === t.start) : undefined; let k = place((p && to.get(p)) ?? t.track); const l = t.track[0]!; while (rows.get(`${l}${k}`)?.some((x) => meet(x, t) && !before_(x, t))) k++; const row = rows.get(`${l}${k}`); if (row) row.push(t); else rows.set(`${l}${k}`, [t]); if (`${l}${k}` !== t.track) to.set(t, `${l}${k}`) }
+  return to.size ? now.map((t) => to.has(t) ? { ...t, track: to.get(t)! } : t) : now
 }
 
 /** What has to be done to the file to make `now` out of `c`. `all` writes every list, for a change that takes the place of another. */
@@ -420,7 +429,7 @@ export const steps = (c: Cut, now: ReadonlyArray<Thing>, all: ReadonlySet<string
       const w = t.open || kind === "layer" && j.type === "captions" ? undefined : under(st), more: Record<string, unknown> = { id: j.id || t.index < 0 ? keep(text(j.id), word(t.src || text(j.type) || "sound")) : undefined, off: t.off || undefined, link: linkOf(tied ?? t.link), clip: w ? w.json.id : undefined }
       const a = w ? tidy(clock(w, st)) : S(st), z = w ? tidy(clock(w, end(t) - 1) + 1 / fps) : S(end(t)); more.start = a || w || j.start !== undefined ? a : undefined
       more.end = t.open || j.end === undefined && !w && lasts === end(t) ? undefined : z
-      if (t.long !== Infinity || t.rate || j.freeze) { more.in = o && o.kind === t.kind && near(o.from, t.from) && o.lead === t.lead ? j.in : tidy(max(0, t.from - t.lead / fps * t.rate)) || undefined; more.speed = t.rate && t.rate !== 1 ? tidy(t.rate) : undefined }
+      if (t.long !== Infinity || t.rate || j.freeze) { more.in = o && o.kind === t.kind && near(o.from, t.from) && o.lead === t.lead && (!t.lead || o.rate === t.rate) ? j.in : tidy(max(0, t.from - t.lead / fps * t.rate)) || undefined; more.speed = t.rate && t.rate !== 1 ? tidy(t.rate) : undefined }
       // A page that began later in its time already goes on doing so when its start is moved. Others play from their start, wherever that is.
       if (j.type === "html" && j.in !== undefined) more.in = tidy(max(0, numb(j.in, 0) + t.zero)) || undefined
       if (kind === "audio" && !t.track) more.track = undefined
@@ -440,7 +449,7 @@ export const steps = (c: Cut, now: ReadonlyArray<Thing>, all: ReadonlySet<string
     }
     return items.map((x) => x.json)
   }
-  const layers = list("layer", now.filter((t) => t.kind === "layer"), doc.layers ?? []), audio = list("audio", crossing(c, alone), doc.audio ?? []), o: Step[] = []
+  const layers = list("layer", beside(c, now.filter((t) => t.kind === "layer"), at), doc.layers ?? []), audio = list("audio", crossing(c, beside(c, alone, at)), doc.audio ?? []), o: Step[] = []
   const differs = (a: ReadonlyArray<Json>, b: ReadonlyArray<Json>) => a.length !== b.length || a.some((x, i) => x !== b[i] && JSON.stringify(x) !== JSON.stringify(b[i]))
   if (differs(row.map((w) => w.json), doc.clips) || all.has("clips")) o.push(step.set("clips", row.map((w) => w.json)))
   if (differs(layers, doc.layers ?? []) || all.has("layers")) o.push(step.set("layers", layers.length || doc.layers ? layers : null)); if (differs(audio, doc.audio ?? []) || all.has("audio")) o.push(step.set("audio", audio.length || doc.audio ? audio : null))

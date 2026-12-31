@@ -160,7 +160,7 @@ export class Tracks {
     const begin = (e: PointerEvent) => {
       const p = at(e); this.dragging = true; e0 = e; clearTimeout(timer); timer = window.setTimeout(scroll, 60); left0 = this.left; top0 = this.top
       // A hand that goes sideways takes the whole sound along, unless it's on a key.
-      if (hit.k === "line") { if (hit.n !== undefined || Math.abs(p.y - sy) >= Math.abs(p.x - sx)) { mode = "line"; later = undefined; if (!k.picked.has(hit.t.key)) k.pick([hit.t.key], { alone: e.altKey && !k.linking }); return } hit = { k: "thing", t: hit.t, low: false } }
+      if (hit.k === "line") { if (hit.n !== undefined || Math.abs(p.y - sy) * 2 >= Math.abs(p.x - sx)) { mode = "line"; later = undefined; if (!k.picked.has(hit.t.key)) k.pick([hit.t.key], { alone: e.altKey && !k.linking }); return } hit = { k: "thing", t: hit.t, low: false } }
       if (hit.k === "edge") { mode = "trim"; // Several edits that are chosen move together. One that's chosen on both sides gives way to the side that's taken now.
         const here = hit.f, side = (q: Edge) => { const t = k.thing(q.key); return t && (q.side === "in" ? t.start : C.end(t)) }, on = hit.edges.every((q) => k.edges.some((x) => x.key === q.key && x.side === q.side)) && (hit.edges.length > 1 || k.edges.some((q) => side(q) !== here)); if (!on) k.pickEdges(hit.edges, { alone: e.altKey }); edges = k.edges; base = k.hold() }
       else if (hit.k === "thing" && k.tool !== "blade") { later = undefined; if (!k.picked.has(hit.t.key)) k.pick([hit.t.key], { alone: e.altKey && !k.linking }); mode = k.tool === "trim" ? hit.low ? "slide" : "slip" : "move"; if (mode !== "move") k.set_({ slides: mode === "slide" }); row0 = hit.t.track; base = k.hold() }
@@ -292,12 +292,12 @@ export class Tracks {
       }
     } else if (t.kind === "clip" && !t.src) { g.fillStyle = String(t.json.color); g.fillRect(a, y, b - a, pic) }
     const item = this.lineOf(t), tx = (s: number) => this.pos(s * this.fps)
-    if (item) { g.fillStyle = ink(on ? "foreground" : "meta-foreground"); drawWave(g, item, this.d.levels.get(item.src), tx, this.pps, y + 2, pic - 4, this.W) }
+    if (item) { const a = g.globalAlpha; g.fillStyle = ink(on ? "foreground" : "meta-foreground"); g.globalAlpha = a * (this.lined(h) ? 0.5 : 0.9); drawWave(g, item, this.d.levels.get(item.src), tx, this.pps, y + 2, pic - 4, this.W); g.globalAlpha = a }
     else if (C.heard(t) || t.kind === "layer" && t.json.type === "video" && !low) {
       const l = this.d.levels.get(t.src), mid = y + pic / 2, v = t.json.volume, loudness = typeof v === "number" ? v : typeof v === "string" ? 10 ** (parseFloat(v) / 20) : 1, tall = (pic - 6) * Math.min(1, 0.3 + 0.7 * Math.sqrt(loudness)), fz = this.pps / (t.rate || 1), off = Math.floor(t.from * fz / 3); g.fillStyle = ink(on ? "foreground" : "meta-foreground"); g.beginPath()
       for (let i = Math.max(0, Math.floor((a - x) / 3) - 1); i * 3 < b - x; i++) { const s = (off + i) * 3 / fz, z = Math.max(0.6, loud(l, s) * tall / 2); g.rect(x + (s - t.from) * fz, mid - z, 1.8, z * 2) } g.fill()
     }
-    if (item && this.lined(h) && w > 18) drawLine(g, item, tx, y, pic, this.W, ink(on ? "foreground" : "muted-foreground"), ink("background"), true)
+    if (item && this.lined(h) && w > 18) drawLine(g, item, tx, y, pic, this.W, ink("foreground"), ink("background"), true)
     if (w > 18) { const bare = !C.heard(t) && !t.src && t.kind === "layer", ty = low && !bare ? y + h - NAME / 2 + 0.5 : y + h / 2 + 0.5, tx = Math.max(x, 0) + 6; if (low && !bare) { g.fillStyle = ink(on ? "accent" : "card"); g.fillRect(a, y + pic, b - a, NAME) } g.font = `500 ${bare ? 12 : 11}px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = ink(on ? "foreground" : "secondary-text"); if (!low && C.heard(t)) { g.lineWidth = 3; g.strokeStyle = ink(on ? "accent" : "card"); g.strokeText(nameOf(t), tx, ty) } g.fillText(nameOf(t), tx, ty) }
     // A transition lies over the end of the thing before.
     g.restore(); g.globalAlpha = dim ? 0.45 : 1; g.lineWidth = on ? 2 : 1; g.strokeStyle = ink(on ? "foreground" : "border"); box(g, a + g.lineWidth / 2, y + g.lineWidth / 2, Math.max(1, b - a - g.lineWidth), h - g.lineWidth, r); g.stroke()

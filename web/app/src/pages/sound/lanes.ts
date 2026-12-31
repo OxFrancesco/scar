@@ -111,7 +111,7 @@ export class Lanes {
     g.strokeStyle = ink("border"); g.lineWidth = 1; for (let i = 1; i <= rows.length; i++) { g.beginPath(); g.moveTo(0, i * tall - 0.5); g.lineTo(w, i * tall - 0.5); g.stroke() }
     if (this.s.track) { const i = rows.indexOf(this.s.track); if (i >= 0) { g.fillStyle = ink("muted"); g.fillRect(0, i * tall, w, tall - 1) } }
     for (const i of sorted) {
-      const p = this.grips(i), on = i.key === chosen, heard = table.numbers[i.strip * 54 + 2] !== 0 && !i.json.off && !d.cutter.isLocked(i.track); if (p.b < -10 || p.a > w + 10) continue
+      const p = this.grips(i), on = i.key === chosen, heard = table.numbers[i.strip * 54 + 2] !== 0 && !i.json.off; if (p.b < -10 || p.a > w + 10) continue
       const a = p.a + 0.5, n = Math.max(3, p.b - p.a - 1); g.save(); g.globalAlpha = heard ? 1 : 0.4; box(g, a, p.top + 0.5, n, p.tall - 1); g.fillStyle = ink(on ? "accent" : "card"); g.fill(); g.strokeStyle = ink(on ? "muted-foreground" : "border"); g.lineWidth = 1; g.stroke(); g.clip()
       g.fillStyle = ink("meta-foreground"); g.globalAlpha *= 0.7; drawWave(g, i, d.levels.get(i.src), x, z, p.top + 1, p.tall - 2, w); g.globalAlpha = heard ? 1 : 0.4
       if (n > 40) { g.font = `500 11px ${FONT}`; g.textBaseline = "alphabetic"; g.textAlign = "left"; const from = Math.max(p.a, 0) + (Math.max(p.a, 0) === p.a && i.up * z < 30 ? 18 : 8), text = i.name; if (from + 20 < p.b) { g.fillStyle = ink("muted-foreground"); g.fillText(text, from, p.top + p.tall - 8, Math.max(10, p.b - from - 8)) } }
