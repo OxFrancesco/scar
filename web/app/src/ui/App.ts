@@ -10,7 +10,7 @@ import { clock, picture, ticking } from "../page/picture.ts"
 import { TextPage } from "../page/text.ts"
 import { keysOf } from "../page/keys.ts"
 import { command, listen, written } from "../pages/commands.ts"
-import { showTab } from "../pages/edit/index.ts"
+import { inMedia, showTab } from "../pages/edit/index.ts"
 import { PAGES, pageOf } from "../pages/index.ts"
 import { projectMenu } from "../pages/projects.ts"
 import type { Room } from "../pages/room.ts"
@@ -152,7 +152,7 @@ const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLE
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
     const d = (yield* Studio).now()?.desk, go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
-    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page, () => d?.busy ?? false), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() }), command("media.import", () => void Queue.offerUnsafe(queue, Message.PressedAdd({ kind: "video" }))), ...(d ? [keysOf(d, { act: (act) => void Queue.offerUnsafe(queue, Message.Acted({ act })) })] : [])]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
+    yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page, () => d?.busy ?? false), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() }), command("media.bin", inMedia("media.bin")), command("media.import", () => void Queue.offerUnsafe(queue, Message.PressedAdd({ kind: "video" }))), ...(d ? [keysOf(d, { act: (act) => void Queue.offerUnsafe(queue, Message.Acted({ act })) })] : [])]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
 const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "source", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>

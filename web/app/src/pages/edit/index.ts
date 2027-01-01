@@ -1,4 +1,5 @@
 // The Edit page: what can be put into the video on the left, a file by itself beside the film, the timeline below, and on the right everything about what's chosen.
+import { type CommandId, run } from "../commands.ts"
 import { el, follow } from "../kit.ts"
 import type { Fill, Page } from "../room.ts"
 import { PARTS } from "./parts/index.ts"
@@ -10,6 +11,9 @@ let open = ""
 const TEXT = "Text", shows = new Set<(name: string) => void>()
 /** Goes to a tab, now or when the page opens. */
 export const showTab = (name: string) => { open = name; for (const f of shows) f(name) }
+let asked = false
+/** Does what only the Media tab can do, from whichever tab is open. */
+export const inMedia = (id: CommandId) => () => { if (asked) return false; asked = true; try { showTab("Media"); return run(id) } finally { asked = false } }
 const left: Fill = (room, node) => {
   const body = el("div", "tab"), row = el("div", "tabs"); let off = () => {}, now = "", names = ""; row.role = "tablist"
   const all = () => [...(room.desk.view.words.length ? [TEXT] : []), ...TABS.map((t) => t.name)]

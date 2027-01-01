@@ -6,7 +6,7 @@ import type { Line } from "../services/Stage.ts"
 import type { EarsCalls, Plays, StageCalls } from "../stage/protocol.ts"
 import { Glide, type Mover, Spring, buzz, calm, clamp, loop, rubber, wake } from "./feel.ts"
 import { Cutter } from "./cutter.ts"
-import { Player } from "./player.ts"
+import { Player, scrubbing } from "./player.ts"
 import { type Clip, type Json, type Layer, type Piece, type View, fileTime, pieceAt, spoken, stretchesOf, timeOf, viewOf } from "./view.ts"
 
 export type Sel = { readonly kind: "clip"; readonly id: string } | { readonly kind: "layer"; readonly id: string } | { readonly kind: "music"; /** Its address, when it isn't the first piece of music. */ readonly id?: string }
@@ -93,11 +93,14 @@ export class Desk {
   /** Something is held, by a finger on the text, the picture or the timeline. */
   get busy() { return this.hold !== "" }
   get moving() { return this.held || this.player.on || !!this.spring || !!this.vel }
-  private held = false
+  private held = false; private hushed = false; private primed = false
+  /** Dragging the playhead can be heard here, as in the studio. */
+  heard = false
   private picture() {
     const t = clamp(this.peek ?? this.now, 0, this.view.seconds), moving = this.moving || this.peek !== null
     if (this.asked && Math.abs(this.asked.t - t) < 1e-4 && this.asked.moving === moving) return
     this.asked = { t, moving }; this.pictures.tell("show", { t, moving })
+    if (this.heard && this.held && !this.hushed && this.peek === null && scrubbing.on) { if (!this.primed) { this.primed = true; this.sound.tell("plays", this.plays()) } this.player.scrub(t) }
   }
   private send() { const text = this.core.text(); if (text === this.sent) return; this.sent = text; this.pictures.tell("timeline", { text }); this.asked = undefined }
   /** Both sides of the cut at the end of piece `p`, or before it. The newest question wins. */
@@ -114,7 +117,7 @@ export class Desk {
   halt() { this.vel = 0; this.spring = null; this.stop() }
   private stop() { if (this.player.on) { this.now = clamp(this.player.now(), 0, this.view.seconds); this.player.stop(); this.asked = undefined } }
   /** The finger is on it now: everything that was moving stops where it is. */
-  grab() { const was = this.player.on; this.halt(); this.held = true; if (was) this.tell("sel"); return this.now }
+  grab(hushed = false) { const was = this.player.on; this.halt(); this.held = true; this.hushed = hushed; this.primed = false; if (was) this.tell("sel"); return this.now }
   drag(t: number, size: number) { const end = this.view.seconds, was = this.now; this.now = t < 0 ? rubber(t, size) : t > end ? end + rubber(t - end, size) : t; this.tick(was); wake() }
   let(v = 0) {
     this.held = false; const end = this.view.seconds

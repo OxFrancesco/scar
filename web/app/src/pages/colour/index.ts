@@ -36,7 +36,7 @@ const keys = (g: Grader, gallery: Gallery, show: (tool: number) => void, scopesO
     "node.previous": () => step(-1), "node.next": () => step(1), "node.remove": () => g.remove(), "node.reset": () => g.change((n) => n.name ? { name: n.name } : {}), "grade.reset": () => g.put([], 0), "grade.reset.keep": () => each((n) => ({ ...(n.name ? { name: n.name } : {}), ...(n.join ? { join: n.join } : {}) })),
     "node.enable": () => g.put(g.nodes.map((n, i) => i === g.index ? { ...n, off: !n.off } : n), g.index), "node.enable.all": () => { const on = g.nodes.some((n) => !n.off); each((n) => ({ ...n, off: on })) },
     "grade.highlight": () => mask("grey"), "grade.highlight.mask": () => mask("mask"), "grade.still": () => void gallery.keep(), "grade.wipe": () => void gallery.compare(), "grade.wipe.invert": () => { gallery.turned = !gallery.turned; gallery.tell() }, "grade.still.next": () => void gallery.next(1), "grade.still.previous": () => void gallery.next(-1), "grade.scopes": scopesOn,
-    "grade.last": () => from(1), "grade.last.two": () => from(2), "grade.copy": () => { g.copied = g.gradeOf(g.target); g.tell() }, "grade.paste": () => { if (!g.copied) return false; paste(g); return true },
+    "grade.last": () => from(1), "grade.last.two": () => from(2), "grade.version": () => g.addVersion(), "grade.version.default": () => g.useVersion(0), "grade.version.next": () => g.stepVersion(1), "grade.version.previous": () => g.stepVersion(-1), "grade.copy": () => { g.copied = g.gradeOf(g.target); g.tell() }, "grade.paste": () => { if (!g.copied) return false; paste(g); return true },
   }
   return Object.entries(all).map(([id, f]) => command(id as CommandId, f))
 }

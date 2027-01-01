@@ -100,6 +100,8 @@ export const tracksOf = (c: Cut): ReadonlyArray<Track> => {
 /** The same thing with its start moved by `d` frames, showing more or less of its file. */
 const head = (t: Thing, d: number, fps: number): Thing => ({ ...t, start: t.start + d, len: t.len - d, from: t.rate ? t.from + d / fps * t.rate : t.from, zero: t.zero + d / fps })
 const tail = (t: Thing, d: number, fps: number): Thing => ({ ...t, len: t.len + d, to: t.rate ? t.to + d / fps * t.rate : t.to, open: t.open && !d })
+/** Only what lies of it between two frames. */
+export const between = (t: Thing, a: number, b: number, fps: number): Thing => { const x = a > t.start ? head(t, a - t.start, fps) : t; return b < end(x) ? tail(x, b - end(x), fps) : x }
 /** How far an edge can go, back and on: to what the file has, and a frame has to stay. */
 export const room = (t: Thing, side: Side, fps: number): readonly [number, number] => {
   if (side === "in") return [t.rate ? -floor((t.from - t.lead / fps * t.rate) / t.rate * fps + 1e-3) : -Infinity, t.len - 1]

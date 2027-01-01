@@ -7,6 +7,8 @@ fn pooled(v: std.json.Value) -> Vec<str> {
     let o: Vec<str> = []
     for i in 0..many(v, "bins") {
         if nth(v, "bins", i).get_view("files") is .Some(f) { if f is .Object { keys, .. } { for k in 0..keys.len() { let name = keys.get(k).clone(); if !o.contains(name) { o.push(name) } } } }
+        // A subclip needs the file it's a part of, also when that one left the pool.
+        if nth(v, "bins", i).get_view("subclips") is .Some(f) { if f is .Object { keys, .. } { for k in 0..keys.len() { let name = if f.get_view(keys.get(k)) is .Some(s) { text(s, "of") } else { "" }; if name.len() > 0 && !o.contains(name) { o.push(name) } } } }
     }
     o
 }
