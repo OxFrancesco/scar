@@ -12,8 +12,8 @@ export const quietly = (b: HTMLButtonElement, off: boolean) => { if (b.disabled 
 export const dial = (d: Desk, k: Dial, r: Omit<Range, "rest">, o: { readonly name?: string; readonly also?: (c: Chosen, v: number) => Partial<Record<Dial, number>> } = {}): Row => {
   const name = o.name ?? NAMES[k], now = (f: (c: Chosen) => void) => { const c = chosenOf(d); if (c) f(c) }
   const n = number(name, { ...r, rest: RESTS[k] }, hand(d, (v) => { const c = chosenOf(d); touched.dial = k; return c ? setting(d, c, { [k]: v, ...o.also?.(c, v) }) : [] }))
-  const before = button(`${name}, Key Before`, () => now((c) => void goKey(d, c, -1, [k])), { icon: "back", only: true }), after = button(`${name}, Next Key`, () => now((c) => void goKey(d, c, 1, [k])), { icon: "next", only: true })
-  const key = button(`${name}, Key`, () => now((c) => { touched.dial = k; d.edit(keyed(d, c, k)) }), { icon: "key", only: true }), reset = button(`Reset ${name}`, () => now((c) => void d.edit(resetting(c, [k]))), { icon: "reset", only: true })
+  const before = button(`${name}, previous keyframe`, () => now((c) => void goKey(d, c, -1, [k])), { icon: "back", only: true }), after = button(`${name}, next keyframe`, () => now((c) => void goKey(d, c, 1, [k])), { icon: "next", only: true })
+  const key = button(`${name}, toggle keyframe`, () => now((c) => { touched.dial = k; d.edit(keyed(d, c, k)) }), { icon: "key", only: true }), reset = button(`Reset ${name}`, () => now((c) => void d.edit(resetting(c, [k]))), { icon: "reset", only: true })
   key.classList.add("keyed")
   return { el: el("div", "dial", n.el, el("div", "keying", before, key, after), reset), show: (c) => {
     n.set(c.pose.values[k]); const has = keysOf(c, k).length > 0; key.ariaPressed = String(keyHere(d, c, k) >= 0); key.classList.toggle("has", has)

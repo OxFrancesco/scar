@@ -94,7 +94,7 @@ export class TextPage {
     }
     for (const old of this.kept.values()) { for (const s of old.el.querySelectorAll<HTMLElement>("[data-w]")) if (this.spans.get(s.dataset.w!) === s) this.spans.delete(s.dataset.w!); old.el.remove() } this.kept = next; wake()
   }
-  private shell(key: string) { const s = el("section", ""), g = el("button", "grip", { type: "button", "aria-label": "Move this part" }); g.innerHTML = this.o.grip; s.append(g, document.createElement("p")); this.lift(g, key); return s }
+  private shell(key: string) { const s = el("section", ""), g = el("button", "grip", { type: "button", "aria-label": "Move paragraph" }); g.innerHTML = this.o.grip; s.append(g, document.createElement("p")); this.lift(g, key); return s }
   private fill(p: HTMLElement, part: Part, v: View) {
     const kids: Array<Node | string> = []; for (const s of p.querySelectorAll<HTMLElement>("[data-w]")) if (this.spans.get(s.dataset.w!) === s) this.spans.delete(s.dataset.w!)
     for (const t of part.tokens) {

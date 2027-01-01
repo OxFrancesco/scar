@@ -34,9 +34,9 @@ export const key: Fill = (room, node) => {
     if (id === shown) { if (id) refresh(); return }
     shown = id; stop(); node.replaceChildren(); if (!t || !k) return
     const at = `${t.address}.key`, now = () => (targetOf(d)?.json.key ?? {}) as Record<string, unknown>
-    const colour = well("Screen", hand<string>(d, (v) => [step.set(`${at}.color`, v)])), s = settings(d, KEY, (n, v) => [step.set(`${at}.${n}`, v)]), mask = toggle("Show Mask", hand<boolean>(d, (v) => [step.set(`${at}.view`, v ? "mask" : null)])), on = toggle("Green Screen On", hand<boolean>(d, (v) => [step.set(`${at}.on`, v ? null : false)]))
-    const from = button("Pick from Picture", () => { if (from.ariaPressed === "true") stop(); else pick(t, from) }, { kind: "secondary" })
-    const head = el("div", "fx-head", el("h2", "", "Green Screen"), button("Reset Green Screen", () => d.edit([step.set(at, { color: now().color ?? REST })]), { icon: "undo", only: true }), button("Remove Green Screen", () => d.edit([step.set(at, null)]), { icon: "bin", only: true }), on.el), body = el("div", "fx-body", colour.el, from, ...s.els, mask.el), all = section("", head, body); all.querySelector("h2:empty")?.remove(); node.append(all)
+    const colour = well("Key colour", hand<string>(d, (v) => [step.set(`${at}.color`, v)])), s = settings(d, KEY, (n, v) => [step.set(`${at}.${n}`, v)]), mask = toggle("Show mask", hand<boolean>(d, (v) => [step.set(`${at}.view`, v ? "mask" : null)])), on = toggle("Enable green screen", hand<boolean>(d, (v) => [step.set(`${at}.on`, v ? null : false)]))
+    const from = button("Pick from viewer", () => { if (from.ariaPressed === "true") stop(); else pick(t, from) }, { kind: "secondary" })
+    const head = el("div", "fx-head", el("h2", "", "Green screen"), button("Reset green screen", () => d.edit([step.set(at, { color: now().color ?? REST })]), { icon: "undo", only: true }), button("Remove green screen", () => d.edit([step.set(at, null)]), { icon: "bin", only: true }), on.el), body = el("div", "fx-body", colour.el, from, ...s.els, mask.el), all = section("", head, body); all.querySelector("h2:empty")?.remove(); node.append(all)
     refresh = () => { const j = now(); colour.set(String(j.color ?? REST)); s.set(j); mask.set(j.view === "mask"); on.set(j.on !== false); all.classList.toggle("off", j.on === false) }; refresh()
   }
   const off = follow(d, draw); return () => { stop(); off() }

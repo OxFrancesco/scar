@@ -29,7 +29,7 @@ const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short",
 const when = (t: number) => new Date(t).toDateString() === new Date().toDateString() ? `Today, ${TODAY.format(t)}` : DAY.format(t)
 const versions = async (at: HTMLElement, x: Doing) => {
   const all = await x.run(x.versions); if (!all) return; const r = at.getBoundingClientRect()
-  choices(r.left, r.bottom + 4, [{ label: "Keep this version", icon: "add", run: () => askName(at, "Name of the version", "", "Keep", (n) => void x.run(x.keepVersion(n))) }, ...(all.length ? ["line" as const] : []), ...all.map((v): Choice => ({ label: v.name || when(v.at), keys: v.name ? when(v.at) : clock(v.seconds, false), run: () => void x.run(x.restore(v)) }))], "Versions")
+  choices(r.left, r.bottom + 4, [{ label: "Save version", icon: "add", run: () => askName(at, "Version name", "", "Save", (n) => void x.run(x.keepVersion(n))) }, ...(all.length ? ["line" as const] : []), ...all.map((v): Choice => ({ label: v.name || when(v.at), keys: v.name ? when(v.at) : clock(v.seconds, false), run: () => void x.run(x.restore(v)) }))], "Versions")
 }
 
 type Picker = (o: object) => Promise<FileSystemFileHandle>
@@ -42,7 +42,7 @@ const place_ = async (name: string) => {
 }
 const save = async (at: HTMLElement, x: Doing, name: string, footage: boolean) => {
   const to = await place_(`${name.replace(/[\\/\x00-\x1f\x7f]/g, "-") || "video"}.scar`).catch((e: unknown) => { x.say(explain(e, "save the project")); return undefined }); if (!to) return
-  const bar = el("i"), meter = el("div", "meter", bar), far = el("span", "num"), box = el("div", "choices-at asks going-on", el("div", "row", el("span", "", "Saving the project"), far), meter); let bytes = 0; meter.role = "progressbar"; box.popover = "manual"; place(box, at)
+  const bar = el("i"), meter = el("div", "meter", bar), far = el("span", "num"), box = el("div", "choices-at asks going-on", el("div", "row", el("span", "", "Saving project"), far), meter); let bytes = 0; meter.role = "progressbar"; box.popover = "manual"; place(box, at)
   const ok = await x.finished(x.pack(footage, async (b) => { bytes += b.length; await to.write(b) }, (part) => { bar.style.transform = `scaleX(${part.toFixed(4)})`; far.textContent = `${Math.floor(part * 100)}%` })).catch(() => false)
   await (ok ? to.done() : to.drop()); far.textContent = ok ? size(bytes) : ""; box.remove()
 }
@@ -50,6 +50,6 @@ const save = async (at: HTMLElement, x: Doing, name: string, footage: boolean) =
 export const projectMenu = (at: HTMLElement, id: string, name: string, open: boolean, x: Doing) => {
   const r = at.getBoundingClientRect(), list: Array<Choice | "line"> = [{ label: "Rename", icon: "edit", run: () => askName(at, "Name", name, "Rename", async (n) => { const to = await x.run(x.rename(id, n)); if (to) x.changed(to) }) }]
   if (x.duplicate) { const twice = x.duplicate; list.push({ label: "Duplicate", icon: "add", run: async () => { if (await x.run(twice(id, `${name} copy`))) x.changed(id) } }) }
-  if (open) list.push({ label: "Versions", icon: "undo", run: () => void versions(at, x) }, "line", { label: "Save as one file", icon: "bring", run: () => void save(at, x, name, true) }, { label: "Save without footage", run: () => void save(at, x, name, false) })
+  if (open) list.push({ label: "Versions", icon: "undo", run: () => void versions(at, x) }, "line", { label: "Save with media", icon: "bring", run: () => void save(at, x, name, true) }, { label: "Save without media", run: () => void save(at, x, name, false) })
   choices(r.left, r.bottom + 4, list, name)
 }

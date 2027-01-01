@@ -9,7 +9,7 @@ export const brings = (all: ReadonlyArray<Take>): ReadonlyArray<Bring> => all.ma
 
 /** Makes the edit where `where` says, between In and Out of the video, or at the playhead. One change to undo. Says why when it can't be done. */
 export const place = (d: Desk, how: How, all: ReadonlyArray<Take>, where: Where = {}): string | undefined => {
-  if (!all.length) return "Choose something in the media pool first."
-  return d.cutter.place(brings(how === "replace" || how === "fill" ? all.slice(0, 1) : all), how, where) ? undefined : d.refused || "That can't be done here."
+  if (!all.length) return "Select a clip in the media pool first."
+  return d.cutter.place(brings(how === "replace" || how === "fill" ? all.slice(0, 1) : all), how, where) ? undefined : d.refused || "Cannot apply this edit here."
 }
 export const NAMES: Readonly<Record<How, string>> = { insert: "Insert", overwrite: "Overwrite", replace: "Replace", top: "Place on top", ripple: "Ripple overwrite", fill: "Fit to fill", append: "Append" }

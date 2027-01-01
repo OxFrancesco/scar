@@ -30,6 +30,6 @@ export const WordsHere = Layer.succeed(Words, Words.of({
     const kept = yield* Store.get<Row>("heard", ref.sum).pipe(Effect.orElseSucceed(() => undefined)), parts = kept?.model === model ? [...kept.parts] : [], scribe = yield* lineTo<ScribeCalls>("scribe.js")
     const tell = (length: number) => Queue.offerUnsafe(queue, { part: Math.min(1, parts[parts.length - 1]!.until / length), json: jsonOf(parts, model, length), said: parts.reduce((n, p) => n + p.words.length, 0) })
     yield* scribe.ask("write", { file, model, parts: [...parts] }, { say: (s) => { if ("loading" in s) return void Queue.offerUnsafe(queue, s); parts.push(s.part); void Effect.runPromise(Store.put("heard", { sum: ref.sum, model, parts: [...parts] }).pipe(Effect.ignore)); tell(s.length) } }).pipe(
-      Effect.mapError((e) => explain(e, "write down the words", ref.name)), Effect.matchEffect({ onFailure: (p) => Queue.fail(queue, p), onSuccess: ({ length }) => Effect.sync(() => { if (parts.length) tell(length) }).pipe(Effect.andThen(Queue.end(queue))) }))
+      Effect.mapError((e) => explain(e, "transcribe", ref.name)), Effect.matchEffect({ onFailure: (p) => Queue.fail(queue, p), onSuccess: ({ length }) => Effect.sync(() => { if (parts.length) tell(length) }).pipe(Effect.andThen(Queue.end(queue))) }))
   }, Effect.scoped)),
 }))

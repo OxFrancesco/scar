@@ -20,7 +20,7 @@ export class Gallery {
   async keep() {
     const d = this.g.desk, b = await Effect.runPromise(this.g.room.pictures.ask("still", { t: d.time, width: 1920 })).catch(() => null); if (!b) return
     const c = new OffscreenCanvas(b.width, b.height); c.getContext("2d")!.drawImage(b, 0, 0); const s: Still = { key: crypto.randomUUID(), project: this.project, made: Date.now(), picture: await c.convertToBlob({ type: "image/webp", quality: 0.95 }), grade: this.g.gradeOf(this.g.target) }
-    this.pictures.set(s.key, b); this.all.push(s); this.chosen = this.all.length - 1; this.tell(); await ask("readwrite", (x) => x.put(s)).catch(() => this.g.room.say("The still can't be kept", "It's here until you close this page. This browser has no room for it, or doesn't let pages keep anything."))
+    this.pictures.set(s.key, b); this.all.push(s); this.chosen = this.all.length - 1; this.tell(); await ask("readwrite", (x) => x.put(s)).catch(() => this.g.room.say("Could not save still", "It's here until you close this page. This browser has no room for it, or doesn't let pages keep anything."))
   }
   async open(i: number) { const s = this.all[i]; if (!s) return; this.chosen = i; if (!this.pictures.has(s.key)) this.pictures.set(s.key, await createImageBitmap(s.picture)); this.tell() }
   async compare() { if (this.wipe !== null) { this.wipe = null; return this.tell() } if (!this.all.length) return; if (this.chosen < 0) this.chosen = this.all.length - 1; await this.open(this.chosen); this.wipe = 0.5; this.tell() }
@@ -30,8 +30,8 @@ export class Gallery {
 }
 
 export const stills = (g: Grader, gallery: Gallery, node: HTMLElement) => {
-  const grid = el("div", "tiles"), none = nothing("Keep a still of the picture to compare others with it, or to use its grade again."), keep = button("Keep a Still", () => void gallery.keep(), { icon: "still", kind: "secondary" }); keep.title = `Keep a Still  ${written("grade.still")}`
-  const compare = button("Compare", () => void gallery.compare(), { icon: "wipe" }), use = button("Use Grade", () => { const s = gallery.all[gallery.chosen], t = g.target; if (s && t) g.give(g.chosen.size ? g.items.filter((x) => g.chosen.has(x.id)) : [t], s.grade) }), drop = button("Delete Still", () => gallery.remove(gallery.chosen), { icon: "bin", only: true }), acts = el("div", "bar-row", el("div", "pair", compare, use), drop); compare.title = `Compare  ${written("grade.wipe")}`
+  const grid = el("div", "tiles"), none = nothing("No stills"), keep = button("Grab still", () => void gallery.keep(), { icon: "still", kind: "secondary" }); keep.title = `Grab still  ${written("grade.still")}`
+  const compare = button("Wipe", () => void gallery.compare(), { icon: "wipe" }), use = button("Apply grade", () => { const s = gallery.all[gallery.chosen], t = g.target; if (s && t) g.give(g.chosen.size ? g.items.filter((x) => g.chosen.has(x.id)) : [t], s.grade) }), drop = button("Delete still", () => gallery.remove(gallery.chosen), { icon: "bin", only: true }), acts = el("div", "bar-row", el("div", "pair", compare, use), drop); compare.title = `Image wipe  ${written("grade.wipe")}`
   node.append(el("div", "bar-row", keep), none, grid, acts); const urls = new Map<string, string>()
   const off = gallery.on(() => {
     none.hidden = gallery.all.length > 0; acts.hidden = gallery.chosen < 0 || !gallery.all.length; compare.ariaPressed = String(gallery.wipe !== null)
@@ -43,7 +43,7 @@ export const stills = (g: Grader, gallery: Gallery, node: HTMLElement) => {
 const LOOKS = ["warm-film", "cold-night", "bleach", "faded-print", "teal-and-orange", "soft-pastel", "hard-mono", "old-sepia", "golden-hour", "moonlight", "cross-processed", "neon"], added = new Set<string>()
 /** Every look on the picture that's shown now. Pictures come one after another, while nothing else happens. */
 export const looks = (g: Grader, node: HTMLElement) => {
-  const grid = el("div", "tiles"), more = button("Add a .cube File", () => void g.room.table().then((n) => { if (!n) return; added.add(n); g.change((x) => ({ ...x, lut: n })); fill() }), { icon: "add", kind: "secondary" }); node.append(el("div", "bar-row", more), grid)
+  const grid = el("div", "tiles"), more = button("Import .cube LUT", () => void g.room.table().then((n) => { if (!n) return; added.add(n); g.change((x) => ({ ...x, lut: n })); fill() }), { icon: "add", kind: "secondary" }); node.append(el("div", "bar-row", more), grid)
   const names = () => { const own = new Set(added); for (const t of g.items) for (const n of g.nodesOf(t)) if (n.lut && !LOOKS.includes(n.lut)) own.add(n.lut); return [...own, ...LOOKS] }
   const tiles = new Map<string, { el: HTMLButtonElement; sheet: HTMLCanvasElement }>(); let turn = 0, timer = 0, was = "", gone = false
   const fill = () => {

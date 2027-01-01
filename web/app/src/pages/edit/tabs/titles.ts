@@ -8,7 +8,7 @@ export const titles: Fill = (room, node) => {
   const d = room.desk
   const add = async (t: Title, at: number, track?: string) => {
     // Its letters have to be there, or the core can't measure them.
-    if (!await d.letters()) return room.say("The font for titles can't be loaded", "Check the connection and try again.")
+    if (!await d.letters()) return room.say("Font failed to load", "Check the connection and try again.")
     const a = d.core.answer, end = d.view.seconds; if (!a) return; const start = Math.min(Math.max(0, at), Math.max(0, end - 0.5))
     if (!d.cutter.put(t.make(a.width, a.height), start, LONG(t.type), track)) return room.say(`${t.name} can't be added`, d.refused)
     d.glide(Math.min(end - 0.1, start + (t.shows ?? 1.2)))
@@ -21,5 +21,5 @@ export const titles: Fill = (room, node) => {
       over: (u, picture) => picture ? { box: picture, put: () => add(t, d.time) } : u && { box: u.lane(u.t, Math.min(d.view.seconds, u.t + LONG(t.type))), put: () => add(t, u.t, u.track) },
     }
   }
-  return tiles(room, node, "Search Titles", [["Titles", TITLES.map(tile)]], () => { const p = footageOf(room); return `${p?.clip.src} ${p?.key} ${d.facts.size}` })
+  return tiles(room, node, "Search titles", [["Titles", TITLES.map(tile)]], () => { const p = footageOf(room); return `${p?.clip.src} ${p?.key} ${d.facts.size}` })
 }

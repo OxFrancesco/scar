@@ -10,7 +10,7 @@ export type Moves = Partial<Record<Dial, number | ReadonlyArray<Beat>>> & { read
 export interface Chosen { readonly list: "clips" | "layers"; readonly index: number; readonly id: string; readonly address: string; readonly json: Json; readonly kind: string; readonly pose: Pose; readonly on: boolean; readonly n: number }
 
 export const RESTS: Readonly<Record<Dial, number>> = { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotation: 0, anchorX: 0.5, anchorY: 0.5, opacity: 1, cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, cropSoft: 0 }
-export const NAMES: Readonly<Record<Dial, string>> = { x: "Position X", y: "Position Y", scale: "Scale", scaleX: "Width", scaleY: "Height", rotation: "Rotation", anchorX: "Anchor X", anchorY: "Anchor Y", opacity: "Opacity", cropLeft: "Crop Left", cropRight: "Crop Right", cropTop: "Crop Top", cropBottom: "Crop Bottom", cropSoft: "Crop Softness" }
+export const NAMES: Readonly<Record<Dial, string>> = { x: "Position X", y: "Position Y", scale: "Scale", scaleX: "Width", scaleY: "Height", rotation: "Rotation", anchorX: "Anchor X", anchorY: "Anchor Y", opacity: "Opacity", cropLeft: "Crop left", cropRight: "Crop right", cropTop: "Crop top", cropBottom: "Crop bottom", cropSoft: "Crop softness" }
 /** The four numbers of a cubic bezier. The names are curves of this kind too, `in` and `out` being t * t * t and its mirror. */
 export const curveOf = (e: Ease | undefined): readonly [number, number, number, number] => e === "linear" ? [1 / 3, 1 / 3, 2 / 3, 2 / 3] : e === "in" ? [1 / 3, 0, 2 / 3, 0] : e === "out" ? [1 / 3, 1, 2 / 3, 1] : Array.isArray(e) ? e as unknown as readonly [number, number, number, number] : [0.77, 0, 0.175, 1]
 

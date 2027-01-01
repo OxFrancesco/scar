@@ -77,7 +77,7 @@ export const picked = async (kind: Kind, several: boolean): Promise<ReadonlyArra
   }
   const types = TYPES[kind], open = (window as { showOpenFilePicker?: Picker }).showOpenFilePicker
   if (open) {
-    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", table: "Colour tables", any: "", folder: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
+    const handles = await open({ multiple: several, id: kind, ...(kind === "any" ? {} : { types: [{ description: { video: "Videos", music: "Music", picture: "Pictures", transcript: "Transcripts", table: "LUT files", any: "", folder: "" }[kind], accept: types }] }) }).catch((e: Error) => { if (e.name === "AbortError") return []; throw e })
     return Promise.all(handles.map(async (handle) => ({ handle, file: await handle.getFile() })))
   }
   return new Promise((done) => {

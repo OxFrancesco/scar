@@ -17,7 +17,7 @@ import { change, onStock, openSource, stock, thumb, use } from "../stock.ts"
 import { editSub } from "../subclip.ts"
 
 type Sort = "added" | "name" | "length" | "size" | "kind"
-const SORTS: ReadonlyArray<readonly [Sort, string]> = [["added", "Added"], ["name", "Name"], ["length", "Length"], ["size", "File size"], ["kind", "Kind"]], NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+const SORTS: ReadonlyArray<readonly [Sort, string]> = [["added", "Added"], ["name", "Name"], ["length", "Duration"], ["size", "File size"], ["kind", "Type"]], NAMES = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 /** How the pool was left, for the next time this tab opens. */
 const left = { bin: MASTER, sort: "added" as Sort, rows: false }
 try { Object.assign(left, JSON.parse(localStorage.getItem("scar-pool") ?? "{}"), { bin: MASTER }) } catch { /* it starts as it is */ }
@@ -28,10 +28,10 @@ export const media: Fill = (room, node) => {
   const d = room.desk, doc = () => d.view.doc, bins = () => binsOf(doc()), save = (next: ReturnType<typeof bins>, together?: string) => d.edit([step.set("bins", next)], together ? { together } : {})
   const search = el("input", "field"), grid = el("div", "pool"), path = el("nav", "path"), about_ = el("div", "about"), tiles = new Map<string, Tile>(); let query = "", anchor = "", naming = "", key = ""
   interface Tile { readonly el: HTMLElement; readonly cv: HTMLCanvasElement; readonly at: HTMLElement; readonly name: HTMLElement; readonly more: HTMLElement; readonly part: HTMLElement; readonly flags: HTMLElement; drawn: boolean; near: boolean; over: number | undefined }
-  search.type = "search"; search.placeholder = "Search"; search.ariaLabel = "Search the media pool"; search.oninput = () => { query = search.value.trim().toLowerCase(); draw() }; search.onkeydown = (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = query = ""; draw() } }
+  search.type = "search"; search.placeholder = "Search"; search.ariaLabel = "Search media pool"; search.oninput = () => { query = search.value.trim().toLowerCase(); draw() }; search.onkeydown = (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = query = ""; draw() } }
   grid.role = "listbox"; grid.ariaLabel = "Media"; grid.ariaMultiSelectable = "true"; grid.tabIndex = 0
   const here = () => bins().some((b) => b.id === left.bin) ? left.bin : MASTER
-  const view = button("Thumbnails or list", () => { left.rows = !left.rows; keep(); draw(true) }, { icon: "rows", only: true }), order = button("Sort", () => under(order, SORTS.map(([id, label]) => ({ label, ...(left.sort === id ? { icon: "done" as const } : {}), run: () => { left.sort = id; keep(); draw() } }))), { icon: "sort", only: true })
+  const view = button("Grid or list view", () => { left.rows = !left.rows; keep(); draw(true) }, { icon: "rows", only: true }), order = button("Sort", () => under(order, SORTS.map(([id, label]) => ({ label, ...(left.sort === id ? { icon: "done" as const } : {}), run: () => { left.sort = id; keep(); draw() } }))), { icon: "sort", only: true })
   const fresh = () => { const m = make(bins(), "New bin", here()); if (save(m.bins)) { naming = m.id; draw(true) } }, bin = button(`New bin  ${written("media.bin")}`, fresh, { icon: "bin_new", only: true })
   const bring = button("Import", () => under(bring, [{ label: "Files", icon: "video", keys: written("media.import"), run: () => room.pool.choose(here()) }, { label: "Folder", icon: "folder", run: () => room.pool.choose(here(), true) }]), { icon: "bring", kind: "secondary" })
   node.classList.add("media"); node.dataset.drops = "media"; node.append(el("div", "pool-top", el("div", "", bring, el("i"), bin, order, view), search), path, grid, about_)
@@ -49,7 +49,7 @@ export const media: Fill = (room, node) => {
     if (e.shiftKey && anchor) { const [a, b] = [order.indexOf(anchor), order.indexOf(src)].sort((x, y) => x - y) as [number, number]; choose(order.slice(Math.max(0, a), b + 1)) } else if (e.metaKey || e.ctrlKey) { choose(was.includes(src) ? was.filter((s) => s !== src) : [...was, src]); anchor = src } else { choose([src]); anchor = src }
   }
   const remove = (srcs: ReadonlyArray<string>) => {
-    const used = usedIn(doc()), busy = srcs.filter((s) => used.has(s)); if (busy.length) return room.say(busy.length === 1 ? `${itemsOf(doc()).find((i) => i.src === busy[0])!.name} is in the video` : `${busy.length} of these are in the video`, "Take it out of the timeline first. Then it can leave the media pool.")
+    const used = usedIn(doc()), busy = srcs.filter((s) => used.has(s)); if (busy.length) return room.say(busy.length === 1 ? `${itemsOf(doc()).find((i) => i.src === busy[0])!.name} is in the video` : `${busy.length} of these are in the video`, "Remove it from the timeline before removing it from the media pool.")
     if (srcs.includes(stock(d).open ?? "")) change(d, { open: undefined, source: false }); change(d, { chosen: chosen().filter((s) => !srcs.includes(s)) }); save(drop(bins(), srcs))
   }
   /** Writes a name in its own place. Escape leaves it as it was. */
@@ -59,9 +59,9 @@ export const media: Fill = (room, node) => {
   const move = (srcs: ReadonlyArray<string>, to: string) => save(put(bins(), srcs, to))
   const menuFor = (i: Item, x: number, y: number) => {
     if (!chosen().includes(i.src)) { choose([i.src]); anchor = i.src } const all = chosen(), state = room.pool.state(i.src), at = here(), to = bins().filter((b) => b.id !== i.bin)
-    const list: Array<Choice | "line"> = [{ label: "Open", run: () => openSource(d, i.src), off: state !== "here" }, { label: "Append to the end", icon: "append", keys: written("edit.append"), run: () => use(room, "append", all) }, "line", { label: "Rename", icon: "edit", run: () => nameFile(i) }, ...(i.sub ? [{ label: "Change the Subclip", run: () => editSub(room, i.src) }] : []), { label: "Flag", keys: written("flag"), run: () => void flag(all) }]
-    if (to.length) list.push({ label: "Move to a bin", icon: "folder", run: () => choices(x, y, to.map((b) => ({ label: pathOf(bins(), b.id).map(binName).join(" / "), run: () => move(all, b.id) }))) })
-    if (state === "gone" || state === "asks") list.push({ label: "Find the file", icon: "search", run: () => room.pool.find(i.src) })
+    const list: Array<Choice | "line"> = [{ label: "Open", run: () => openSource(d, i.src), off: state !== "here" }, { label: "Append at end", icon: "append", keys: written("edit.append"), run: () => use(room, "append", all) }, "line", { label: "Rename", icon: "edit", run: () => nameFile(i) }, ...(i.sub ? [{ label: "Edit subclip", run: () => editSub(room, i.src) }] : []), { label: "Flag", keys: written("flag"), run: () => void flag(all) }]
+    if (to.length) list.push({ label: "Move to bin", icon: "folder", run: () => choices(x, y, to.map((b) => ({ label: pathOf(bins(), b.id).map(binName).join(" / "), run: () => move(all, b.id) }))) })
+    if (state === "gone" || state === "asks") list.push({ label: "Relink file", icon: "search", run: () => room.pool.find(i.src) })
     void at; list.push("line", { label: "Remove", icon: "bin", remove: true, run: () => remove(all) }); choices(x, y, list, i.name)
   }
 
@@ -88,7 +88,7 @@ export const media: Fill = (room, node) => {
   })
   const tell = (i: Item, t: Tile) => {
     const k = room.pool.known(i.src), f = k?.facts, s = room.pool.state(i.src), long = f?.kind !== "picture" && f?.seconds ? f.seconds : 0
-    if (t.name.textContent !== i.name) t.name.textContent = i.name; t.name.title = i.name; t.more.textContent = s === "gone" ? "Missing" : s === "asks" ? "Asks first" : s === "making" ? "Getting ready" : s === "broken" ? "Can't be shown" : long ? clock(long, false) : ""
+    if (t.name.textContent !== i.name) t.name.textContent = i.name; t.name.title = i.name; t.more.textContent = s === "gone" ? "Missing" : s === "asks" ? "Needs permission" : s === "making" ? "Making proxy" : s === "broken" ? "Unsupported" : long ? clock(long, false) : ""
     t.el.classList.toggle("lost-one", s !== "here"); const on = chosen().includes(i.src); t.el.ariaSelected = String(on); const a = i.in ?? 0, b = i.out ?? long
     const colours = i.flags ?? []; if (t.flags.dataset.of !== colours.join()) { t.flags.dataset.of = colours.join(); t.flags.title = colours.join(", "); t.flags.replaceChildren(...colours.map((c) => { const f = el("i"); f.style.background = DOTS[c] ?? DOTS.blue!; return f })) }
     t.part.style.display = long && (i.in !== undefined || i.out !== undefined) ? "block" : "none"; if (long) Object.assign(t.part.style, { left: `${100 * a / long}%`, width: `${100 * Math.max(0, b - a) / long}%` })
@@ -108,7 +108,7 @@ export const media: Fill = (room, node) => {
       key = k; grid.classList.toggle("as-rows", left.rows); view.replaceChildren(icon(left.rows ? "grid" : "rows"))
       path.replaceChildren(...(trail.length > 1 ? trail.flatMap((b, i) => { const x = el("button", "", binName(b)); x.type = "button"; x.dataset.bin = b.id; x.onclick = () => go(b.id); if (i === trail.length - 1) x.ariaCurrent = "true"; return i ? [el("span", "", "/"), x] : [x] }) : []))
       const want = new Set(files.map((i) => i.src)); for (const [s, t] of tiles) if (!want.has(s)) { eye.unobserve(t.el); t.el.remove(); tiles.delete(s) }
-      grid.replaceChildren(...inner.sort((a, b) => NAMES.compare(binName(a), binName(b))).map((b) => folderOf(b.id, binName(b))), ...files.map((i) => { let t = tiles.get(i.src); if (!t) tiles.set(i.src, t = tile(i)); t.drawn = false; return t.el }), ...(!files.length && !inner.length ? [el("p", "nothing", query ? "Nothing has these words in its name." : "This bin is empty.")] : []))
+      grid.replaceChildren(...inner.sort((a, b) => NAMES.compare(binName(a), binName(b))).map((b) => folderOf(b.id, binName(b))), ...files.map((i) => { let t = tiles.get(i.src); if (!t) tiles.set(i.src, t = tile(i)); t.drawn = false; return t.el }), ...(!files.length && !inner.length ? [el("p", "nothing", query ? "No matching media." : "Empty bin")] : []))
     }
     for (const i of files) { const t = tiles.get(i.src)!; tell(i, t); if (!t.drawn) wake() } detail()
   }
@@ -118,10 +118,10 @@ export const media: Fill = (room, node) => {
     const f = k.facts, s = room.pool.state(i.src), uses = usesOf(d.view, i.src), sound = f.sound && [codecName(f.sound.codec ?? ""), f.sound.rate ? `${+(f.sound.rate / 1000).toFixed(1)} kHz` : "", f.sound.channels === 1 ? "mono" : f.sound.channels === 2 ? "stereo" : f.sound.channels ? `${f.sound.channels} channels` : ""].filter(Boolean).join(", ")
     const row = (a: string, b: string | false | undefined | null): HTMLElement | null => b ? el("div", "", el("span", "", a), el("span", "num", b)) : null, own = (i.sub?.of ?? i.src).replace(/^.*[\\/]/, "")
     const all: ReadonlyArray<HTMLElement | null | undefined | false | ""> = [
-      own !== i.name && row("File", own), f.kind !== "sound" && row("Picture", says(f)), f.kind !== "sound" && f.codec && row("Codec", `${codecName(f.codec)}${f.hdr ? ", HDR" : ""}`), row("Sound", sound), row("Size", k.ref.size > 0 && bytesOf(k.ref.size)),
-      uses.length > 0 && el("div", "", el("span", "", "In the video"), el("span", "uses", ...uses.slice(0, 12).map((t) => { const b = el("button", "num", clock(t)); b.type = "button"; b.onclick = () => { change(d, { source: false }); d.seek(t) }; return b }))),
-      s === "making" && el("p", "", "This browser can't play it, so a smaller copy is being made to work with."), s === "broken" && el("p", "", "This browser can't play it, and no copy could be made. Save it as H.264 and import that."),
-      (s === "gone" || s === "asks") && button(s === "asks" ? "Open it" : "Find the file", () => room.pool.find(i.src), { kind: "secondary" }),
+      own !== i.name && row("File", own), f.kind !== "sound" && row("Resolution", says(f)), f.kind !== "sound" && f.codec && row("Codec", `${codecName(f.codec)}${f.hdr ? ", HDR" : ""}`), row("Audio", sound), row("Size", k.ref.size > 0 && bytesOf(k.ref.size)),
+      uses.length > 0 && el("div", "", el("span", "", "Uses"), el("span", "uses", ...uses.slice(0, 12).map((t) => { const b = el("button", "num", clock(t)); b.type = "button"; b.onclick = () => { change(d, { source: false }); d.seek(t) }; return b }))),
+      s === "making" && el("p", "", "Generating a proxy because this browser cannot play the original."), s === "broken" && el("p", "", "Unsupported format and proxy generation failed. Convert to H.264 and re-import."),
+      (s === "gone" || s === "asks") && button(s === "asks" ? "Allow access" : "Relink file", () => room.pool.find(i.src), { kind: "secondary" }),
     ]
     about_.replaceChildren(...all.filter((x) => !!x))
   }
@@ -157,7 +157,7 @@ export const media: Fill = (room, node) => {
       else if (!h && x.entry?.isDirectory) for (const f of await inside(x.entry as FileSystemDirectoryEntry)) files.push(f)
       else if (x.file) files.push({ chosen: { file: x.file, ...(h ? { handle: h as FileSystemFileHandle } : {}) } })
     }
-    if (files.length) room.pool.bring(files, to); else room.say("There's no footage in there", "Drop videos, pictures or sound, or a folder that has some.")
+    if (files.length) room.pool.bring(files, to); else room.say("No media found", "Drop video, image, or audio files, or a folder containing them.")
   }
   draw(true); return () => { off(); removeEventListener("keydown", first, true); for (const o of offs) o(); eye.disconnect(); forget(); clearTimeout(slow); node.classList.remove("media", "into"); delete node.dataset.drops; node.ondragover = node.ondragleave = node.ondrop = null }
 }

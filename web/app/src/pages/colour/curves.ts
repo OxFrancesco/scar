@@ -4,8 +4,8 @@ import { type CurveId, type Grader, measure, type Points } from "./grader.ts"
 
 interface Kind { readonly id: CurveId; readonly name: string; readonly long: number; readonly low: number; readonly high: number; readonly rest: number | "line" }
 const KINDS: ReadonlyArray<Kind> = [
-  { id: "master", name: "All", long: 1, low: 0, high: 1, rest: "line" }, { id: "red", name: "Red", long: 1, low: 0, high: 1, rest: "line" }, { id: "green", name: "Green", long: 1, low: 0, high: 1, rest: "line" }, { id: "blue", name: "Blue", long: 1, low: 0, high: 1, rest: "line" },
-  { id: "hueHue", name: "Hue vs Hue", long: 360, low: -90, high: 90, rest: 0 }, { id: "hueSaturation", name: "Hue vs Saturation", long: 360, low: 0, high: 2, rest: 1 }, { id: "hueLuminance", name: "Hue vs Luminance", long: 360, low: -1, high: 1, rest: 0 }, { id: "luminanceSaturation", name: "Luminance vs Saturation", long: 1, low: 0, high: 2, rest: 1 },
+  { id: "master", name: "Master", long: 1, low: 0, high: 1, rest: "line" }, { id: "red", name: "Red", long: 1, low: 0, high: 1, rest: "line" }, { id: "green", name: "Green", long: 1, low: 0, high: 1, rest: "line" }, { id: "blue", name: "Blue", long: 1, low: 0, high: 1, rest: "line" },
+  { id: "hueHue", name: "Hue vs hue", long: 360, low: -90, high: 90, rest: 0 }, { id: "hueSaturation", name: "Hue vs saturation", long: 360, low: 0, high: 2, rest: 1 }, { id: "hueLuminance", name: "Hue vs luminance", long: 360, low: -1, high: 1, rest: 0 }, { id: "luminanceSaturation", name: "Luminance vs saturation", long: 1, low: 0, high: 2, rest: 1 },
 ]
 let open: CurveId = "master"
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)), same = (a: Points, b: Points) => JSON.stringify(a) === JSON.stringify(b), LINE: Points = [[0, 0], [1, 1]]
@@ -15,7 +15,7 @@ export const curves = (g: Grader, node: HTMLElement) => {
   const kind = () => KINDS.find((k) => k.id === open)!, points = (): Points => g.node.curves?.[open] ?? (kind().rest === "line" ? LINE : [])
   const h = g.hand<Points>((n, p) => { const { [open]: _, ...rest } = n.curves ?? {}; return { ...n, curves: { ...rest, ...(p.length && !(kind().rest === "line" && same(p, LINE)) ? { [open]: p } : {}) } } })
   let picked = -1
-  const reset = button("Reset", () => { picked = -1; h.live([]); h.done() }, { icon: "reset", only: true }), taste = button("Pick in the Picture", () => g.use(g.tool === "curve" ? null : "curve"), { icon: "pipette", only: true })
+  const reset = button("Reset", () => { picked = -1; h.live([]); h.done() }, { icon: "reset", only: true }), taste = button("Pick from viewer", () => g.use(g.tool === "curve" ? null : "curve"), { icon: "pipette", only: true })
   const what = menu<CurveId>("Curve", KINDS.map((k) => [k.id, k.name]), { live: (v) => { open = v; picked = -1; if (g.tool === "curve") g.use(null); show() }, done: () => {} }); what.el.classList.add("which")
   node.append(el("div", "bar-row", what.el, el("div", "pair", taste, reset)), box)
   const heights = (p: Points, count: number) => { const k = kind(); return !p.length ? new Float64Array(count).fill(k.rest as number) : g.desk.core.bend(p, k.long === 360 ? 360 : 0, count) }

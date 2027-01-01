@@ -235,7 +235,7 @@ export const PcLayers = (pc: Pc) => {
               continue
             }
             if (s.state === "stopped") { Queue.endUnsafe(queue); return }
-            if (s.state === "failed") { void Effect.runPromise(Queue.fail(queue, problem("Couldn't write down the words", s.errors.map((e) => e.message).join(" ") || "whisper.cpp failed."))); return }
+            if (s.state === "failed") { void Effect.runPromise(Queue.fail(queue, problem("Transcription failed", s.errors.map((e) => e.message).join(" ") || "whisper.cpp failed."))); return }
             remember(s.file)
             const bytes = await pc.bytes(s.file.id)
             Queue.offerUnsafe(queue, { part: 1, json: new TextDecoder().decode(bytes), said: s.words, src: s.file.src })
@@ -243,7 +243,7 @@ export const PcLayers = (pc: Pc) => {
             return
           }
         } catch (e) {
-          if (!stop.signal.aborted) void Effect.runPromise(Queue.fail(queue, err(e, "Couldn't write down the words")))
+          if (!stop.signal.aborted) void Effect.runPromise(Queue.fail(queue, err(e, "Transcription failed")))
         }
       })
     })),

@@ -30,7 +30,7 @@ export const settings = (d: Desk, params: ReadonlyArray<Param>, at: (k: string, 
     if (p.kind === "on") { const c = toggle(p.name, to<boolean>((v) => v || null)); return { els: [c.el], set: (j) => c.set(said(p, j) as boolean) } }
     if (p.kind === "pick") { const c = (p.items.length > 4 ? menu : choose)(p.name, p.items, to<string>((v) => v === p.rest ? null : v)); return { els: [p.items.length > 4 ? c.el : el("div", "named", el("span", "", p.name), c.el)], set: (j) => c.set(said(p, j) as string) } }
     const c = well(p.name, to<string>()); if (!p.none) return { els: [c.el], set: (j) => c.set(said(p, j) as string) }
-    const which = choose<"none" | "one">(p.name, [["none", p.none], ["one", "One Colour"]], to<"none" | "one">((v) => v === "none" ? null : p.rest))
+    const which = choose<"none" | "one">(p.name, [["none", p.none], ["one", "Custom colour"]], to<"none" | "one">((v) => v === "none" ? null : p.rest))
     return { els: [el("div", "named", el("span", "", p.name), which.el), c.el], set: (j) => { const own = typeof j[p.k] === "string"; which.set(own ? "one" : "none"); c.el.hidden = !own; c.set(said(p, j) as string) } }
   })
   return { els: all.flatMap((x) => x.els), set: (j) => { for (const x of all) x.set(j) } }

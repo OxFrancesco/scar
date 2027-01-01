@@ -25,12 +25,12 @@ export const effects: Fill = (room, node) => {
   }
   const effect = (e: Effect): Tile => ({ name: e.name, also: e.also, sample: () => sampleOf(e), use: () => { const t = targetHere(d); return !!t && addEffect(d, t, e.type) }, over: (u, p) => { const x = target(u, p); return x && { box: x.box, put: () => addEffect(d, x.t, e.type) } } })
   const screen: Tile = {
-    name: "Green Screen", also: "key chroma keyer blue", use: () => { const t = targetHere(d); return !!t?.footage && addKey(room, t) }, over: (u, p) => { const x = target(u, p); return x?.t.footage ? { box: x.box, put: () => addKey(room, x.t) } : undefined },
+    name: "Green screen", also: "key chroma keyer blue", use: () => { const t = targetHere(d); return !!t?.footage && addKey(room, t) }, over: (u, p) => { const x = target(u, p); return x?.t.footage ? { box: x.box, put: () => addKey(room, x.t) } : undefined },
     // Their own footage stands before a screen, and the screen goes.
     sample: () => { const { in: from, out, speed, src, duration: _, color, ...more } = held(footageOf(room), 2); return { film: film([{ duration: 1, color: "#00b140" }, { duration: 1.4, color: "#2a2c31", transition: { type: "wipe", duration: 0.8 } }], src ? [{ type: out === undefined ? "image" : "video", src, ...more, ...(out === undefined ? {} : { in: from, speed }), start: 0, end: 1.6, box: [560, 140, 800, 800], radius: 400 }] : []), times: steps(16, 1.6), still: 9, seconds: 1.8 } },
   }
   const adjust: Tile = {
-    name: "Adjustment Clip", also: "layer everything below", use: () => addAdjustment(d, d.time), over: (u) => u && { box: u.lane(u.t, Math.min(d.view.seconds, u.t + 5)), put: () => addAdjustment(d, u.t, u.track) },
+    name: "Adjustment clip", also: "layer everything below", use: () => addAdjustment(d, d.time), over: (u) => u && { box: u.lane(u.t, Math.min(d.view.seconds, u.t + 5)), put: () => addAdjustment(d, u.t, u.track) },
     sample: () => ({ film: film([held(footageOf(room), 1.6)], Array.from({ length: 16 }, (_, i) => ({ type: "adjustment", start: i / 10, end: (i + 1) / 10, box: [960 - 860 * Math.sin(Math.PI * i / 16) - 40, 0, 1720 * Math.sin(Math.PI * i / 16) + 80, 1080], look: "hard-mono", effects: [{ type: "vignette", amount: 0.5 }] }))), times: steps(16, 1.6), still: 5, seconds: 1.8 }),
   }
   const sampleWay = (w: Way): Sample => {
@@ -44,5 +44,5 @@ export const effects: Fill = (room, node) => {
       const long = near ? Math.min(1, roomAt(v, near)) : 0, cut = near ? v.pieces[v.pieces.indexOf(near) - 1]?.end ?? near.start : 0; return near && long > 0 ? { box: u.box(cut - long, cut), put: () => { chose(w.type); return addTransition(d, near, w.type) } } : undefined
     },
   })
-  return tiles(room, node, "Search Effects", [["Effects", [...EFFECTS.map(effect), screen, adjust]], ["Transitions", TRANSITIONS.map(transition)]], () => { const p = footageOf(room), c = cutNear(d, d.time); return `${p?.clip.src} ${p?.key} ${c?.key} ${d.facts.size}` })
+  return tiles(room, node, "Search effects", [["Effects", [...EFFECTS.map(effect), screen, adjust]], ["Transitions", TRANSITIONS.map(transition)]], () => { const p = footageOf(room), c = cutNear(d, d.time); return `${p?.clip.src} ${p?.key} ${c?.key} ${d.facts.size}` })
 }
