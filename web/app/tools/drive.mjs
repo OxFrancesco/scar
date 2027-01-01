@@ -6,7 +6,7 @@ export const FILES = `${process.env.HOME}/work/app/files`, OUT = `${process.env.
 /** `profile` keeps what the page saved from one run to the next, like a person's browser. `picker` leaves the browser's own file picker, which a test can't reach. */
 export async function open(size, { theme = "light", profile, picker = false, o = {} } = {}) {
   const args = ["--no-sandbox", "--force-color-profile=srgb", "--autoplay-policy=user-gesture-required"], opts = { ...SIZES[size], colorScheme: theme, acceptDownloads: true, ...o }
-  let b, c; if (profile) c = await chromium.launchPersistentContext(profile, { executablePath: "/usr/bin/chromium", args, ...opts }); else { b = await chromium.launch({ executablePath: "/usr/bin/chromium", args }); c = await b.newContext(opts) }
+  let b, c; if (profile) c = await chromium.launchPersistentContext(profile, { executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", args, ...opts }); else { b = await chromium.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", args }); c = await b.newContext(opts) }
   const p = c.pages()[0] ?? await c.newPage(), errors = []; p.on("pageerror", (e) => errors.push(`page: ${e.stack ?? e}`)); p.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push(`${m.type()}: ${m.text()} ${m.location().url}`) })
   if (!picker) await p.addInitScript(() => { delete window.showOpenFilePicker; delete Window.prototype.showOpenFilePicker; delete window.showSaveFilePicker; delete Window.prototype.showSaveFilePicker })
   await p.goto(URL); const cdp = await c.newCDPSession(p), touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] })
