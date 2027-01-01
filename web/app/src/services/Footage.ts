@@ -23,9 +23,11 @@ export type Wanted =
   | { readonly kind: "font"; readonly family: string; readonly src: string; readonly bytes: Uint8Array }
   | { readonly kind: "file"; readonly bytes: Uint8Array }
 
+/** A file that was taken in. `fresh` says that nobody had it before, so it can go again when it's of no use. */
+export interface Added { readonly ref: Ref; readonly fresh: boolean }
 interface Shape {
   readonly choose: (kind: Kind, several: boolean) => Effect.Effect<ReadonlyArray<Chosen>, Problem>
-  readonly add: (c: Chosen) => Effect.Effect<Ref, Problem>
+  readonly add: (c: Chosen) => Effect.Effect<Added, Problem>
   /** Puts a recording where the project's files are, when served by `scar edit`. Elsewhere it stays with the browser, as a chosen file does. */
   readonly keep?: (f: File) => Effect.Effect<Chosen, Problem>
   readonly find: (ref: Ref) => Effect.Effect<Found, Problem>
@@ -98,12 +100,13 @@ export const FootageHere = Layer.succeed(Footage, Footage.of({
   light: (ref, signal, file) => ref.sum && typeof VideoEncoder !== "undefined" ? Effect.promise(() => lighter(ref.sum, file, signal)) : Effect.succeed(undefined), heavy: (f) => Effect.promise(() => heavy(f)), rest,
   choose: (kind, several) => local(() => picked(kind, several)),
   add: Effect.fn("Footage.add")(function* (c: Chosen) {
-    if ("pc" in c) return { sum: c.pc.sum, size: c.pc.size, name: c.pc.name }
+    if ("pc" in c) return { ref: { sum: c.pc.sum, size: c.pc.size, name: c.pc.name }, fresh: false }
     const { file, handle } = c
     const ref = yield* local(() => sumOf(file, file.name)), row: Row = handle ? { ...ref, handle } : file.size <= SMALL ? { ...ref, blob: file } : ref
-    yield* Store.put("footage", row)
-    if (!handle && file.size > SMALL) yield* Effect.forkDetach(local(() => copy(file, ref.sum)).pipe(Effect.flatMap((copied) => copied ? Store.put("footage", { ...row, copied }) : Effect.void), Effect.ignore))
-    return ref
+    // What the browser knew already stays: without the way to the file that it has, a large one could be gone.
+    const had = yield* Store.get<Row>("footage", ref.sum); yield* Store.put("footage", { ...had, ...row })
+    if (!handle && file.size > SMALL && !had?.copied) yield* Effect.forkDetach(local(() => copy(file, ref.sum)).pipe(Effect.flatMap((copied) => copied ? Store.update<Row>("footage", ref.sum, (r) => ({ ...r, copied })).pipe(Effect.flatMap((there) => there ? Effect.void : local(async () => (await folder()).removeEntry(ref.sum)))) : Effect.void), Effect.ignore))
+    return { ref, fresh: !had }
   }),
   find: Effect.fn("Footage.find")(function* (ref: Ref) {
     const row = yield* Store.get<Row>("footage", ref.sum); if (!row) return { at: "gone" } as Found

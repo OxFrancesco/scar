@@ -20,6 +20,8 @@ export class Scopes {
   size(id: number, w: number, h: number) { const s = this.all.get(id); if (s && (s.canvas.width !== w || s.canvas.height !== h)) { s.canvas.width = w; s.canvas.height = h; if (this.had) this.show(s) } }
   kind(id: number, kind: ScopeId) { const s = this.all.get(id); if (s) { this.all.set(id, { ...s, kind }); this.paint() } }
   drop(id: number) { this.all.delete(id) }
+  /** The graphics chip was reset, and what lay on it is gone. */
+  lost() { this.gl = undefined; this.small = undefined; this.waiting = undefined; this.spare = undefined }
   paint() { if (this.had) for (const s of this.all.values()) this.show(s) }
 
   /** Takes the picture in `frame`. While the one before is still on its way, this one waits, and only the newest does. */

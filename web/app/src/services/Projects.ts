@@ -20,6 +20,8 @@ export interface Project {
 }
 /** How a video was at some moment. Without a name the page kept it by itself. */
 export interface Version { readonly at: number; readonly name: string; readonly text: string; readonly seconds: number }
+/** All there was of a project that was deleted, until nobody can want it back. */
+export interface Removed { readonly project: Project; readonly past: ReadonlyArray<{ readonly id: string; readonly n: number; readonly what: Happened }>; readonly versions: ReadonlyArray<Version> }
 export type Summary = Pick<Project, "id" | "name" | "changed" | "seconds" | "poster">
 export type Saved = { readonly conflict?: { readonly text: string } | undefined } | void
 interface Shape {
@@ -29,8 +31,10 @@ interface Shape {
   /** What was done to it, so that it can be taken back also after the page was closed. An entry with a number that's there already replaces that one. */
   readonly past: (id: string) => Effect.Effect<ReadonlyArray<Happened>, Problem>
   readonly keepPast: (id: string, log: ReadonlyArray<Happened>, all?: ReadonlyArray<Happened>) => Effect.Effect<void, Problem>
-  /** Gives back the project, so that it can be saved again. */
-  readonly remove: (id: string) => Effect.Effect<Project | undefined, Problem>
+  /** Gives back all of it, for `back`. */
+  readonly remove: (id: string) => Effect.Effect<Removed | undefined, Problem>
+  /** Puts one that was removed back as it was. */
+  readonly back: (r: Removed) => Effect.Effect<void, Problem>
   readonly canRemove?: boolean
   /** Gives it another name, and says what it goes by from now on. */
   readonly rename: (id: string, name: string) => Effect.Effect<string, Problem>
@@ -44,16 +48,27 @@ interface Shape {
   readonly watch?: (id: string) => Stream.Stream<Project>
 }
 export class Projects extends Context.Service<Projects, Shape>()("scar/Projects") {}
+/** Does something to a project that no tab has open. One that has it would save it again as it was, or lose what's done here. */
+const alone = <A>(id: string, does: string, f: Effect.Effect<A, Problem>): Effect.Effect<A, Problem> => !navigator.locks ? f : Effect.callback<A, Problem>((resume) => {
+  void navigator.locks.request(`scar ${id}`, { ifAvailable: true }, async (l) => { if (!l) { resume(Effect.fail(problem("This video is open in another tab", `${does} there, or close that tab first.`))); return } resume(await Effect.runPromiseExit(f)) })
+})
 export const ProjectsHere = Layer.succeed(Projects, Projects.of({
   canRemove: true,
   list: Store.all<Project>("projects").pipe(Effect.map((all) => all.sort((a, b) => b.changed - a.changed))),
   open: (id) => Store.get<Project>("projects", id),
   save: Effect.fn("Projects.save")(function* (p: Project) { yield* Store.put("projects", p); yield* Effect.promise(async () => { await navigator.storage?.persist?.() }).pipe(Effect.ignore) }),
   past: (id) => Store.past<{ what: Happened }>(id).pipe(Effect.map((all) => all.map((r) => r.what))),
-  rename: Effect.fn("Projects.rename")(function* (id: string, name: string) { const p = yield* Store.get<Project>("projects", id); if (p) yield* Store.put("projects", { ...p, name }); return id }),
+  rename: Effect.fn("Projects.rename")(function* (id: string, name: string) { yield* alone(id, "Rename it", Store.update<Project>("projects", id, (p) => ({ ...p, name }))); return id }),
   duplicate: Effect.fn("Projects.duplicate")(function* (id: string, name: string) { const p = yield* Store.get<Project>("projects", id); if (!p) return yield* problem("This video isn't here", "It was deleted, or made in another browser."); const next = crypto.randomUUID(); yield* Store.put("projects", { ...p, id: next, name, changed: Date.now() }); return next }),
   versions: (id) => Store.get<{ all: ReadonlyArray<Version> }>("versions", id).pipe(Effect.map((r) => r?.all ?? [])),
   keepVersions: (id, all) => Store.put("versions", { id, all }),
   keepPast: (id, log) => log.length ? Store.putAll("past", log.map((what) => ({ id, n: what.n, what }))) : Effect.void,
-  remove: Effect.fn("Projects.remove")(function* (id: string) { yield* Store.removePast(id); const p = yield* Store.get<Project>("projects", id); yield* Store.remove("projects", id); yield* Store.remove("versions", id); return p }),
+  remove: Effect.fn("Projects.remove")(function* (id: string) {
+    return yield* alone(id, "Delete it", Effect.gen(function* () {
+      const project = yield* Store.get<Project>("projects", id); if (!project) return undefined
+      const past = yield* Store.past<Removed["past"][number]>(id), versions = (yield* Store.get<{ all: ReadonlyArray<Version> }>("versions", id))?.all ?? []
+      yield* Store.remove("projects", id); yield* Store.removePast(id); yield* Store.remove("versions", id); return { project, past, versions }
+    }))
+  }),
+  back: Effect.fn("Projects.back")(function* (r: Removed) { yield* Store.putAll("past", r.past); if (r.versions.length) yield* Store.put("versions", { id: r.project.id, all: r.versions }); yield* Store.put("projects", r.project) }),
 }))

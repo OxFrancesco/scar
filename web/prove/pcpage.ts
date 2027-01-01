@@ -40,6 +40,8 @@ const api = {
   async wrong() { const v = JSON.parse(core.text()); v.clips[0].speeed = 2; return line.save(project.name, JSON.stringify(v), mark).then(() => "it was saved", (e) => String(e.message)) },
   async chosen(base64: string, name: string) { const file = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name); api.known = await sumOf(file); const f = await line.findBy(api.known); if (f) files.set(f.src, f); return f! },
   async export() { return await until(await line.export(project.name, { draft: true })) as { state: string; file: string } },
+  /** The timeline as it was once: only its first two seconds. The one on the disk stays as it is. */
+  async older() { const v = JSON.parse(core.text()); return await until(await line.export(project.name, { name: "older", draft: true, text: JSON.stringify({ size: v.size, fps: v.fps, clips: [{ id: "only", src: v.clips[0].src, in: 0, out: 2 }] }) })) as { state: string; file: string } },
   async writeDown(src: string, model: string) {
     const job = await line.writeDown(files.get(src)!.id, { model }), parts = new Set<number>()
     for (;;) {

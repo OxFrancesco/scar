@@ -7,7 +7,7 @@ import { saysHow } from "./settings.ts"
 
 const time = (s: number) => s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`
 export const list: Fill = (room, node) => {
-  const all = el("div", "jobs"), rows = new Map<number, { el: HTMLElement; state: string; bar: HTMLElement; far: HTMLElement; left: HTMLElement }>(); node.append(all)
+  const all = el("div", "jobs"), rows = new Map<string, { el: HTMLElement; state: string; bar: HTMLElement; far: HTMLElement; left: HTMLElement }>(); node.append(all)
   const row = (j: Job) => {
     const bar = el("i"), meter = el("div", "meter", bar), far = el("span", "num"), left = el("span", "num"), q = room.queue, remove = button("Remove", () => q.remove(j.id), { icon: "close", only: true }), folder = j.ready?.folder
     meter.role = "progressbar"; meter.ariaLabel = j.name; const said = j.state === "waiting" ? "Waiting" : j.state === "stopped" ? "Stopped" : j.state === "failed" ? j.problem?.title ?? "It didn't work" : j.state === "done" ? `${j.ready?.bytes ? `${bytesOf(j.ready.bytes)}, ` : ""}in ${time(j.took ?? 0)}` : ""

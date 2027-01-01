@@ -51,21 +51,26 @@ class Worked {
   }
   close() { this.tone?.end(); this.tone = undefined }
 }
-/** What of a sound makes it another one to work on. */
-const keyOf = (p: Play, rate: number) => `${p.file} ${p.first} ${p.at} ${p.rate} ${p.clean} ${p.tone} ${p.gains.length} ${rate}`
+/** A name for every file that was opened. Its number in the timeline changes when clips do. */
+const marks = new WeakMap<Sound, number>(); let marked = 0
+const markOf = (s: Sound | undefined) => { if (!s) return 0; let n = marks.get(s); if (n === undefined) marks.set(s, n = ++marked); return n }
+/** What of a sound makes it another one to work on. The same sound that's there twice at once is worked on twice, because each goes on from its own. */
+const keyOf = (p: Play, sound: Sound | undefined, twin: number, rate: number) => `${markOf(sound)} ${twin} ${p.first} ${p.at} ${p.rate} ${p.clean} ${p.tone} ${p.gains.length} ${rate}`
 
 /** The mix of one timeline. Ask for one block after the other: at another speed they go on from each other. */
 export class Mixdown {
-  private readonly worked = new Map<string, Worked>(); private board: Board | undefined; private at = -1; private readonly plain: boolean
+  private readonly worked = new Map<string, Worked>(); private board: Board | undefined; private at = -1; private readonly plain: boolean; private readonly twins = new Map<Play, number>()
   readonly strips: number
   constructor(private readonly mixer: Mixer, private readonly plays: ReadonlyArray<Play>, private readonly numbers: Float64Array, private readonly fps: number, private readonly sound: (file: number) => Sound | undefined, before?: Mixdown) {
     this.strips = Math.max(1, numbers.length / STRIP - 1)
     // As in `Timeline.desk_needed`: what isn't heard changes nothing, and without anything else the sounds are only added up.
     const d = numbers.slice(); for (let s = 0; s < d.length / STRIP; s++) if (d[s * STRIP + 2] === 0 && s < this.strips) { d.fill(0, s * STRIP, (s + 1) * STRIP); d[s * STRIP] = d[s * STRIP + 2] = 1 }
     this.plain = !d.length || mixer.flat(d)
-    if (before) { const keys = new Set(plays.flatMap((p) => [44100, 48000].map((r) => keyOf(p, r)))); for (const [k, w] of before.worked) if (keys.has(k)) { this.worked.set(k, w); before.worked.delete(k) } before.close() }
+    const met = new Map<string, number>(); for (const p of plays) { const k = keyOf(p, sound(p.file), 0, 0), n = met.get(k) ?? 0; met.set(k, n + 1); this.twins.set(p, n) }
+    if (before) { const keys = new Set(plays.flatMap((p) => [44100, 48000].map((r) => this.key(p, r)))); for (const [k, w] of before.worked) if (keys.has(k)) { this.worked.set(k, w); before.worked.delete(k) } before.close() }
   }
   close() { for (const w of this.worked.values()) w.close(); this.worked.clear(); this.board?.end(); this.board = undefined }
+  private key(p: Play, rate: number) { return keyOf(p, this.sound(p.file), this.twins.get(p) ?? 0, rate) }
   private heard(p: Play) { return !this.numbers.length || this.numbers[p.track * STRIP + 2] !== 0 }
 
   /** Adds one sound to `out`, both sides in turn. */
@@ -74,7 +79,7 @@ export class Mixdown {
     if (!s) return
     let l: Float32Array, r: Float32Array, step = 1
     if (p.clean || p.tone !== 1) {
-      const k = keyOf(p, rate), begin = Math.round(start * rate), long = Math.min(Math.round(p.gains.length / this.fps * rate), Math.max(0, Math.round(((s.facts.seconds ?? Infinity) - p.at) / p.rate * rate)))
+      const k = this.key(p, rate), begin = Math.round(start * rate), long = Math.min(Math.round(p.gains.length / this.fps * rate), Math.max(0, Math.round(((s.facts.seconds ?? Infinity) - p.at) / p.rate * rate)))
       let w = this.worked.get(k); if (!w) this.worked.set(k, w = new Worked(this.mixer, p, rate, long, (at, n) => s.sound(p.at + at / rate * p.rate, n, rate, p.rate)))
       const x = await w.take(a - begin, b - a); l = x; r = x.subarray(1); step = 2
     } else [l, r] = await s.sound(p.at + (a / rate - start) * p.rate, b - a, rate, p.rate)

@@ -66,10 +66,11 @@ export const pictureSettings = async (codec: Codec, width: number, height: numbe
 }
 
 /** AAC through the browser, or through a small WebAssembly encoder where the browser has none (Linux and Firefox). */
-let registered = false
+let registered: Promise<void> | undefined
+/** Has to be over before Mediabunny is asked for AAC, wherever that is. */
+export const readyForAac = () => registered ??= canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: RATE, bitrate: 192000 }).then((can) => { if (!can) registerAacEncoder() })
 export const soundEncoder = async (onPacket: (data: Uint8Array, description: Uint8Array | undefined) => void, bitrate = 192000) => {
-  if (!registered && !await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: RATE, bitrate: 192000 })) registerAacEncoder()
-  registered = true
+  await readyForAac()
   const source = new AudioSampleSource({
     codec: "aac", bitrate,
     onEncodedPacket: (p, meta) => { const d = meta?.decoderConfig?.description; onPacket(p.data, d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))) }
@@ -96,6 +97,8 @@ export const soundEncoder = async (onPacket: (data: Uint8Array, description: Uin
   }
 }
 
+/** How many kinds of footage one video can hold as they were filmed. H.264 has numbers for 32 settings, and the encoder's own take some. */
+export const KINDS = 16
 /** How many samples late sound comes out after encoding and decoding, which differs from browser to browser. Found with a click. */
 const measured = new Map<number, Promise<{ skip: number; description: number[] }>>()
 export const delay = (bitrate = 192000) => { let m = measured.get(bitrate); if (!m) measured.set(bitrate, m = measure(bitrate)); return m }
@@ -136,7 +139,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     const bitrate = options.bitrate ?? Math.round(film.width * film.height * film.fps * 0.08)
     const config = await pictureSettings(codec, film.width, film.height, film.fps, bitrate)
     guard()
-    if (!config) throw fail("encoder", `This browser can't write ${codec} at ${film.width} by ${film.height}`)
+    if (!config) throw fail("size", `This browser can't write ${codec} at ${film.width} by ${film.height}`)
     const print = `${film.print} ${codec} ${bitrate}`
     const out = mp4 = Mp4.resume(data, log, print) ?? Mp4.start(data, log, { print, width: film.width, height: film.height, fps: film.fps, codec })
     const from = out.pictures
@@ -148,7 +151,7 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
     /** Which footage a stretch is of, as a number for its settings. Undefined when there are too many. */
     const kindOf = (avcc: Uint8Array) => {
       let k = kinds.findIndex((x) => x.length === avcc.length && x.every((b, i) => b === avcc[i]))
-      if (k < 0 && kinds.length < 16) { k = kinds.push(avcc) - 1; settle() }
+      if (k < 0 && kinds.length < KINDS) { k = kinds.push(avcc) - 1; settle() }
       return k < 0 ? undefined : k
     }
     const pieces = new Map<number, Piece>()

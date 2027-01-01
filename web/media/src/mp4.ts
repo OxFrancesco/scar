@@ -31,6 +31,16 @@ export interface Heads {
   readonly sound?: { readonly rate: number; readonly each: number; readonly skip: number; readonly description: number[] }
 }
 
+/** Writes all of it. A write can stop early, and the disk is only full when nothing goes any more. */
+export const put = (to: Disk, data: Uint8Array, at: number) => {
+  for (let n = 0; n < data.byteLength;) {
+    let k = 0
+    try { k = to.write((n ? data.subarray(n) : data) as Uint8Array<ArrayBuffer>, { at: at + n }) } catch (e) { if ((e as Error).name !== "QuotaExceededError") throw e }
+    if (k <= 0) throw fail("disk full", "This device has no space left for the video")
+    n += k
+  }
+}
+
 const HEAD = 65536, RECORD = 16, START = 52
 const PICTURE = 0, SOUND = 1
 
@@ -49,7 +59,7 @@ export class Mp4 {
   static start(data: Disk, log: Disk, heads: Heads): Mp4 {
     data.truncate(0); log.truncate(0)
     const m = new Mp4(data, log, heads)
-    data.write(join(box("ftyp", text("isom"), u32(512), text("isomiso2mp41")), u32(8), text("free"), u32(1), text("mdat"), u64(0)), { at: 0 })
+    put(data, join(box("ftyp", text("isom"), u32(512), text("isomiso2mp41")), u32(8), text("free"), u32(1), text("mdat"), u64(0)), 0)
     m.#saveHeads()
     return m
   }
@@ -89,7 +99,7 @@ export class Mp4 {
     const json = new TextEncoder().encode(JSON.stringify(this.heads))
     if (json.length > HEAD - 4) throw fail("encoder", "The encoder's description is too long")
     const raw = new Uint8Array(HEAD); new DataView(raw.buffer).setUint32(0, json.length); raw.set(json, 4)
-    this.log.write(raw, { at: 0 })
+    put(this.log, raw, 0)
   }
 
   describe(more: Partial<Heads>) { this.heads = { ...this.heads, ...more }; this.#saveHeads() }
@@ -98,7 +108,7 @@ export class Mp4 {
   sound(data: Uint8Array) { this.#add(SOUND, data, true, this.sounds); this.sounds++ }
 
   #add(kind: number, data: Uint8Array, key: boolean, shown: number) {
-    if (this.data.write(data as Uint8Array<ArrayBuffer>, { at: this.#end }) !== data.byteLength) throw fail("disk full", "This device has no space left for the video")
+    put(this.data, data, this.#end)
     if ((this.#count + 1) * RECORD > this.#log.byteLength) {
       const more = new Uint8Array(this.#log.byteLength * 2); more.set(new Uint8Array(this.#log.buffer)); this.#log = new DataView(more.buffer)
     }
@@ -110,7 +120,7 @@ export class Mp4 {
   /** From here on, a stop loses nothing written before. The pictures reach the disk before the log says so. */
   save() {
     this.data.flush()
-    this.log.write(new Uint8Array(this.#log.buffer, this.#saved * RECORD, (this.#count - this.#saved) * RECORD), { at: HEAD + this.#saved * RECORD })
+    put(this.log, new Uint8Array(this.#log.buffer, this.#saved * RECORD, (this.#count - this.#saved) * RECORD), HEAD + this.#saved * RECORD)
     this.log.flush()
     this.#saved = this.#count
   }
@@ -124,7 +134,7 @@ export class Mp4 {
       full("mvhd", 0, 0, u32(0), u32(0), u32(clock), u32(length), u32(0x10000), u16(0x100), zeros(10), MATRIX, zeros(24), u32(3)),
       this.#track(PICTURE, 1, clock, length),
       ...(sound && this.sounds ? [this.#track(SOUND, 2, clock, length)] : []))
-    if (this.data.write(moov as Uint8Array<ArrayBuffer>, { at: this.#end }) !== moov.byteLength) throw fail("disk full", "This device has no space left for the video")
+    put(this.data, moov, this.#end)
     this.#end += moov.byteLength
     this.data.truncate(this.#end); this.data.flush(); this.data.close(); this.log.close()
   }

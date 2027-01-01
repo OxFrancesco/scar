@@ -6,10 +6,13 @@ import { Effect } from "effect"
 import { AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacket, EncodedVideoPacketSource, FlacOutputFormat, MkvOutputFormat, MovOutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, StreamTarget, type StreamTargetChunk, WavOutputFormat, WebMOutputFormat } from "mediabunny"
 import { type Piece, together } from "./copy.ts"
 import { fail, type MediaError, told } from "./errors.ts"
-import { type Disk, Mp4 } from "./mp4.ts"
+import { type Disk, Mp4, put } from "./mp4.ts"
 import { drop } from "./reader.ts"
 import type { Source } from "./source.ts"
-import { type Codec, delay, EACH, PIECE, RATE, RUN_IN, soundEncoder, WAITING } from "./write.ts"
+import { type Codec, delay, EACH, KINDS, PIECE, RATE, readyForAac, RUN_IN, soundEncoder, WAITING } from "./write.ts"
+
+/** What a browser throws here comes from its encoders and decoders. Anything else is a mistake of ours. */
+const known = (e: unknown) => told(e, e instanceof DOMException ? "encoder" : "broken")
 
 /** One compressed picture. `shown` is its frame in the finished video. */
 export interface Packet { readonly data: Uint8Array; readonly key: boolean; readonly shown: number }
@@ -60,14 +63,15 @@ export class Hand {
         while (e.encodeQueueSize > 3 || i + 1 - this.#came > WAITING) { const before = this.#came; await Promise.race([this.#wake.promise, new Promise((r) => setTimeout(r, 500))]); if (signal.aborted || this.#broken !== undefined) { if (i + 1 < count) void next.then(drop, () => {}); guard() } if (e.encodeQueueSize <= 3 && this.#came === before && performance.now() - t > 500) break }
       }
       await e.flush(); guard(); this.#send(); if (this.#came !== count) throw fail("encoder", `The encoder gave back ${this.#came} of ${count} pictures`)
-    } catch (x) { this.close(); throw x } finally { signal.removeEventListener("abort", stop) }
+    } catch (x) { this.close(); throw known(x) } finally { signal.removeEventListener("abort", stop) }
   }
   close() { if (this.#encoder && this.#encoder.state !== "closed") this.#encoder.close(); this.#encoder = undefined }
 }
 
 type Task = { readonly copy: Piece } | { readonly first: number; readonly count: number; readonly parts: Made[]; over: boolean; error: unknown }
-/** Goes through the film from picture `from`, several stretches at once, and hands everything to `write` in order. */
-const reel = async (film: Reel, from: number, write: (p: ReadonlyArray<Packet>, about: VideoDecoderConfig | undefined, copied: Piece | undefined) => Promise<void> | void, on: (made: number) => void, signal: AbortSignal) => {
+/** Goes through the film from picture `from`, several stretches at once, and hands everything to `write` in order. `takes` says whether a kind of footage can
+ *  still be copied, by its settings. What can't is encoded. */
+const reel = async (film: Reel, from: number, takes: (avcc: Uint8Array) => boolean, write: (p: ReadonlyArray<Packet>, about: VideoDecoderConfig | undefined, copied: Piece | undefined) => Promise<void> | void, on: (made: number) => void, signal: AbortSignal) => {
   const over = new AbortController(), stop = () => over.abort(signal.reason), free = Array.from({ length: Math.max(1, film.lanes) }, (_, i) => i), all: Task[] = []; let wake = Promise.withResolvers<void>(), done = from, ahead = 0
   const stir = () => { const w = wake; wake = Promise.withResolvers<void>(); w.resolve() }; signal.addEventListener("abort", stop, { once: true }); if (signal.aborted) stop()
   // Long stretches spare a lane from looking for its place in the footage again and again, and short films are still shared by all.
@@ -79,7 +83,7 @@ const reel = async (film: Reel, from: number, write: (p: ReadonlyArray<Packet>, 
     if (at && n >= looked) {
       const o = at.source.original, t: number[] = [], end = Math.min(film.frames, n + film.fps * 20); looked = n
       for (; looked < end; looked++) { const x = film.original!(looked); if (!x || x.source !== at.source || looked > n && x.t < t.at(-1)!) break; t.push(x.t) }
-      if (o && o.width === film.width && o.height === film.height) for (const p of await o.pieces(t, n, over.signal)) pieces.set(p.first, p)
+      if (o && o.width === film.width && o.height === film.height) { const all = await o.pieces(t, n, over.signal); if (all.length && takes(o.avcc)) for (const p of all) pieces.set(p.first, p) }
       if (looked === end && end < film.frames) { const e = Math.max(n + 1, ...[...pieces.values()].map((p) => p.first + p.count)); looked = Math.min(looked, Math.max(e, looked - film.fps * 10)) }
     }
     const p = pieces.get(n); if (p) pieces.delete(n); return p
@@ -124,9 +128,10 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
     }
     /** Lays the sound beside the pictures, a second ahead of them. */
     const feed = async (until: number) => { while (sound && fed < Math.min(wanted, until * RATE)) { signal.throwIfAborted(); if (broken !== undefined) throw broken; const count = Math.min(RATE, wanted - fed), [l, r] = await film.sound!(fed, count, RATE); signal.throwIfAborted(); await sound.add(l, r); fed += count } }
-    await reel(film, from, async (packets, about, piece) => {
+    const kindOf = (avcc: Uint8Array) => kinds.findIndex((x) => x.length === avcc.length && x.every((b, i) => b === avcc[i]))
+    await reel(film, from, (avcc) => { if (kindOf(avcc) >= 0) return true; if (kinds.length >= KINDS) return false; kinds.push(avcc); settle(); return true }, async (packets, about, piece) => {
       if (piece) {
-        let k = kinds.findIndex((x) => x.length === piece.from.avcc.length && x.every((b, i) => b === piece.from.avcc[i])); if (k < 0) { k = kinds.push(piece.from.avcc) - 1; settle() }
+        const k = kindOf(piece.from.avcc)
         for await (const p of piece.from.packets(piece, k)) { signal.throwIfAborted(); if (p.key && out.pictures > from) out.save(); out.picture(p.data, p.key, p.shown); copied++; if (copied % film.fps === 0) await feed(out.pictures / film.fps + 1) }
         return
       }
@@ -146,15 +151,16 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
 }
 
 /** A finished file as Mediabunny writes it, straight into the page's own storage. */
-const onto = (data: Disk) => { let bytes = 0; data.truncate(0); return { get bytes() { return bytes }, target: new StreamTarget(new WritableStream<StreamTargetChunk>({ write(c) { if (data.write(c.data as Uint8Array<ArrayBuffer>, { at: c.position }) !== c.data.byteLength) throw fail("disk full", "This device has no space left for the video"); bytes = Math.max(bytes, c.position + c.data.byteLength) } }), { chunked: true }) } }
+const onto = (data: Disk) => { let bytes = 0; data.truncate(0); return { get bytes() { return bytes }, target: new StreamTarget(new WritableStream<StreamTargetChunk>({ write(c) { put(data, c.data, c.position); bytes = Math.max(bytes, c.position + c.data.byteLength) } }), { chunked: true }) } }
 const NAMES = { avc: "avc", hevc: "hevc", av1: "av1", vp9: "vp9", vp8: "vp8" } as const
 const toOther = async (film: Reel, data: Disk, tell: Tell, signal: AbortSignal): Promise<Reeled> => {
   const to = onto(data), format: OutputFormat = film.container === "webm" ? new WebMOutputFormat() : film.container === "mov" ? new MovOutputFormat({ fastStart: false }) : new MkvOutputFormat(), output = new Output({ format, target: to.target }), pictures = new EncodedVideoPacketSource(NAMES[film.codec])
+  if (film.sound && film.container === "mov") await readyForAac()
   const voice = film.sound && new AudioSampleSource({ codec: film.container === "mov" ? "aac" : "opus", bitrate: film.soundBits }); let copied = 0, at = 0, fed = 0, about: VideoDecoderConfig | undefined
   output.addVideoTrack(pictures, { frameRate: film.fps }); if (voice) output.addAudioTrack(voice); await output.start()
   const total = Math.round(film.frames / film.fps * RATE), feed = async (until: number) => { while (voice && fed < Math.min(total, until * RATE)) { signal.throwIfAborted(); const count = Math.min(RATE, total - fed), [l, r] = await film.sound!(fed, count, RATE), s = sampleOf(l, r, fed); await voice.add(s); s.close(); fed += count } }
   try {
-    await reel({ ...film, original: undefined }, 0, async (packets, a) => {
+    await reel({ ...film, original: undefined }, 0, () => false, async (packets, a) => {
       for (const p of packets) { await pictures.add(new EncodedPacket(p.data, p.key ? "key" : "delta", p.shown / film.fps, 1 / film.fps), about || !a ? undefined : { decoderConfig: about = { ...a, codedWidth: film.width, codedHeight: film.height } }); at++ }
       await feed(at / film.fps + 1)
     }, (n) => tell(n / film.frames, to.bytes), signal)
@@ -179,7 +185,7 @@ const toSound = async (kind: SoundKind, seconds: number, bits: number, sound: No
   } catch (e) { await ended(output); throw e } finally { try { data.close() } catch {} }
 }
 
-const asked = (run: (signal: AbortSignal) => Promise<Reeled>): Effect.Effect<Reeled, MediaError> => Effect.callback((resume, signal) => { const done = run(signal).then((v) => resume(Effect.succeed(v)), (e) => resume(Effect.fail(told(e, "encoder")))); return Effect.promise(() => done) })
+const asked = (run: (signal: AbortSignal) => Promise<Reeled>): Effect.Effect<Reeled, MediaError> => Effect.callback((resume, signal) => { const done = run(signal).then((v) => resume(Effect.succeed(v)), (e) => resume(Effect.fail(known(e)))); return Effect.promise(() => done) })
 /** `data` and `log` are files in the page's own storage, which only a worker can write like this. They're closed when it's over, also when it was stopped. */
 export const deliver = (film: Reel, data: Disk, log: Disk | undefined, tell: Tell) => asked((signal) => film.container === "mp4" && log ? toMp4(film, data, log, tell, signal) : toOther(film, data, tell, signal))
 export const deliverSound = (kind: SoundKind, seconds: number, bits: number, sound: NonNullable<Reel["sound"]>, data: Disk, tell: Tell) => asked((signal) => toSound(kind, seconds, bits, sound, data, tell, signal))

@@ -6,16 +6,17 @@ import type { Made } from "../../../media/src/deliver.ts"
 import type { Part } from "../../../words/src/make.ts"
 import type { ModelId } from "../../../words/src/models.ts"
 
-export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "disk full" | "disk" | "stopped" | "model" | "broken"
+export type Reason = "unreadable" | "codec" | "decoder" | "encoder" | "size" | "graphics" | "disk full" | "disk" | "stopped" | "model" | "broken"
 
 /** What's in a file somebody chose, and whether this browser can show it. */
 export interface Known { readonly facts: Facts; readonly playable: boolean; readonly codec: string }
 export interface Side { readonly file: string; readonly t: number }
 export type Codec = "avc" | "hevc" | "av1" | "vp9" | "vp8"
-/** The finished video. Without the rest it's an MP4 in H.264 at the timeline's own rate, all of it. `from` and `to` are frames at the rate `fps`, the last one
+/** The finished video, of the timeline in `text`, which needn't be the open one any more. `texts` are its small files as they were. `name` is what the file is
+ *  called in the page's storage. Without the rest it's an MP4 in H.264 at the timeline's own rate, all of it. `from` and `to` are frames at the rate `fps`, the last one
  *  not included, and `bitrate` is bits a second. For a picture `kind` says its form, and `from` which frame. */
 export interface ExportOptions {
-  readonly name: string; readonly height: number; readonly print: string; readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "m4a" | "ogg" | "flac" | "png" | "jpg" | "webp"; readonly codec?: Codec; readonly fps?: number; readonly from?: number; readonly to?: number
+  readonly name: string; readonly text: string; readonly texts?: Readonly<Record<string, Uint8Array>>; readonly height: number; readonly print: string; readonly kind?: "mp4" | "mov" | "webm" | "mkv" | "wav" | "m4a" | "ogg" | "flac" | "png" | "jpg" | "webp"; readonly codec?: Codec; readonly fps?: number; readonly from?: number; readonly to?: number
   readonly bitrate?: number; readonly muted?: boolean; readonly soundBits?: number; /** How many work at once. As many as this device is good for when left out. */ readonly lanes?: number
 }
 /** What a helper needs to draw a film by itself. */
@@ -69,8 +70,8 @@ export interface StageCalls {
   make: { args: Helping; done: void; say: Made }
   /** What this browser can encode at a size, and which sound it can write. */
   can: { args: { width: number; height: number; fps: number }; done: { readonly codecs: ReadonlyArray<Codec>; readonly sounds: ReadonlyArray<"wav" | "m4a" | "ogg" | "flac"> } }
-  /** An export that was stopped and can go on. */
-  unfinished: { args: { name: string; print: string }; done: boolean }
+  /** Deletes what an export wrote, as soon as nothing writes there any more. */
+  forget: { args: { name: string }; done: void }
 }
 /** All that's heard in a timeline, and how the desk mixes it. */
 export interface Plays { readonly plays: ReadonlyArray<Play>; readonly files: ReadonlyArray<string>; readonly fps: number; readonly numbers: Float64Array }
@@ -113,7 +114,7 @@ export type Work<C> = { readonly [K in keyof C]: (args: Args<C, K>, signal: Abor
 
 const reasonOf = (e: unknown): Reason => {
   const said = typeof e === "object" && e !== null && "reason" in e ? String(e.reason) : e instanceof Error ? e.name : ""
-  if (["codec", "decoder", "encoder", "disk full", "disk", "stopped", "unreadable", "model"].includes(said)) return said as Reason
+  if (["codec", "decoder", "encoder", "size", "graphics", "disk full", "disk", "stopped", "unreadable", "model"].includes(said)) return said as Reason
   return said === "no picture track" ? "unreadable" : said === "AbortError" ? "stopped" : said === "QuotaExceededError" ? "disk full" : "broken"
 }
 /** The worker's end: answers questions with `work`, several at once, and stops one when the page no longer wants it. */
