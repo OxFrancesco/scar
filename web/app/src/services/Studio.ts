@@ -372,8 +372,10 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         }
         const { name, ref, f } = yield* receive(o, c)
         const here = d.time, over = pieceAt(d.view, here), known = step.footage(name, ref), lies = step.set("bins", binsOf(d.view.doc).some((b) => b.files?.[name]) ? binsOf(d.view.doc) : putIn(binsOf(d.view.doc), [name], "master"))
-        const ok = f.kind === "sound" ? d.edit([d.view.music ? step.set(`${d.view.music.address}.src`, name) : step.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }), known, lies], { sel: { kind: "music" } })
-          : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }), known, lies])
+        // A track that's locked stays as it is: what would go there finds another one, and music that lies there isn't replaced.
+        const until = round(Math.min(d.view.seconds, here + 3)), on = (list: "layers" | "audio", from: number, to?: number) => { const track = d.cutter.freeTrack(list, from, to); return track ? { track } : {} }, had = d.view.music, song = had && !d.cutter.isShut("audio", (d.view.doc.audio ?? []).indexOf(had.json)) ? had : undefined, ids = new Set((d.view.doc.audio ?? []).map((a) => a.id)); let id = "music"; for (let i = 2; ids.has(id); i++) id = `music-${i}`
+        const ok = f.kind === "sound" ? d.edit([song ? step.set(`${song.address}.src`, name) : step.add("audio", { id, src: name, volume: 0.3, duck: true, fadeOut: 2, ...on("audio", 0) }), known, lies], { sel: { kind: "music", ...(had && !song ? { id } : {}) } })
+          : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: until, at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade", ...on("layers", here, until) }), known, lies])
           : d.edit([step.add("clips", { src: name }, over && over.clip.json.id ? { after: over.clip.id } : {}), known, lies])
         if (!ok) return yield* problem(`${cname} can't be added`, d.refused)
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
