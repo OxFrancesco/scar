@@ -90,7 +90,7 @@ When `scar edit` serves the page, `Pc.connect()` gives a line to the computer, a
 | Projects | `projects()`, `open(name)`, `save(name, text, mark)`, `changed(name, mark)` which waits for a change by somebody else, `past(name)`, `keepPast(name, log)`. `Pc.asked()` is the one the person named |
 | Footage | `find(project, name)` for what the core wants, `findBy(sumOf(file))` for a file chosen in the browser, so nothing is copied, `choose()` for the computer's own dialog, `source(id)` an address and headers that take `Range`, `bytes(id)` |
 | Words | `models()`, `writeDown(id, { model, language })` |
-| Export | `export(project, how)` renders the saved timeline with the native engine into the project folder |
+| Export | `export(project, how)` renders a timeline with the native engine into the project folder: the one in `how.text`, or the saved one. The text may only name files that the page may use |
 | Jobs | `job(n)`, `stop(n)` for the last two |
 | Also | `versions(name)` and `keepVersions`, `rename(name, to)`, `can()` for supported native codecs, and `unpack(name, blob, sum)` to extract bundled footage into the project folder |
 
@@ -123,11 +123,17 @@ Parts for the workers of web/app, from `web/media/src/index.ts`. App agent: you 
 
 ### Multi-worker export
 
-`web/media/src/deliver.ts` drives browser exports. It splits the timeline into chunks and spawns worker copies of `stage.js` to decode, draw, and encode chunks in parallel, reassembles outputs in order, copies unchanged H.264 spans directly, and mixes audio alongside. It uses 2 workers for hardware video encoders, up to 6 for software encoders at 4 MP or below (4 above 4 MP), and 1 when software WebGL draws most frames so workers do not contend for the CPU. `slowUploads` in `web/draw/uploads.ts` probes one frame to decide whether plane-by-plane texture uploads are faster. MP4 exports write a progress log and resume after cancellation. `web/media/src/write.ts` remains for the proof scripts, and `node web/app/tools/speed-export.mjs DIST` benchmarks export throughput.
+`web/media/src/deliver.ts` drives browser exports. It splits the timeline into chunks and spawns worker copies of `stage.js` to decode, draw, and encode chunks in parallel, reassembles outputs in order, copies unchanged H.264 spans directly, and mixes audio alongside. It uses 2 workers for hardware video encoders, up to 6 for software encoders at 4 MP or below (4 above 4 MP), and 1 when software WebGL draws most frames so workers do not contend for the CPU. `slowUploads` in `web/draw/uploads.ts` probes one frame to decide whether plane-by-plane texture uploads are faster. MP4 exports write a progress log and resume after cancellation. At most 16 kinds of H.264 footage are copied into one file, and the rest is encoded. When the graphics chip is reset, `stage.ts` starts the export again up to twice, and an MP4 goes on from its last whole chunk.
+
+An export is the timeline as it was when somebody ordered it: `Order` keeps its text and small files, and each job writes to a file named by its own id under `exports/` in the page's storage. `Export.kept` holds the list. Finished exports stay after the project is closed, removing a job deletes its files, and whatever is older than 7 days goes when the page starts. `web/media/src/write.ts` remains for the proof scripts, and `node web/app/tools/speed-export.mjs DIST` benchmarks export throughput.
 
 ### Browser proxy copies
 
 `web/app/src/services/Lighter.ts` selects videos that need a smaller proxy in standalone browser mode, and `web/app/src/stage/copier.ts` generates them one at a time while playback and export are idle. Proxies live in browser OPFS storage under `light/<sum>`, with an empty `light/<sum>.ok` marker once complete.
+
+### The page's databases
+
+`Store.ts` uses two IndexedDB databases. `scar` stays at version 3, so a tab that still runs an older page can go on saving. Newer stores (`versions`, `exports`) are in `scar-more`. Add later ones there, or in another database.
 
 ### Single-file project bundles
 
