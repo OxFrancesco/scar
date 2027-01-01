@@ -34,6 +34,7 @@ const close = (a, b, d = 0.02) => Math.abs(a - b) <= d
 const PARTS = {
   async wheels() {
     const s = await begin("wheels"), { t, grade, until, mid, drag, press } = s, before = s.read()
+    { const disc = t.locator(".disc").nth(2), look = () => disc.evaluate((e) => { const c = getComputedStyle(e); return `${c.borderRadius} ${c.cornerShape}` }), rest = await look(), [x, y] = await mid(disc); await t.mouse.move(x, y); await t.mouse.down(); ok("a wheel stays round while it's held", await look() === rest && await disc.evaluate((e) => e.classList.contains("held")), await look()); await t.mouse.up() }
     await s.same("without a grade the page shows what the command draws", 0)
     const disc = (i) => t.locator(".wheel").nth(i).locator(".disc"), ring = async (i) => { const b = await t.locator(".wheel").nth(i).locator(".ring").boundingBox(); return [b.x + b.width / 2, b.y + b.height * 0.03] }
     await drag(await mid(disc(2)), -30, -26); ok("a drag on Gain warms the picture", await until(() => { const g = grade().nodes[0].gain; return g[0] > 1.02 && g[2] < 0.98 }), JSON.stringify(grade()?.nodes)); await s.same("and the command draws it the same", 0)

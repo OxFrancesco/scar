@@ -16,7 +16,7 @@ button, input { font: inherit; color: inherit; } button { border: 0; background:
 canvas { display: block; } .timeline, .overview, .roller, .picture { touch-action: none; user-select: none; -webkit-user-select: none; outline: none; } .timeline { width: 100%; height: 100%; }
 .num, .clock { font: 500 13px/1.4 var(--font-mono); font-variant-numeric: tabular-nums; }
 /* The one corner. */
-.btn, .picture, .canvas, .film, .pop, .float, .sheet, .field, .pick, .pick button, .sample, .looks button, .poster, .poster img, .lost, .notice, .chip, .chip canvas, .w, .held, .act { border-radius: var(--radius); corner-shape: squircle; }
+.btn, .picture, .canvas, .film, .pop, .float, .sheet, .field, .pick, .pick button, .sample, .looks button, .poster, .poster img, .lost, .notice, .chip, .chip canvas, .w, .moving .held, .act { border-radius: var(--radius); corner-shape: squircle; }
 
 /* Four buttons in three sizes. */
 .btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; font-size: 14px; font-weight: 500; white-space: nowrap; flex-shrink: 0; transition: background-color var(--duration-press) var(--ease-out), color var(--duration-press) var(--ease-out), opacity var(--duration-press) var(--ease-out), transform var(--duration-press) var(--ease-out); }
