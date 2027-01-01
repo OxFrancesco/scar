@@ -6,10 +6,13 @@ import { Effect } from "effect"
 import { AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacket, EncodedVideoPacketSource, FlacOutputFormat, MkvOutputFormat, MovOutputFormat, Mp4OutputFormat, OggOutputFormat, Output, type OutputFormat, StreamTarget, type StreamTargetChunk, WavOutputFormat, WebMOutputFormat } from "mediabunny"
 import { type Piece, together } from "./copy.ts"
 import { fail, type MediaError, told } from "./errors.ts"
-import { type Disk, Mp4 } from "./mp4.ts"
+import { type Disk, Mp4, put } from "./mp4.ts"
 import { drop } from "./reader.ts"
 import type { Source } from "./source.ts"
 import { type Codec, delay, EACH, KINDS, PIECE, RATE, readyForAac, RUN_IN, soundEncoder, WAITING } from "./write.ts"
+
+/** What a browser throws here comes from its encoders and decoders. Anything else is a mistake of ours. */
+const known = (e: unknown) => told(e, e instanceof DOMException ? "encoder" : "broken")
 
 /** One compressed picture. `shown` is its frame in the finished video. */
 export interface Packet { readonly data: Uint8Array; readonly key: boolean; readonly shown: number }
@@ -60,7 +63,7 @@ export class Hand {
         while (e.encodeQueueSize > 3 || i + 1 - this.#came > WAITING) { const before = this.#came; await Promise.race([this.#wake.promise, new Promise((r) => setTimeout(r, 500))]); if (signal.aborted || this.#broken !== undefined) { if (i + 1 < count) void next.then(drop, () => {}); guard() } if (e.encodeQueueSize <= 3 && this.#came === before && performance.now() - t > 500) break }
       }
       await e.flush(); guard(); this.#send(); if (this.#came !== count) throw fail("encoder", `The encoder gave back ${this.#came} of ${count} pictures`)
-    } catch (x) { this.close(); throw x } finally { signal.removeEventListener("abort", stop) }
+    } catch (x) { this.close(); throw known(x) } finally { signal.removeEventListener("abort", stop) }
   }
   close() { if (this.#encoder && this.#encoder.state !== "closed") this.#encoder.close(); this.#encoder = undefined }
 }
@@ -148,7 +151,7 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
 }
 
 /** A finished file as Mediabunny writes it, straight into the page's own storage. */
-const onto = (data: Disk) => { let bytes = 0; data.truncate(0); return { get bytes() { return bytes }, target: new StreamTarget(new WritableStream<StreamTargetChunk>({ write(c) { if (data.write(c.data as Uint8Array<ArrayBuffer>, { at: c.position }) !== c.data.byteLength) throw fail("disk full", "This device has no space left for the video"); bytes = Math.max(bytes, c.position + c.data.byteLength) } }), { chunked: true }) } }
+const onto = (data: Disk) => { let bytes = 0; data.truncate(0); return { get bytes() { return bytes }, target: new StreamTarget(new WritableStream<StreamTargetChunk>({ write(c) { put(data, c.data, c.position); bytes = Math.max(bytes, c.position + c.data.byteLength) } }), { chunked: true }) } }
 const NAMES = { avc: "avc", hevc: "hevc", av1: "av1", vp9: "vp9", vp8: "vp8" } as const
 const toOther = async (film: Reel, data: Disk, tell: Tell, signal: AbortSignal): Promise<Reeled> => {
   const to = onto(data), format: OutputFormat = film.container === "webm" ? new WebMOutputFormat() : film.container === "mov" ? new MovOutputFormat({ fastStart: false }) : new MkvOutputFormat(), output = new Output({ format, target: to.target }), pictures = new EncodedVideoPacketSource(NAMES[film.codec])
@@ -182,7 +185,7 @@ const toSound = async (kind: SoundKind, seconds: number, bits: number, sound: No
   } catch (e) { await ended(output); throw e } finally { try { data.close() } catch {} }
 }
 
-const asked = (run: (signal: AbortSignal) => Promise<Reeled>): Effect.Effect<Reeled, MediaError> => Effect.callback((resume, signal) => { const done = run(signal).then((v) => resume(Effect.succeed(v)), (e) => resume(Effect.fail(told(e, e instanceof DOMException ? "encoder" : "broken")))); return Effect.promise(() => done) })
+const asked = (run: (signal: AbortSignal) => Promise<Reeled>): Effect.Effect<Reeled, MediaError> => Effect.callback((resume, signal) => { const done = run(signal).then((v) => resume(Effect.succeed(v)), (e) => resume(Effect.fail(known(e)))); return Effect.promise(() => done) })
 /** `data` and `log` are files in the page's own storage, which only a worker can write like this. They're closed when it's over, also when it was stopped. */
 export const deliver = (film: Reel, data: Disk, log: Disk | undefined, tell: Tell) => asked((signal) => film.container === "mp4" && log ? toMp4(film, data, log, tell, signal) : toOther(film, data, tell, signal))
 export const deliverSound = (kind: SoundKind, seconds: number, bits: number, sound: NonNullable<Reel["sound"]>, data: Disk, tell: Tell) => asked((signal) => toSound(kind, seconds, bits, sound, data, tell, signal))

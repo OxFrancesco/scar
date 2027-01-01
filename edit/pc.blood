@@ -562,6 +562,7 @@ fn Pc.export(mut p: Pc, a: Request, v: std.json.Value) needs { Probe, Door, std.
     let own = ""
     if text(v, "text") != "" {
         let t = std.json.Value.parse(text(v, "text")) catch { _ => fail stop("the timeline isn't JSON") }
+        if t.get_view("clips") is .None { fail stop("the timeline has no clips") }
         let before: Vec<str> = if (try read_json(at)) is .Ok(old) { let (d, _) = load(old, p.dir); d.named.clone() } else { [] }
         let (d, _) = load(t, p.dir)
         for x in d.named { if !p.may_name(x, before) { fail stop("${leaf(x)} wasn't opened here. Choose it in the editor first") } }

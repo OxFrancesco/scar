@@ -6,7 +6,7 @@ import { slowUploads } from "../../../draw/uploads.ts"
 import { bareOf } from "../../../draw/effects.ts"
 import type { Footage } from "../../../media/src/bytes.ts"
 import { fail } from "../../../media/src/errors.ts"
-import type { Disk } from "../../../media/src/mp4.ts"
+import { type Disk, put as store } from "../../../media/src/mp4.ts"
 import { Previews } from "../../../media/src/previews.ts"
 import { adopt, drop, Reader } from "../../../media/src/reader.ts"
 import { open, type Playing, type Source } from "../../../media/src/source.ts"
@@ -317,7 +317,7 @@ const exportOnce: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p
     signal.throwIfAborted()
     const lost = a.files.filter((f) => !files.has(f) && !whole.has(f)); if (lost.length) throw fail("unreadable", `${lost.join(", ")} isn't here`)
     if (kind === "png" || kind === "jpg" || kind === "webp") {
-      await film.paint(0, signal); const b = await film.sheet.convertToBlob({ type: `image/${kind === "jpg" ? "jpeg" : kind}`, quality: 0.95 }); film.sure(); signal.throwIfAborted(); data = await disk(o.name); data.truncate(0); data.write(new Uint8Array(await b.arrayBuffer())); data.flush()
+      await film.paint(0, signal); const b = await film.sheet.convertToBlob({ type: `image/${kind === "jpg" ? "jpeg" : kind}`, quality: 0.95 }); film.sure(); signal.throwIfAborted(); data = await disk(o.name); data.truncate(0); store(data, new Uint8Array(await b.arrayBuffer()), 0); data.flush()
       return { name: o.name, bytes: b.size, seconds: 0, copied: 0, frames: 1 }
     }
     const plays = o.muted ? [] : film.core.sounds(); for (const p of plays) { signal.throwIfAborted(); const n = a.files[p.file]!; if (!sounds.has(n)) sounds.set(n, await openSound(files.get(n)!.file)) }
@@ -343,8 +343,10 @@ const exportOnce: (a: StageCalls["export"]["args"], signal: AbortSignal, say: (p
     film.close(); for (const v of files.values()) if (v.kind === "video") v.previews?.go()
   }
 }
-/** A chip that was reset in the middle is there again a moment later. An MP4 goes on from its last whole piece then, and anything else starts over. */
-const exportTo: typeof exportOnce = async (o, signal, say) => { for (let again = 0;; again++) try { return await exportOnce(o, signal, say) } catch (e) { if (again === 2 || signal.aborted || (e as { reason?: unknown } | undefined)?.reason !== "graphics") throw e; await new Promise((r) => setTimeout(r, 500)); signal.throwIfAborted() } }
+/** What's over a moment later. A graphics chip that was reset is there again. And now and then Chrome refuses a write for want of space while it says itself that there's plenty. */
+const passes = async (e: unknown) => { const why = (e as { reason?: unknown } | undefined)?.reason; if (why === "graphics") return true; if (why !== "disk full") return false; const { quota = 0, usage = 0 } = await navigator.storage.estimate(); return quota - usage > 1e9 }
+/** An MP4 goes on from its last whole piece then, and anything else starts over. */
+const exportTo: typeof exportOnce = async (o, signal, say) => { for (let again = 0;; again++) try { return await exportOnce(o, signal, say) } catch (e) { if (again === 2 || signal.aborted || !await passes(e)) throw e; console.warn(`The export goes on after: ${(e as Error).message}`); await new Promise((r) => setTimeout(r, 500 + again * 1500)); signal.throwIfAborted() } }
 /** The film a helper is at work on, and its encoder. */
 let helping: { key: string; film: Awaited<ReturnType<typeof reelOf>>; hand: Hand } | undefined
 
