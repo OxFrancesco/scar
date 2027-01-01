@@ -6,7 +6,7 @@ import type { Cut, Edge, Side, Thing, Track } from "./cut.ts"
 import type { Desk, Sel } from "./desk.ts"
 import { clamp, loop } from "./feel.ts"
 import { crossfade, itemsOf, tableOf } from "./sounding.ts"
-import { about, binsOf } from "../services/Pool.ts"
+import { about, binsOf, usedIn } from "../services/Pool.ts"
 import type { Json, View } from "./view.ts"
 
 export type Tool = "select" | "trim" | "blade" | "range"
@@ -16,6 +16,8 @@ export interface Bring {
   /** Where picture and sound begin and end when they don't together. The edges of both are `in` and `out`, and one that's left out stays away. */
   readonly parts?: Halves | undefined
   readonly in?: number | undefined; readonly out?: number | undefined
+  /** Seconds of the file that may be shown at all, as with a subclip. All of it when left out. */
+  readonly within?: readonly [number, number] | undefined
   /** The second that the source viewer shows, which `replace` puts under the playhead. */
   readonly at?: number | undefined
   /** How long a picture stays, in seconds. 5 when left out. */
@@ -218,13 +220,13 @@ export class Cutter {
     }
     const news: Thing[] = []; let t = a, cant = ""
     known.forEach(({ b: x, f }, n) => {
-      const still = f!.kind === "picture", long = still ? Infinity : f!.kind === "sound" ? f!.sound?.seconds ?? f!.seconds ?? 0 : f!.seconds ?? 0, from0 = x.in ?? 0, to0 = Math.min(x.out ?? long, long); let rate = still ? 0 : 1, from = still ? 0 : from0, len = still ? Math.round((x.seconds ?? 5) * fps) : Math.max(1, Math.floor((to0 - from0) * fps + 0.5))
+      const still = f!.kind === "picture", long = still ? Infinity : f!.kind === "sound" ? f!.sound?.seconds ?? f!.seconds ?? 0 : f!.seconds ?? 0, low = still ? 0 : x.within?.[0] ?? 0, high = still ? long : Math.min(long, x.within?.[1] ?? long), from0 = Math.max(low, x.in ?? low), to0 = Math.min(x.out ?? high, high); let rate = still ? 0 : 1, from = still ? 0 : from0, len = still ? Math.round((x.seconds ?? 5) * fps) : Math.max(1, Math.floor((to0 - from0) * fps + 0.5))
       if (way === "fill" && b !== undefined && !n) { len = b - a; if (!still) { rate = (to0 - from0) / (len / fps); if (rate < 0.05 || rate > 20) { cant = rate < 1 ? "That's too short to fill the place, even at a twentieth of its speed" : "That's too long to fit there, even 20 times as fast"; return } } }
       else if (way === "replace" && !n) {
         // The frame in the source viewer lies under the playhead, and what the file doesn't have stays away.
-        const at = x.at ?? from0; if (b !== undefined) { from = still ? 0 : at - (head - a) / fps; len = b - a } else { a = t = head - Math.round((at - from0) * fps) } if (from < 0) { const miss = Math.ceil(-from * fps - 1e-6); from += miss / fps; t += miss; len -= miss } if (!still) len = Math.min(len, Math.floor((long - from) * fps + 1e-3))
+        const at = x.at ?? from0; if (b !== undefined) { from = still ? 0 : at - (head - a) / fps; len = b - a } else { a = t = head - Math.round((at - from0) * fps) } if (from < low) { const miss = Math.ceil((low - from) * fps - 1e-6); from += miss / fps; t += miss; len -= miss } if (!still) len = Math.min(len, Math.floor((high - from) * fps + 1e-3))
       } else if ((way === "insert" || way === "overwrite" || way === "top") && !n && all.length === 1) {
-        if (whole) { const most = b! - a; if (x.in === undefined && x.out !== undefined && !still) from = Math.max(0, to0 - most / fps); len = still ? most : Math.min(most, Math.floor((Math.max(to0, x.out === undefined ? long : to0) - from) * fps + 0.5)) } else if (b !== undefined && i === undefined) { t = Math.max(0, b - len); a = t }
+        if (whole) { const most = b! - a; if (x.in === undefined && x.out !== undefined && !still) from = Math.max(low, to0 - most / fps); len = still ? most : Math.min(most, Math.floor((Math.max(to0, x.out === undefined ? high : to0) - from) * fps + 0.5)) } else if (b !== undefined && i === undefined) { t = Math.max(0, b - len); a = t }
       }
       // What's split doesn't begin or end on the same frame for picture and sound, and stays as far apart as it was.
       const near = (h: Half): readonly [number, number] => { const p = still ? undefined : x.parts?.[h], m = split ? this.marked[h] : {}, at = (s: number) => t + Math.round((s - from) / rate * fps); return [Math.max(t, p ? at(p[0]) : t, m.in ?? 0), Math.min(t + len, p ? at(p[1]) : Infinity, m.out !== undefined ? m.out + 1 : Infinity)] }
@@ -255,10 +257,10 @@ export class Cutter {
     if (g) return this.apply(C.extract(this.cut, g.start, g.end, (t) => t === g.track || g.track === "V1" && t === "clips", true).length ? this.closeGap(g) : undefined, { drop: true })
     if (this.edges.length) return this.join()
     if (!this.marks) return false; if (!this.parted) return this.apply(C.extract(this.cut, ...this.span(), on, ripple), { at: ripple ? this.span()[0] : undefined })
-    // Picture and sound each lose their own stretch. What both lose closes, so that they stay together.
-    const own = (["video", "audio"] as const).flatMap((h) => { const r = this.stretch(h); return r ? [{ r, on: (t: string) => on(t) && (t[0] === "V") === (h === "video") }] : [] }); let c = this.cut; for (const { r, on } of own) c = { ...c, things: C.extract(c, ...r, on, ripple && own.length === 1) }
+    // Picture and sound each lose their own stretch. What both lose closes, so that they stay together, and where only one loses something a gap stays.
+    const own = (["video", "audio"] as const).flatMap((h) => { const r = this.stretch(h); return r ? [{ r, on: (t: string) => on(t) && (t[0] === "V") === (h === "video") }] : [] }); let c = this.cut; for (const { r, on } of own) c = { ...c, things: C.extract(c, ...r, on, false) }
     const a = Math.max(...own.map((x) => x.r[0])), b = Math.min(...own.map((x) => x.r[1])); if (ripple && own.length > 1 && b > a) c = { ...c, things: C.extract(c, a, b, on, true) }
-    return this.apply(c.things, { at: ripple ? a : undefined })
+    return this.apply(c.things, { at: ripple && own.length > 1 && b > a ? a : undefined })
   }
   private closeGap(g: NonNullable<Cutter["gap"]>) { const c = this.cut, ghost = C.made({ src: "", track: g.track, start: g.start, len: g.end - g.start, from: 0, rate: 0, long: Infinity, own: C.another() }, c.fps); return C.remove({ ...c, things: [...c.things, ghost] }, new Set([ghost.key]), this.follows) }
   /** From In to Out in frames, or to an end of the video where one is missing. When picture and sound are marked apart, it's from the first to the last of them. */
@@ -471,6 +473,8 @@ export class Cutter {
   setFlags(srcs: ReadonlyArray<string>, next: (was: ReadonlyArray<string>) => ReadonlyArray<string>, together?: string) { let bins = binsOf(this.d.view.doc); for (const s of srcs) { const f = next(this.flagsOf(s)); bins = about(bins, s, { flags: f.length ? f : undefined }) } return this.d.edit([step.set("bins", bins)], { at: this.d.time, ...(together ? { together } : {}) }) }
   /** Flags the files of what's chosen, or of what the playhead is on. Once they have it, other colours can be chosen, and it can be taken away. */
   flag(srcs = [...new Set((this.picked.size ? this.cut.things.filter((t) => this.picked.has(t.key)) : this.at().filter((t) => !C.heard(t)).slice(0, 1)).map((t) => t.src).filter(Boolean))]): boolean {
+    // The file of a page isn't footage, and has no place in the pool.
+    const used = usedIn(this.d.view.doc), pool = binsOf(this.d.view.doc); srcs = srcs.filter((s) => used.has(s) || pool.some((b) => b.files?.[s]))
     if (!srcs.length) return false; if (srcs.every((s) => this.flagsOf(s).includes(this.colour))) { this.set_({ ask: { what: "flags", srcs } }); return true }
     return this.setFlags(srcs, (was) => was.includes(this.colour) ? was : [...was, this.colour])
   }

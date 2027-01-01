@@ -50,6 +50,8 @@ export class Recorder {
   private async stop() {
     const d = this.d, at = this.begun, parts = this.parts; this.end(); this.tell("off"); if (d.player.on) d.play(); if (!parts.length) return
     const start = Math.max(this.from, at), file = new File([wav(parts, Math.round((start - at) * RATE))], "voice.wav", { type: "audio/wav" }), got = await this.room.keep(file); if (!got) return
+    // Somebody locked the track meanwhile. What was said goes beside it then.
+    if (d.cutter.isLocked(this.track)) this.track = d.cutter.freeTrack("audio", start, start + file.size / 3 / RATE) ?? this.track
     if (!d.edit([step.add("audio", { src: got.src, track: this.track, start: Math.round(start * 1000) / 1000, voice: true }), got.known])) { this.room.say("The recording can't be added", d.refused); return }
     const made = d.core.answer?.made[0]; if (made) d.select({ kind: "music", id: made })
   }

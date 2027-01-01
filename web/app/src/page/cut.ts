@@ -116,7 +116,7 @@ const across = (all: ReadonlyArray<Thing>, at: number, fps: number, which: (t: T
   // Named after the frame, so that a picture and its sound still belong together when they're cut one after the other.
   const n = `@${at}`, of = halves(), second = (t: Thing, x: Partial<Thing> = {}): Thing => ({ ...t, ...x, group: `${t.group}/${n}`, link: t.link && `${t.link}/${n}`, json: of(t.json)[1] })
   // The animations of a page go on in its second half where the first one stopped.
-  const goesOn = (t: Thing, n: Thing): Thing => t.json.type === "html" ? { ...n, zero: 0, json: { ...n.json, in: tidy(numb(t.json.in, 0) + t.zero + (at - t.start) / fps) } } : n
+  const goesOn = (t: Thing, n: Thing): Thing => t.json.type === "html" ? { ...n, zero: 0, json: { ...keyed(n.json, (k) => tidy(k - t.zero - (at - t.start) / fps)), in: tidy(numb(t.json.in, 0) + t.zero + (at - t.start) / fps) } } : n
   return all.flatMap((t) => {
     if (!hit.has(`${t.kind} ${t.group}`) || !which(t)) return [t]
     if (end(t) <= at) return [{ ...t, json: of(t.json)[0] }]; if (t.start >= at) return [second(t)]
@@ -321,7 +321,7 @@ export const freeze = (c: Cut, keys: Keys, at: number): Thing[] => {
 }
 const alike = (j: Json) => { const { id: _i, start: _s, end: _e, clip: _c, track: _t, enter: _n, exit: _x, in: _f, link: _l, duration: _d, transition: _r, fadeIn: _a, fadeOut: _b, fadeInCurve: _g, fadeOutCurve: _h, ...rest } = j; return JSON.stringify(keyed(rest, () => 0)) }
 /** Whether two things are one that was cut: the file goes on from one to the next. */
-export const through = (a: Thing, b: Thing, fps: number) => a.track === b.track && end(a) === b.start && a.kind === b.kind && a.src === b.src && a.rate === b.rate && a.off === b.off && !b.lead && (a.rate ? near(a.to, b.from, 0.4 / fps) : near(a.from, b.from) && (a.json.type === "html" ? near(numb(b.json.in, 0), numb(a.json.in, 0) + a.zero + a.len / fps, 0.4 / fps) : true) && alike(a.json) === alike(b.json))
+export const through = (a: Thing, b: Thing, fps: number) => a.track === b.track && end(a) === b.start && a.kind === b.kind && a.src === b.src && a.rate === b.rate && a.off === b.off && !b.lead && (a.rate ? near(a.to, b.from, 0.4 / fps) : near(a.from, b.from) && (a.json.type === "html" ? near(numb(b.json.in, 0), numb(a.json.in, 0) + a.zero + a.len / fps, 0.4 / fps) : true) && alike(a.json) === alike(a.json.type === "html" ? keyed(b.json, (k) => tidy(k + a.zero + a.len / fps)) : b.json))
 export const join = (c: Cut, pairs: ReadonlyArray<readonly [string, string]>): Thing[] => {
   let all: Thing[] = [...c.things]
   for (const [p, q] of pairs) { const a = all.find((t) => t.key === p), b = all.find((t) => t.key === q); if (a && b && through(a, b, c.fps)) { const { fadeOut, fadeOutCurve, exit } = b.json, x = { ...a, len: a.len + b.len, to: b.to, open: b.open, json: { ...a.json, ...(fadeOut ? { fadeOut } : {}), ...(fadeOutCurve ? { fadeOutCurve } : {}), ...(exit ? { exit } : {}) } }; all = all.filter((t) => t.key !== q).map((t) => t.key === p ? x : t.group === b.group ? { ...t, group: a.group } : t) } }

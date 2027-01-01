@@ -27,7 +27,7 @@ export const takeOf = (room: Room, src: string): Take | undefined => {
   const both = i.split && kind === "video" && !!f.sound, m: Mark = i.split && !both ? i.split[kind === "sound" ? "audio" : "video"] : { ...(i.in === undefined ? {} : { in: i.in }), ...(i.out === undefined ? {} : { out: i.out }) }, [a, b] = part(m)
   // A subclip's own marks count from where it begins in the file.
   const o = i.sub?.start ?? 0, near = (m: Mark) => { if (!isSet(m)) return undefined; const [a, b] = part(m); return [a + o, b + o] as const }
-  return { src: i.sub?.of ?? src, kind, in: kind === "picture" ? 0 : a + o, out: kind === "picture" ? (i.out ?? STILL) - (i.in ?? 0) : b + o, seconds, sound: !!f.sound, at: s.open === src ? s.at + o : undefined, ...(both ? { parts: { video: near(i.split!.video), audio: near(i.split!.audio) } } : {}) }
+  return { src: i.sub?.of ?? src, kind, in: kind === "picture" ? 0 : a + o, out: kind === "picture" ? (i.out ?? STILL) - (i.in ?? 0) : b + o, seconds, sound: !!f.sound, at: s.open === src ? s.at + o : undefined, ...(i.sub ? { within: [i.sub.start, i.sub.end] as const } : {}), ...(both ? { parts: { video: near(i.split!.video), audio: near(i.split!.audio) } } : {}) }
 }
 export const isSet = (m: Mark) => m.in !== undefined || m.out !== undefined
 /** In and Out of a file's picture and of its sound. */
