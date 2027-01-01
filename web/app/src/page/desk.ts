@@ -59,7 +59,9 @@ export class Desk {
   private listens(): () => void {
     const down = (e: PointerEvent) => { this.pressed = { on: e.target, id: e.pointerId }; this.spent = false }, lifted = (e: PointerEvent) => { if (this.pressed?.id !== e.pointerId) return; this.pressed = undefined; if (this.spent) setTimeout(() => { if (!this.pressed) { this.spent = false; this.tell("sel") } }) }
     // The system took the finger away, or somebody thought better of it: it's as if nothing had been pulled.
-    const gone = (e: PointerEvent) => { if (this.pressed?.id === e.pointerId) this.putBack(); lifted(e) }, key = (e: KeyboardEvent) => { if (e.key === "Escape" && this.putBack()) { e.preventDefault(); e.stopImmediatePropagation() } }
+    const gone = (e: PointerEvent) => { if (this.pressed?.id === e.pointerId) this.putBack(); lifted(e) }, key = (e: KeyboardEvent) => {
+      // Words that are being typed are held as well, and Escape only ends the typing.
+      if (e.key !== "Escape" || !this.pressed && (e.target as Element | null)?.closest?.("textarea, input:not([type=range]), [contenteditable=true]")) return; if (this.putBack()) { e.preventDefault(); e.stopImmediatePropagation() } }
     addEventListener("pointerdown", down, true); addEventListener("pointerup", lifted, true); addEventListener("pointercancel", gone, true); addEventListener("keydown", key, true)
     return () => { removeEventListener("pointerdown", down, true); removeEventListener("pointerup", lifted, true); removeEventListener("pointercancel", gone, true); removeEventListener("keydown", key, true) }
   }
