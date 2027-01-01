@@ -1,5 +1,5 @@
 // The Edit page: what can be put into the video on the left, a file by itself beside the film, the timeline below, and on the right everything about what's chosen.
-import { el } from "../kit.ts"
+import { el, follow } from "../kit.ts"
 import type { Fill, Page } from "../room.ts"
 import { PARTS } from "./parts/index.ts"
 import { source } from "./source.ts"
@@ -22,6 +22,11 @@ const left: Fill = (room, node) => {
   return () => { shows.delete(show); end(); off(); node.removeAttribute("data-text") }
 }
 /** The inspector. Each part decides by itself whether it has anything to say about what's chosen, and hides otherwise. */
-const side: Fill = (room, node) => { const offs = PARTS.map((fill) => { const own = el("div", "inspect"); node.append(own); return fill(room, own) }); return () => { for (const off of offs) off() } }
+const side: Fill = (room, node) => {
+  const d = room.desk, shut = el("p", "nothing"), offs = PARTS.map((fill) => { const own = el("div", "inspect"); node.append(own); return fill(room, own) }); node.prepend(shut)
+  // What's on a locked track is shown, and can't be changed.
+  const look = () => { const s = d.sel, i = s?.kind === "clip" ? d.clip(s.id)?.index : s?.kind === "layer" ? d.layer(s.id)?.index : s?.kind === "music" ? d.view.sounds.findIndex((x) => x.address === (s.id ?? d.view.music?.address)) : undefined, on = i !== undefined && i >= 0 && d.cutter.isShut(s!.kind === "clip" ? "clips" : s!.kind === "layer" ? "layers" : "audio", i); shut.hidden = !on; if (on) shut.textContent = "Its track is locked."; for (const x of node.querySelectorAll<HTMLElement>(":scope > .inspect")) x.inert = on }
+  offs.push(follow(d, look)); return () => { for (const off of offs) off(); shut.remove() }
+}
 
 export const edit: Page = { id: "edit", name: "Edit", ...(TABS.length ? { left } : {}), source, ...(PARTS.length ? { side } : {}) }

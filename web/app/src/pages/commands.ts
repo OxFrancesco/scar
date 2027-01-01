@@ -31,11 +31,11 @@ export const KEYS = {
   "select.left": { keys: ["mod+ArrowLeft"], name: "Clip before", on: CUT, again: true }, "select.right": { keys: ["mod+ArrowRight"], name: "Next clip", on: CUT, again: true }, "select.up": { keys: ["mod+ArrowUp"], name: "Clip above", on: CUT, again: true }, "select.down": { keys: ["mod+ArrowDown"], name: "Clip below", on: CUT, again: true }, "select.side": { keys: ["U"], name: "Side of the edit", on: CUT }, "select.kind": { keys: ["alt+U"], name: "Picture, sound or both", on: CUT },
   "select.forward": { keys: ["Y"], name: "All that follows on the track", on: CUT }, "select.forward.all": { keys: ["alt+Y"], name: "All that follows", on: CUT }, "select.backward": { keys: ["mod+Y"], name: "All before on the track", on: CUT }, "select.backward.all": { keys: ["mod+alt+Y"], name: "All before", on: CUT },
   // Cutting
-  "split": { keys: ["mod+\\", "mod+B"], name: "Split", on: CUT }, "join": { keys: ["alt+\\"], name: "Join", on: CUT, unsure: true }, "delete": { keys: ["Backspace"], name: "Delete and leave a gap" }, "delete.ripple": { keys: ["Delete", "shift+Backspace"], name: "Delete and close the gap" },
+  "split": { keys: ["mod+\\", "mod+B"], name: "Split", on: CUT }, "join": { keys: ["alt+\\"], name: "Join", on: CUT, unsure: true }, "delete": { keys: ["Backspace"], name: "Delete and leave a gap", on: CUT }, "delete.ripple": { keys: ["Delete", "shift+Backspace"], name: "Delete and close the gap", on: CUT },
   "trim.start": { keys: ["shift+["], name: "Trim the start to the playhead", on: CUT }, "trim.end": { keys: ["shift+]"], name: "Trim the end to the playhead", on: CUT }, "trim.start.ripple": { keys: ["mod+shift+["], name: "Trim the start and close the gap", on: CUT }, "trim.end.ripple": { keys: ["mod+shift+]"], name: "Trim the end and close the gap", on: CUT }, "trim.back": { keys: ["mod+J"], name: "Trim back while playing", on: CUT }, "trim.on": { keys: ["mod+L"], name: "Trim on while playing", on: CUT },
   "slip.sound.left": { keys: ["alt+,"], name: "Slip the sound a frame back", on: CUT, again: true }, "slip.sound.right": { keys: ["alt+."], name: "Slip the sound a frame on", on: CUT, again: true }, "move.up": { keys: ["alt+ArrowUp"], name: "Move up a track", on: EDIT }, "move.down": { keys: ["alt+ArrowDown"], name: "Move down a track", on: EDIT }, "extend": { keys: ["E"], name: "Extend the edit to the playhead", on: CUT }, "nudge.left": { keys: [","], name: "Nudge a frame back", on: CUT, again: true }, "nudge.right": { keys: ["."], name: "Nudge a frame on", on: CUT, again: true }, "nudge.left.more": { keys: ["shift+,"], name: "Nudge five frames back", on: CUT, again: true }, "nudge.right.more": { keys: ["shift+."], name: "Nudge five frames on", on: CUT, again: true },
   "enable": { keys: ["D"], name: "Turn off or on" }, "duration": { keys: ["mod+D"], name: "Length", on: EDIT }, "retime": { keys: ["mod+R", "R"], name: "Speed", on: EDIT }, "freeze": { keys: ["shift+R"], name: "Freeze frame", on: EDIT }, "transition": { keys: ["mod+T"], name: "Transition", on: CUT, browser: true }, "transition.video": { keys: ["alt+T"], name: "Transition for the picture", on: CUT }, "transition.audio": { keys: ["shift+T"], name: "Transition for the sound", on: CUT },
-  "cut": { keys: ["mod+X"], name: "Cut" }, "cut.ripple": { keys: ["mod+shift+X"], name: "Cut and close the gap", on: CUT }, "copy": { keys: ["mod+C"], name: "Copy" }, "paste": { keys: ["mod+V"], name: "Paste" }, "paste.insert": { keys: ["mod+shift+V"], name: "Paste in between", on: CUT }, "paste.settings": { keys: ["alt+V"], name: "Paste settings", on: CUT },
+  "cut": { keys: ["mod+X"], name: "Cut", on: CUT }, "cut.ripple": { keys: ["mod+shift+X"], name: "Cut and close the gap", on: CUT }, "copy": { keys: ["mod+C"], name: "Copy" }, "paste": { keys: ["mod+V"], name: "Paste", on: CUT }, "paste.insert": { keys: ["mod+shift+V"], name: "Paste in between", on: CUT }, "paste.settings": { keys: ["alt+V"], name: "Paste settings", on: CUT },
   // Bringing media in
   "edit.insert": { keys: ["F9"], name: "Insert", on: EDIT }, "edit.overwrite": { keys: ["F10"], name: "Overwrite", on: EDIT }, "edit.replace": { keys: ["F11"], name: "Replace", on: EDIT }, "edit.top": { keys: ["F12"], name: "Place on top", on: EDIT }, "edit.overwrite.ripple": { keys: ["shift+F10"], name: "Ripple overwrite", on: EDIT }, "edit.fill": { keys: ["shift+F11"], name: "Fit to fill", on: EDIT }, "edit.append": { keys: ["shift+F12"], name: "Append to the end", on: EDIT },
   "media.import": { keys: ["mod+I"], name: "Import media" }, "media.bin": { keys: ["mod+shift+N"], name: "New bin", browser: true }, "media.subclip": { keys: ["alt+B"], name: "Subclip", on: EDIT }, "media.match": { keys: ["F"], name: "Match frame", on: EDIT },
@@ -82,25 +82,31 @@ export const installed = () => matchMedia("(display-mode: standalone), (display-
 const down = new Set<string>()
 /** Whether a letter's key is down now, such as K, which turns J and L into single frames. */
 export const isDown = (key: string) => down.has(key)
-/** What stands on the key, whatever Alt and Shift make of it. Letters follow the person's own layout. */
+/** What stands on the key. Letters and signs follow the person's own layout. Where Alt or Shift make something else of a key, its place on the keyboard says what it is. */
 const CODES: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`", Space: "Space" }
-const keyOf = (e: KeyboardEvent) => /^Digit\d$/.test(e.code) ? e.code.slice(5) : CODES[e.code] ?? (/^[a-z]$/i.test(e.key) ? e.key : /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key)
-/** Listens for all keys while a page of the studio is open. Not while somebody types. */
-export const listen = (page: () => PageId) => {
+const SIGNS = new Set(Object.values(CODES)), keyOf = (e: KeyboardEvent) => /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^[a-z]$/i.test(e.key) || !e.altKey && !e.shiftKey && SIGNS.has(e.key) ? e.key : CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key)
+/** What goes on while a hand holds something. Everything else waits until it lets go. */
+const MEANWHILE = /^(play|go|view|page|undo|redo|trim\.back|trim\.on)(\.|$)/
+/** Listens for all keys while a page of the studio is open. Not while somebody types. `held` says whether a hand holds something. */
+export const listen = (page: () => PageId, held: () => boolean = () => false) => {
   const press = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null; if (t?.closest?.("input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=true]") || e.isComposing) return
     // A slider or a panel that has the focus keeps the keys it's worked with.
     if (!e.ctrlKey && !e.metaKey && !e.altKey && (/^(Arrow|Home|End|Page)/.test(e.key) && t?.closest?.("input, [role=slider], [role=radiogroup], [role=menu]") || /^( |Enter|Arrow.*)$/.test(e.key) && t?.closest?.(".pop, [role=dialog], [role=menu]"))) return
-    const key = keyOf(e); down.add(key.toUpperCase()); const mine = map.get(id({ mod: MAC ? e.metaKey : e.ctrlKey, alt: e.altKey, shift: e.shiftKey, key })); if (!mine || (MAC ? e.ctrlKey : e.metaKey)) return
+    // Space presses a button that was reached with the keyboard. After a click it plays.
+    if (e.key === " " && t?.closest?.("button, a[href], summary, [role=button], input[type=checkbox]")?.matches(":focus-visible")) return
+    // On a Mac nobody says when a letter is let go while Command is down.
+    const key = keyOf(e); if (!e.metaKey) down.add(key.toUpperCase()); const mine = map.get(id({ mod: MAC ? e.metaKey : e.ctrlKey, alt: e.altKey, shift: e.shiftKey, key })); if (!mine || (MAC ? e.ctrlKey : e.metaKey)) return
     // A key that means something of its own on this page does that first.
     for (const k of [...mine].sort((a, b) => +!!b.on - +!!a.on)) {
       if (k.on && !k.on.includes(page()) || !possible(k.id)) continue
+      if (held() && !MEANWHILE.test(k.id)) { e.preventDefault(); e.stopImmediatePropagation(); return }
       // Most things happen once, however long the key stays down.
       if (e.repeat && !(KEYS[k.id] as Key).again && !(isDown("K") && (k.id === "play.reverse" || k.id === "play.forward"))) { e.preventDefault(); e.stopImmediatePropagation(); return }
       if (run(k.id, k.n)) { e.preventDefault(); e.stopImmediatePropagation(); return }
     }
   }
-  const lift = (e: KeyboardEvent) => void down.delete(keyOf(e).toUpperCase()), lost = () => down.clear()
+  const lift = (e: KeyboardEvent) => { if (e.key === "Meta") down.clear(); else down.delete(keyOf(e).toUpperCase()) }, lost = () => down.clear()
   addEventListener("keydown", press, true); addEventListener("keyup", lift, true); addEventListener("blur", lost); return () => { removeEventListener("keydown", press, true); removeEventListener("keyup", lift, true); removeEventListener("blur", lost); down.clear() }
 }
 /** A command's key as it's written on this computer, for a button's title. */

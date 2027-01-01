@@ -51,8 +51,26 @@ export class Desk {
   private readonly ears = new Set<(k: News) => void>(); private readonly off: () => void; private said: Map<string, ReturnType<typeof spoken> extends Map<string, infer A> ? A : never> | undefined
   private asked: { t: number; moving: boolean } | undefined; private sent = ""; private dirty = false; private sideTurn = 0; private sideBusy = false; private sideNext: (() => void) | undefined
 
+  /** Whatever else a hand can hold beside a change of the timeline, such as a fader. Each puts it back, and says whether there was anything. */
+  readonly backs = new Set<() => boolean>()
+  /** What the hand went down on, and whether its change was put back. Then it moves nothing more until it lets go. */
+  private pressed: { readonly on: EventTarget | null; readonly id: number } | undefined
+  spent = false
+  private listens(): () => void {
+    const down = (e: PointerEvent) => { this.pressed = { on: e.target, id: e.pointerId }; this.spent = false }, lifted = (e: PointerEvent) => { if (this.pressed?.id !== e.pointerId) return; this.pressed = undefined; if (this.spent) setTimeout(() => { if (!this.pressed) { this.spent = false; this.tell("sel") } }) }
+    // The system took the finger away, or somebody thought better of it: it's as if nothing had been pulled.
+    const gone = (e: PointerEvent) => { if (this.pressed?.id === e.pointerId) this.putBack(); lifted(e) }, key = (e: KeyboardEvent) => { if (e.key === "Escape" && this.putBack()) { e.preventDefault(); e.stopImmediatePropagation() } }
+    addEventListener("pointerdown", down, true); addEventListener("pointerup", lifted, true); addEventListener("pointercancel", gone, true); addEventListener("keydown", key, true)
+    return () => { removeEventListener("pointerdown", down, true); removeEventListener("pointerup", lifted, true); removeEventListener("pointercancel", gone, true); removeEventListener("keydown", key, true) }
+  }
+  /** Puts back whatever is held, wherever that is, and says whether there was anything. What was being pulled is told that it was let go. */
+  putBack(): boolean {
+    let any = false; for (const f of [...this.backs]) if (f()) any = true; if (this.busy) { this.cancel(); any = true } if (!any) return false
+    const p = this.pressed; this.spent = !!p; if (p) p.on?.dispatchEvent(new PointerEvent("pointercancel", { pointerId: p.id, bubbles: true })); this.tell("sel"); return true
+  }
+  private readonly unlisten: () => void
   constructor(readonly core: Core, private readonly pictures: Line<StageCalls>, private readonly sound: Line<EarsCalls>) {
-    this.player = new Player(sound, pictures); this.view = viewOf(core, (src) => this.facts.get(src)?.seconds ?? 0); this.cutter = new Cutter(this)
+    this.player = new Player(sound, pictures); this.view = viewOf(core, (src) => this.facts.get(src)?.seconds ?? 0); this.cutter = new Cutter(this); this.unlisten = this.listens()
     this.off = loop((dt) => {
       const end = this.view.seconds, was = this.now
       if (this.player.on) { this.now = this.player.now(); const r = this.run, stop = r ? r.to : end; if (r && r.rate < 0 ? this.now <= stop + 0.01 : this.now >= stop - 0.01) { this.stop(); this.now = clamp(stop, 0, end); if (r?.loop) this.roll(r); else this.tell("sel") } }
@@ -69,7 +87,7 @@ export class Desk {
   }
   on(f: (k: News) => void) { this.ears.add(f); return () => void this.ears.delete(f) }
   tell(k: News) { for (const f of [...this.ears]) f(k); wake() }
-  close() { this.off(); this.cutter.close(); this.player.close(); this.ears.clear() }
+  close() { this.unlisten(); this.off(); this.cutter.close(); this.player.close(); this.ears.clear() }
 
   // ---- the picture
   /** Something is held, by a finger on the text, the picture or the timeline. */
@@ -160,9 +178,11 @@ export class Desk {
     if (before.words.length !== this.view.words.length || before.recordings !== this.view.recordings) this.said = undefined
     return true
   }
+  /** Whether a change is about something on a locked track. Then it isn't made, and `refused` says why. */
+  private barred(steps: ReadonlyArray<Step>) { const why = this.cutter.barred(steps); if (!why) return false; this.refused = why; this.tell("sel"); return true }
   /** Makes a change and keeps the playhead on the same picture. False when the core refused it. */
   edit(steps: ReadonlyArray<Step>, o: { sel?: Sel; at?: number; together?: string } = {}): boolean {
-    if (!steps.length) return false
+    if (!steps.length || this.barred(steps)) return false
     this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = this.core.do(steps, { together: this.hold || o.together || `s${++this.changes}` })
     if (!this.taken(a)) { this.tell("sel"); return false }
     this.count(); this.now = clamp(o.at ?? (here ? timeOf(this.view, here.src, here.t, t) : t), 0, this.view.seconds)
@@ -179,23 +199,25 @@ export class Desk {
     if (wait <= 0) go(); else { this.lately = true; setTimeout(go, wait) }
   }
   /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on, and with `picture` too, for colours. `live` makes the next one, `commit` lets go. */
-  begin(while_?: "mix" | "sound" | "picture", only?: Only) { this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  begin(while_?: "mix" | "sound" | "picture", only?: Only) { if (this.spent) return; this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
-    if (!steps.length || !this.taken(this.core.do(steps, { together: this.hold }))) return false
+    if (this.spent || !steps.length || this.barred(steps) || !this.taken(this.core.do(steps, { together: this.hold }))) return false
     this.changedNow = true; if (at) this.now = clamp(at(this.view), 0, this.view.seconds); this.hears(); this.tell("live"); return true
   }
   commit() {
     if (this.changedNow) this.count()
     this.hold = ""; this.changedNow = false; this.pair?.a?.close(); this.pair?.b?.close(); this.pair = null; this.now = clamp(this.now, 0, this.view.seconds); this.asked = undefined; this.check(); this.let(0); this.tell("edit")
   }
-  cancel() { if (this.changedNow) this.taken(this.core.undo()); this.hears(); this.changedNow = false; this.commit() }
+  /** Lets go as if nothing had been held. */
+  cancel() { if (this.changedNow) this.taken(this.core.letGo(this.hold)); this.hears(); this.changedNow = false; this.commit() }
   private back(redo: boolean) {
     this.halt(); const here = fileTime(this.view, this.time), t = this.time, a = redo ? this.core.redo() : this.core.undo(); if (!this.taken(a)) return
     this.count(); this.now = clamp(here && !this.cutter.on ? timeOf(this.view, here.src, here.t, t) : t, 0, this.view.seconds); this.check(); this.tell("edit")
   }
-  undo() { if (this.canUndo) this.back(false) }
-  redo() { if (this.canRedo) this.back(true) }
+  /** While something is held, both only put that back. */
+  undo() { if (!this.putBack() && this.canUndo) this.back(false) }
+  redo() { if (!this.putBack() && this.canRedo) this.back(true) }
 
   /** The steps that cut the words of these rows, or bring them back. */
   striking(a: number, b: number) { return this.each(a, b, "strike", (w) => !!w.at) }

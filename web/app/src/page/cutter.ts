@@ -66,7 +66,7 @@ export class Cutter {
   private mine: Sel = null; private files = 0; private readonly offs: Array<() => void> = []
 
   constructor(private readonly d: Desk) {
-    this.offs.push(d.on((k) => {
+    d.backs.add(this.back); this.offs.push(() => void d.backs.delete(this.back)); this.offs.push(d.on((k) => {
       if (k === "files" || k === "open") this.files++
       if (k === "open") { this.held = undefined; this.base = undefined }
       // Something else on the page chose a clip or a layer.
@@ -76,7 +76,26 @@ export class Cutter {
       if (k === "edit" && !this.base) this.check()
     }))
   }
-  close() { for (const f of this.offs) f(); clearTimeout(this.timer) }
+  close() { this.trimming?.off(); for (const f of this.offs) f(); clearTimeout(this.timer) }
+  /** Puts back what's held here, also a trim that goes on by itself. */
+  private readonly back = () => { const t = this.trimming, any = !!t || !!this.base; this.trimming = undefined; t?.off(); clearTimeout(this.timer); this.base = undefined; this.held = undefined; this.wanted = undefined; return any }
+  /** Why steps can't be made that name something on a locked track. Grades can: those belong to the Colour page. Whole lists come from here, and are looked at before. */
+  barred(steps: ReadonlyArray<Step>): string | undefined {
+    if (!this.tracks.some((t) => t.lock)) return undefined; const v = this.d.view, table = tableOf(this.d), on = (list: string, i: number) => list === "clips" ? "V1" : list === "layers" ? table.layers[i] : table.audio[i]?.on
+    const where = (a: string): string | undefined => {
+      const m = /^(clips|layers|audio)(?:\[(\d+)\])?(.*)$/.exec(a); if (m) return m[2] === undefined || m[3]!.startsWith(".grade") ? undefined : on(m[1]!, +m[2])
+      const id = /^[^.[]+/.exec(a)?.[0] ?? "", rest = a.slice(id.length); if (rest.startsWith(".grade")) return undefined
+      for (const [list, all] of [["clips", v.clips], ["layers", v.layers], ["audio", v.sounds]] as const) { const i = all.findIndex((x) => x.json.id === id); if (i >= 0) return on(list, i) } return undefined
+    }
+    for (const s of steps) {
+      const names = s[0] === "set" ? [s[1]!] : s[0] === "rm" ? s.slice(1) : [], t = s[0] === "add" ? (s[1] === "clips" ? "V1" : (JSON.parse(s[2]!) as Json).track as string | undefined) : ["split", "strike", "restore", "move", "trim", "drop", "carry"].includes(s[0]!) ? "V1" : names.map(where).find((t) => t && this.isLocked(t))
+      if (t && this.isLocked(t)) return this.shutSays(t)
+    } return undefined
+  }
+  private shutSays(track: string) { return `${track === "clips" ? "V1" : track} is locked` }
+  /** Whether what lies there is on a locked track. */
+  isShut(list: "clips" | "layers" | "audio", i: number) { const table = tableOf(this.d), t = list === "clips" ? "V1" : list === "layers" ? table.layers[i] : table.audio[i]?.on; return !!t && this.isLocked(t) }
+  private refuses(things: ReadonlyArray<Thing>) { const t = this.tracks.some((x) => x.lock) ? C.onLocked(this.cut, things, this.isLocked) : undefined; if (!t) return false; this.d.refused = this.shutSays(t); this.changed(); return true }
 
   // ---- what there is
   get cut(): Cut { return this.now().cut }
@@ -123,7 +142,7 @@ export class Cutter {
     return [...o.values()]
   }
   pickGap(gap: Cutter["gap"]) { this.gap = gap; this.edges = []; this.picked = none; this.mine = null; this.d.select(null) }
-  clear() { this.edges = []; this.gap = undefined; this.range = undefined; this.set(none) }
+  clear() { if (this.trimming) this.d.putBack(); this.edges = []; this.gap = undefined; this.range = undefined; this.set(none) }
   private check() { const has = new Set(this.cut.things.map((t) => t.key)); if ([...this.picked].some((k) => !has.has(k))) this.picked = new Set([...this.picked].filter((k) => has.has(k))); this.edges = this.edges.filter((e) => has.has(e.key)); const g = this.gap; if (g && this.cut.things.some((t) => t.track === g.track && t.start < g.end && C.end(t) > g.start)) this.gap = undefined }
   private changed() { this.d.tell("sel") }
   use(tool: Tool) { this.tool = tool; if (tool !== "range") this.range = undefined; this.changed() }
@@ -141,8 +160,8 @@ export class Cutter {
   /** Names of things change when the timeline does. This finds the ones an edit speaks of again. */
   private again(things: ReadonlyArray<Thing>) { const name = (t: Thing) => `${C.heard(t)} ${t.start} ${t.len} ${t.kind === "sound" && t.json.sound || t.src}`, now = new Map<string, Thing[]>(); for (const t of this.cut.things) { const k = name(t), l = now.get(k); if (l) l.push(t); else now.set(k, [t]) } const o = new Map<string, string>(); for (const t of things) { const l = now.get(name(t)); if (l) o.set(t.key, (l.find((x) => x.track === t.track) ?? l[0]!).key) } return o }
   /** Makes the timeline what `things` say, as one change. What was chosen stays chosen, or `picked` things are. */
-  apply(things: ReadonlyArray<Thing> | undefined, o: { readonly at?: number | undefined; readonly also?: ReadonlyArray<Step> | undefined; readonly pick?: boolean | undefined; readonly drop?: boolean | undefined } = {}): boolean {
-    if (!things) return false; const all = [...(o.also ?? []), ...C.steps(this.cut, things)], was = this.picked, edges = this.edges; if (!all.length) return true
+  apply(things: ReadonlyArray<Thing> | undefined, o: { readonly at?: number | undefined; readonly also?: ReadonlyArray<Step> | undefined; readonly pick?: boolean | undefined; readonly drop?: boolean | undefined; /** Also what's locked, for a track that goes elsewhere as a whole. */ readonly all?: boolean | undefined } = {}): boolean {
+    if (!things || !o.all && this.refuses(things)) return false; const all = [...(o.also ?? []), ...C.steps(this.cut, things)], was = this.picked, edges = this.edges; if (!all.length) return true
     if (!this.d.edit(all, { at: o.at !== undefined ? o.at / this.fps : this.d.time })) return false
     this.after(things, o.pick ? new Set(things.filter((t) => t.picked).map((t) => t.key)) : o.drop ? none : was, o.pick || o.drop ? [] : edges); return true
   }
@@ -153,7 +172,7 @@ export class Cutter {
   /** Something is held from here on. `show` says how it looks now, as often as the hand moves, and `drop` lets go. All of it is one change. */
   hold() { this.base = this.cut; this.touched.clear(); this.d.begin(); return this.base }
   show(things: ReadonlyArray<Thing>) {
-    if (!this.base) return; this.held = things; this.wanted = { things }
+    if (!this.base || this.tracks.some((t) => t.lock) && C.onLocked(this.base, things, this.isLocked)) return; this.held = things; this.wanted = { things }
     // The film follows with every movement while that's quick. In a long one it waits until the hand rests, because what's drawn here doesn't need it.
     clearTimeout(this.timer); if (this.took < 4 && this.cut.things.length < 400) this.live(); else this.timer = window.setTimeout(() => this.live(), 140)
     this.changed()
@@ -328,7 +347,7 @@ export class Cutter {
   /** Moves chosen ends to the playhead. A chosen clip shows the frame under the playhead first. */
   extend(): boolean {
     const at = this.frame, c = this.cut
-    if (this.edges.length) { let things: ReadonlyArray<Thing> = c.things; const by = new Map<number, Edge[]>(); for (const e of this.edges) { const t = this.thing(e.key)!, f = e.side === "in" ? t.start : C.end(t), l = by.get(f); if (l) l.push(e); else by.set(f, [e]) } for (const [f, l] of by) things = C.trim({ ...c, things }, l, at - f, this.tool === "trim" ? "ripple" : "resize", this.follows).things; return this.apply(things) }
+    if (this.edges.length) { let things: ReadonlyArray<Thing> = c.things; const by = new Map<number, Edge[]>(); for (const e of this.edges) { const t = this.thing(e.key)!; if (this.isLocked(t.track)) continue; const f = e.side === "in" ? t.start : C.end(t), l = by.get(f); if (l) l.push(e); else by.set(f, [e]) } for (const [f, l] of by) things = C.trim({ ...c, things }, l, at - f, this.tool === "trim" ? "ripple" : "resize", this.follows).things; return this.apply(things) }
     const t = this.chosen.find((t) => at >= t.start && at < C.end(t)); return !!t && this.apply(C.slip(c, this.keys(), at - t.start).things)
   }
   /** Trims everything under the playhead up to it. */
@@ -410,6 +429,8 @@ export class Cutter {
   }
   editMarker(i = this.markerAt()) { if (i < 0) return false; this.d.halt(); this.set_({ ask: { what: "marker", index: i } }); return true }
   changeMarker(i: number, m: { readonly [K in keyof Marker]?: Marker[K] | undefined }, together?: string) { return this.setMarkers(this.markers.map((x, k) => k === i ? Object.fromEntries(Object.entries({ ...x, ...m }).filter(([, v]) => v !== undefined && v !== "")) as unknown as Marker : x), together) }
+  /** Carries a marker along with a hand, which holds the change. */
+  carryMarker(i: number, t: number) { if (!this.d.busy) this.d.begin(); this.d.live([step.set("markers", this.markers.map((x, k) => k === i ? { ...x, t } : x))]) }
   removeMarker(i = this.markerAt()) { if (i < 0) return false; this.ask = undefined; return this.setMarkers(this.markers.filter((_, k) => k !== i)) }
   goMarker(to: -1 | 1) { const at = this.frame, all = this.markers.map((m) => Math.round(m.t * this.fps)).sort((a, b) => a - b), f = to < 0 ? all.filter((x) => x < at).pop() : all.find((x) => x > at); if (f !== undefined) this.go(f); return true }
 
@@ -463,7 +484,7 @@ export class Cutter {
     const things = this.cut.things.filter((t) => !mine(t.track) || now.has(t.track)).map((t) => mine(t.track) ? { ...t, track: now.get(t.track)! } : t), list = (this.d.view.doc.tracks ?? []).filter((t) => !mine(String(t.id)) || now.has(String(t.id))).map((t) => ({ ...t, id: now.get(String(t.id)) ?? t.id }))
     // The highest one keeps its place even when nothing lies on it.
     const top = `${letter}${order.length + first - 1}`; if (order.length && !things.some((t) => t.track === top) && !list.some((t) => t.id === top) && C.place(top) > 1) list.push({ id: top })
-    return this.apply(things, { also: [step.set("tracks", list.length ? list : null)] })
+    return this.apply(things, { also: [step.set("tracks", list.length ? list : null)], all: true })
   }
   private numbers(letter: "V" | "A") { return this.tracks.filter((t) => t.id !== "clips" && t.id !== "V1" && t.id[0] === letter).map((t) => C.place(t.id)).sort((a, b) => a - b) }
   removeTrack(id: string) { if (id === "V1" || id === "clips") return false; const l = id[0] as "V" | "A"; return this.reorder(l, this.numbers(l).filter((n) => n !== C.place(id))) }

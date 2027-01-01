@@ -334,6 +334,11 @@ export const linked = (c: Cut, keys: Iterable<string>): Set<string> => {
 
 // ---- writing it back
 
+/** The locked track that something would change on, if there is one. */
+export const onLocked = (c: Cut, now: ReadonlyArray<Thing>, locked: (track: string) => boolean): string | undefined => {
+  const by = new Map(now.map((t) => [t.key, t])), was = new Map(c.things.map((t) => [t.key, t])); for (const t of c.things) if (locked(t.track) && !same(t, by.get(t.key))) return t.track
+  return now.find((t) => locked(t.track) && was.get(t.key)?.track !== t.track)?.track
+}
 /** Changes the times of all keys in some settings, wherever they are. */
 export const keyed = (j: Json, f: (t: number) => number): Json => {
   const go = (x: unknown): unknown => Array.isArray(x) ? x.length && x.every((k) => typeof k === "object" && k !== null && typeof (k as Json).t === "number") ? x.map((k) => ({ ...(k as Json), t: f((k as Json).t as number) })) : x : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, go(y)])) : x
