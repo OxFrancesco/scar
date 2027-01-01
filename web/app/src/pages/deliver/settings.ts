@@ -17,11 +17,12 @@ const FITS: Partial<Record<Kind, ReadonlyArray<Codec>>> = { mp4: ["h264", "h265"
 const PROFILES: ReadonlyArray<readonly [NonNullable<How["profile"]>, string]> = [["proxy", "Proxy"], ["lt", "LT"], ["standard", "422"], ["hq", "422 HQ"], ["4444", "4444"]]
 const isStill = (k: Kind) => k === "png" || k === "jpg" || k === "webp", isSound = (k: Kind) => k === "wav" || k === "mp3" || k === "m4a" || k === "ogg" || k === "flac"
 const EVEN = (x: number) => Math.max(16, Math.round(x / 2) * 2)
-export const sizeName = (short: number) => ({ 4320: "8K", 2160: "4K", 1440: "1440p", 1080: "Full HD", 720: "720p", 480: "480p" } as Record<number, string>)[short]
 
 interface Preset { readonly id: string; readonly name: string; readonly why?: (d: Desk, can: Can) => string; readonly set: (d: Desk, can: Can) => Partial<Wish> }
 const shape = (d: Desk) => { const a = d.core.answer!; return { w: a.width, h: a.height, short: Math.min(a.width, a.height), fps: a.fps } }
-const film = (short: number, quality: Wish["quality"], more: Partial<Wish> = {}) => (d: Desk): Partial<Wish> => ({ kind: "mp4", codec: "h264", short, fps: Math.min(60, shape(d).fps), quality, sound: true, kbits: "320", ...more })
+/** The short side of a video that fits into 4K, Full HD and so on, as those are 16 by 9. A wider one gets lower instead of larger. */
+const fitted = (d: Desk, short: number) => { const s = shape(d); return EVEN(Math.min(short, short * 16 / 9 * s.short / Math.max(s.w, s.h))) }
+const film = (short: number, quality: Wish["quality"], more: Partial<Wish> = {}) => (d: Desk): Partial<Wish> => ({ kind: "mp4", codec: "h264", short: fitted(d, short), fps: Math.min(60, shape(d).fps), quality, sound: true, kbits: "320", ...more })
 const PRESETS: ReadonlyArray<Preset> = [
   { id: "youtube-4k", name: "YouTube 4K", set: film(2160, "best") }, { id: "youtube", name: "YouTube Full HD", set: film(1080, "best") },
   { id: "reels", name: "Reels and Shorts", why: (d) => { const s = shape(d); return s.h >= s.w * 1.6 ? "" : "Reels and Shorts are upright, 9 by 16, and this video isn't" }, set: film(1080, "good", { kbits: "192" }) }, { id: "x", name: "X", set: film(1080, "good", { kbits: "192" }) },
@@ -48,7 +49,7 @@ export const settings: Fill = (room, node) => {
   const ask = async () => { const h = howOf(d, w), k = `${h.width} ${h.height} ${h.fps}`; if (k === asked) return; asked = k; const c = await room.can(h.width, h.height, h.fps); if (over || asked !== k) return; can = c; const was = JSON.stringify(w); settle(); if (was !== JSON.stringify(w) || !form.childElementCount) { /* what was chosen can't be written at this size */ } draw() }
   const live = <A,>(f: (v: A) => void): Hand<A> => ({ live: f, done: () => {} }), pick = <A extends string>(label: string, items: ReadonlyArray<readonly [A, string]>, now: A, f: (v: A) => void) => { const c = menu(label, items, live(f)); c.set(now); return c.el }
   const draw = () => {
-    if (!can.kinds.length) return; const s = shape(d), codecs = (FITS[w.kind] ?? []).filter((c) => can.codecs.includes(c)), sizes = [2160, 1440, 1080, 720, s.short].filter((x, i, a) => a.indexOf(x) === i && Math.max(s.w, s.h) * x / s.short <= 8192).sort((a, b) => b - a), rates = [24, 25, 30, 48, 50, 60, s.fps].filter((x, i, a) => a.indexOf(x) === i).sort((a, b) => a - b), other = !sizes.includes(w.short)
+    if (!can.kinds.length) return; const s = shape(d), codecs = (FITS[w.kind] ?? []).filter((c) => can.codecs.includes(c)), sizes = [...[2160, 1440, 1080, 720].map((x) => fitted(d, x)), s.short].filter((x, i, a) => a.indexOf(x) === i && Math.max(s.w, s.h) * x / s.short <= 8192).sort((a, b) => b - a), rates = [24, 25, 30, 48, 50, 60, s.fps].filter((x, i, a) => a.indexOf(x) === i).sort((a, b) => a - b), other = !sizes.includes(w.short)
     top.replaceChildren(section("Preset", el("div", "presets", ...PRESETS.map((p) => { const b = el("button", "", p.name), why = p.why?.(d, can) ?? ""; b.type = "button"; b.disabled = !!why; b.title = why; b.ariaPressed = String(w.preset === p.id); b.onclick = () => set({ ...p.set(d, can), preset: p.id }); return b }))))
     const name = el("input", "field"); name.ariaLabel = "File name"; name.placeholder = "Named after the video"; name.value = w.name; name.oninput = () => { w.name = name.value }; name.onkeydown = (e) => e.stopPropagation()
     const kinds = can.kinds.map((k) => [k, KINDS[k]] as const), parts: HTMLElement[] = [section("File", name, pick("Format", kinds, w.kind, (kind) => set({ kind })), codecs.length ? pick("Codec", codecs.map((c) => [c, CODECS[c]] as const), w.codec, (codec) => set({ codec })) : null, codecs.length && w.codec === "prores" ? pick("Kind", PROFILES, w.profile, (profile) => set({ profile })) : null)]
