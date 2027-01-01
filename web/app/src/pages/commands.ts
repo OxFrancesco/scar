@@ -89,12 +89,14 @@ const SIGNS = new Set(Object.values(CODES)), keyOf = (e: KeyboardEvent) => /^Dig
 const MEANWHILE = /^(play|go|view|page|undo|redo|trim\.back|trim\.on)(\.|$)/
 /** Listens for all keys while a page of the studio is open. Not while somebody types. `held` says whether a hand holds something. */
 export const listen = (page: () => PageId, held: () => boolean = () => false) => {
+  // A button that had the focus already keeps the browser's mark for it when it's clicked, so what was used last counts too.
+  let clicked = false; const click = () => { clicked = true }, tab = (e: KeyboardEvent) => { if (e.key === "Tab") clicked = false }
   const press = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement | null; if (t?.closest?.("input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=true]") || e.isComposing) return
     // A slider or a panel that has the focus keeps the keys it's worked with.
     if (!e.ctrlKey && !e.metaKey && !e.altKey && (/^(Arrow|Home|End|Page)/.test(e.key) && t?.closest?.("input, [role=slider], [role=radiogroup], [role=menu]") || /^( |Enter|Arrow.*)$/.test(e.key) && t?.closest?.(".pop, [role=dialog], [role=menu]"))) return
     // Space presses a button that was reached with the keyboard. After a click it plays.
-    if (e.key === " " && t?.closest?.("button, a[href], summary, [role=button], input[type=checkbox]")?.matches(":focus-visible")) return
+    if (e.key === " " && !clicked && t?.closest?.("button, a[href], summary, [role=button], input[type=checkbox]")?.matches(":focus-visible")) return
     // On a Mac nobody says when a letter is let go while Command is down.
     const key = keyOf(e); if (!e.metaKey) down.add(key.toUpperCase()); const mine = map.get(id({ mod: MAC ? e.metaKey : e.ctrlKey, alt: e.altKey, shift: e.shiftKey, key })); if (!mine || (MAC ? e.ctrlKey : e.metaKey)) return
     // A key that means something of its own on this page does that first.
@@ -107,7 +109,7 @@ export const listen = (page: () => PageId, held: () => boolean = () => false) =>
     }
   }
   const lift = (e: KeyboardEvent) => { if (e.key === "Meta") down.clear(); else down.delete(keyOf(e).toUpperCase()) }, lost = () => down.clear()
-  addEventListener("keydown", press, true); addEventListener("keyup", lift, true); addEventListener("blur", lost); return () => { removeEventListener("keydown", press, true); removeEventListener("keyup", lift, true); removeEventListener("blur", lost); down.clear() }
+  addEventListener("pointerdown", click, true); addEventListener("keydown", tab, true); addEventListener("keydown", press, true); addEventListener("keyup", lift, true); addEventListener("blur", lost); return () => { removeEventListener("pointerdown", click, true); removeEventListener("keydown", tab, true); removeEventListener("keydown", press, true); removeEventListener("keyup", lift, true); removeEventListener("blur", lost); down.clear() }
 }
 /** A command's key as it's written on this computer, for a button's title. */
 export const written = (c: CommandId, which = 0) => { const text = (KEYS[c] as Key).keys[which]!, p = read(text)[0]!, many = /F?\d-F?\d$/.exec(text)?.[0].replace("-", " to "); return [p.mod && (MAC ? "⌘" : "Ctrl"), p.alt && (MAC ? "⌥" : "Alt"), p.shift && (MAC ? "⇧" : "Shift"), many ?? ({ ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: "Del" } as Record<string, string>)[p.key] ?? p.key].filter(Boolean).join(MAC ? "" : "+") }

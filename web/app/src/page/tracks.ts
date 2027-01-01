@@ -254,6 +254,8 @@ export class Tracks {
   private drawHeads() {
     if (this.pulling) return; const k = this.k, all = this.rows.length ? this.rows : [], strips = tableOf(this.d).strips, key = JSON.stringify([all.map((r) => [r.track, r.y, r.h, k.rests.has(r.track.id), this.rings(r.track.id)]), k.dest, strips]); if (key === this.headsKey || this.list.querySelector("input:focus, .lifted")) return; this.headsKey = key
     const small = (label: string, on: boolean, press: (e: MouseEvent) => void, inside: "lock" | "open" | "eye" | "hidden" | "auto" | string) => { const b = el("button", "flip", inside.length > 1 ? icon(inside as "lock") : inside); b.type = "button"; b.ariaLabel = label; b.title = label; b.ariaPressed = String(on); b.onclick = press; return b }
+    // Whoever works the heads with the keyboard stays on the same button.
+    const at = document.activeElement?.closest<HTMLElement>(".flip, .chip-id"), own = at && this.list.contains(at) ? [at.closest<HTMLElement>(".head")!.dataset.track, [...at.closest(".head")!.querySelectorAll(".flip, .chip-id")].indexOf(at)] as const : undefined
     this.list.replaceChildren(...all.map(({ track: t, y, h }) => {
       const id = t.id, sound = id === "clips" || id[0] === "A", fixed = id === "V1" || id === "clips", aimed = (sound ? k.dest.audio : k.dest.video) === id, chip = el("button", "chip-id num", id === "clips" ? "V1" : id); chip.type = "button"; chip.title = sound ? "Sound that's brought in goes here" : "Pictures that are brought in go here"; chip.ariaPressed = String(aimed); chip.onclick = () => void k.aim(id)
       const name = el("span", "head-name", t.name || (id === "clips" ? "Clips" : "")), rename = () => { const i = el("input", "field"); i.value = t.name; i.ariaLabel = "Name"; name.replaceWith(i); i.focus(); i.select(); let over = false; const done = (keep: boolean) => { if (over) return; over = true; this.headsKey = ""; i.remove(); if (keep && i.value.trim() !== t.name) k.setTrack(id, { name: i.value.trim() || undefined }); this.dirty = true; wake() }; i.onblur = () => done(true); i.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false) } }
@@ -269,6 +271,7 @@ export class Tracks {
       }
       return row
     }))
+    if (own) this.list.querySelectorAll<HTMLElement>(`[data-track="${own[0]}"] :is(.flip, .chip-id)`)[own[1]]?.focus({ preventScroll: true })
   }
 
   // ---- drawing
