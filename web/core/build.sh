@@ -6,8 +6,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); kit=${SCAR_WASM:-$HOME/.cache/scar-wasm}; less=${1:-}; out=$root/web/build/core${less:+-small}.wasm; ws=$root/web/build/ws${less:+-small}; ob=$root/web/build/o
 [ ! -x "$HOME/.blood/toolchains/v0.0.19/blood" ] || PATH=$HOME/.blood/toolchains/v0.0.19:$PATH
 get() { [ -d "$kit/$1" ] || { mkdir -p "$kit"; echo "fetching $1" >&2; curl -fsSL "$2" -o "$kit/get"; echo "$3  $kit/get" | sha256sum -c --quiet; tar xf "$kit/get" -C "$kit"; rm "$kit/get"; }; }
-sdk=wasi-sdk-35.0-x86_64-linux
-get $sdk https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$sdk.tar.gz 92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
+# The compiler for this computer's processor.
+case $(uname -m) in
+  aarch64 | arm64) sdk=wasi-sdk-35.0-arm64-linux sum=9f80f1cf1a9fcbcd205a9ac1f0a73b3e979b1f21a91838969429a4fd6401c76d ;;
+  *) sdk=wasi-sdk-35.0-x86_64-linux sum=92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72 ;;
+esac
+get $sdk https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$sdk.tar.gz $sum
 # The versions Debian 13 has, which native renders use.
 get freetype-2.13.3 https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
 get harfbuzz-10.2.0 https://github.com/harfbuzz/harfbuzz/releases/download/10.2.0/harfbuzz-10.2.0.tar.xz 620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227
