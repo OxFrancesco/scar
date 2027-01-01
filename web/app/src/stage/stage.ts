@@ -422,7 +422,7 @@ const { tell } = answer<StageCalls>({
   screen: (a) => inTurn(async () => { canvas = watched(a.canvas); height = a.height; draw = undefined; await fit(); again() }),
   size: (a) => inTurn(async () => { height = a.height; await fit(); again() }),
   add: async ({ name, file, as, alone }): Promise<Known> => {
-    await letGo(name); const mine = opens.get(name), late = () => opens.get(name) !== mine, gone = () => fail("stopped", `${name} is another file now`)
+    const going = letGo(name), mine = opens.get(name); await going; const late = () => opens.get(name) !== mine, gone = () => fail("stopped", `${name} is another file now`)
     const isImage = file instanceof Blob ? file.type.startsWith("image/") : /\.(png|jpe?g|webp|avif|gif)$/i.test(file.name ?? "")
     if (isImage) {
       const blob = file instanceof Blob ? file : await fetch(file.url, file.headers ? { headers: { ...file.headers } } : undefined).then((r) => { if (!r.ok) throw fail("unreadable", "This picture can't be read"); return r.blob() })
