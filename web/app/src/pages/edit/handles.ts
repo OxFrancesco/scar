@@ -43,7 +43,9 @@ export const handles = (d: Desk, node: HTMLElement) => {
 
   // ---- dragging
   const begin = (e: PointerEvent, from: P, to: Hold["to"], click?: Hold["click"]) => {
-    if (e.button || !host) return; e.preventDefault(); e.stopPropagation(); const p = place(e); d.halt()
+    if (e.button || !host) return; e.preventDefault(); e.stopPropagation(); const p = place(e), c = chosenOf(d); d.halt()
+    // On a locked track a click still chooses, and a pull does nothing.
+    if (c && d.cutter.isShut(c.list, c.index)) to = () => []
     hold = { to, off: [from[0] - p[0], from[1] - p[1]], click, moved: false, x: e.clientX, y: e.clientY, id: e.pointerId }; root.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur?.(); wake()
   }
   root.addEventListener("pointermove", (e) => {

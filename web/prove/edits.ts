@@ -151,7 +151,7 @@ const all = await tab.evaluate(async (start) => {
   c.load(start)
   c.do([s.strike(src, [[4, 6]])]); c.do([s.strike(src, [[20, 24]])], { who: "Claude" }); c.do([s.set("fps", 25)]); c.undo(); for (let i = 0; i < 5; i++) c.do([s.trim(0, "end", 31 - i / 10)], { together: "trim" })
   const log = c.log(), now = c.text(), last = log.at(-1)!.n
-  is("the log has each change once, in order", log.length === 5 && log.every((x, i) => x.n === i + 1) && "undo" in log[3]!, log.map((x) => `${x.n} ${x.who} ${"what" in x ? x.what : "undo" in x ? `undo ${x.undo}` : `redo ${x.redo}`}`).join(", "))
+  is("the log has each change once, in order", log.length === 5 && log.every((x, i) => x.n === i + 1) && "undo" in log[3]!, log.map((x) => `${x.n} ${x.who} ${"what" in x ? x.what : "undo" in x ? `undo ${x.undo}` : "redo" in x ? `redo ${x.redo}` : `let go of ${x.gone}`}`).join(", "))
   c.load(now, { past: JSON.parse(JSON.stringify(log)) })
   c.undo(); c.undo("Claude"); c.undo()
   is("undo goes on after opening it again", c.text() === start)

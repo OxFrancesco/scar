@@ -36,7 +36,12 @@ export const ask = (d: Desk, a: Ask, host: HTMLElement, x: () => number): (() =>
     box.append(name.row, el("label", "asked long", el("span", "", "Note"), note), long.row, row); first = name.i; enter = close
     box.append(el("div", "ask-ends", button("Delete", () => { const i = find(); if (i >= 0) k.removeMarker(i) }), button("Done", () => box.requestSubmit(), { kind: "secondary" })))
   }
-  if (a.what !== "marker") box.append(el("div", "ask-ends", button("Cancel", close), button(a.what === "time" ? "Go" : a.what === "settings" ? "Paste" : "Change", () => box.requestSubmit(), { kind: "secondary" })))
+  if (a.what === "flags") {
+    const turn = `flags ${performance.now()}`, has = (c: string) => a.srcs.every((s) => k.flagsOf(s).includes(c)), tell = () => dots.forEach((b, i) => { b.ariaPressed = String(has(COLOURS[i]!)) })
+    const dots = COLOURS.map((c) => { const b = el("button", "dot"); b.type = "button"; b.ariaLabel = c; b.title = c; b.style.background = DOTS[c]!; b.onclick = () => { k.flip(a.srcs, c, turn); tell() }; return b }), row = el("div", "dots", ...dots); row.role = "group"; row.ariaLabel = "Flags"; tell(); first = dots[0]!; enter = close
+    box.append(row, el("div", "ask-ends", button("Clear", () => { k.setFlags(a.srcs, () => [], turn); close() }), button("Done", close, { kind: "secondary" })))
+  }
+  if (a.what !== "marker" && a.what !== "flags") box.append(el("div", "ask-ends", button("Cancel", close), button(a.what === "time" ? "Go" : a.what === "settings" ? "Paste" : "Change", () => box.requestSubmit(), { kind: "secondary" })))
   box.onsubmit = (e) => { e.preventDefault(); enter() }; box.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close() } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); e.stopPropagation(); box.requestSubmit() } else if (e.key !== "Tab") e.stopPropagation() }
   const away = (e: PointerEvent) => { if (!box.contains(e.target as Node)) close() }; host.append(box); box.style.left = `${clamp(x() - box.offsetWidth / 2, 8, host.clientWidth - box.offsetWidth - 8)}px`; addEventListener("pointerdown", away, true); first?.focus(); if (first instanceof HTMLInputElement && first.type === "text") first.select()
   return () => { removeEventListener("pointerdown", away, true); box.remove() }

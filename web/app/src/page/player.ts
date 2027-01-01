@@ -11,6 +11,11 @@ import { dev, seen } from "./looking.ts"
 const BLOCK = 0.5, AHEAD = 3, SOON = 0.12
 /** The video is mixed at this rate, and so is what's played. The browser turns it into whatever the speaker takes. */
 export const RATE = 48000
+/** Whether a playhead that's dragged is heard. It's kept for the next time. */
+export const scrubbing = { on: true, flip() { this.on = !this.on; try { localStorage.setItem("scar scrubbing", this.on ? "on" : "off") } catch { /* only for this time then */ } } }
+try { scrubbing.on = localStorage.getItem("scar scrubbing") !== "off" } catch { /* it's on, as in Resolve */ }
+/** Seconds of sound for each place a dragged playhead comes to, and how long it takes to come and go. */
+const PIECE = 0.08, EDGE = 0.004
 let program: Promise<WebAssembly.Module> | undefined
 export const mixerProgram = () => program ??= WebAssembly.compileStreaming(fetch("mixer.wasm")).catch((e: unknown) => { program = undefined; throw e })
 
@@ -110,6 +115,20 @@ export class Player {
       for (let s = 0; s < strips; s++) for (let c = 0; c < 2; c++) { let v = 0; if (fast < 1) { const p = k0 >= 0 && k0 < n ? x[(s * n + k0) * 2 + c]! : 0, q = k0 + 1 >= 0 && k0 + 1 < n ? x[(s * n + k0 + 1) * 2 + c]! : 0; v = p + (q - p) * part } else { for (let k = k0; k < k0 + many; k++) if (k >= 0 && k < n) v += x[(s * n + k) * 2 + c]!; v /= many } o[(s * count + i) * 2 + c] = v }
     }
     return o
+  }
+  private spot: number | undefined; private scrubs = false
+  /** A short piece of the mix from second `t` on, for a hand that drags the playhead. One comes after the other, and always from where the hand is by then. */
+  scrub(t: number) {
+    this.spot = t; if (this.scrubs || this.on) return; this.scrubs = true; const c = this.wake(), count = Math.round(PIECE * RATE), edge = EDGE * RATE
+    void (async () => {
+      let free = 0
+      while (this.spot !== undefined && !this.on) {
+        const first = Math.round(this.spot * RATE); this.spot = undefined; const x = await Effect.runPromise(this.ears.ask("block", { first, count, rate: RATE })); if (this.on) return
+        for (const side of [x.left, x.right]) for (let i = 0; i < edge; i++) { side[i]! *= i / edge; side[count - 1 - i]! *= i / edge }
+        const b = c.createBuffer(2, count, RATE), n = c.createBufferSource(), at = Math.max(c.currentTime, free); b.copyToChannel(x.left as Float32Array<ArrayBuffer>, 0); b.copyToChannel(x.right as Float32Array<ArrayBuffer>, 1); n.buffer = b; n.connect(c.destination); n.start(at); free = at + PIECE
+        if (dev) (seen.scrubbed ??= []).push({ at: first / RATE, loud: x.left.reduce((m, v) => Math.max(m, Math.abs(v)), 0) }); await new Promise((r) => setTimeout(r, Math.max(0, free - c.currentTime - 0.02) * 1000))
+      }
+    })().catch(() => undefined).finally(() => { this.scrubs = false })
   }
   /** Turns the desk, which is heard at once. */
   turn(numbers: Float64Array) { if (this.on) this.tell({ numbers }) }

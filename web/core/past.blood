@@ -9,7 +9,8 @@ struct Hunk { key: str, at: u64, left: str, old: Vec<std.json.Value>, new: Vec<s
 struct Change { n: u64, who: str, what: str, together: str, hunks: Vec<Hunk>, undone: bool }
 /// `base` is the timeline before the last change. `log` tells everything that happened, in order and by numbers that only grow, as JSON: changes with
 /// what they took out and put in, and each undo and redo as something of its own.
-struct Past { changes: Vec<Change>, base: std.json.Value, log: Vec<(u64, str)>, next: u64 }
+/// `lost` is what a person had undone when they made their last change, each with its place in the list. It comes back when that change is let go.
+struct Past { changes: Vec<Change>, base: std.json.Value, log: Vec<(u64, str)>, next: u64, lost: Vec<(u64, Change)> = [] }
 const REMEMBERED: u64 = 1000
 
 fn items_of(v: std.json.Value, k: str) -> Vec<std.json.Value> {
@@ -133,8 +134,7 @@ fn Core.make(mut c: Core, was: std.json.Value, v: std.json.Value, who: str, what
     let hunks = differences(was, v)
     if hunks.len() == 0 { return true }
     // What this person has undone can't come back over a new change of theirs.
-    let kept: Vec<Change> = []
-    for x in c.past.changes { if !(x.undone && x.who == who) { kept.push(x.clone()) } }
+    let kept = c.past.without_undone(who)
     let x = Change { n: c.past.next, who: who.clone(), what: what.clone(), together: together.clone(), hunks: move hunks, undone: false }
     c.past.note(x.n, x.told())
     kept.push(move x)
@@ -142,6 +142,45 @@ fn Core.make(mut c: Core, was: std.json.Value, v: std.json.Value, who: str, what
     c.past.base = was.clone()
     true
 }
+/// The changes without those that `who` has undone, which are put by.
+fn Past.without_undone(mut p: Past, who: str) -> Vec<Change> {
+    let kept: Vec<Change> = []
+    p.lost = []
+    for i in 0..p.changes.len() { if p.changes[i].undone && p.changes[i].who == who { p.lost.push((i, p.changes[i].clone())) } else { kept.push(p.changes[i].clone()) } }
+    kept
+}
+/// Forgets change `n`, and what its person had undone before can be made again.
+fn Past.forget(mut p: Past, n: u64) {
+    let was = p.changes.len()
+    p.changes = [x.clone() for x in p.changes if x.n != n]
+    if p.changes.len() == was { return }
+    for q in p.lost { let at = std.num.min(q.0, p.changes.len()); let all: Vec<Change> = []; for i in 0..p.changes.len() + 1 { if i == at { all.push(q.1.clone()) }; if i < p.changes.len() { all.push(p.changes[i].clone()) } }; p.changes = move all }
+    p.lost = []
+}
+/// Lets go of the change that `who` is still holding under the name `together`, as if it had never been made.
+fn Core.let_go(mut c: Core, who: str, together: str) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let o = c.v.clone()
+    let gone: Vec<u64> = []
+    for back in 0..c.past.changes.len() {
+        let x = c.past.changes[c.past.changes.len() - 1 - back]
+        if together == "" || x.together != together || x.who != who || x.undone { continue }
+        for q in 0..x.hunks.len() { o = replaced(o, x.hunks[x.hunks.len() - 1 - q], true)? }
+        gone.push(x.n)
+    }
+    if !c.take(o, []) { return }
+    for g in gone { c.past.forget(g); let n = c.past.next; c.past.note(n, "{\"n\":$n,\"who\":${quote(who)},\"gone\":$g}") }
+}
+@export("core_let_go")
+pub fn core_let_go(h: u64, who: [u8], together: [u8]) -> u32 {
+    let c = std.hot.box_take<Core>(h)
+    provide { std.sys.Fs.Empty, Handed, std.sys.Process.Test, Named, Probe, Shelf, scar.Native } {
+        try { c.let_go(std.text.from_utf8_lossy(who), std.text.from_utf8_lossy(together))? } catch { Stop { problems, warnings, .. } => c.say(problems, warnings, "") }
+    }
+    let n = c.reply.len().to_u32()
+    std.hot.box_put<Core>(h, move c)
+    n
+}
+
 /// Takes back the last change that `who` made, or makes the last one again that they took back.
 fn Core.step_back(mut c: Core, who: str, redo: bool) needs { scar.Native, Probe, Shelf, std.sys.Fs, std.sys.Process } fails { Stop } {
     let at: Option<u64> = .None
@@ -212,11 +251,12 @@ fn remembered(log: str) -> Past {
         if n < p.next { continue }
         let who = text(x, "who")
         let (back, on) = (num(x, "undo"), num(x, "redo"))
-        if back is .Some(_) || on is .Some(_) { for c in mut p.changes { if c.n.to_f64() == (back ?? (on ?? 0.0)) { c.undone = back is .Some(_) } } }
+        if num(x, "gone") is .Some(g) { p.forget(std.num.max(g, 0.0).to_u64()) }
+        else if back is .Some(_) || on is .Some(_) { for c in mut p.changes { if c.n.to_f64() == (back ?? (on ?? 0.0)) { c.undone = back is .Some(_) } } }
         else {
             let hunks: Vec<Hunk> = []
             for q in listed_in(x, "hunks") { hunks.push(Hunk { key: text(q, "key"), at: std.num.max(num(q, "at") ?? 0.0, 0.0).to_u64(), left: text(q, "left"), old: listed_in(q, "old"), new: listed_in(q, "new") }) }
-            p.changes = [c.clone() for c in p.changes if !(c.undone && c.who == who)]
+            p.changes = p.without_undone(who)
             p.changes.push(Change { n, who, what: text(x, "what"), together: "", hunks: move hunks, undone: false })
         }
         p.note(n, x.encode())

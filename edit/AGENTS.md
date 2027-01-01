@@ -84,7 +84,7 @@ With `--json`, stdout is one object: `ok`, `command`, the results, `errors` and 
 - Times are seconds. Sizes are pixels of the finished video, or parts of it such as `"50%"`. Paths count from the timeline's folder.
 - `size` and `fps` come from the first clip when left out (60 fps at most). Frame rates are whole numbers: 29.97 becomes 30, and sound stays in sync.
 - `files` says what footage is by its content: `scar files edit.json --note` writes it. A video, sound or picture that was moved within the timeline's folder, or renamed, is found again by it. Without it only the path counts.
-- `bins` stores the editor's media pool, including files not placed on the timeline yet. Renders ignore it. Example: `[{"id": "master", "files": {"talk.mp4": {"name": "First take", "in": 1.2, "out": 8.5}}}, {"id": "day-2", "name": "Second day", "in": "master", "files": {"walk.mp4": {}}}]`. A bin's `in` names its parent bin. A file's `name` is its display label in the editor, and `in` and `out` store its marked source range. Add footage here to provide media without placing it on the timeline.
+- `bins` stores the editor's media pool, including files not placed on the timeline yet. Renders ignore it. Example: `[{"id": "master", "files": {"talk.mp4": {"name": "First take", "in": 1.2, "out": 8.5}}}, {"id": "day-2", "name": "Second day", "in": "master", "files": {"walk.mp4": {}}}]`. A bin's `in` names its parent bin. A file's `name` is its display label in the editor, and `in` and `out` store its marked source range. `split` marks picture and sound apart (`{"video": {"in": 1, "out": 4}, "audio": {"in": 0.5, "out": 4}}`), with `in` and `out` around both. `flags` lists marker colours that tag the file everywhere. `subclips` lists parts of files as pool items of their own: `{"walk.mp4#1": {"of": "walk.mp4", "name": "The turn", "start": 3, "end": 7}}`. Clips still name the file itself in `src`. Add footage here to provide media without placing it on the timeline.
 - `words` names transcripts of recordings: `{"talk.mp4": "talk.json"}`. Captions with `of` count too.
 - An `id` is optional and unique in the whole file. Without one, the address is `clips[0]`.
 - Unknown settings are errors.
@@ -155,6 +155,7 @@ Later ones lie on top. All have `start`, `end`, `enter`, `exit` and `opacity`. W
 - `pick` qualifies a colour range: `hue` takes `[center, width, softness]` in degrees; `saturation` and `luminance` take `[low, high, softness]` from 0 to 1.
 - `window` restricts a node to a shape: `round`, `box`, or `gradient` (everything above a line). Coordinates are relative to the clip's own image, so a window moves with `zoom` and `move` transforms but does not track moving subjects inside the footage.
 - `amount` scales node opacity, `off` bypasses the node, and `outside` inverts its combined `pick` and `window` mask.
+- `versions` keeps other grades of the same clip for the editor to switch between, and `version` says which one `nodes` is, counted from 1. Its own place in the list is `{}`. Renders only use `nodes`.
 - `"join": "parallel"` feeds the node the same input as the previous node and blends both results. `"join": "layer"` composites it over the previous node.
 
 Inspect changes with `scar still`, comparing against a render with `"off": true` on `grade`.

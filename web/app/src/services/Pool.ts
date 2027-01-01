@@ -4,9 +4,13 @@ import { type Facts, type Step, step } from "../../../core/core.ts"
 import type { Json, View } from "../page/view.ts"
 import type { Chosen, MediaFile, Ref } from "./Footage.ts"
 
-/** `name` is what the page calls it, `in` and `out` the part that's marked for the next edit. */
-export interface Pooled { readonly name?: string; readonly in?: number; readonly out?: number }
-export interface Bin { readonly id: string; readonly name?: string; readonly in?: string; readonly files?: Readonly<Record<string, Pooled>> }
+export interface Mark { readonly in?: number; readonly out?: number }
+/** `name` is what the page calls it, `in` and `out` the part that's marked for the next edit. While picture and sound are marked apart, `split` has both, and
+ *  `in` and `out` are where the first of them begins and the last one ends. */
+export interface Pooled { readonly name?: string; readonly in?: number; readonly out?: number; readonly split?: { readonly video: Mark; readonly audio: Mark }; /** Colours of its flags. Everything in the video that shows the file has them. */ readonly flags?: ReadonlyArray<string> }
+/** A part of a file that lies in the pool like one of its own. Its marks count from its own start. */
+export interface Sub extends Omit<Pooled, "name" | "flags"> { readonly of: string; readonly name: string; readonly start: number; readonly end: number }
+export interface Bin { readonly id: string; readonly name?: string; readonly in?: string; readonly files?: Readonly<Record<string, Pooled>>; readonly subclips?: Readonly<Record<string, Sub>> }
 export const MASTER = "master"
 
 /** Whether a file can be shown: it's here, its smaller copy is being made because the browser can't show the file itself, it waits for a yes to the
@@ -15,7 +19,7 @@ export type State = "here" | "making" | "asks" | "gone" | "broken"
 /** A file somebody chose, and the folders it lay in when a whole folder came. */
 export interface Brought { readonly chosen: Chosen; readonly folders?: ReadonlyArray<string> }
 /** `sound` is the file that's heard. `file` is the one that's seen, which is only a smaller `copy` when the browser can't show it itself. */
-export interface Held { readonly file: MediaFile; readonly copy: boolean; readonly sound: MediaFile; readonly light: MediaFile | undefined; readonly facts: Facts }
+export interface Held { readonly file: MediaFile; readonly copy: boolean; readonly sound: MediaFile; readonly light: MediaFile | undefined; readonly facts: Facts; /** The seconds of it that a subclip has. */ readonly part?: readonly [number, number] }
 export interface Pool {
   readonly known: (src: string) => { readonly ref: Ref; readonly facts: Facts } | undefined
   readonly state: (src: string) => State
@@ -46,12 +50,13 @@ export const parentOf = (bins: ReadonlyArray<Bin>, id: string): string => {
 export const pathOf = (bins: ReadonlyArray<Bin>, id: string): ReadonlyArray<Bin> => { const all: Bin[] = []; for (let x = id; x !== MASTER; x = parentOf(bins, x)) { const b = bins.find((b) => b.id === x); if (!b) break; all.unshift(b) } return [bins.find((b) => b.id === MASTER)!, ...all] }
 export const binName = (b: Bin) => b.id === MASTER ? "Master" : b.name || "Bin"
 
-export interface Item { readonly src: string; readonly name: string; readonly bin: string; readonly in: number | undefined; readonly out: number | undefined }
+export interface Item { readonly src: string; readonly name: string; readonly bin: string; readonly in: number | undefined; readonly out: number | undefined; readonly split?: Pooled["split"]; readonly flags?: ReadonlyArray<string>; /** What it's a part of, when it's a subclip. */ readonly sub?: Sub }
 const leaf = (n: string) => n.replace(/^.*[\\/]/, "")
 /** All files of the project with the bin they lie in. What the video uses and no bin has lies in the first one. */
 export const itemsOf = (doc: Parameters<typeof usedIn>[0]): ReadonlyArray<Item> => {
   const all = new Map<string, Item>()
-  for (const b of binsOf(doc)) for (const [src, p] of Object.entries(b.files ?? {})) if (!all.has(src)) all.set(src, { src, name: p.name || leaf(src), bin: b.id, in: p.in, out: p.out })
+  for (const b of binsOf(doc)) for (const [src, p] of Object.entries(b.files ?? {})) if (!all.has(src)) all.set(src, { src, name: p.name || leaf(src), bin: b.id, in: p.in, out: p.out, ...(p.split ? { split: p.split } : {}), ...(p.flags ? { flags: p.flags } : {}) })
+  for (const b of binsOf(doc)) for (const [src, s] of Object.entries(b.subclips ?? {})) { const flags = all.get(s.of)?.flags; all.set(src, { src, name: s.name, bin: b.id, in: s.in, out: s.out, sub: s, ...(s.split ? { split: s.split } : {}), ...(flags ? { flags } : {}) }) }
   for (const src of usedIn(doc)) if (!all.has(src)) all.set(src, { src, name: leaf(src), bin: MASTER, in: undefined, out: undefined })
   return [...all.values()]
 }
@@ -63,16 +68,24 @@ export const usesOf = (v: View, src: string): ReadonlyArray<number> => {
   return [...new Set(all.map((t) => Math.round(t * 100) / 100))].sort((a, b) => a - b)
 }
 
-const without = (b: Bin, gone: ReadonlySet<string>): Bin => b.files && Object.keys(b.files).some((f) => gone.has(f)) ? { ...b, files: Object.fromEntries(Object.entries(b.files).filter(([f]) => !gone.has(f))) } : b
+/** What a name in the pool stands for when it's a subclip's. */
+export const subOf = (doc: object, src: string): Sub | undefined => { if (!src.includes("#")) return undefined; for (const b of binsOf(doc)) { const s = b.subclips?.[src]; if (s) return s } return undefined }
+/** Puts a new subclip into a bin, under a name that nothing else in the pool has. */
+export const subclip = (bins: ReadonlyArray<Bin>, s: Sub, bin: string): { readonly bins: ReadonlyArray<Bin>; readonly id: string } => { const had = (n: string) => bins.some((b) => b.files?.[n] || b.subclips?.[n]); let i = 1; while (had(`${s.of}#${i}`)) i++; const id = `${s.of}#${i}`, to = bins.some((b) => b.id === bin) ? bin : MASTER; return { id, bins: bins.map((b) => b.id === to ? { ...b, subclips: { ...b.subclips, [id]: s } } : b) } }
+
+const without = (b: Bin, gone: ReadonlySet<string>): Bin => {
+  const keep = <A>(r: Readonly<Record<string, A>>) => Object.fromEntries(Object.entries(r).filter(([f]) => !gone.has(f))), has = (r: object | undefined) => !!r && Object.keys(r).some((f) => gone.has(f)); if (!has(b.files) && !has(b.subclips)) return b
+  const { subclips, ...rest } = b, left = subclips && keep(subclips); return { ...rest, ...(b.files ? { files: keep(b.files) } : {}), ...(left && Object.keys(left).length ? { subclips: left } : {}) }
+}
 /** Puts files into a bin, out of the one they were in, with what's known about them. */
 export const put = (bins: ReadonlyArray<Bin>, files: ReadonlyArray<string>, bin: string): ReadonlyArray<Bin> => {
-  const about = Object.fromEntries(files.map((f) => [f, bins.find((b) => b.files?.[f])?.files?.[f] ?? {}])), gone = new Set(files), to = bins.some((b) => b.id === bin) ? bin : MASTER
-  return bins.map((b) => { const c = without(b, gone); return c.id === to ? { ...c, files: { ...c.files, ...about } } : c })
+  const subs = Object.fromEntries(files.flatMap((f) => { const s = bins.find((b) => b.subclips?.[f])?.subclips?.[f]; return s ? [[f, s] as const] : [] })), about = Object.fromEntries(files.filter((f) => !subs[f]).map((f) => [f, bins.find((b) => b.files?.[f])?.files?.[f] ?? {}])), gone = new Set(files), to = bins.some((b) => b.id === bin) ? bin : MASTER
+  return bins.map((b) => { const c = without(b, gone); return c.id === to ? { ...c, files: { ...c.files, ...about }, ...(Object.keys(subs).length ? { subclips: { ...c.subclips, ...subs } } : {}) } : c })
 }
 /** Changes what's known about a file. `undefined` forgets a setting. */
 export const about = (bins: ReadonlyArray<Bin>, src: string, more: { readonly [K in keyof Pooled]?: Pooled[K] | undefined }): ReadonlyArray<Bin> => {
-  const all = bins.some((b) => b.files?.[src]) ? bins : put(bins, [src], MASTER)
-  return all.map((b) => { const f = b.files?.[src]; return f ? { ...b, files: { ...b.files, [src]: Object.fromEntries(Object.entries({ ...f, ...more }).filter(([, v]) => v !== undefined && v !== "")) } } : b })
+  const all = bins.some((b) => b.files?.[src] || b.subclips?.[src]) ? bins : put(bins, [src], MASTER), next = <A extends object>(f: A) => Object.fromEntries(Object.entries({ ...f, ...more }).filter(([, v]) => v !== undefined && v !== ""))
+  return all.map((b) => { const f = b.files?.[src], s = b.subclips?.[src]; return s ? { ...b, subclips: { ...b.subclips, [src]: next(s) as unknown as Sub } } : f ? { ...b, files: { ...b.files, [src]: next(f) } } : b })
 }
 export const drop = (bins: ReadonlyArray<Bin>, files: ReadonlyArray<string>) => { const gone = new Set(files); return bins.map((b) => without(b, gone)) }
 export const make = (bins: ReadonlyArray<Bin>, name: string, parent: string): { readonly bins: ReadonlyArray<Bin>; readonly id: string } => { let i = 1; while (bins.some((b) => b.id === `bin-${i}`)) i++; const id = `bin-${i}`; return { id, bins: [...bins, { id, name, ...(parent === MASTER ? {} : { in: parent }), files: {} }] } }
@@ -80,7 +93,7 @@ export const call = (bins: ReadonlyArray<Bin>, id: string, name: string) => bins
 export const nest = (bins: ReadonlyArray<Bin>, id: string, parent: string) => id === parent || pathOf(bins, parent).some((b) => b.id === id) ? bins : bins.map((b) => { if (b.id !== id) return b; const { in: _, ...rest } = b; return parent === MASTER ? rest : { ...rest, in: parent } })
 /** Takes a bin away. What was in it, files and bins, goes to where it lay. */
 export const dissolve = (bins: ReadonlyArray<Bin>, id: string): ReadonlyArray<Bin> => {
-  const up = parentOf(bins, id), files = Object.keys(bins.find((b) => b.id === id)?.files ?? {})
+  const up = parentOf(bins, id), was = bins.find((b) => b.id === id), files = [...Object.keys(was?.files ?? {}), ...Object.keys(was?.subclips ?? {})]
   return put(bins, files, up).filter((b) => b.id !== id).map((b) => { if (b.in !== id) return b; const { in: _, ...rest } = b; return up === MASTER ? rest : { ...rest, in: up } })
 }
 /** The bin for folders inside `bin`, making those that aren't there yet. */
@@ -89,12 +102,14 @@ export const folder = (bins: ReadonlyArray<Bin>, names: ReadonlyArray<string>, b
 export const gathered = (text: string): string => {
   try { const doc = JSON.parse(text) as Parameters<typeof usedIn>[0], bins = binsOf(doc), had = new Set(bins.flatMap((b) => Object.keys(b.files ?? {}))), more = [...usedIn(doc)].filter((n) => !had.has(n)); return more.length ? JSON.stringify({ ...doc, bins: put(bins, more, MASTER) }) : text } catch { return text }
 }
+/** A bin with other names for its files, and for what its subclips are parts of. */
+const binAs = (b: Bin, to: (n: string) => string): Bin => { const all = <A>(r: Readonly<Record<string, A>>, k: (n: string) => string, f: (v: A) => A = (v) => v) => Object.fromEntries(Object.entries(r).map(([n, v]) => [k(n), f(v)])); return { ...b, ...(b.files ? { files: all(b.files, to) } : {}), ...(b.subclips ? { subclips: all(b.subclips, (n) => n, (s) => ({ ...s, of: to(s.of) })) } : {}) } }
 /** The steps that write another name for a file everywhere in the timeline, as when it was found somewhere else. */
 export const renamed = (doc: Parameters<typeof usedIn>[0], from: string, to: string): ReadonlyArray<Step> => {
   const item = (x: Json): Json => { let y = x; for (const k of ["src", "sound", "of"]) if (y[k] === from) y = { ...y, [k]: to }; return y }, keys = <A>(r: Readonly<Record<string, A>>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k === from ? to : k, v])), steps: Step[] = []
   for (const list of ["clips", "layers", "audio"] as const) { const was = doc[list], now = was?.map(item); if (now?.some((x, i) => x !== was![i])) steps.push(step.set(list, now)) }
   for (const k of ["words", "files"] as const) { const was = (doc as { readonly words?: Record<string, unknown>; readonly files?: Record<string, unknown> })[k]; if (was && from in was) steps.push(step.set(k, keys(was))) }
-  steps.push(step.set("bins", binsOf(doc).map((b) => b.files ? { ...b, files: keys(b.files) } : b))); return steps
+  steps.push(step.set("bins", binsOf(doc).map((b) => binAs(b, (n) => n === from ? to : n)))); return steps
 }
 /** The timeline with other names for its files, all at once. Names of small files, such as transcripts, count too. */
 export const relabelled = (text: string, names: ReadonlyMap<string, string>): string => {
@@ -102,6 +117,6 @@ export const relabelled = (text: string, names: ReadonlyMap<string, string>): st
   const item = (x: Json): Json => { const y = { ...x }; for (const k of ["src", "sound", "of", "font"]) if (k in y) y[k] = to(y[k]); if ("look" in y) y.look = look(y.look); if ("grade" in y) y.grade = tables(y.grade) as Json; return y }, look = (l: unknown) => typeof l === "string" ? to(l) : { ...l as Json, ...((l as Json).name ? { name: to((l as Json).name) } : {}) }
   /** Every colour table that a grade names, in whichever node. */
   const tables = (g: unknown): unknown => Array.isArray(g) ? g.map(tables) : g && typeof g === "object" ? Object.fromEntries(Object.entries(g).map(([k, v]) => [k, k === "lut" ? to(v) : tables(v)])) : g
-  for (const k of ["clips", "layers", "audio"]) if (doc[k]) doc[k] = (doc[k] as Json[]).map(item); if (doc.look) doc.look = look(doc.look); if (doc.words) doc.words = keys(doc.words, to); if (doc.files) doc.files = keys(doc.files); if (doc.bins) doc.bins = (doc.bins as Bin[]).map((b) => b.files ? { ...b, files: keys(b.files) } : b)
+  for (const k of ["clips", "layers", "audio"]) if (doc[k]) doc[k] = (doc[k] as Json[]).map(item); if (doc.look) doc.look = look(doc.look); if (doc.words) doc.words = keys(doc.words, to); if (doc.files) doc.files = keys(doc.files); if (doc.bins) doc.bins = (doc.bins as Bin[]).map((b) => binAs(b, (n) => names.get(n) ?? n))
   if (doc.fonts) doc.fonts = Object.fromEntries(Object.entries(doc.fonts as object).map(([k, v]) => [k, typeof v === "string" ? to(v) : Object.fromEntries(Object.entries(v as object).map(([w, f]) => [w, to(f)]))])); return JSON.stringify(doc)
 }

@@ -11,8 +11,8 @@ const round = (x: number) => Math.round(x * 1000) / 1000
 /** Cuts a piece of audio in two at a second of the video. */
 export const cut = (i: Item, t: number): ReadonlyArray<Step> => {
   const by = round(t - i.start); if (by < 0.02 || i.long - by < 0.02) return []; const { id: _i, fadeIn: _a, fadeInCurve: _b, levels: k, ...rest } = i.json, start = typeof i.json.start === "number" ? i.json.start : 0
-  const second = { ...rest, start: round(start + by), in: round(i.from + (i.loops ? by % i.loops : by) * i.rate), end: round(start + i.long), ...(Array.isArray(k) ? { levels: (k as Array<{ t: number }>).map((x) => ({ ...x, t: round(x.t - by) })) } : {}) }
-  return [step.set(`${i.address}.end`, round(start + by)), step.set(`${i.address}.fadeOut`, null), step.set(`${i.address}.fadeOutCurve`, null), step.add("audio", second)]
+  const second = { ...rest, track: i.track, start: round(start + by), in: round(i.from + (i.loops ? by % i.loops : by) * i.rate), end: round(start + i.long), ...(Array.isArray(k) ? { levels: (k as Array<{ t: number }>).map((x) => ({ ...x, t: round(x.t - by) })) } : {}) }
+  return [step.set(`${i.address}.track`, i.track), step.set(`${i.address}.end`, round(start + by)), step.set(`${i.address}.fadeOut`, null), step.set(`${i.address}.fadeOutCurve`, null), step.add("audio", second)]
 }
 export const keys = (d: Desk, s: State, lanes: Lanes) => {
   const sound = (f: (i: Item) => ReadonlyArray<Step> | false) => () => { const i = chosenItem(d); if (i?.kind !== "audio") return false; if (d.cutter.isLocked(i.track)) return true; const steps = f(i); if (steps === false) return false; if (steps.length) d.edit(steps); return true }

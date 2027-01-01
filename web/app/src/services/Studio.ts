@@ -9,7 +9,7 @@ import type { ExportProgress } from "../stage/protocol.ts"
 import { type Can, type Order, Export, type Ready, storeOf } from "./Export.ts"
 import { makeQueue, type Queue, type Rendering } from "./Queue.ts"
 import { type Chosen, chosenMedia, chosenName, Footage, type MediaFile, type Ref } from "./Footage.ts"
-import { type Brought, type Pool, binsOf, folder as folderIn, gathered, put as putIn, relabelled, renamed, usedIn } from "./Pool.ts"
+import { type Brought, type Pool, binsOf, folder as folderIn, gathered, put as putIn, relabelled, renamed, subOf, usedIn } from "./Pool.ts"
 import { type Problem, explain, problem, unplayable } from "./Problem.ts"
 import { type About, aboutOf, type Entry, pack, unpack } from "./Bundle.ts"
 import { type Project, Projects, type Used, type Version } from "./Projects.ts"
@@ -458,12 +458,14 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })
     const pool: Shape["pool"] = (say) => {
       const go = (e: (o: Open) => Effect.Effect<unknown, Problem>) => { const o = open; if (o) void Effect.runPromise(during(o, e(o)).pipe(Effect.catch((p) => Effect.sync(() => say(p))))) }
+      // A subclip is the file it's a part of, and only as long as that part.
+      const sub = (n: string) => open && subOf(open.desk.view.doc, n), real = (n: string) => sub(n)?.of ?? n
       return {
-        known: (n) => open?.project.files[n], state: (n) => { const o = open; return !o ? "gone" : o.gone.has(n) || !(n in o.project.files) ? o.asks.some((r) => r.sum === o.project.files[n]?.ref.sum) ? "asks" : "gone" : broken.has(n) ? "broken" : stand.has(n) && !lights.has(n) ? "making" : "here" },
-        held: (n) => { const o = open, file = here.get(n), u = o?.project.files[n]; return file && u && !broken.has(n) && !(stand.has(n) && !lights.has(n)) ? { file: stand.has(n) ? lights.get(n)! : file, copy: stand.has(n), sound: file, light: stand.has(n) ? undefined : lights.get(n), facts: u.facts } : undefined },
+        known: (n) => { const s = sub(n), u = open?.project.files[s?.of ?? n]; return s && u ? { ...u, facts: { ...u.facts, seconds: s.end - s.start, ...(u.facts.sound ? { sound: { ...u.facts.sound, seconds: s.end - s.start } } : {}) } } : u }, state: (name) => { const o = open, n = real(name); return !o ? "gone" : o.gone.has(n) || !(n in o.project.files) ? o.asks.some((r) => r.sum === o.project.files[n]?.ref.sum) ? "asks" : "gone" : broken.has(n) ? "broken" : stand.has(n) && !lights.has(n) ? "making" : "here" },
+        held: (name) => { const o = open, s = sub(name), n = s?.of ?? name, file = here.get(n), u = o?.project.files[n]; return file && u && !broken.has(n) && !(stand.has(n) && !lights.has(n)) ? { file: stand.has(n) ? lights.get(n)! : file, copy: stand.has(n), sound: file, light: stand.has(n) ? undefined : lights.get(n), facts: u.facts, ...(s ? { part: [s.start, s.end] as const } : {}) } : undefined },
         choose: (bin, folder) => go((o) => footage.choose(folder ? "folder" : "any", true).pipe(Effect.flatMap((all) => collect(o, all.map((chosen) => ({ chosen, folders: foldersOf(chosen) })), bin)))),
         bring: (files, bin) => go((o) => collect(o, files, bin)),
-        find: (n) => go((o) => o.asks.some((r) => r.sum === o.project.files[n]?.ref.sum) ? footage.allow(o.asks).pipe(Effect.andThen(Effect.suspend(() => allowed(o)))) : footage.choose("any", false).pipe(Effect.flatMap((all) => all.length ? finding(o, all, n) : Effect.void))),
+        find: (name) => go((o, n = real(name)) => o.asks.some((r) => r.sum === o.project.files[n]?.ref.sum) ? footage.allow(o.asks).pipe(Effect.andThen(Effect.suspend(() => allowed(o)))) : footage.choose("any", false).pipe(Effect.flatMap((all) => all.length ? finding(o, all, n) : Effect.void))),
       }
     }
     const foldersOf = (c: Chosen) => "pc" in c ? [] : (c.folders ?? c.file.webkitRelativePath.split("/").slice(0, -1))

@@ -39,11 +39,28 @@ const SCHEMA: str = r##"{
       "id": {"type": "string"},
       "name": {"type": "string"},
       "in": {"type": "string", "description": "The id of the bin it lies in. master when left out."},
-      "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/pooled"}, "description": "What's in it, by the names that `src` uses."}}},
+      "files": {"type": "object", "additionalProperties": {"$ref": "#/$defs/pooled"}, "description": "What's in it, by the names that `src` uses."},
+      "subclips": {"type": "object", "additionalProperties": {"$ref": "#/$defs/subclip"}, "description": "Parts of files that lie in the pool as if they were files of their own."}}},
+    "subclip": {"type": "object", "additionalProperties": false, "required": ["of", "name", "start", "end"], "properties": {
+      "of": {"type": "string", "description": "The file, by the name that `src` uses."},
+      "name": {"type": "string"},
+      "start": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds into the file."},
+      "end": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+      "in": {"type": "number", "minimum": 0, "maximum": 86400, "description": "The marked part, in seconds from its own start."},
+      "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+      "split": {"$ref": "#/$defs/split"}}},
+    "split": {"type": "object", "additionalProperties": false, "required": ["video", "audio"], "properties": {
+      "video": {"$ref": "#/$defs/mark"},
+      "audio": {"$ref": "#/$defs/mark"}}, "description": "Picture and sound marked apart. in is then the earlier start and out the later end. One without marks is left out of the next edit."},
+    "mark": {"type": "object", "additionalProperties": false, "properties": {
+      "in": {"type": "number", "minimum": 0, "maximum": 86400},
+      "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400}}},
     "pooled": {"type": "object", "additionalProperties": false, "properties": {
       "name": {"type": "string", "description": "What the editor calls it. The file's own name when left out."},
       "in": {"type": "number", "minimum": 0, "maximum": 86400, "description": "Seconds into the file: the part that's marked for the next edit."},
-      "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400}}},
+      "out": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+      "split": {"$ref": "#/$defs/split"},
+      "flags": {"type": "array", "items": {"type": "string", "enum": ["blue", "cyan", "green", "yellow", "red", "pink", "purple", "fuchsia", "rose", "lavender", "sky", "mint", "lemon", "sand", "cocoa", "cream"]}, "maxItems": 16, "description": "Colours that mark the file wherever the editor shows it."}}},
     "length": {"anyOf": [{"type": "number", "minimum": -20000, "maximum": 20000}, {"type": "string"}], "description": "Pixels, or a part of the video such as \"50%\"."},
     "spot": {"type": "array", "items": {"$ref": "#/$defs/part"}, "minItems": 2, "maxItems": 2, "description": "A point of the picture: 0 to 1 across, 0 to 1 down."},
     "four": {"type": "array", "items": {"$ref": "#/$defs/length"}, "minItems": 4, "maxItems": 4, "description": "Left, top, width and height."},
@@ -71,7 +88,11 @@ const SCHEMA: str = r##"{
       "description": "warm-film, cold-night, bleach, faded-print, teal-and-orange, soft-pastel, hard-mono, old-sepia, golden-hour, moonlight, cross-processed, neon, or a .cube file."},
     "grade": {"type": "object", "additionalProperties": false, "properties": {
       "off": {"type": "boolean", "description": "Shows the picture as it is and keeps the nodes."},
-      "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 32, "description": "One after another: each changes what the one before made."}},
+      "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 32, "description": "One after another: each changes what the one before made."},
+      "version": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Which of `versions` the nodes above are. 1 when left out."},
+      "versions": {"type": "array", "maxItems": 100, "items": {"type": "object", "additionalProperties": false, "properties": {
+        "off": {"type": "boolean"},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}, "maxItems": 32}}}, "description": "Other grades to choose from in the editor. The one that's used is empty here, and renders don't look at the rest."}},
       "description": "Colour correction in nodes. It comes before `look`."},
     "wheel": {"type": "array", "items": {"type": "number", "minimum": -4, "maximum": 16}, "minItems": 4, "maxItems": 4},
     "bend": {"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -360, "maximum": 720}, "minItems": 2, "maxItems": 2}},

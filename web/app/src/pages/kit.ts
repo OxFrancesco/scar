@@ -49,16 +49,19 @@ export const number = (label: string, r: Range, h: Hand<number>): Control<number
   // A click on a label goes to its field, and one that ends a drag mustn't: the next key would type into it.
   box.onclick = (e) => { if (moved) { e.preventDefault(); moved = false } }
   box.ondblclick = () => { if (r.rest === undefined) return; input.blur(); put(r.rest); h.done() }
-  const typed = () => { const v = parseFloat(input.value.replace(",", ".")); if (Number.isFinite(v)) { put(v); h.done() } input.value = says(now, r) }
+  let wrote = false; input.oninput = () => { wrote = true }
+  // What stands there is rounded, so it only counts when somebody wrote it.
+  const typed = () => { if (!wrote) { input.value = says(now, r); return } wrote = false; const v = parseFloat(input.value.replace(",", ".")); if (Number.isFinite(v)) { put(v); h.done() } input.value = says(now, r) }
   input.onblur = typed
-  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") input.blur(); else if (e.key === "Escape") { input.value = says(now, r); input.blur() } else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); put(now + (e.key === "ArrowUp" ? 1 : -1) * (r.step ?? 0.01) * (e.shiftKey ? 10 : 1)); input.value = says(now, r); h.done() } }
+  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") input.blur(); else if (e.key === "Escape") { wrote = false; input.blur() } else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); put(now + (e.key === "ArrowUp" ? 1 : -1) * (r.step ?? 0.01) * (e.shiftKey ? 10 : 1)); input.value = says(now, r); wrote = false; h.done() } }
   show(now); return { el: box, set: show, off: (o) => { input.disabled = o; box.classList.toggle("off", o) } }
 }
 /** The same as a rail, for what's found by eye. With `rest` in the middle it fills from there. */
 export const slider = (label: string, r: Range, h: Hand<number>): Control<number> => {
   const input = el("input"), out = el("span", "num"), box = el("label", "slide", el("span", "", label), out, input); input.type = "range"; input.min = String(r.min); input.max = String(r.max); input.step = String(r.step ?? 0.01); input.ariaLabel = label
   const at = (v: number) => 100 * (v - r.min) / (r.max - r.min), show = (v: number) => { input.value = String(v); out.textContent = says(v, r); const a = at(r.rest ?? r.min), b = at(v); box.style.setProperty("--from", `${Math.min(a, b)}%`); box.style.setProperty("--to", `${Math.max(a, b)}%`) }
-  input.oninput = () => { const v = +input.value; show(v); h.live(v) }; input.onchange = () => h.done(); input.onkeydown = (e) => { if (e.key !== "Escape") e.stopPropagation() }
+  // The browser says nothing about a change when a value ends where it began.
+  let on = false; const end = () => { if (on) { on = false; h.done() } }; input.oninput = () => { const v = +input.value; on = true; show(v); h.live(v) }; input.onchange = input.onpointerup = input.onpointercancel = input.onblur = end; input.onkeydown = (e) => { if (e.key !== "Escape") e.stopPropagation() }
   input.ondblclick = () => { if (r.rest !== undefined) { show(r.rest); h.live(r.rest); h.done() } }
   show(r.rest ?? r.min); return { el: box, set: (v) => { if (document.activeElement !== input || +input.value !== v) show(v) }, off: (o) => { input.disabled = o; box.classList.toggle("off", o) } }
 }

@@ -6,12 +6,15 @@ import type { Cut, Edge, Side, Thing, Track } from "./cut.ts"
 import type { Desk, Sel } from "./desk.ts"
 import { clamp, loop } from "./feel.ts"
 import { crossfade, itemsOf, tableOf } from "./sounding.ts"
+import { about, binsOf } from "../services/Pool.ts"
 import type { Json, View } from "./view.ts"
 
 export type Tool = "select" | "trim" | "blade" | "range"
 /** A file on its way into the timeline. `in` and `out` are seconds of the file. Without them it's all of it, and with only an `out` it's laid down backwards from there. */
 export interface Bring {
   readonly src: string
+  /** Where picture and sound begin and end when they don't together. The edges of both are `in` and `out`, and one that's left out stays away. */
+  readonly parts?: Halves | undefined
   readonly in?: number | undefined; readonly out?: number | undefined
   /** The second that the source viewer shows, which `replace` puts under the playhead. */
   readonly at?: number | undefined
@@ -25,13 +28,21 @@ export interface Bring {
 /** The seven ways Resolve edits something into a timeline. */
 export type Way = "insert" | "overwrite" | "replace" | "top" | "ripple" | "fill" | "append"
 export interface Where { /** Seconds of the video. In, Out and the playhead decide when left out. */ readonly at?: number | undefined; /** Such as V2 and A1. The tracks that are chosen in the track heads when left out. */ readonly video?: string | undefined; readonly audio?: string | undefined; /** Steps of the same change, such as `step.footage` for a new file. */ readonly also?: ReadonlyArray<Step> | undefined; /** Chooses what came in. */ readonly pick?: boolean | undefined }
+/** Picture and sound by themselves: where each begins and ends. */
+export interface Halves { readonly video?: readonly [number, number] | undefined; readonly audio?: readonly [number, number] | undefined }
+export type Half = "video" | "audio"
+interface Marked { readonly in?: number | undefined; readonly out?: number | undefined }
+const set = (m: Marked) => m.in !== undefined || m.out !== undefined
 export interface Marker { readonly t: number; readonly duration?: number; readonly color?: string; readonly name?: string; readonly note?: string }
 /** What a small panel at the timeline asks for. */
-export type Ask = { readonly what: "speed" | "duration" | "time" | "settings" } | { readonly what: "marker"; readonly index: number }
+export type Ask = { readonly what: "speed" | "duration" | "time" | "settings" } | { readonly what: "marker"; readonly index: number } | { readonly what: "flags"; readonly srcs: ReadonlyArray<string> }
 export const COLOURS = ["blue", "cyan", "green", "yellow", "red", "pink", "purple", "fuchsia", "rose", "lavender", "sky", "mint", "lemon", "sand", "cocoa", "cream"] as const
 /** Speeds that J and L go through. */
 const SPEEDS = [1, 2, 4, 8, 16, 32]
 const ROLL = 2, none: ReadonlySet<string> = new Set()
+
+/** When the keys of some settings are, in seconds on their clock, wherever they stand in them. */
+const keysIn = (x: unknown): ReadonlyArray<number> => Array.isArray(x) ? x.every((k) => typeof (k as Json | null)?.t === "number") ? x.map((k) => (k as { t: number }).t) : x.flatMap(keysIn) : x && typeof x === "object" ? Object.values(x).flatMap(keysIn) : []
 
 export class Cutter {
   /** The timeline with tracks is on the screen. */
@@ -48,8 +59,8 @@ export class Cutter {
   gap: { readonly track: string; readonly start: number; readonly end: number } | undefined
   /** A stretch of some sound tracks, taken with the Range tool of the Sound page. */
   range: { readonly tracks: ReadonlyArray<string>; readonly a: number; readonly b: number } | undefined
-  /** Frames of the video. Out is the last one that counts. */
-  in: number | undefined; out: number | undefined
+  /** Frames of the video that are marked, for the picture and for the sound. Mostly both are the same. Out is the last one that counts. */
+  private marked: Readonly<Record<Half, Marked>> = { video: {}, audio: {} }
   /** Tracks that the keyboard and rippling leave alone. */
   readonly rests = new Set<string>()
   /** Where files go that are brought in. */
@@ -66,7 +77,7 @@ export class Cutter {
   private mine: Sel = null; private files = 0; private readonly offs: Array<() => void> = []
 
   constructor(private readonly d: Desk) {
-    this.offs.push(d.on((k) => {
+    d.backs.add(this.back); this.offs.push(() => void d.backs.delete(this.back)); this.offs.push(d.on((k) => {
       if (k === "files" || k === "open") this.files++
       if (k === "open") { this.held = undefined; this.base = undefined }
       // Something else on the page chose a clip or a layer.
@@ -76,7 +87,26 @@ export class Cutter {
       if (k === "edit" && !this.base) this.check()
     }))
   }
-  close() { for (const f of this.offs) f(); clearTimeout(this.timer) }
+  close() { this.trimming?.off(); for (const f of this.offs) f(); clearTimeout(this.timer) }
+  /** Puts back what's held here, also a trim that goes on by itself. */
+  private readonly back = () => { const t = this.trimming, any = !!t || !!this.base; this.trimming = undefined; t?.off(); clearTimeout(this.timer); this.base = undefined; this.held = undefined; this.wanted = undefined; return any }
+  /** Why steps can't be made that name something on a locked track. Grades can: those belong to the Colour page. Whole lists come from here, and are looked at before. */
+  barred(steps: ReadonlyArray<Step>): string | undefined {
+    if (!this.tracks.some((t) => t.lock)) return undefined; const v = this.d.view, table = tableOf(this.d), on = (list: string, i: number) => list === "clips" ? "V1" : list === "layers" ? table.layers[i] : table.audio[i]?.on
+    const where = (a: string): string | undefined => {
+      const m = /^(clips|layers|audio)(?:\[(\d+)\])?(.*)$/.exec(a); if (m) return m[2] === undefined || m[3]!.startsWith(".grade") ? undefined : on(m[1]!, +m[2])
+      const id = /^[^.[]+/.exec(a)?.[0] ?? "", rest = a.slice(id.length); if (rest.startsWith(".grade")) return undefined
+      for (const [list, all] of [["clips", v.clips], ["layers", v.layers], ["audio", v.sounds]] as const) { const i = all.findIndex((x) => x.json.id === id); if (i >= 0) return on(list, i) } return undefined
+    }
+    for (const s of steps) {
+      const names = s[0] === "set" ? [s[1]!] : s[0] === "rm" ? s.slice(1) : [], t = s[0] === "add" ? (s[1] === "clips" ? "V1" : (JSON.parse(s[2]!) as Json).track as string | undefined) : ["split", "strike", "restore", "move", "trim", "drop", "carry"].includes(s[0]!) ? "V1" : names.map(where).find((t) => t && this.isLocked(t))
+      if (t && this.isLocked(t)) return this.shutSays(t)
+    } return undefined
+  }
+  private shutSays(track: string) { return `${track === "clips" ? "V1" : track} is locked` }
+  /** Whether what lies there is on a locked track. */
+  isShut(list: "clips" | "layers" | "audio", i: number) { const table = tableOf(this.d), t = list === "clips" ? "V1" : list === "layers" ? table.layers[i] : table.audio[i]?.on; return !!t && this.isLocked(t) }
+  private refuses(things: ReadonlyArray<Thing>) { const t = this.tracks.some((x) => x.lock) ? C.onLocked(this.cut, things, this.isLocked) : undefined; if (!t) return false; this.d.refused = this.shutSays(t); this.changed(); return true }
 
   // ---- what there is
   get cut(): Cut { return this.now().cut }
@@ -123,7 +153,7 @@ export class Cutter {
     return [...o.values()]
   }
   pickGap(gap: Cutter["gap"]) { this.gap = gap; this.edges = []; this.picked = none; this.mine = null; this.d.select(null) }
-  clear() { this.edges = []; this.gap = undefined; this.range = undefined; this.set(none) }
+  clear() { if (this.trimming) this.d.putBack(); this.edges = []; this.gap = undefined; this.range = undefined; this.set(none) }
   private check() { const has = new Set(this.cut.things.map((t) => t.key)); if ([...this.picked].some((k) => !has.has(k))) this.picked = new Set([...this.picked].filter((k) => has.has(k))); this.edges = this.edges.filter((e) => has.has(e.key)); const g = this.gap; if (g && this.cut.things.some((t) => t.track === g.track && t.start < g.end && C.end(t) > g.start)) this.gap = undefined }
   private changed() { this.d.tell("sel") }
   use(tool: Tool) { this.tool = tool; if (tool !== "range") this.range = undefined; this.changed() }
@@ -141,8 +171,8 @@ export class Cutter {
   /** Names of things change when the timeline does. This finds the ones an edit speaks of again. */
   private again(things: ReadonlyArray<Thing>) { const name = (t: Thing) => `${C.heard(t)} ${t.start} ${t.len} ${t.kind === "sound" && t.json.sound || t.src}`, now = new Map<string, Thing[]>(); for (const t of this.cut.things) { const k = name(t), l = now.get(k); if (l) l.push(t); else now.set(k, [t]) } const o = new Map<string, string>(); for (const t of things) { const l = now.get(name(t)); if (l) o.set(t.key, (l.find((x) => x.track === t.track) ?? l[0]!).key) } return o }
   /** Makes the timeline what `things` say, as one change. What was chosen stays chosen, or `picked` things are. */
-  apply(things: ReadonlyArray<Thing> | undefined, o: { readonly at?: number | undefined; readonly also?: ReadonlyArray<Step> | undefined; readonly pick?: boolean | undefined; readonly drop?: boolean | undefined } = {}): boolean {
-    if (!things) return false; const all = [...(o.also ?? []), ...C.steps(this.cut, things)], was = this.picked, edges = this.edges; if (!all.length) return true
+  apply(things: ReadonlyArray<Thing> | undefined, o: { readonly at?: number | undefined; readonly also?: ReadonlyArray<Step> | undefined; readonly pick?: boolean | undefined; readonly drop?: boolean | undefined; /** Also what's locked, for a track that goes elsewhere as a whole. */ readonly all?: boolean | undefined } = {}): boolean {
+    if (!things || !o.all && this.refuses(things)) return false; const all = [...(o.also ?? []), ...C.steps(this.cut, things)], was = this.picked, edges = this.edges; if (!all.length) return true
     if (!this.d.edit(all, { at: o.at !== undefined ? o.at / this.fps : this.d.time })) return false
     this.after(things, o.pick ? new Set(things.filter((t) => t.picked).map((t) => t.key)) : o.drop ? none : was, o.pick || o.drop ? [] : edges); return true
   }
@@ -153,7 +183,7 @@ export class Cutter {
   /** Something is held from here on. `show` says how it looks now, as often as the hand moves, and `drop` lets go. All of it is one change. */
   hold() { this.base = this.cut; this.touched.clear(); this.d.begin(); return this.base }
   show(things: ReadonlyArray<Thing>) {
-    if (!this.base) return; this.held = things; this.wanted = { things }
+    if (!this.base || this.tracks.some((t) => t.lock) && C.onLocked(this.base, things, this.isLocked)) return; this.held = things; this.wanted = { things }
     // The film follows with every movement while that's quick. In a long one it waits until the hand rests, because what's drawn here doesn't need it.
     clearTimeout(this.timer); if (this.took < 4 && this.cut.things.length < 400) this.live(); else this.timer = window.setTimeout(() => this.live(), 140)
     this.changed()
@@ -173,8 +203,10 @@ export class Cutter {
   // ---- bringing files in
   /** Puts files into the timeline, one after the other, the way Resolve does with these seven edits. False when it can't, and `desk.refused` says why. */
   place(files: Bring | ReadonlyArray<Bring>, way: Way = "insert", w: Where = {}): boolean {
-    const all = Array.isArray(files) ? files as ReadonlyArray<Bring> : [files as Bring], fps = this.fps, c = this.cut, refuse = (why: string) => { this.d.refused = why; this.d.tell("sel"); return false }; if (!all.length) return false
-    const head = w.at !== undefined ? Math.max(0, Math.round(w.at * fps)) : this.frame, marked = w.at === undefined, [i, o] = marked ? [this.in, this.out] : [undefined, undefined]
+    // Picture or sound alone comes in when only one of them is marked, in the file or in the video.
+    const one = (b: Bring): Bring => { const only = b.only ?? (b.parts && !b.parts.video || marked_ && !this.stretch("video") ? "audio" : b.parts && !b.parts.audio || marked_ && !this.stretch("audio") ? "video" : undefined); return only === b.only ? b : { ...b, only } }, marked_ = w.at === undefined && way !== "append"
+    const all = (Array.isArray(files) ? files as ReadonlyArray<Bring> : [files as Bring]).map(one), fps = this.fps, c = this.cut, refuse = (why: string) => { this.d.refused = why; this.d.tell("sel"); return false }; if (!all.length) return false
+    const head = w.at !== undefined ? Math.max(0, Math.round(w.at * fps)) : this.frame, marked = w.at === undefined, [i, o] = marked ? [this.in, this.out] : [undefined, undefined], split = marked && this.parted && way !== "append"
     let video = w.video ?? this.dest.video, audio = w.audio ?? this.dest.audio; const under = (track: string) => c.things.find((t) => t.track === track && head >= t.start && head < C.end(t))
     const known = all.map((b) => ({ b, f: this.d.facts.get(b.src) })), lost = known.find((x) => !x.f); if (lost) return refuse(`${lost.b.src} isn't open yet`)
     const pictures = known.some(({ b, f }) => f!.kind !== "sound" && b.only !== "audio"), sounds = known.some(({ b, f }) => (f!.kind === "sound" || !!f!.sound) && b.only !== "video")
@@ -194,9 +226,12 @@ export class Cutter {
       } else if ((way === "insert" || way === "overwrite" || way === "top") && !n && all.length === 1) {
         if (whole) { const most = b! - a; if (x.in === undefined && x.out !== undefined && !still) from = Math.max(0, to0 - most / fps); len = still ? most : Math.min(most, Math.floor((Math.max(to0, x.out === undefined ? long : to0) - from) * fps + 0.5)) } else if (b !== undefined && i === undefined) { t = Math.max(0, b - len); a = t }
       }
-      if (len < 1) return; const own = C.another(), shows = f!.kind !== "sound" && x.only !== "audio", rings = !still && (f!.kind === "sound" || !!f!.sound) && x.only !== "video"
+      // What's split doesn't begin or end on the same frame for picture and sound, and stays as far apart as it was.
+      const near = (h: Half): readonly [number, number] => { const p = still ? undefined : x.parts?.[h], m = split ? this.marked[h] : {}, at = (s: number) => t + Math.round((s - from) / rate * fps); return [Math.max(t, p ? at(p[0]) : t, m.in ?? 0), Math.min(t + len, p ? at(p[1]) : Infinity, m.out !== undefined ? m.out + 1 : Infinity)] }
+      if (len < 1) return; const own = C.another(), here = news.length, apart = !x.only && near("video").join() !== near("audio").join(), shows = f!.kind !== "sound" && x.only !== "audio", rings = !still && (f!.kind === "sound" || !!f!.sound) && x.only !== "video"
       if (shows) news.push(C.made({ src: x.src, track: video, start: t, len, from, rate, long, own, json: { ...x.json, ...(video === "V1" && !still && f!.sound && !rings ? { volume: 0 } : {}) } }, fps))
-      if (rings) { const track = audio === "clips" && (!shows || video !== "V1") ? "A?" : audio, link = shows && track !== "clips" ? `${x.src.replace(/^.*\//, "").replace(/\.\w+$/, "")}/${own}` : ""; news.push(C.made({ src: x.src, track, start: t, len, from, rate, long: f!.sound?.seconds ?? long, own, link, json: track === "clips" ? {} : shows ? { voice: true } : { ...x.json } }, fps)); if (link) { const p = news.findIndex((k) => k.own === own && !C.heard(k)); if (p >= 0) news[p] = { ...news[p]!, link, json: video === "V1" ? { ...news[p]!.json, volume: 0 } : news[p]!.json } } }
+      if (rings) { const track = audio === "clips" && (!shows || video !== "V1" || apart) ? "A?" : audio, link = shows && track !== "clips" ? `${x.src.replace(/^.*\//, "").replace(/\.\w+$/, "")}/${own}` : ""; news.push(C.made({ src: x.src, track, start: t, len, from, rate, long: f!.sound?.seconds ?? long, own, link, json: track === "clips" ? {} : shows ? { voice: true } : { ...x.json } }, fps)); if (link) { const p = news.findIndex((k) => k.own === own && !C.heard(k)); if (p >= 0) news[p] = { ...news[p]!, link, json: video === "V1" ? { ...news[p]!.json, volume: 0 } : news[p]!.json } } }
+      for (const n of news.splice(here)) { const [a, b] = near(C.heard(n) ? "audio" : "video"); if (b > a) news.push(C.between(n, a, b, fps)) }
       t += len
     })
     if (cant) return refuse(cant); if (!news.length) return refuse("There's nothing in it to bring in"); const start = Math.min(...news.map((n) => n.start)), stop = Math.max(...news.map(C.end))
@@ -219,15 +254,30 @@ export class Cutter {
     // A gap can only go by closing it.
     if (g) return this.apply(C.extract(this.cut, g.start, g.end, (t) => t === g.track || g.track === "V1" && t === "clips", true).length ? this.closeGap(g) : undefined, { drop: true })
     if (this.edges.length) return this.join()
-    if (this.in !== undefined || this.out !== undefined) return this.apply(C.extract(this.cut, ...this.span(), on, ripple), { at: ripple ? this.span()[0] : undefined })
-    return false
+    if (!this.marks) return false; if (!this.parted) return this.apply(C.extract(this.cut, ...this.span(), on, ripple), { at: ripple ? this.span()[0] : undefined })
+    // Picture and sound each lose their own stretch. What both lose closes, so that they stay together.
+    const own = (["video", "audio"] as const).flatMap((h) => { const r = this.stretch(h); return r ? [{ r, on: (t: string) => on(t) && (t[0] === "V") === (h === "video") }] : [] }); let c = this.cut; for (const { r, on } of own) c = { ...c, things: C.extract(c, ...r, on, ripple && own.length === 1) }
+    const a = Math.max(...own.map((x) => x.r[0])), b = Math.min(...own.map((x) => x.r[1])); if (ripple && own.length > 1 && b > a) c = { ...c, things: C.extract(c, a, b, on, true) }
+    return this.apply(c.things, { at: ripple ? a : undefined })
   }
   private closeGap(g: NonNullable<Cutter["gap"]>) { const c = this.cut, ghost = C.made({ src: "", track: g.track, start: g.start, len: g.end - g.start, from: 0, rate: 0, long: Infinity, own: C.another() }, c.fps); return C.remove({ ...c, things: [...c.things, ghost] }, new Set([ghost.key]), this.follows) }
-  /** From In to Out in frames, or to an end of the video where one is missing. */
+  /** From In to Out in frames, or to an end of the video where one is missing. When picture and sound are marked apart, it's from the first to the last of them. */
   span(): [number, number] { return [this.in ?? 0, this.out !== undefined ? this.out + 1 : this.total] }
+  /** The marked frames of the picture or of the sound. All of it without marks, and nothing when only the other one is marked. */
+  stretch(h: Half): readonly [number, number] | undefined { const m = this.marked[h]; return set(m) || !this.marks ? [m.in ?? 0, m.out !== undefined ? m.out + 1 : this.total] : undefined }
+  markOf(h: Half) { return this.marked[h] }
+  get marks() { return set(this.marked.video) || set(this.marked.audio) }
+  /** Picture and sound are marked apart. */
+  get parted() { const { video: v, audio: a } = this.marked; return v.in !== a.in || v.out !== a.out }
+  /** The first In and the last Out. One that's missing where something is marked reaches to the end. */
+  get in() { const all = [this.marked.video, this.marked.audio].filter(set); return all.length && all.every((m) => m.in !== undefined) ? Math.min(...all.map((m) => m.in!)) : undefined }
+  get out() { const all = [this.marked.video, this.marked.audio].filter(set); return all.length && all.every((m) => m.out !== undefined) ? Math.max(...all.map((m) => m.out!)) : undefined }
   copy(cut?: "gap" | "ripple"): boolean {
     let mine: ReadonlyArray<Thing> = this.cut.things.filter((t) => this.picked.has(t.key))
-    if (!mine.length && (this.range || this.in !== undefined || this.out !== undefined)) { const r = this.range, [a, b] = r ? [r.a, r.b] : this.span(), on = (t: Thing) => r ? this.ranged(t.track) : this.follows(t.track); mine = C.blade({ ...this.cut, things: C.blade(this.cut, a, on) }, b, on).filter((t) => on(t) && t.start >= a && C.end(t) <= b) }
+    if (!mine.length && (this.range || this.marks)) {
+      const r = this.range, take = ([a, b]: readonly [number, number], on: (t: Thing) => boolean) => C.blade({ ...this.cut, things: C.blade(this.cut, a, on) }, b, on).filter((t) => on(t) && t.start >= a && C.end(t) <= b)
+      mine = r ? take([r.a, r.b], (t) => this.ranged(t.track)) : !this.parted ? take(this.span(), (t) => this.follows(t.track)) : (["video", "audio"] as const).flatMap((h) => { const s = this.stretch(h); return s ? take(s, (t) => this.follows(t.track) && C.heard(t) === (h === "audio")) : [] })
+    }
     if (!mine.length) return false; const a = Math.min(...mine.map((t) => t.start)); this.board = { things: mine.map((t) => ({ ...t, start: t.start - a })), long: Math.max(...mine.map(C.end)) - a }
     return cut ? this.remove(cut === "ripple") : true
   }
@@ -328,7 +378,7 @@ export class Cutter {
   /** Moves chosen ends to the playhead. A chosen clip shows the frame under the playhead first. */
   extend(): boolean {
     const at = this.frame, c = this.cut
-    if (this.edges.length) { let things: ReadonlyArray<Thing> = c.things; const by = new Map<number, Edge[]>(); for (const e of this.edges) { const t = this.thing(e.key)!, f = e.side === "in" ? t.start : C.end(t), l = by.get(f); if (l) l.push(e); else by.set(f, [e]) } for (const [f, l] of by) things = C.trim({ ...c, things }, l, at - f, this.tool === "trim" ? "ripple" : "resize", this.follows).things; return this.apply(things) }
+    if (this.edges.length) { let things: ReadonlyArray<Thing> = c.things; const by = new Map<number, Edge[]>(); for (const e of this.edges) { const t = this.thing(e.key)!; if (this.isLocked(t.track)) continue; const f = e.side === "in" ? t.start : C.end(t), l = by.get(f); if (l) l.push(e); else by.set(f, [e]) } for (const [f, l] of by) things = C.trim({ ...c, things }, l, at - f, this.tool === "trim" ? "ripple" : "resize", this.follows).things; return this.apply(things) }
     const t = this.chosen.find((t) => at >= t.start && at < C.end(t)); return !!t && this.apply(C.slip(c, this.keys(), at - t.start).things)
   }
   /** Trims everything under the playhead up to it. */
@@ -391,13 +441,34 @@ export class Cutter {
     const f = to < 0 ? Math.max(...gaps.filter((x) => x < at)) : Math.min(...gaps.filter((x) => x > at)); if (Number.isFinite(f)) this.go(f); return true
   }
 
+  /** To the next key of what's chosen, or of everything on the tracks that take part, whatever it's for: volume, place, zoom, an effect. */
+  goKey(to: -1 | 1) {
+    const at = this.frame, mine = this.chosen, all = new Set<number>()
+    for (const t of mine.length ? mine : this.cut.things.filter((t) => this.follows(t.track))) for (const s of keysIn(t.json)) { const f = Math.round(t.start + (s - t.zero) * this.fps); if (f >= t.start && f <= C.end(t)) all.add(Math.min(f, Math.max(0, this.total - 1))) }
+    const f = to < 0 ? Math.max(...[...all].filter((x) => x < at)) : Math.min(...[...all].filter((x) => x > at)); if (Number.isFinite(f)) this.go(f); return true
+  }
+
   // ---- In, Out and markers
-  /** Sets In or Out, or takes them away. */
-  unmark(side: Side | "both") { return this.set2(side, undefined) }
+  /** Takes In or Out away, or both, for the picture and the sound or for one of them. */
+  unmark(side: Side | "both", only?: Half) { return this.set2(side, undefined, only) }
   /** At the playhead, at another frame, or nowhere with null. */
-  mark(side: Side, f: number | null = this.frame) { return this.set2(side, f ?? undefined) }
-  private set2(side: Side | "both", f: number | undefined) { const last = Math.max(0, this.total - 1); if (side !== "out") { this.in = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.out < this.in) this.out = undefined } if (side !== "in") { this.out = f === undefined ? undefined : Math.min(f, last); if (this.in !== undefined && this.out !== undefined && this.in > this.out) this.in = undefined } this.changed(); return true }
-  markAround(all: ReadonlyArray<Thing>) { if (!all.length) return false; this.in = Math.min(...all.map((t) => t.start)); this.out = Math.max(...all.map(C.end)) - 1; this.changed(); return true }
+  mark(side: Side, f: number | null = this.frame, only?: Half) { return this.set2(side, f ?? undefined, only) }
+  private set2(side: Side | "both", f: number | undefined, only?: Half) {
+    const to = f === undefined ? undefined : Math.min(f, Math.max(0, this.total - 1)), next = (m: Marked): Marked => { const o = { in: side === "out" ? m.in : to, out: side === "in" ? m.out : to }; return to === undefined || o.in === undefined || o.out === undefined || o.in <= o.out ? o : side === "in" ? { in: to } : { out: to } }
+    this.marked = { video: only === "audio" ? this.marked.video : next(this.marked.video), audio: only === "video" ? this.marked.audio : next(this.marked.audio) }; this.changed(); return true
+  }
+  markAround(all: ReadonlyArray<Thing>) { if (!all.length) return false; const m = { in: Math.min(...all.map((t) => t.start)), out: Math.max(...all.map(C.end)) - 1 }; this.marked = { video: m, audio: m }; this.changed(); return true }
+  /** The colour that G flags with. It's the one that was used last. */
+  private colour = "blue"; private flagged: { readonly view: View; readonly all: ReadonlyMap<string, ReadonlyArray<string>> } | undefined
+  /** Colours of the flags that a file has. Everything that shows it has the same. */
+  flagsOf(src: string): ReadonlyArray<string> { const v = this.d.view; if (this.flagged?.view !== v) this.flagged = { view: v, all: new Map(binsOf(v.doc).flatMap((b) => Object.entries(b.files ?? {}).flatMap(([n, f]) => f.flags?.length ? [[n, f.flags] as const] : []))) }; return this.flagged.all.get(src) ?? [] }
+  setFlags(srcs: ReadonlyArray<string>, next: (was: ReadonlyArray<string>) => ReadonlyArray<string>, together?: string) { let bins = binsOf(this.d.view.doc); for (const s of srcs) { const f = next(this.flagsOf(s)); bins = about(bins, s, { flags: f.length ? f : undefined }) } return this.d.edit([step.set("bins", bins)], { at: this.d.time, ...(together ? { together } : {}) }) }
+  /** Flags the files of what's chosen, or of what the playhead is on. Once they have it, other colours can be chosen, and it can be taken away. */
+  flag(srcs = [...new Set((this.picked.size ? this.cut.things.filter((t) => this.picked.has(t.key)) : this.at().filter((t) => !C.heard(t)).slice(0, 1)).map((t) => t.src).filter(Boolean))]): boolean {
+    if (!srcs.length) return false; if (srcs.every((s) => this.flagsOf(s).includes(this.colour))) { this.set_({ ask: { what: "flags", srcs } }); return true }
+    return this.setFlags(srcs, (was) => was.includes(this.colour) ? was : [...was, this.colour])
+  }
+  flip(srcs: ReadonlyArray<string>, colour: string, together?: string) { const off = srcs.every((s) => this.flagsOf(s).includes(colour)); if (!off) this.colour = colour; return this.setFlags(srcs, (was) => off ? was.filter((c) => c !== colour) : was.includes(colour) ? was : [...was, colour], together) }
   get markers(): ReadonlyArray<Marker> { return (this.d.view.doc.markers ?? []) as unknown as ReadonlyArray<Marker> }
   private markerAt(f = this.frame) { return this.markers.findIndex((m) => { const a = Math.round(m.t * this.fps); return f >= a && f <= a + Math.max(0, Math.round((m.duration ?? 0) * this.fps) - 1) }) }
   private setMarkers(all: ReadonlyArray<Marker>, together?: string) { return this.d.edit([step.set("markers", all.length ? all : null)], { at: this.d.time, ...(together ? { together } : {}) }) }
@@ -410,6 +481,8 @@ export class Cutter {
   }
   editMarker(i = this.markerAt()) { if (i < 0) return false; this.d.halt(); this.set_({ ask: { what: "marker", index: i } }); return true }
   changeMarker(i: number, m: { readonly [K in keyof Marker]?: Marker[K] | undefined }, together?: string) { return this.setMarkers(this.markers.map((x, k) => k === i ? Object.fromEntries(Object.entries({ ...x, ...m }).filter(([, v]) => v !== undefined && v !== "")) as unknown as Marker : x), together) }
+  /** Carries a marker along with a hand, which holds the change. */
+  carryMarker(i: number, t: number) { if (!this.d.busy) this.d.begin(); this.d.live([step.set("markers", this.markers.map((x, k) => k === i ? { ...x, t } : x))]) }
   removeMarker(i = this.markerAt()) { if (i < 0) return false; this.ask = undefined; return this.setMarkers(this.markers.filter((_, k) => k !== i)) }
   goMarker(to: -1 | 1) { const at = this.frame, all = this.markers.map((m) => Math.round(m.t * this.fps)).sort((a, b) => a - b), f = to < 0 ? all.filter((x) => x < at).pop() : all.find((x) => x > at); if (f !== undefined) this.go(f); return true }
 
@@ -463,7 +536,7 @@ export class Cutter {
     const things = this.cut.things.filter((t) => !mine(t.track) || now.has(t.track)).map((t) => mine(t.track) ? { ...t, track: now.get(t.track)! } : t), list = (this.d.view.doc.tracks ?? []).filter((t) => !mine(String(t.id)) || now.has(String(t.id))).map((t) => ({ ...t, id: now.get(String(t.id)) ?? t.id }))
     // The highest one keeps its place even when nothing lies on it.
     const top = `${letter}${order.length + first - 1}`; if (order.length && !things.some((t) => t.track === top) && !list.some((t) => t.id === top) && C.place(top) > 1) list.push({ id: top })
-    return this.apply(things, { also: [step.set("tracks", list.length ? list : null)] })
+    return this.apply(things, { also: [step.set("tracks", list.length ? list : null)], all: true })
   }
   private numbers(letter: "V" | "A") { return this.tracks.filter((t) => t.id !== "clips" && t.id !== "V1" && t.id[0] === letter).map((t) => C.place(t.id)).sort((a, b) => a - b) }
   removeTrack(id: string) { if (id === "V1" || id === "clips") return false; const l = id[0] as "V" | "A"; return this.reorder(l, this.numbers(l).filter((n) => n !== C.place(id))) }

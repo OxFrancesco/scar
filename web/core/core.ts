@@ -20,6 +20,7 @@ interface Exports {
   readonly core_change: (h: bigint, steps: number, n: number, by: number, bn: number) => number
   readonly core_boxes: (h: bigint, n: number) => number
   readonly core_pose: (h: bigint, clip: number, item: number, n: number) => number
+  readonly core_let_go: (h: bigint, who: number, n: number, together: number, m: number) => number
   readonly core_step: (h: bigint, who: number, n: number, redo: number) => number
   readonly core_past: (h: bigint) => number
   readonly core_words: (h: bigint) => number
@@ -166,6 +167,8 @@ export type Happened =
   | { readonly n: number; readonly who: string; readonly what: string; readonly hunks: ReadonlyArray<{ readonly key: string; readonly at: number; readonly left: string; readonly old: ReadonlyArray<unknown>; readonly new: ReadonlyArray<unknown> }> }
   | { readonly n: number; readonly who: string; readonly undo: number }
   | { readonly n: number; readonly who: string; readonly redo: number }
+  /** A change that was let go before it was finished. It was never made. */
+  | { readonly n: number; readonly who: string; readonly gone: number }
 
 /** A word where it stands in the text of the video. */
 export interface Word {
@@ -328,6 +331,8 @@ export class Core {
   /** Takes back the last change of one person. When somebody else has changed the same setting since, the answer says so and nothing changes. */
   undo(who = "me") { return this.back(who, false) }
   redo(who = "me") { return this.back(who, true) }
+  /** Lets go of the change that's still being made under the name `together`. It was never made then: it can't be made again, and what was undone before it still can. */
+  letGo(together: string, who = "me"): Answer { const a = encoder.encode(who), b = encoder.encode(together), [p, q] = this.put(a, b); return this.answered(this.run(() => this.wasm.core_let_go(this.h, p!, a.length, q!, b.length))) }
   /** What happened since number `from`, that one included. Keep it next to the timeline, and give it to `load`. An `n` that came before replaces that one, as
    * while something is dragged. */
   log(from = 0) { return JSON.parse(this.reply(this.wasm.core_log(this.h, from))) as ReadonlyArray<Happened> }

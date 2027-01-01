@@ -100,6 +100,8 @@ export const tracksOf = (c: Cut): ReadonlyArray<Track> => {
 /** The same thing with its start moved by `d` frames, showing more or less of its file. */
 const head = (t: Thing, d: number, fps: number): Thing => ({ ...t, start: t.start + d, len: t.len - d, from: t.rate ? t.from + d / fps * t.rate : t.from, zero: t.zero + d / fps })
 const tail = (t: Thing, d: number, fps: number): Thing => ({ ...t, len: t.len + d, to: t.rate ? t.to + d / fps * t.rate : t.to, open: t.open && !d })
+/** Only what lies of it between two frames. */
+export const between = (t: Thing, a: number, b: number, fps: number): Thing => { const x = a > t.start ? head(t, a - t.start, fps) : t; return b < end(x) ? tail(x, b - end(x), fps) : x }
 /** How far an edge can go, back and on: to what the file has, and a frame has to stay. */
 export const room = (t: Thing, side: Side, fps: number): readonly [number, number] => {
   if (side === "in") return [t.rate ? -floor((t.from - t.lead / fps * t.rate) / t.rate * fps + 1e-3) : -Infinity, t.len - 1]
@@ -334,6 +336,11 @@ export const linked = (c: Cut, keys: Iterable<string>): Set<string> => {
 
 // ---- writing it back
 
+/** The locked track that something would change on, if there is one. */
+export const onLocked = (c: Cut, now: ReadonlyArray<Thing>, locked: (track: string) => boolean): string | undefined => {
+  const by = new Map(now.map((t) => [t.key, t])), was = new Map(c.things.map((t) => [t.key, t])); for (const t of c.things) if (locked(t.track) && !same(t, by.get(t.key))) return t.track
+  return now.find((t) => locked(t.track) && was.get(t.key)?.track !== t.track)?.track
+}
 /** Changes the times of all keys in some settings, wherever they are. */
 export const keyed = (j: Json, f: (t: number) => number): Json => {
   const go = (x: unknown): unknown => Array.isArray(x) ? x.length && x.every((k) => typeof k === "object" && k !== null && typeof (k as Json).t === "number") ? x.map((k) => ({ ...(k as Json), t: f((k as Json).t as number) })) : x : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, go(y)])) : x

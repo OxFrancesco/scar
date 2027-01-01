@@ -43,7 +43,7 @@ export class Tracks {
     this.mouse(); this.offs.push(loop(() => { this.draw(); return false })); this.drawHeads(); this.panel()
   }
   private ctrl = false
-  close() { this.menu?.(); this.askOff?.(); for (const f of this.offs) f(); this.k.on = false; this.node.remove(); if (seen.tracks === this) delete seen.tracks }
+  close() { this.d.putBack(); this.dragging = false; this.menu?.(); this.askOff?.(); for (const f of this.offs) f(); this.k.on = false; this.node.remove(); if (seen.tracks === this) delete seen.tracks }
 
   // ---- where things are
   get fps() { return this.d.view.fps }
@@ -131,7 +131,7 @@ export class Tracks {
   private snap(points: ReadonlyArray<number>, not: ReadonlySet<string>, head = true): { by: number; at: number } | undefined {
     if (!this.k.snap) return undefined; const reach = 8 / this.pps * this.fps; let best: { by: number; at: number } | undefined, off = reach; const lo = this.left * this.fps - reach, hi = (this.left + this.W / this.pps) * this.fps + reach
     const to = (at: number) => { if (at < lo || at > hi) return; for (const p of points) { const o = Math.abs(at - p); if (o < off) { off = o; best = { by: at - p, at } } } }
-    to(0); if (head) to(this.k.frame); if (this.k.in !== undefined) to(this.k.in); if (this.k.out !== undefined) to(this.k.out + 1); for (const m of this.k.markers) to(Math.round(m.t * this.fps))
+    to(0); if (head) to(this.k.frame); if (this.k.marks) for (const h of ["video", "audio"] as const) for (const f of this.k.stretch(h) ?? []) to(f); for (const m of this.k.markers) to(Math.round(m.t * this.fps))
     for (const t of this.k.cut.things) if (!not.has(t.key)) { to(t.start); to(C.end(t)) } return best
   }
   private mouse() {
@@ -149,7 +149,7 @@ export class Tracks {
         if (k.tool === "trim") { const e = mine.flatMap((t): Edge[] => [...(t.start >= a && t.start <= b ? [{ key: t.key, side: "in" as const }] : []), ...(C.end(t) >= a && C.end(t) <= b ? [{ key: t.key, side: "out" as const }] : [])]); k.pickEdges(e) } else k.pick([...(more(e) ? picked : []), ...mine.filter((t) => t.start < b && C.end(t) > a).map((t) => t.key)], { alone: !k.linking })
         this.dirty = true; return wake()
       }
-      if (mode === "marker" && hit.k === "marker") { const m = k.markers[hit.i]!, to = clamp(Math.round(m.t * this.fps) + Math.round((p.x - sx) / this.pps * this.fps), 0, k.total - 1), s = this.snap([to], new Set()); this.line = s?.at; const t = Math.round((to + (s?.by ?? 0)) / this.fps * 1e4) / 1e4; if (t !== m.t) { k.changeMarker(hit.i, { t }, `marker ${f0}`); sx = p.x } return }
+      if (mode === "marker" && hit.k === "marker") { const m = k.markers[hit.i]!, to = clamp(Math.round(m.t * this.fps) + Math.round((p.x - sx) / this.pps * this.fps), 0, k.total - 1), s = this.snap([to], new Set()); this.line = s?.at; const t = Math.round((to + (s?.by ?? 0)) / this.fps * 1e4) / 1e4; if (t !== m.t) { k.carryMarker(hit.i, t); sx = p.x } return }
       if (mode === "line" && hit.k === "line") { const r = this.row(hit.t.track); if (r) say(p.x, p.y, this.bend(hit, p.x - sx, dy, r.h - NAME, e.shiftKey, this.frameAt(sx) / this.fps)); this.dirty = true; return wake() }
       if (!base) return; const mine = base.things.filter((t) => k.picked.has(t.key) && !k.isLocked(t.track)), keys = new Set(mine.map((t) => t.key))
       if (mode === "trim" && hit.k === "edge") {
@@ -194,14 +194,14 @@ export class Tracks {
     })
     const up = (e: PointerEvent) => {
       if (!mode) return; clearTimeout(timer); const m = mode, p = at(e); mode = ""; this.dragging = false; this.line = undefined; this.rubber = undefined; say(0, 0, ""); this.dirty = true; e0 = undefined
-      if (m === "seek") { d.let(0); return } if (m === "line") { if (d.busy) { if (e.type === "pointercancel") d.cancel(); else d.commit() } return wake() } if (m === "pan" || m === "box" || m === "marker") return wake()
+      if (m === "seek") { d.let(0); return } if (m === "line") { if (d.busy) { if (e.type === "pointercancel") d.cancel(); else d.commit() } return wake() } if (m === "marker" && d.busy) d.commit(); if (m === "pan" || m === "box" || m === "marker") return wake()
       if (m === "wait") { if (later) later(); else if (hit.k === "gap") { const { track, start, end } = hit; if (k.gap?.track === track && k.gap.start === start) k.clear(); else k.pickGap({ track, start, end }) } else if (hit.k === "none") k.clear(); else if (hit.k === "marker") k.go(Math.round(k.markers[hit.i]!.t * this.fps)); return wake() }
       if (e.type === "pointercancel") k.cancel(); else { k.drop({ pick: m === "move" }); if (m !== "slip") buzz(6) } base = undefined; void p; wake()
     }
-    v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up); v.addEventListener("pointerleave", () => { this.at = { x: -1, y: -1 }; this.aim = undefined; wake() })
+    this.offs.push(() => clearTimeout(timer)); v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up); v.addEventListener("pointerleave", () => { this.at = { x: -1, y: -1 }; this.aim = undefined; wake() })
     const escape = (e: KeyboardEvent) => { if (e.key === "Escape" && mode === "line") { e.preventDefault(); e.stopImmediatePropagation(); clearTimeout(timer); mode = ""; this.dragging = false; say(0, 0, ""); if (d.busy) d.cancel(); this.dirty = true; return wake() } if (e.key === "Escape" && (mode === "move" || mode === "trim" || mode === "slip" || mode === "slide")) { e.preventDefault(); e.stopImmediatePropagation(); clearTimeout(timer); mode = ""; this.dragging = false; this.line = undefined; say(0, 0, ""); k.cancel(); base = undefined; this.dirty = true; wake() } else if (mode && (e.key === "Shift" || e.key === "Alt") && e0 && e.type === "keydown") wake() }; addEventListener("keydown", escape, true); this.offs.push(() => removeEventListener("keydown", escape, true))
     v.addEventListener("dblclick", (e) => { const p = at(e), h = this.hit(p.x, p.y); if (h.k === "marker") k.editMarker(h.i); if (h.k === "line") d.edit(this.plainly(h), { at: d.time }) })
-    v.addEventListener("contextmenu", (e) => { e.preventDefault(); const p = at(e), h = this.hit(p.x, p.y); if ((h.k === "thing" || h.k === "line") && !k.picked.has(h.t.key)) k.pick([h.t.key]); if (h.k === "edge") k.pickEdges(h.edges); if (h.k === "gap") k.pickGap(h); this.popup(e.clientX, e.clientY, h.k === "thing" || h.k === "line" ? ["cut", "copy", "paste.settings", "|", "split", "delete", "delete.ripple", "|", "enable", "link.clips", "retime", "duration", "freeze", "transition"] : h.k === "edge" ? ["transition", "join", "extend", "select.side", "select.kind"] : h.k === "marker" ? ["marker.edit", "marker.remove"] : h.k === "ruler" ? ["marker.add", "mark.in", "mark.out", "mark.clear", "view.fit"] : ["paste", "paste.insert", "delete.ripple", "|", "select.all", "view.fit", "keys"], () => { if (h.k === "marker") k.go(Math.round(k.markers[h.i]!.t * this.fps)) }, h.k === "line" ? h.n !== undefined ? [["Delete the volume key", () => void d.edit(this.plainly(h), { at: d.time })]] : [["Back to the usual volume", () => void d.edit(this.plainly(h), { at: d.time })]] : []) })
+    v.addEventListener("contextmenu", (e) => { e.preventDefault(); if (mode === "wait") { mode = ""; later = undefined } const p = at(e), h = this.hit(p.x, p.y); if ((h.k === "thing" || h.k === "line") && !k.picked.has(h.t.key)) k.pick([h.t.key]); if (h.k === "edge") k.pickEdges(h.edges); if (h.k === "gap") k.pickGap(h); this.popup(e.clientX, e.clientY, h.k === "thing" || h.k === "line" ? ["cut", "copy", "paste.settings", "flag", "|", "split", "delete", "delete.ripple", "|", "enable", "link.clips", "retime", "duration", "freeze", "transition"] : h.k === "edge" ? ["transition", "join", "extend", "select.side", "select.kind"] : h.k === "marker" ? ["marker.edit", "marker.remove"] : h.k === "ruler" ? ["marker.add", "|", "mark.in", "mark.out", "mark.clear", "|", "mark.in.video", "mark.out.video", "mark.clear.video", "|", "mark.in.audio", "mark.out.audio", "mark.clear.audio", "|", "view.fit"] : ["paste", "paste.insert", "delete.ripple", "|", "select.all", "view.fit", "keys"], () => { if (h.k === "marker") k.go(Math.round(k.markers[h.i]!.t * this.fps)) }, h.k === "line" ? h.n !== undefined ? [["Delete the volume key", () => void d.edit(this.plainly(h), { at: d.time })]] : [["Back to the usual volume", () => void d.edit(this.plainly(h), { at: d.time })]] : []) })
     v.addEventListener("wheel", (e) => {
       e.preventDefault(); const p = at(e), pinch = e.ctrlKey && !this.ctrl, y = e.deltaMode ? e.deltaY * 30 : e.deltaY, x = e.deltaMode ? e.deltaX * 30 : e.deltaX
       if (e.altKey || pinch) return void this.zoom(Math.exp(-(y || x) * (pinch ? 0.012 : 0.004)), p.x)
@@ -235,7 +235,7 @@ export class Tracks {
     document.body.append(box); box.style.left = `${Math.min(x, innerWidth - box.offsetWidth - 8)}px`; box.style.top = `${Math.min(y, innerHeight - box.offsetHeight - 8)}px`; addEventListener("pointerdown", away, true); addEventListener("keydown", key, true); this.menu = close; box.querySelector("button")?.focus({ preventScroll: true })
   }
   /** What a command asks for, in a small panel over the timeline. */
-  private panel() { const a = this.k.ask, key = a ? `${a.what} ${"index" in a ? a.index : ""}` : ""; if (key === this.asked) return; this.asked = key; this.askOff?.(); this.askOff = a ? ask(this.d, a, this.node, () => { const m = a.what === "marker" ? this.k.markers[a.index] : undefined; return HEADS + clamp(this.pos((m?.t ?? this.d.time) * this.fps), 0, this.W) }) : undefined }
+  private panel() { const a = this.k.ask, key = a ? `${a.what} ${"index" in a ? a.index : ""}` : ""; if (key === this.asked) return; this.asked = key; this.askOff?.(); this.askOff = a ? ask(this.d, a, this.node, () => { const m = a.what === "marker" ? this.k.markers[a.index] : undefined; const t = a.what === "flags" ? this.k.cut.things.find((t) => this.k.picked.has(t.key) && a.srcs.includes(t.src)) : undefined; return HEADS + clamp(this.pos(t ? t.start + t.len / 2 : (m?.t ?? this.d.time) * this.fps), 0, this.W) }) : undefined }
 
   /** The edge above the timeline, which gives it more room or less. */
   private higher() {
@@ -254,6 +254,8 @@ export class Tracks {
   private drawHeads() {
     if (this.pulling) return; const k = this.k, all = this.rows.length ? this.rows : [], strips = tableOf(this.d).strips, key = JSON.stringify([all.map((r) => [r.track, r.y, r.h, k.rests.has(r.track.id), this.rings(r.track.id)]), k.dest, strips]); if (key === this.headsKey || this.list.querySelector("input:focus, .lifted")) return; this.headsKey = key
     const small = (label: string, on: boolean, press: (e: MouseEvent) => void, inside: "lock" | "open" | "eye" | "hidden" | "auto" | string) => { const b = el("button", "flip", inside.length > 1 ? icon(inside as "lock") : inside); b.type = "button"; b.ariaLabel = label; b.title = label; b.ariaPressed = String(on); b.onclick = press; return b }
+    // Whoever works the heads with the keyboard stays on the same button.
+    const at = document.activeElement?.closest<HTMLElement>(".flip, .chip-id"), own = at && this.list.contains(at) ? [at.closest<HTMLElement>(".head")!.dataset.track, [...at.closest(".head")!.querySelectorAll(".flip, .chip-id")].indexOf(at)] as const : undefined
     this.list.replaceChildren(...all.map(({ track: t, y, h }) => {
       const id = t.id, sound = id === "clips" || id[0] === "A", fixed = id === "V1" || id === "clips", aimed = (sound ? k.dest.audio : k.dest.video) === id, chip = el("button", "chip-id num", id === "clips" ? "V1" : id); chip.type = "button"; chip.title = sound ? "Sound that's brought in goes here" : "Pictures that are brought in go here"; chip.ariaPressed = String(aimed); chip.onclick = () => void k.aim(id)
       const name = el("span", "head-name", t.name || (id === "clips" ? "Clips" : "")), rename = () => { const i = el("input", "field"); i.value = t.name; i.ariaLabel = "Name"; name.replaceWith(i); i.focus(); i.select(); let over = false; const done = (keep: boolean) => { if (over) return; over = true; this.headsKey = ""; i.remove(); if (keep && i.value.trim() !== t.name) k.setTrack(id, { name: i.value.trim() || undefined }); this.dirty = true; wake() }; i.onblur = () => done(true); i.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false) } }
@@ -269,6 +271,7 @@ export class Tracks {
       }
       return row
     }))
+    if (own) this.list.querySelectorAll<HTMLElement>(`[data-track="${own[0]}"] :is(.flip, .chip-id)`)[own[1]]?.focus({ preventScroll: true })
   }
 
   // ---- drawing
@@ -310,7 +313,9 @@ export class Tracks {
       for (let i = Math.max(0, Math.floor((a - x) / 3) - 1); i * 3 < b - x; i++) { const s = (off + i) * 3 / fz, z = Math.max(0.6, loud(l, s) * tall / 2); g.rect(x + (s - t.from) * fz, mid - z, 1.8, z * 2) } g.fill()
     }
     if (item && this.lined(h) && w > 18) drawLine(g, item, tx, y, pic, this.W, ink("foreground"), ink("background"), true)
-    if (w > 18) { const bare = !C.heard(t) && !t.src && t.kind === "layer", ty = low && !bare ? y + h - NAME / 2 + 0.5 : y + h / 2 + 0.5, tx = Math.max(x, 0) + 6; if (low && !bare) { g.fillStyle = ink(on ? "accent" : "card"); g.fillRect(a, y + pic, b - a, NAME) } g.font = `500 ${bare ? 12 : 11}px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = ink(on ? "foreground" : "secondary-text"); if (!low && C.heard(t)) { g.lineWidth = 3; g.strokeStyle = ink(on ? "accent" : "card"); g.strokeText(nameOf(t), tx, ty) } g.fillText(nameOf(t), tx, ty) }
+    if (w > 18) { const bare = !C.heard(t) && !t.src && t.kind === "layer", ty = low && !bare ? y + h - NAME / 2 + 0.5 : y + h / 2 + 0.5, tx = Math.max(x, 0) + 6; if (low && !bare) { g.fillStyle = ink(on ? "accent" : "card"); g.fillRect(a, y + pic, b - a, NAME) } g.font = `500 ${bare ? 12 : 11}px ${FONT}`; g.textBaseline = "middle"; g.textAlign = "left"; g.fillStyle = ink(on ? "foreground" : "secondary-text"); if (!low && C.heard(t)) { g.lineWidth = 3; g.strokeStyle = ink(on ? "accent" : "card"); g.strokeText(nameOf(t), tx, ty) } g.fillText(nameOf(t), tx, ty)
+      // Its file's flags, over the picture or the sound.
+      const flags = this.k.flagsOf(t.src); if (flags.length && h >= 20) flags.forEach((c, i) => { const q = tx + i * 14; if (q + 12 > x + w - 4) return; g.fillStyle = DOTS[c] ?? DOTS.blue!; g.strokeStyle = ink("background"); g.lineWidth = 1; g.beginPath(); g.moveTo(q, y + 4); g.lineTo(q + 12, y + 4); g.lineTo(q + 9, y + 8); g.lineTo(q + 12, y + 12); g.lineTo(q + 2, y + 12); g.lineTo(q + 2, y + 17); g.lineTo(q, y + 17); g.closePath(); g.fill(); g.stroke() }) }
     // A transition lies over the end of the thing before.
     g.restore(); g.globalAlpha = dim ? 0.45 : 1; g.lineWidth = on ? 2 : 1; g.strokeStyle = ink(on ? "foreground" : "border"); box(g, a + g.lineWidth / 2, y + g.lineWidth / 2, Math.max(1, b - a - g.lineWidth), h - g.lineWidth, r); g.stroke()
     if (t.lead && t.kind !== "sound" && t.lead / this.fps * this.pps > 5) { const m = t.lead / this.fps * this.pps, z = Math.min(16, pic / 2); g.fillStyle = ink("popover"); g.strokeStyle = ink("foreground"); g.lineWidth = 1; box(g, x - m + 0.5, y + 2.5, m - 1, z, 4); g.fill(); g.stroke(); g.beginPath(); g.moveTo(x - m + 3, y + z); g.lineTo(x - 3, y + 5); g.stroke() }
@@ -320,7 +325,11 @@ export class Tracks {
   }
   private drawRuler(g: CanvasRenderingContext2D, w: number) {
     const k = this.k, fps = this.fps, steps = [1 / fps, 2 / fps, 5 / fps, 10 / fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600], step = steps.find((s) => s * this.pps > 78) ?? 7200, y = RULER; g.fillStyle = ink("background"); g.fillRect(0, 0, w, y)
-    if (k.in !== undefined || k.out !== undefined) { const [a, b] = k.span(), x = this.pos(a), z = this.pos(b); g.fillStyle = ink("accent"); g.fillRect(x, 0, z - x, y); g.fillStyle = ink("foreground"); if (k.in !== undefined) { g.fillRect(x, 0, 2, y); g.fillRect(x, 0, 6, 2); g.fillRect(x, y - 2, 6, 2) } if (k.out !== undefined) { g.fillRect(z - 2, 0, 2, y); g.fillRect(z - 6, 0, 6, 2); g.fillRect(z - 6, y - 2, 6, 2) } }
+    // The picture's marks are the upper half and the sound's the lower one while they aren't the same.
+    if (k.marks) for (const [half, top, tall] of k.parted ? [["video", 0, y / 2] as const, ["audio", y / 2, y / 2] as const] : [["video", 0, y] as const]) {
+      const r = k.stretch(half), m = k.markOf(half), low = top + tall - 2; if (!r) continue; const x = this.pos(r[0]), z = this.pos(r[1]); g.fillStyle = ink("accent"); g.fillRect(x, top, z - x, tall); g.fillStyle = ink("foreground")
+      if (m.in !== undefined) { g.fillRect(x, top, 2, tall); g.fillRect(x, top, 6, 2); g.fillRect(x, low, 6, 2) } if (m.out !== undefined) { g.fillRect(z - 2, top, 2, tall); g.fillRect(z - 6, top, 6, 2); g.fillRect(z - 6, low, 6, 2) }
+    }
     g.font = `500 11px ${MONO}`; g.textBaseline = "middle"; g.textAlign = "left"; const small = step * this.pps / 5 > 7 && step * fps / 5 >= 1 ? 5 : 1, from = Math.floor(this.left / step) * step, to = this.left + w / this.pps
     for (let i = 0; from + i * step / small <= to; i++) { const t = from + i * step / small, x = Math.round(this.pos(t * fps)) + 0.5, main = i % small === 0; g.fillStyle = ink(main ? "meta-foreground" : "input"); g.fillRect(x, main ? 0 : y - 6, 1, main ? y : 6); if (main) { g.fillStyle = ink("meta-foreground"); g.fillText(timecode(Math.round(t * fps), fps, step < 1), x + 5, 8) } }
     k.markers.forEach((m, i) => { const x = this.pos(m.t * fps), long = (m.duration ?? 0) * this.pps, on = k.ask?.what === "marker" && k.ask.index === i; if (x + long < -8 || x > w + 8) return; g.fillStyle = DOTS[m.color ?? "blue"] ?? DOTS.blue!; if (long > 4) { g.globalAlpha = 0.45; g.fillRect(x, y - 9, long, 7); g.globalAlpha = 1 } g.beginPath(); g.moveTo(x - 5, y - 15); g.lineTo(x + 5, y - 15); g.lineTo(x + 5, y - 7); g.lineTo(x, y - 2); g.lineTo(x - 5, y - 7); g.closePath(); g.fill(); if (on) { g.strokeStyle = ink("foreground"); g.lineWidth = 1.5; g.stroke() } })

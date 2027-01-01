@@ -21,6 +21,8 @@ export interface Node {
   readonly curves?: Partial<Record<CurveId, Points>>; readonly pick?: Pick; readonly window?: GradeWindow
 }
 interface Grade { readonly off?: boolean; readonly nodes?: ReadonlyArray<Node> }
+/** All versions of a grade. The one in use, counted from 1, is in the grade itself, and its place among them is empty. */
+interface Kept extends Grade { readonly version?: number; readonly versions?: ReadonlyArray<Grade> }
 export type Wheel = "lift" | "gamma" | "gain" | "offset"
 export type Value = "temperature" | "tint" | "exposure" | "contrast" | "pivot" | "saturation" | "hue" | "highlights" | "shadows"
 /** What each number is when nothing was changed. */
@@ -89,7 +91,12 @@ export class Grader {
     if (l && d.time >= l.start - 1e-3 && d.time < l.end) return l
     const p = pieceAt(d.view, d.time); return p && this.items.find((x) => x.clip?.index === p.clip.index)
   }
-  gradeOf(t: Target | undefined): Grade { return (t?.json.grade as Grade | undefined) ?? {} }
+  /** The version in use, without the others. */
+  gradeOf(t: Target | undefined): Grade { const { off, nodes } = this.kept(t); return { ...(off ? { off } : {}), ...(nodes ? { nodes } : {}) } }
+  private kept(t: Target | undefined): Kept { return (t?.json.grade as Kept | undefined) ?? {} }
+  /** How many versions there are, and which one is in use, from 0. */
+  versionsOf(t: Target | undefined): { readonly count: number; readonly at: number } { const { versions = [], version = 1 } = this.kept(t), count = Math.max(1, versions.length); return { count, at: Math.min(version, count) - 1 } }
+  get version() { return this.versionsOf(this.target) }
   /** There's always one to begin with, though the timeline only has it once it does something. */
   nodesOf(t: Target | undefined): ReadonlyArray<Node> { const n = this.gradeOf(t).nodes; return n?.length ? n : [{}] }
   get nodes() { return this.nodesOf(this.target) }
@@ -104,10 +111,20 @@ export class Grader {
   move() { const t = this.target, id = t ? `${t.who} ${t.id}` : ""; if (id !== this.last) this.follow() }
 
   // ---- changing it. The video goes on playing meanwhile.
-  private steps(t: Target, g: Grade): ReadonlyArray<Step> {
-    const nodes = (g.nodes ?? []).map(tidy), empty = !g.off && nodes.length <= 1 && (!nodes[0] || bare(nodes[0]))
-    return [step.set(`${t.address}.grade`, empty ? null : { ...(g.off ? { off: true } : {}), nodes })]
+  private steps(t: Target, g: Grade, { version, versions }: Kept = this.kept(t)): ReadonlyArray<Step> {
+    const nodes = (g.nodes ?? []).map(tidy), empty = !g.off && nodes.length <= 1 && (!nodes[0] || bare(nodes[0])) && !versions
+    return [step.set(`${t.address}.grade`, empty ? null : { ...(g.off ? { off: true } : {}), nodes, ...(versions ? { version: version ?? 1, versions } : {}) })]
   }
+  /** What the keys for versions work on: everything that was chosen together, or what's being graded. */
+  private get several(): ReadonlyArray<Target> { const t = this.target; return this.chosen.size > 1 ? this.items.filter((x) => this.chosen.has(x.id)) : t ? [t] : [] }
+  private turn(f: (t: Target, all: ReadonlyArray<Grade>, at: number) => ReadonlyArray<Step>) { const all = this.several.flatMap((t) => { const { count, at } = this.versionsOf(t), own = this.kept(t).versions ?? [{}]; return f(t, Array.from({ length: count }, (_, i) => i === at ? this.gradeOf(t) : own[i] ?? {}), at) }); if (!all.length) return; this.desk.begin("picture"); this.desk.live(all); this.desk.commit(); this.at = this.nodes.length - 1; this.tell() }
+  private used(t: Target, all: ReadonlyArray<Grade>, at: number) { return this.steps(t, all[at] ?? {}, all.length > 1 ? { version: at + 1, versions: all.map((g, i) => i === at ? {} : g) } : {}) }
+  /** Another version, which begins as the one in use is now. */
+  addVersion() { this.turn((t, all) => all.length < 100 ? this.used(t, [...all, this.gradeOf(t)], all.length) : []) }
+  useVersion(to: number) { this.turn((t, all, at) => to === at || to < 0 || to >= all.length ? [] : this.used(t, all, to)) }
+  stepVersion(by: 1 | -1) { this.turn((t, all, at) => all.length < 2 ? [] : this.used(t, all, (at + by + all.length) % all.length)) }
+  /** Takes the version in use away. The one before it takes its place. */
+  removeVersion() { this.turn((t, all, at) => all.length < 2 ? [] : this.used(t, all.filter((_, i) => i !== at), Math.max(0, at - 1))) }
   /** Ties a control to the open node. Every value while it's held counts as one change. */
   hand<A>(change: (n: Node, v: A) => Node): Hand<A> {
     return {

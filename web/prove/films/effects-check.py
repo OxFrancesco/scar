@@ -12,7 +12,7 @@ def run(v, *more, env=None):
     sum_ = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", out, "-map", "0:v", "-f", "md5", "-"], capture_output=True, text=True).stdout; os.unlink(f.name); os.unlink(out); return a, sum_
 def other(p, k):
     """A value for setting `k` that isn't its usual one."""
-    if "$ref" in p: return {"colour": "#8040ff", "spot": [0.2, 0.7], "in-use": False, "look": "moonlight", "part": 0.4, "motion": "fade", "box": [100, 60, 300, 200], "moves": {"x": 60}, "mask": {"shape": "ellipse"}, "blend": "difference", "grade": {"nodes": [{"exposure": 1}]}}[p["$ref"].split("/")[-1]]
+    if "$ref" in p: return {"colour": "#8040ff", "spot": [0.2, 0.7], "in-use": False, "look": "moonlight", "part": 0.4, "motion": "fade", "box": [100, 60, 300, 200], "moves": {"x": 60}, "mask": {"shape": "ellipse"}, "blend": "difference", "off": True, "grade": {"nodes": [{"exposure": 1}]}}[p["$ref"].split("/")[-1]]
     if "enum" in p: return p["enum"][-1]
     if p["type"] == "boolean": return True
     lo, hi = p["minimum"], min(p["maximum"], 40); v = {"amount": 0.77, "threshold": 0.3, "angle": 50, "hue": 90, "seed": 7}.get(k, round(lo + (hi - lo) * 0.37, 2)); return round(v) if p["type"] == "integer" else v
@@ -25,7 +25,7 @@ for n in names:
         films[f"{n}.{k}"] = [{**size, "clips": [{**clip, "effects": [e]}]} for e in (base, {**base, k: other(p, k)})]
 for k, p in schema["green"]["properties"].items(): films[f"key.{k}"] = [{**size, "clips": [{**green, "color": "#223344", "key": e}]} for e in ({"color": "#25b04e"}, {"color": "#25b04e", k: other(p, k)})]
 for k, p in schema["adjustment"]["properties"].items():
-    if k in ("type", "track", "id", "clip", "start", "end"): continue
+    if k in ("type", "track", "link", "id", "clip", "start", "end"): continue
     base = {"type": "adjustment", "effects": [{"type": "blur"}], "box": [40, 40, 400, 240]}; films[f"adjustment.{k}"] = [{**size, "clips": [clip], "layers": [e]} for e in (base, {**base, k: [{"type": "glow"}] if k == "effects" else 30 if k == "radius" else other(p, k)})]
 films["order"] = [{**size, "clips": [{**clip, "effects": e}]} for e in ([{"type": "blur"}, {"type": "posterize"}], [{"type": "posterize"}, {"type": "blur"}])]
 films["transition.ease"] = [{**size, "clips": [clip, {**clip, "transition": {"type": "slide", "duration": 0.4, **e}}]} for e in ({}, {"ease": "linear"})]

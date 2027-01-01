@@ -12,6 +12,7 @@ export interface State { track: string; armed: string; open: { readonly strip: s
 const states = new WeakMap<Desk, State>()
 export const stateOf = (d: Desk): State => {
   let s = states.get(d); if (s) return s; const ears = new Set<() => void>()
+  d.backs.add(() => { if (!turned.has(d)) return false; turned.delete(d); d.player.turn(tableOf(d).numbers); stateOf(d).tell(); return true })
   states.set(d, s = { track: "", armed: "", open: null, tall: 76, tell: () => { for (const f of [...ears]) f(); wake() }, on: (f) => { ears.add(f); return () => void ears.delete(f) } }); return s
 }
 
@@ -25,6 +26,7 @@ export const deskNow = (d: Desk): MixingDesk => {
 /** Ties a control to the mixing desk: it's heard while it's held, and playing goes on. The steps come from `set`. */
 export const mixes = <A>(d: Desk, steps: (v: A) => ReadonlyArray<Step>): Hand<A> => ({
   live: (v) => {
+    if (d.spent) return
     for (const s of steps(v)) {
       const [, id, key] = /^tracks\[([^\]]+)\]\.(\w+)$/.exec(s[1]!) ?? []; if (!id || !key) continue
       const had = turned.get(d), h = had?.id === id ? had : { id, json: { id, ...jsonOf(d, id) }, numbers: new Float64Array(), steps: new Map<string, Step>() }, value = JSON.parse(s[2]!) as unknown, { [key]: _, ...rest } = h.json, json = value === null ? rest : { ...rest, [key]: value }, numbers = d.core.strip(json)
