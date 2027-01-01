@@ -63,9 +63,9 @@ export const ExportHere = Layer.effect(Export, Effect.gen(function* () {
       forget: (j) => Store.remove("exports", j.id).pipe(Effect.andThen(pictures.ask("forget", { name: j.order.store })), Effect.ignore),
       clear: Effect.fn("Export.clear")(function* (project: string) { for (const r of (yield* Store.all<Row>("exports")).filter((r) => r.project === project)) { yield* Store.remove("exports", r.id); yield* pictures.ask("forget", { name: r.order.store }) } yield* pictures.ask("forget", { name: storeOf(project) }) }, (e) => e.pipe(Effect.ignore)),
       tidy: Effect.gen(function* () {
-        const old = Date.now() - WEEK, open = new Set(((yield* Effect.promise(async () => navigator.locks?.query())) ?? {}).held?.map((l) => l.name)), all = yield* Store.all<Row>("exports"), mine = new Set<string>()
-        for (const r of all) if (r.changed < old && !open.has(`scar ${r.project}`)) yield* Store.remove("exports", r.id); else mine.add(r.order.store)
-        yield* Effect.tryPromise(async () => { const d = await folder(); for await (const [n, h] of (d as unknown as { entries: () => AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (!mine.has(n.replace(/\.log$/, "")) && ![...open].some((l) => l && n.startsWith(storeOf(l.slice(5)))) && (await h.getFile()).lastModified < old) await d.removeEntry(n).catch(() => {}) })
+        const old = Date.now() - WEEK, open = new Set(((yield* Effect.promise(async () => navigator.locks?.query())) ?? {}).held?.map((l) => l.name)), all = yield* Store.all<Row>("exports"), mine = new Set<string>(), over = new Set<string>()
+        for (const r of all) if (r.changed < old && !open.has(`scar ${r.project}`)) { yield* Store.remove("exports", r.id); over.add(r.order.store) } else mine.add(r.order.store)
+        yield* Effect.tryPromise(async () => { const d = await folder(); for await (const [n, h] of (d as unknown as { entries: () => AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (over.has(n.replace(/\.log$/, ""))) await d.removeEntry(n).catch(() => {}); else if (!mine.has(n.replace(/\.log$/, "")) && ![...open].some((l) => l && n.startsWith(storeOf(l.slice(5)))) && (await h.getFile()).lastModified < old) await d.removeEntry(n).catch(() => {}) })
       }).pipe(Effect.ignore),
     },
     save: (r) => Effect.sync(() => { if (!r.file) return; const a = document.createElement("a"), url = URL.createObjectURL(r.file); a.href = url; a.download = r.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60e3) }),
