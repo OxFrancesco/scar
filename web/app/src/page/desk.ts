@@ -56,10 +56,12 @@ export class Desk {
   /** What the hand went down on, and whether its change was put back. Then it moves nothing more until it lets go. */
   private pressed: { readonly on: EventTarget | null; readonly id: number } | undefined
   spent = false
+  /** While `putBack` tells what was pulled that it was let go. The hand itself is still down then. */
+  private telling = false
   private listens(): () => void {
     const down = (e: PointerEvent) => { this.pressed = { on: e.target, id: e.pointerId }; this.spent = false }, lifted = (e: PointerEvent) => { if (this.pressed?.id !== e.pointerId) return; this.pressed = undefined; if (this.spent) setTimeout(() => { if (!this.pressed) { this.spent = false; this.tell("sel") } }) }
     // The system took the finger away, or somebody thought better of it: it's as if nothing had been pulled.
-    const gone = (e: PointerEvent) => { if (this.pressed?.id === e.pointerId) this.putBack(); lifted(e) }, key = (e: KeyboardEvent) => {
+    const gone = (e: PointerEvent) => { if (this.telling) return; if (this.pressed?.id === e.pointerId) this.putBack(); lifted(e) }, key = (e: KeyboardEvent) => {
       // Words that are being typed are held as well, and Escape only ends the typing.
       if (e.key !== "Escape" || !this.pressed && (e.target as Element | null)?.closest?.("textarea, input:not([type=range]), [contenteditable=true]")) return; if (this.putBack()) { e.preventDefault(); e.stopImmediatePropagation() } }
     addEventListener("pointerdown", down, true); addEventListener("pointerup", lifted, true); addEventListener("pointercancel", gone, true); addEventListener("keydown", key, true)
@@ -68,7 +70,7 @@ export class Desk {
   /** Puts back whatever is held, wherever that is, and says whether there was anything. What was being pulled is told that it was let go. */
   putBack(): boolean {
     let any = false; for (const f of [...this.backs]) if (f()) any = true; if (this.busy) { this.cancel(); any = true } if (!any) return false
-    const p = this.pressed; this.spent = !!p; if (p) p.on?.dispatchEvent(new PointerEvent("pointercancel", { pointerId: p.id, bubbles: true })); this.tell("sel"); return true
+    const p = this.pressed; this.spent = !!p; if (p) { this.telling = true; try { p.on?.dispatchEvent(new PointerEvent("pointercancel", { pointerId: p.id, bubbles: true })) } finally { this.telling = false } } this.tell("sel"); return true
   }
   private readonly unlisten: () => void
   constructor(readonly core: Core, private readonly pictures: Line<StageCalls>, private readonly sound: Line<EarsCalls>) {
@@ -95,14 +97,14 @@ export class Desk {
   /** Something is held, by a finger on the text, the picture or the timeline. */
   get busy() { return this.hold !== "" }
   get moving() { return this.held || this.player.on || !!this.spring || !!this.vel }
-  private held = false; private hushed = false; private primed = false
+  private held = false; /** A hand has the playhead itself, and it can be heard. */ private scrubs = false; private primed = false
   /** How many parts of the page want to hear a playhead that's dragged, as the studio's pages do. */
   heard = 0
   private picture() {
     const t = clamp(this.peek ?? this.now, 0, this.view.seconds), moving = this.moving || this.peek !== null
     if (this.asked && Math.abs(this.asked.t - t) < 1e-4 && this.asked.moving === moving) return
     this.asked = { t, moving }; this.pictures.tell("show", { t, moving })
-    if (this.heard && this.held && !this.hushed && this.peek === null && scrubbing.on) { if (!this.primed) { this.primed = true; this.sound.tell("plays", this.plays()) } this.player.scrub(t) }
+    if (this.heard && this.held && this.scrubs && this.peek === null && scrubbing.on) { if (!this.primed) { this.primed = true; this.sound.tell("plays", this.plays()) } this.player.scrub(t) }
   }
   private send() { const text = this.core.text(); if (text === this.sent) return; this.sent = text; this.pictures.tell("timeline", { text }); this.asked = undefined }
   /** Both sides of the cut at the end of piece `p`, or before it. The newest question wins. */
@@ -119,10 +121,10 @@ export class Desk {
   halt() { this.vel = 0; this.spring = null; this.stop() }
   private stop() { if (this.player.on) { this.now = clamp(this.player.now(), 0, this.view.seconds); this.player.stop(); this.asked = undefined } }
   /** The finger is on it now: everything that was moving stops where it is. */
-  grab(hushed = false) { const was = this.player.on; this.halt(); this.held = true; this.hushed = hushed; this.primed = false; if (was) this.tell("sel"); return this.now }
+  grab(hushed = false) { const was = this.player.on; this.halt(); this.held = true; this.scrubs = !hushed; this.primed = false; if (was) this.tell("sel"); return this.now }
   drag(t: number, size: number) { const end = this.view.seconds, was = this.now; this.now = t < 0 ? rubber(t, size) : t > end ? end + rubber(t - end, size) : t; this.tick(was); wake() }
   let(v = 0) {
-    this.held = false; const end = this.view.seconds
+    this.held = this.scrubs = false; const end = this.view.seconds
     if (this.now < 0 || this.now > end) this.spring = new Spring(this.now).aim(clamp(this.now, 0, end), v); else if (Math.abs(v) > 0.05 && !calm()) this.vel = clamp(v, -60, 60)
     this.tell("time")
   }
@@ -204,7 +206,7 @@ export class Desk {
     if (wait <= 0) go(); else { this.lately = true; setTimeout(go, wait) }
   }
   /** While something is held, all its changes count as one. With `mix` or `sound`, for changes to the desk alone or to the sounds, it plays on, and with `picture` too, for colours. `live` makes the next one, `commit` lets go. */
-  begin(while_?: "mix" | "sound" | "picture", only?: Only) { if (this.spent) return; this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.changedNow = false }
+  begin(while_?: "mix" | "sound" | "picture", only?: Only) { if (this.spent) return; this.only = only; this.keeps = while_ ?? ""; if (!while_) this.halt(); this.hold = `h${++this.holds}`; this.held = true; this.scrubs = false; this.changedNow = false }
   private changedNow = false
   live(steps: ReadonlyArray<Step>, at?: (v: View) => number): boolean {
     if (this.spent || !steps.length || this.barred(steps) || !this.taken(this.core.do(steps, { together: this.hold }))) return false

@@ -4,8 +4,8 @@ import type { Desk } from "../../page/desk.ts"
 
 export type How = Way
 /** Part of a file. `at` is where its own playhead stands, for `replace`. A picture has only a length, from 0 to `out`. */
-export interface Take { readonly src: string; readonly kind: "video" | "picture" | "sound"; readonly in: number; readonly out: number; readonly at?: number | undefined; readonly seconds: number; readonly sound: boolean; /** Where picture and sound lie when they're marked apart. */ readonly parts?: Halves | undefined }
-export const brings = (all: ReadonlyArray<Take>): ReadonlyArray<Bring> => all.map((t) => t.kind === "picture" ? { src: t.src, seconds: t.out - t.in } : { src: t.src, in: t.in, out: t.out, at: t.at, parts: t.parts })
+export interface Take { readonly src: string; readonly kind: "video" | "picture" | "sound"; readonly in: number; readonly out: number; readonly at?: number | undefined; readonly seconds: number; readonly sound: boolean; /** Where picture and sound lie when they're marked apart. */ readonly parts?: Halves | undefined; /** All that a subclip has of its file. */ readonly within?: readonly [number, number] | undefined }
+export const brings = (all: ReadonlyArray<Take>): ReadonlyArray<Bring> => all.map((t) => t.kind === "picture" ? { src: t.src, seconds: t.out - t.in } : { src: t.src, in: t.in, out: t.out, at: t.at, parts: t.parts, within: t.within })
 
 /** Makes the edit where `where` says, between In and Out of the video, or at the playhead. One change to undo. Says why when it can't be done. */
 export const place = (d: Desk, how: How, all: ReadonlyArray<Take>, where: Where = {}): string | undefined => {
