@@ -360,6 +360,12 @@ export class Cutter {
     const on = (track: string) => this.cut.things.filter((t) => t.track === track && t.start < b && C.end(t) > a), good = (track: string) => { const t = this.track(track); return !t?.lock && !t?.hide && !on(track).length }; if (wish && C.place(wish) > 1 && good(wish)) return wish
     let k = Math.max(2, wish ? C.place(wish) + 1 : 2); for (const t of this.cut.things) if (!wish && t.kind === "layer" && t.start < b && C.end(t) > a) k = Math.max(k, C.place(t.track) + 1); while (!good(`V${k}`)) k++; return `V${k}`
   }
+  /** The `track` for a new layer or sound that's made with `step.add`, such as by `Studio.add`, between two seconds of the video: the lowest one that's free and not
+   *  locked. Nothing while no track is locked, because then the file doesn't have to say, and everything finds its place by itself. */
+  freeTrack(list: "layers" | "audio", start: number, end = this.d.view.seconds): string | undefined {
+    if (!this.tracks.some((t) => t.lock)) return undefined; const a = Math.floor(start * this.fps + 1e-3), b = Math.max(a + 1, Math.ceil(end * this.fps - 1e-3)); if (list === "layers") return this.roomFor(a, b)
+    for (let n = 1; ; n++) if (!this.isLocked(`A${n}`) && !this.cut.things.some((t) => t.track === `A${n}` && t.start < b && C.end(t) > a)) return `A${n}`
+  }
   /** Puts a layer into the timeline and chooses it. `track` is where it was dropped. False when it can't be, and `desk.refused` says why. */
   put(json: Json, at: number, seconds: number, track?: string): boolean {
     const total = this.total, start = Math.min(Math.max(0, Math.floor(at * this.fps + 1e-3)), Math.max(0, total - Math.ceil(this.fps / 2))), len = Math.max(1, Math.min(total - start, Math.round(seconds * this.fps))), to = this.roomFor(start, start + len, track), thing = C.made({ src: "", track: to, start, len, from: 0, rate: 0, long: Infinity, own: C.another(), json }, this.fps)
