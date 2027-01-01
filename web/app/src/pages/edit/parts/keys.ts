@@ -98,6 +98,7 @@ export const keys: Fill = ({ desk: d }, node) => {
     const one = beats.filter((b, i) => i && chosen(k, b)), same = one.length ? one.map((b) => typeof b.ease === "string" ? b.ease : b.ease ? "" : "in-out") : [""]; ease.set(same.every((s) => s === same[0]) ? same[0]! : ""); ease.off(!one.length)
   }
   let graphScale: { mid: number; span: number } | undefined
+  const some = () => picked.size > 0 && !!chosenOf(d); touched.keys = some
   const offs = [follow(d, () => wake()), loop(() => { draw(); return !!latest }, true), command("delete", remove), command("delete.ripple", remove)]
-  return () => { for (const off of offs) off(); removeEventListener("pointerdown", away, true) }
+  return () => { for (const off of offs) off(); removeEventListener("pointerdown", away, true); if (touched.keys === some) touched.keys = () => false }
 }
