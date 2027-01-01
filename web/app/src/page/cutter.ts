@@ -210,18 +210,18 @@ export class Cutter {
     const all = (Array.isArray(files) ? files as ReadonlyArray<Bring> : [files as Bring]).map(one), fps = this.fps, c = this.cut, refuse = (why: string) => { this.d.refused = why; this.d.tell("sel"); return false }; if (!all.length) return false
     const head = w.at !== undefined ? Math.max(0, Math.round(w.at * fps)) : this.frame, marked = w.at === undefined, [i, o] = marked ? [this.in, this.out] : [undefined, undefined], split = marked && this.parted && way !== "append"
     let video = w.video ?? this.dest.video, audio = w.audio ?? this.dest.audio; const under = (track: string) => c.things.find((t) => t.track === track && head >= t.start && head < C.end(t))
-    const known = all.map((b) => ({ b, f: this.d.facts.get(b.src) })), lost = known.find((x) => !x.f); if (lost) return refuse(`${lost.b.src} isn't open yet`)
+    const known = all.map((b) => ({ b, f: this.d.facts.get(b.src) })), lost = known.find((x) => !x.f); if (lost) return refuse(`${lost.b.src} is not loaded yet`)
     const pictures = known.some(({ b, f }) => f!.kind !== "sound" && b.only !== "audio"), sounds = known.some(({ b, f }) => (f!.kind === "sound" || !!f!.sound) && b.only !== "video")
     // The stretch of the timeline that's meant: from In to Out, or what the playhead is on.
     let a = i ?? head, b = o !== undefined ? o + 1 : undefined; const whole = i !== undefined && b !== undefined
     if ((way === "fill" || way === "ripple" || way === "replace") && !whole) {
       const main = pictures ? video : audio === "clips" ? "A1" : audio, t = under(main); if (t) { a = t.start; b = C.end(t) } else {
-        const on = c.things.filter((x) => x.track === main), from = Math.max(0, ...on.map(C.end).filter((x) => x <= head)), to = Math.min(this.total, ...on.map((x) => x.start).filter((x) => x > head)); if (to > from && to > head) { a = from; b = to } else if (way !== "replace") return refuse("The playhead isn't on anything there. Put it on a clip or a gap, or set In and Out") }
+        const on = c.things.filter((x) => x.track === main), from = Math.max(0, ...on.map(C.end).filter((x) => x <= head)), to = Math.min(this.total, ...on.map((x) => x.start).filter((x) => x > head)); if (to > from && to > head) { a = from; b = to } else if (way !== "replace") return refuse("Place the playhead over a clip or gap, or set In and Out.") }
     }
     const news: Thing[] = []; let t = a, cant = ""
     known.forEach(({ b: x, f }, n) => {
       const still = f!.kind === "picture", long = still ? Infinity : f!.kind === "sound" ? f!.sound?.seconds ?? f!.seconds ?? 0 : f!.seconds ?? 0, low = still ? 0 : x.within?.[0] ?? 0, high = still ? long : Math.min(long, x.within?.[1] ?? long), from0 = Math.max(low, x.in ?? low), to0 = Math.min(x.out ?? high, high); let rate = still ? 0 : 1, from = still ? 0 : from0, len = still ? Math.round((x.seconds ?? 5) * fps) : Math.max(1, Math.floor((to0 - from0) * fps + 0.5))
-      if (way === "fill" && b !== undefined && !n) { len = b - a; if (!still) { rate = (to0 - from0) / (len / fps); if (rate < 0.05 || rate > 20) { cant = rate < 1 ? "That's too short to fill the place, even at a twentieth of its speed" : "That's too long to fit there, even 20 times as fast"; return } } }
+      if (way === "fill" && b !== undefined && !n) { len = b - a; if (!still) { rate = (to0 - from0) / (len / fps); if (rate < 0.05 || rate > 20) { cant = rate < 1 ? "Clip is too short to fit, even at 5% speed." : "Clip is too long to fit, even at 2000% speed."; return } } }
       else if (way === "replace" && !n) {
         // The frame in the source viewer lies under the playhead, and what the file doesn't have stays away.
         const at = x.at ?? from0; if (b !== undefined) { from = still ? 0 : at - (head - a) / fps; len = b - a } else { a = t = head - Math.round((at - from0) * fps) } if (from < low) { const miss = Math.ceil((low - from) * fps - 1e-6); from += miss / fps; t += miss; len -= miss } if (!still) len = Math.min(len, Math.floor((high - from) * fps + 1e-3))
@@ -236,7 +236,7 @@ export class Cutter {
       for (const n of news.splice(here)) { const [a, b] = near(C.heard(n) ? "audio" : "video"); if (b > a) news.push(C.between(n, a, b, fps)) }
       t += len
     })
-    if (cant) return refuse(cant); if (!news.length) return refuse("There's nothing in it to bring in"); const start = Math.min(...news.map((n) => n.start)), stop = Math.max(...news.map(C.end))
+    if (cant) return refuse(cant); if (!news.length) return refuse("No frames in the selected range."); const start = Math.min(...news.map((n) => n.start)), stop = Math.max(...news.map(C.end))
     const free = (letter: "V" | "A", least: number) => { let k = least; for (const x of c.things) if (x.track[0] === letter && x.start < stop && C.end(x) > start) k = Math.max(k, C.place(x.track) + 1); return `${letter}${k}` }
     const roomy = (letter: "V" | "A", least: number) => { let k = least; while (this.isLocked(`${letter}${k}`) || c.things.some((x) => x.track === `${letter}${k}` && x.start < stop && C.end(x) > start)) k++; return `${letter}${k}` }
     let put = news.map((n) => n.track === "A?" ? { ...n, track: roomy("A", 1) } : n)
@@ -288,7 +288,7 @@ export class Cutter {
     // Back on the tracks they came from, or on the lowest one that takes part when some don't.
     const least = (all: ReadonlyArray<string>) => Math.min(...all.map(C.place)), free = this.tracks.filter((t) => this.follows(t.id)).map((t) => t.id), goal = (letter: "V" | "A") => least(free.filter((t) => letter === "V" ? t[0] === "V" : t === "clips" || t[0] === "A"))
     let up = 0; if (some) { const v = pictures.length > 0, g = goal(v ? "V" : "A"); if (!Number.isFinite(g)) return false; up = g - least((v ? pictures : b.things).map((t) => t.track)) }
-    const news = C.carried(b.things, at, up, { copy: true }); if (!news) { this.d.refused = "Titles and cards can't lie there"; this.changed(); return false }
+    const news = C.carried(b.things, at, up, { copy: true }); if (!news) { this.d.refused = "Titles and colour cards cannot go on that track."; this.changed(); return false }
     const shut = news.find((t) => this.isLocked(t.track)); if (shut) { this.d.refused = `${shut.track} is locked`; this.changed(); return false }
     return this.apply(insert ? C.insert(c, news, at, this.follows) : C.overwrite(c, news), { at: at + b.long, pick: true })
   }

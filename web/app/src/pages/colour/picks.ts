@@ -34,8 +34,8 @@ const bar = (g: Grader, id: keyof typeof ALL, name: string) => {
 }
 
 export const picks = (g: Grader, node: HTMLElement) => {
-  const taste = button("Pick in the Picture", () => g.use(g.tool === "pick" ? null : "pick"), { icon: "pipette", kind: "secondary" }), mask = button(`Show What's Picked  ${written("grade.highlight")}`, () => g.show({ mask: g.view.mask ? null : "grey" }), { icon: "mask", only: true })
-  const reset = button("Reset", () => g.change(({ pick: _, ...n }) => n), { icon: "reset", only: true }), all = [bar(g, "hue", "Hue"), bar(g, "saturation", "Saturation"), bar(g, "luminance", "Luminance")], invert = toggle("Everything Else Instead", g.hand((n, on) => ({ ...n, pick: { ...n.pick, invert: on } }))), body = el("div", "ranges", ...all.map((b) => b.el), invert.el), none = nothing("Press a colour in the picture to change only that.")
+  const taste = button("Pick from viewer", () => g.use(g.tool === "pick" ? null : "pick"), { icon: "pipette", kind: "secondary" }), mask = button(`Highlight  ${written("grade.highlight")}`, () => g.show({ mask: g.view.mask ? null : "grey" }), { icon: "mask", only: true })
+  const reset = button("Reset", () => g.change(({ pick: _, ...n }) => n), { icon: "reset", only: true }), all = [bar(g, "hue", "Hue"), bar(g, "saturation", "Saturation"), bar(g, "luminance", "Luminance")], invert = toggle("Invert", g.hand((n, on) => ({ ...n, pick: { ...n.pick, invert: on } }))), body = el("div", "ranges", ...all.map((b) => b.el), invert.el), none = nothing("Pick a colour in the viewer.")
   node.append(el("div", "bar-row", taste, el("div", "pair", mask, reset)), none, body)
   const off = g.on(() => { const p = g.node.pick; taste.ariaPressed = String(g.tool === "pick"); mask.ariaPressed = String(!!g.view.mask); mask.disabled = !p && !g.node.window; reset.disabled = !p; body.hidden = !p; none.hidden = !!p; if (p) { for (const b of all) b.show(); invert.set(!!p.invert) } })
   return () => { off(); if (g.tool === "pick") g.use(null) }

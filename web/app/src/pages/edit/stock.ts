@@ -41,7 +41,7 @@ export const markFile = (d: Desk, src: string, m: { in?: number | undefined; out
 /** Makes an edit with what's in the source viewer, or with what's chosen in the pool. */
 export const use = (room: Room, how: How, srcs?: ReadonlyArray<string>, where?: Where) => {
   const d = room.desk, s = stock(d), names = srcs ?? (s.from === "source" && s.open ? [s.open] : s.chosen), takes = names.flatMap((n) => takeOf(room, n) ?? [])
-  const why = place(d, how, takes, where); if (why) room.say("That edit can't be made", why); else change(d, { source: false }); return !why
+  const why = place(d, how, takes, where); if (why) room.say("Edit failed", why); else change(d, { source: false }); return !why
 }
 
 /** Draws a small picture of a file, or how loud it is, over a whole canvas. */

@@ -32,7 +32,7 @@ How the browser editor's pages, slots, commands, draw pipeline, and tests fit to
 
 - Pages and components register handlers with `command(id, run)` and do not attach their own keydown listeners. The most recently registered handler runs first; returning `false` passes the command to the previous handler.
 - Entries with `on` apply only on the listed pages. Entries with `browser: true` are shortcuts browsers reserve in normal tabs, so they work in installed app windows or from menus and the shortcut list.
-- Every entry needs a handler on each page it applies to. The `pool` group of `try-timeline.mjs` fails when one has none.
+- Every entry needs a handler on each page it applies to. The `flags` group of `try-timeline.mjs` fails when one has none.
 - While something is held, only playing, navigation, undo and redo run. Escape, `pointercancel`, undo and a page change put it back. Anything that can be held outside a timeline change adds its own way back to `desk.backs`.
 - `written(id)` formats a shortcut for tooltips using the host OS modifier labels.
 - `listen(page)` runs while a studio page is open and ignores keystrokes inside text inputs. `web/app/src/page/keys.ts` renders the searchable shortcut dialog opened with `Ctrl+Alt+K` (`Cmd+Option+K` on macOS).

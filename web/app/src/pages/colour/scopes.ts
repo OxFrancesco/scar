@@ -3,7 +3,7 @@ import { choose, el } from "../kit.ts"
 import type { ScopeId } from "../../stage/protocol.ts"
 import type { Room } from "../room.ts"
 
-const KINDS: ReadonlyArray<readonly [ScopeId, string]> = [["waveform", "Waveform"], ["parade", "Parade"], ["vectorscope", "Vector"], ["histogram", "Histogram"]]
+const KINDS: ReadonlyArray<readonly [ScopeId, string]> = [["waveform", "Waveform"], ["parade", "Parade"], ["vectorscope", "Vectorscope"], ["histogram", "Histogram"]]
 let ids = 0, kind: ScopeId = "parade"
 const dark = () => getComputedStyle(document.documentElement).colorScheme.includes("dark")
 

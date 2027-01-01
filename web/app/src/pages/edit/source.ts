@@ -29,7 +29,7 @@ const EVEN = (x: number) => Math.max(16, Math.round(x / 2) * 2)
 
 export const source: Fill = (room, node) => {
   const film = room.desk; let crew: Promise<Crew> | undefined, shown: Shown | undefined, turn = 0, speed = 0, claims: Array<() => void> = []
-  const face = el("div", "source-face"), wave = el("canvas", "loudness"), frame = el("div", "view", face), jog = el("div", "jog", el("i", "marked"), el("i", "marked"), el("i", "at")), time = el("b", "num"), name = button("", () => { const r = name.getBoundingClientRect(); choices(r.left, r.top - 4, stock(film).recent.map((s) => ({ label: itemOf(film, s)?.name ?? s, ...(s === shown?.src ? { icon: "done" as const } : {}), run: () => openSource(film, s) })), "Opened before") })
+  const face = el("div", "source-face"), wave = el("canvas", "loudness"), frame = el("div", "view", face), jog = el("div", "jog", el("i", "marked"), el("i", "marked"), el("i", "at")), time = el("b", "num"), name = button("", () => { const r = name.getBoundingClientRect(); choices(r.left, r.top - 4, stock(film).recent.map((s) => ({ label: itemOf(film, s)?.name ?? s, ...(s === shown?.src ? { icon: "done" as const } : {}), run: () => openSource(film, s) })), "Recent clips") })
   const tool = (label: string, i: Icon, id: CommandId, run: () => void) => button(`${label}  ${written(id)}`, run, { icon: i, only: true })
   const playing = tool("Play", "play", "play", () => play()), edits = EDITS.slice(0, 3).map(([h, id]) => tool(NAMES[h], h, id, () => use(room, h)))
   const more = button("More edits", () => { const r = more.getBoundingClientRect(); choices(r.left, r.top - 4, EDITS.slice(3).map(([h, id]) => ({ label: NAMES[h], icon: h, keys: written(id), run: () => void use(room, h) })), "More edits") }, { icon: "more", only: true })

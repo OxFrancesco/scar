@@ -12,7 +12,7 @@ const NS = "http://www.w3.org/2000/svg", svg = <K extends keyof SVGElementTagNam
 const HIGH = 132, PAD = 8, LANE = 26
 /** The least and the most each value can be, as the schema has it. */
 const RANGE: Partial<Record<Dial, Pick<Range, "min" | "max">>> = { scale: { min: 0, max: 100 }, scaleX: { min: 0, max: 100 }, scaleY: { min: 0, max: 100 }, opacity: { min: 0, max: 1 }, cropLeft: { min: 0, max: 20000 }, cropRight: { min: 0, max: 20000 }, cropTop: { min: 0, max: 20000 }, cropBottom: { min: 0, max: 20000 } }
-const EASES = [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and Out"]] as const
+const EASES = [["linear", "Linear"], ["in", "In"], ["out", "Out"], ["in-out", "In and out"]] as const
 
 export const keys: Fill = ({ desk: d }, node) => {
   const lanes = el("div", "lanes"), graph = svg("svg", "graph"), box = el("div", "easing"); box.append(graph)
@@ -85,7 +85,7 @@ export const keys: Fill = ({ desk: d }, node) => {
     beats.forEach((b, i) => {
       // Handles show on both sides of a chosen key.
       for (const [j, side] of [[i, 1], [i + 1, 0]] as const) {
-        const a = beats[j - 1], z = beats[j]; if (!a || !z || !chosen(k, b)) continue; const q = curves[j]!, dt = z.t - a.t, dv = z.v - a.v, hx = gx(a.t + dt * q[side * 2]!), hy = y(a.v + dv * q[side * 2 + 1]!), pull = svg("g", "pull"); pull.setAttribute("aria-label", side ? "Ease into the key" : "Ease out of the key")
+        const a = beats[j - 1], z = beats[j]; if (!a || !z || !chosen(k, b)) continue; const q = curves[j]!, dt = z.t - a.t, dv = z.v - a.v, hx = gx(a.t + dt * q[side * 2]!), hy = y(a.v + dv * q[side * 2 + 1]!), pull = svg("g", "pull"); pull.setAttribute("aria-label", side ? "Ease in handle" : "Ease out handle")
         parts.push(svg("line", "arm", { x1: gx(b.t), y1: y(b.v), x2: hx, y2: hy })); pull.append(svg("circle", "reach", { cx: hx, cy: hy, r: 10 }), svg("circle", "ball", { cx: hx, cy: hy, r: 4 })); parts.push(pull)
         pull.addEventListener("pointerdown", (e) => begin(e, { move: (m) => {
           // A stretch between two equal values has no height, so there only the time counts.

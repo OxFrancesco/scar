@@ -29,7 +29,7 @@ const left: Fill = (room, node) => {
 const side: Fill = (room, node) => {
   const d = room.desk, shut = el("p", "nothing"), offs = PARTS.map((fill) => { const own = el("div", "inspect"); node.append(own); return fill(room, own) }); node.prepend(shut)
   // What's on a locked track is shown, and can't be changed.
-  const look = () => { const s = d.sel, i = s?.kind === "clip" ? d.clip(s.id)?.index : s?.kind === "layer" ? d.layer(s.id)?.index : s?.kind === "music" ? d.view.sounds.findIndex((x) => x.address === (s.id ?? d.view.music?.address)) : undefined, on = i !== undefined && i >= 0 && d.cutter.isShut(s!.kind === "clip" ? "clips" : s!.kind === "layer" ? "layers" : "audio", i); shut.hidden = !on; if (on) shut.textContent = "Its track is locked."; for (const x of node.querySelectorAll<HTMLElement>(":scope > .inspect")) x.inert = on }
+  const look = () => { const s = d.sel, i = s?.kind === "clip" ? d.clip(s.id)?.index : s?.kind === "layer" ? d.layer(s.id)?.index : s?.kind === "music" ? d.view.sounds.findIndex((x) => x.address === (s.id ?? d.view.music?.address)) : undefined, on = i !== undefined && i >= 0 && d.cutter.isShut(s!.kind === "clip" ? "clips" : s!.kind === "layer" ? "layers" : "audio", i); shut.hidden = !on; if (on) shut.textContent = "Track is locked."; for (const x of node.querySelectorAll<HTMLElement>(":scope > .inspect")) x.inert = on }
   offs.push(follow(d, look)); return () => { for (const off of offs) off(); shut.remove() }
 }
 

@@ -12,7 +12,7 @@ import type { Fill, Room } from "../room.ts"
 type Kind = How["kind"]
 type Codec = NonNullable<How["codec"]>
 interface Wish { preset: string; name: string; kind: Kind; codec: Codec; profile: NonNullable<How["profile"]>; /** Pixels of the short side. */ short: number; fps: number; quality: How["quality"] | "rate"; mbits: number; sound: boolean; kbits: string; marked: boolean }
-const KINDS: Record<Kind, string> = { mp4: "MP4", mov: "QuickTime", webm: "WebM", mkv: "Matroska", wav: "WAV", mp3: "MP3", m4a: "M4A", ogg: "Ogg Opus", flac: "FLAC", png: "PNG picture", jpg: "JPEG picture", webp: "WebP picture" }, CODECS: Record<Codec, string> = { h264: "H.264", h265: "H.265", av1: "AV1", vp9: "VP9", prores: "ProRes" }
+const KINDS: Record<Kind, string> = { mp4: "MP4", mov: "QuickTime", webm: "WebM", mkv: "Matroska", wav: "WAV", mp3: "MP3", m4a: "M4A", ogg: "Ogg Opus", flac: "FLAC", png: "PNG", jpg: "JPEG", webp: "WebP" }, CODECS: Record<Codec, string> = { h264: "H.264", h265: "H.265", av1: "AV1", vp9: "VP9", prores: "ProRes" }
 const FITS: Partial<Record<Kind, ReadonlyArray<Codec>>> = { mp4: ["h264", "h265", "av1"], mov: ["prores", "h264", "h265"], webm: ["vp9", "av1"], mkv: ["h264", "h265", "av1", "vp9"] }
 const PROFILES: ReadonlyArray<readonly [NonNullable<How["profile"]>, string]> = [["proxy", "Proxy"], ["lt", "LT"], ["standard", "422"], ["hq", "422 HQ"], ["4444", "4444"]]
 const isStill = (k: Kind) => k === "png" || k === "jpg" || k === "webp", isSound = (k: Kind) => k === "wav" || k === "mp3" || k === "m4a" || k === "ogg" || k === "flac"
@@ -25,9 +25,9 @@ const fitted = (d: Desk, short: number) => { const s = shape(d); return EVEN(Mat
 const film = (short: number, quality: Wish["quality"], more: Partial<Wish> = {}) => (d: Desk): Partial<Wish> => ({ kind: "mp4", codec: "h264", short: fitted(d, short), fps: Math.min(60, shape(d).fps), quality, sound: true, kbits: "320", ...more })
 const PRESETS: ReadonlyArray<Preset> = [
   { id: "youtube-4k", name: "YouTube 4K", set: film(2160, "best") }, { id: "youtube", name: "YouTube Full HD", set: film(1080, "best") },
-  { id: "reels", name: "Reels and Shorts", why: (d) => { const s = shape(d); return s.h >= s.w * 1.6 ? "" : "Reels and Shorts are upright, 9 by 16, and this video isn't" }, set: film(1080, "good", { kbits: "192" }) }, { id: "x", name: "X", set: film(1080, "good", { kbits: "192" }) },
+  { id: "reels", name: "Reels and Shorts", why: (d) => { const s = shape(d); return s.h >= s.w * 1.6 ? "" : "Requires a vertical (9:16) timeline." }, set: film(1080, "good", { kbits: "192" }) }, { id: "x", name: "X", set: film(1080, "good", { kbits: "192" }) },
   { id: "master", name: "Master", set: (d, can) => ({ ...(can.codecs.includes("prores") ? { kind: "mov", codec: "prores", profile: "hq" } : { kind: "mp4", codec: "h264" }), short: shape(d).short, fps: shape(d).fps, quality: "best", sound: true, kbits: "320" }) },
-  { id: "sound", name: "Sound only", set: () => ({ kind: "wav" }) }, { id: "still", name: "Still", set: (d) => ({ kind: "png", short: shape(d).short }) },
+  { id: "sound", name: "Audio only", set: () => ({ kind: "wav" }) }, { id: "still", name: "Still", set: (d) => ({ kind: "png", short: shape(d).short }) },
 ]
 const kept = new WeakMap<Desk, Wish>()
 const wishOf = (d: Desk): Wish => { let w = kept.get(d); if (!w) { const s = shape(d); kept.set(d, w = { preset: "", name: "", kind: "mp4", codec: "h264", profile: "hq", short: s.short, fps: s.fps, quality: "good", mbits: 20, sound: true, kbits: "192", marked: false }) } return w }
@@ -51,19 +51,19 @@ export const settings: Fill = (room, node) => {
   const draw = () => {
     if (!can.kinds.length) return; const s = shape(d), codecs = (FITS[w.kind] ?? []).filter((c) => can.codecs.includes(c)), sizes = [...[2160, 1440, 1080, 720].map((x) => fitted(d, x)), s.short].filter((x, i, a) => a.indexOf(x) === i && Math.max(s.w, s.h) * x / s.short <= 8192).sort((a, b) => b - a), rates = [24, 25, 30, 48, 50, 60, s.fps].filter((x, i, a) => a.indexOf(x) === i).sort((a, b) => a - b), other = !sizes.includes(w.short)
     top.replaceChildren(section("Preset", el("div", "presets", ...PRESETS.map((p) => { const b = el("button", "", p.name), why = p.why?.(d, can) ?? ""; b.type = "button"; b.disabled = !!why; b.title = why; b.ariaPressed = String(w.preset === p.id); b.onclick = () => set({ ...p.set(d, can), preset: p.id }); return b }))))
-    const name = el("input", "field"); name.ariaLabel = "File name"; name.placeholder = "Named after the video"; name.value = w.name; name.oninput = () => { w.name = name.value }; name.onkeydown = (e) => e.stopPropagation()
-    const kinds = can.kinds.map((k) => [k, KINDS[k]] as const), parts: HTMLElement[] = [section("File", name, pick("Format", kinds, w.kind, (kind) => set({ kind })), codecs.length ? pick("Codec", codecs.map((c) => [c, CODECS[c]] as const), w.codec, (codec) => set({ codec })) : null, codecs.length && w.codec === "prores" ? pick("Kind", PROFILES, w.profile, (profile) => set({ profile })) : null)]
+    const name = el("input", "field"); name.ariaLabel = "File name"; name.placeholder = "Project name"; name.value = w.name; name.oninput = () => { w.name = name.value }; name.onkeydown = (e) => e.stopPropagation()
+    const kinds = can.kinds.map((k) => [k, KINDS[k]] as const), parts: HTMLElement[] = [section("File", name, pick("Format", kinds, w.kind, (kind) => set({ kind })), codecs.length ? pick("Codec", codecs.map((c) => [c, CODECS[c]] as const), w.codec, (codec) => set({ codec })) : null, codecs.length && w.codec === "prores" ? pick("Profile", PROFILES, w.profile, (profile) => set({ profile })) : null)]
     if (!isSound(w.kind)) {
       const by = number("Short side", { min: 16, max: Math.floor(8192 * s.short / Math.max(s.w, s.h)), step: 2, digits: 0, unit: " px" }, { live: (v) => { w.short = v; w.preset = ""; ends() }, done: () => set({ short: EVEN(w.short) }) }); by.set(w.short)
-      const size = pick("Size", [...sizes.map((x) => [String(x), `${EVEN(s.w * x / s.short)} × ${EVEN(s.h * x / s.short)}`] as const), ["other", "Another size"] as const], other ? "other" : String(w.short), (v) => set({ short: v === "other" ? w.short + 2 : +v }))
+      const size = pick("Size", [...sizes.map((x) => [String(x), `${EVEN(s.w * x / s.short)} × ${EVEN(s.h * x / s.short)}`] as const), ["other", "Custom"] as const], other ? "other" : String(w.short), (v) => set({ short: v === "other" ? w.short + 2 : +v }))
       const quality = choose("Quality", [["small", "Small"], ["good", "Good"], ["best", "Best"], ["rate", "Bitrate"]], live<Wish["quality"]>((quality) => set({ quality }))); quality.set(w.quality)
       const mbits = number("Bitrate", { min: 0.5, max: 400, step: 0.5, digits: 1, unit: " Mbit/s", rest: 20 }, { live: (v) => { w.mbits = v; w.preset = ""; ends() }, done: () => {} }); mbits.set(w.mbits)
       parts.push(section("Picture", size, other ? by.el : null, isStill(w.kind) ? null : pick("Frame rate", rates.map((r) => [String(r), `${r} fps`] as const), String(w.fps), (v) => set({ fps: +v })), isStill(w.kind) || w.codec === "prores" ? null : quality.el, !isStill(w.kind) && w.codec !== "prores" && w.quality === "rate" ? mbits.el : null))
     }
     if (!isStill(w.kind)) {
       const on = toggle("Sound", live<boolean>((sound) => set({ sound }))); on.set(w.sound); const loose = isSound(w.kind) ? w.kind !== "wav" && w.kind !== "flac" : w.sound && w.kind !== "mov"
-      if (!isSound(w.kind) || loose) parts.push(section("Sound", isSound(w.kind) ? null : on.el, loose ? pick("Sound quality", [["128", "128 kbit/s"], ["192", "192 kbit/s"], ["256", "256 kbit/s"], ["320", "320 kbit/s"]], w.kbits, (kbits) => set({ kbits })) : null))
-      const which = choose("Length", [["all", "Whole video"], ["marked", "In to Out"]], live<string>((v) => set({ marked: v === "marked" }))); which.set(w.marked ? "marked" : "all"); parts.push(section("Length", which.el, w.marked ? ends_ : null))
+      if (!isSound(w.kind) || loose) parts.push(section("Sound", isSound(w.kind) ? null : on.el, loose ? pick("Audio bitrate", [["128", "128 kbit/s"], ["192", "192 kbit/s"], ["256", "256 kbit/s"], ["320", "320 kbit/s"]], w.kbits, (kbits) => set({ kbits })) : null))
+      const which = choose("Range", [["all", "Entire timeline"], ["marked", "In to Out"]], live<string>((v) => set({ marked: v === "marked" }))); which.set(w.marked ? "marked" : "all"); parts.push(section("Range", which.el, w.marked ? ends_ : null))
     }
     form.replaceChildren(...parts); ends()
   }
@@ -73,7 +73,7 @@ export const settings: Fill = (room, node) => {
   const ends = () => {
     const [from, to] = range(d), h = howOf(d, w), long = w.marked ? to - from : d.view.seconds; a.t.textContent = clock(from); b.t.textContent = clock(to)
     const about = isStill(h.kind) || h.kind === "wav" || h.kind === "flac" || h.codec === "prores" ? 0 : ((isSound(h.kind) ? 0 : bitsOf(h)) + (h.sound ? h.soundBits : 0)) / 8 * long
-    foot.replaceChildren(el("span", "num", isStill(h.kind) ? clock(d.time) : clock(long, false), about ? el("br") : null, about ? `about ${bytesOf(about)}` : null), button("Add to the queue", () => room.queue.add(w.name.trim().replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.-]+/, "").slice(0, 120) || nameOf(room, w), howOf(d, w)), { icon: "append", kind: "default" }))
+    foot.replaceChildren(el("span", "num", isStill(h.kind) ? clock(d.time) : clock(long, false), about ? el("br") : null, about ? `about ${bytesOf(about)}` : null), button("Add to render queue", () => room.queue.add(w.name.trim().replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.-]+/, "").slice(0, 120) || nameOf(room, w), howOf(d, w)), { icon: "append", kind: "default" }))
   }
   offs = [onMarks(d, () => { if (!w.marked && (marks(d).in !== undefined || marks(d).out !== undefined)) set({ marked: true, preset: w.preset }); else ends() }), d.on((k) => { if (k === "edit" || k === "open") { asked = ""; void ask() } else if (k === "time" && isStill(w.kind)) ends() })]
   void ask(); return () => { over = true; for (const f of offs) f() }

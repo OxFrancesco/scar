@@ -36,7 +36,7 @@ export interface Tile {
 /** The tiles of a tab in groups under a search. `about` changes when the samples should show other footage. */
 export const tiles = (room: Room, node: HTMLElement, search: string, groups: ReadonlyArray<readonly [string, ReadonlyArray<Tile>]>, about: () => string) => {
   const d = room.desk, field = el("input", "find"); field.type = "search"; field.placeholder = search; field.ariaLabel = search; field.autocomplete = "off"; field.onkeydown = (e) => { if (e.key !== "Escape") e.stopPropagation(); else { field.value = ""; sift(); field.blur() } }
-  const none = el("p", "nothing", "Nothing by that name"), ends: Array<() => void> = []; none.hidden = true
+  const none = el("p", "nothing", "No matches"), ends: Array<() => void> = []; none.hidden = true
   const inView = new IntersectionObserver((all) => { for (const e of all) { const t = by.get(e.target); if (t) { t.near = e.isIntersecting; if (t.near) t.fresh() } } }, { root: node.closest(".slot"), rootMargin: "120px" }), by = new Map<Element, { near: boolean; readonly fresh: () => void }>()
   const make = (t: Tile) => {
     const c = el("canvas"), b = el("button", "tile", c, el("span", "", t.name)); b.type = "button"; b.title = t.name; c.width = WIDTH; c.height = Math.round(WIDTH * SIZE[1] / SIZE[0] / 2) * 2
