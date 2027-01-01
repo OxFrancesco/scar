@@ -39,7 +39,7 @@ export const media: Fill = (room, node) => {
   // ---- what's in it
   const shown = (): ReadonlyArray<Item> => {
     const at = here(), files = itemsOf(doc()), words = query.split(/\s+/).filter(Boolean), facts = (i: Item) => room.pool.known(i.src)
-    const some = words.length ? files.filter((i) => { const f = facts(i)?.facts, text = `${i.name} ${i.src} ${f?.kind ?? ""} ${f?.codec ? codecName(f.codec) : ""}`.toLowerCase(); return words.every((w) => text.includes(w)) }) : files.filter((i) => i.bin === at || at === MASTER && !bins().some((b) => b.id === i.bin))
+    const some = words.length ? files.filter((i) => { const f = facts(i)?.facts, text = `${i.name} ${i.src} ${(i.flags ?? []).map((c) => `${c} flag`).join(" ")} ${f?.kind ?? ""} ${f?.codec ? codecName(f.codec) : ""}`.toLowerCase(); return words.every((w) => text.includes(w)) }) : files.filter((i) => i.bin === at || at === MASTER && !bins().some((b) => b.id === i.bin))
     const by: Record<Sort, (a: Item, b: Item) => number> = { added: () => 0, name: (a, b) => NAMES.compare(a.name, b.name), length: (a, b) => (facts(a)?.facts.seconds ?? 0) - (facts(b)?.facts.seconds ?? 0), size: (a, b) => (facts(a)?.ref.size ?? 0) - (facts(b)?.ref.size ?? 0), kind: (a, b) => NAMES.compare(`${facts(a)?.facts.kind} ${a.name}`, `${facts(b)?.facts.kind} ${b.name}`) }
     return left.sort === "added" ? some : [...some].sort(by[left.sort])
   }
