@@ -123,7 +123,8 @@ try {
     })
     // 12. A split on the Sound page.
     await step(12, async () => {
-      await on("Sound"); await D(() => scarSeen.desk.select({ kind: "music", id: "fx" })); await seek(195); await press("Control+b"); await wait(200); const halves = JSON.parse(await text()).audio.filter((x) => x.src === "said.wav"); ok("12: both halves stay on A2", halves.length === 2 && halves.every((x) => x.track === "A2"), JSON.stringify(halves)); await on("Edit"); await back()
+      // The file says nothing of a track, and the second half has A1 to itself once the music is over.
+      await D(() => scarSeen.desk.edit([["set", "fx.track", "null"], ["set", "music.end", "6.5"]])); await on("Sound"); await D(() => scarSeen.desk.select({ kind: "music", id: "fx" })); await seek(200); await press("Control+b"); await wait(200); const halves = (await S()).things.filter((x) => x.src === "said.wav"); ok("12: both halves stay on A2", halves.length === 2 && halves.every((x) => x.track === "A2"), JSON.stringify(halves.map((x) => [x.track, x.start, x.len]))); await on("Edit"); await back()
     })
     // 13. The menu with Ctrl and a click, as on a Mac.
     await step(13, async () => {
