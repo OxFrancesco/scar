@@ -129,8 +129,11 @@ export const PcLayers = (pc: Pc) => {
             await saving
             if (stop.signal.aborted) break
             if (next === marks.get(id)) continue
-            const p = await pc.open(id)
+            // The answer can come late, about a save from here that others have followed. Only a file that isn't the last one saved from here is somebody else's.
+            let p: PcProject, mine: string | undefined
+            do { mine = marks.get(id); p = await pc.open(id); await saving } while (marks.get(id) !== mine && !stop.signal.aborted)
             if (stop.signal.aborted) break
+            if (p.mark === mine) continue
             Queue.offerUnsafe(queue, toProject(p))
           }
         } catch {
