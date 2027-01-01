@@ -140,16 +140,19 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     /** What was handed to the workers for a video that isn't open yet, in case it never is. */
     const strays = new Set<string>()
     const over = () => problem("Stopped", "The video was closed meanwhile.")
+    /** Counts how often a file was handed over under a name. When it happens again before the first time is through, such as when somebody else's change needs a
+     *  file that's still on its way, the later one counts, and the earlier one ends with `overtaken`. Nothing is wrong then, and nobody has to hear of it. */
+    const handed = new Map<string, number>(), overtaken = over()
     const failing = (name: string) => (e: { reason: string }) => explain(e, `open ${name}`, name)
     /** Hands a file to both workers and says what's in it. */
     const bring = Effect.fnUntraced(function* (name: string, file: MediaFile, ref?: Ref) {
       // Where the computer can make a smaller copy, a video that this browser can't show is shown from that one, and the computer knows what's in it.
-      const told = ref && footage.light ? footage.factsOf?.(ref) : undefined, at = era; stand.delete(name); broken.delete(name); lights.delete(name); if (!open) strays.add(name)
-      const known = yield* stage.pictures.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => told?.kind === "video" ? Effect.succeed(undefined) : Effect.fail(p))); if (at !== era) return yield* over()
+      const told = ref && footage.light ? footage.factsOf?.(ref) : undefined, at = era, mine = (handed.get(name) ?? 0) + 1, late = () => handed.get(name) !== mine; handed.set(name, mine); stand.delete(name); broken.delete(name); lights.delete(name); if (!open) strays.add(name)
+      const known = yield* stage.pictures.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => told?.kind === "video" || late() ? Effect.succeed(undefined) : Effect.fail(p))); if (at !== era) return yield* over(); if (late()) return yield* overtaken
       here.set(name, file); const alone = told?.kind === "video" && !(known?.playable && known.facts.kind === "video")
       if (alone) { stand.set(name, told); stage.pictures.tell("facts", { name, facts: told }) } else if (!known!.playable) return yield* unplayable(name, known!.codec)
       const f = alone ? told : known!.facts
-      if (f.kind === "sound" || f.sound) yield* stage.ears.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => alone ? Effect.void : Effect.fail(p))); if (at !== era) return yield* over()
+      if (f.kind === "sound" || f.sound) yield* stage.ears.ask("add", { name, file }).pipe(Effect.mapError(failing(name)), Effect.catch((p) => alone || late() ? Effect.void : Effect.fail(p))); if (at !== era) return yield* over(); if (late()) return yield* overtaken
       return f
     })
     /** Listens to a whole file in the background: for the wave, for cuts in the quiet, and for music that makes room. */
@@ -267,7 +270,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const door = yield* Semaphore.make(1)
     const enter = <A>(e: Effect.Effect<A, Problem>) => door.withPermits(1)(e.pipe(Effect.ensuring(Effect.sync(() => { for (const name of strays) { here.delete(name); lights.delete(name); stand.delete(name); stage.pictures.tell("drop", { name }); stage.ears.tell("drop", { name }) } strays.clear() }))))
     /** Nobody wants to hear what went wrong with a video that isn't open any more. */
-    const during = <A>(o: Open | undefined, e: Effect.Effect<A, Problem>) => e.pipe(Effect.catch((p) => open === o ? Effect.fail(p) : Effect.succeed(undefined)))
+    const during = <A>(o: Open | undefined, e: Effect.Effect<A, Problem>) => e.pipe(Effect.catch((p) => open === o && p !== overtaken ? Effect.fail(p) : Effect.succeed(undefined)))
     const start: Shape["start"] = Effect.fn("Studio.start")(function* (files) {
       if (!files.length) return { gathering: { name: "", missing: [] } }
       yield* closeNow; const packed = files.find(isPack); if (packed && "file" in packed) return yield* unpacking(packed.file)
@@ -337,7 +340,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const follow = (o: Open, names: ReadonlyArray<string>) => Effect.gen(function* () {
       for (const n of names) {
         if (open !== o) return; const u = o.project.files[n]!, f = yield* footage.find(u.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const }))); if (open !== o) return
-        if (f.at === "here") yield* back(o, n, f.file).pipe(Effect.catch(() => Effect.sync(() => { if (open === o) broken.add(n) }))); else { o.gone.add(n); if (f.at === "asks") o.asks = [...o.asks, u.ref] }
+        if (f.at === "here") yield* back(o, n, f.file).pipe(Effect.catch((p) => Effect.sync(() => { if (open === o && p !== overtaken) broken.add(n) }))); else { o.gone.add(n); if (f.at === "asks") o.asks = [...o.asks, u.ref] }
         if (open !== o) return; o.desk.tell("files")
       }
     })
@@ -350,7 +353,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const receive = Effect.fnUntraced(function* (o: Open, c: Chosen) {
       const { ref, fresh } = yield* footage.add(c), same = Object.entries(o.project.files).find(([, u]) => u.ref.sum === ref.sum), name = same?.[0] ?? footage.srcOf?.(ref) ?? free(chosenName(c), (n) => n in o.project.files)
       const found = same && !o.gone.has(name) ? undefined : yield* footage.find(ref)
-      const f = same && !o.gone.has(name) ? same[1].facts : yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref).pipe(Effect.tapError(() => same ? Effect.void : unwanted({ ref, fresh })))
+      const f = same && !o.gone.has(name) ? same[1].facts : yield* bring(name, found?.at === "here" ? found.file : chosenMedia(c), ref).pipe(Effect.tapError((p) => same || p === overtaken ? Effect.void : unwanted({ ref, fresh })))
       o.gone.delete(name); o.desk.facts.set(name, f); o.desk.core.facts(name, f); o.project = { ...o.project, files: { ...o.project.files, [name]: { ref, facts: f } } }; return { name, ref, f }
     })
     const keep: Shape["keep"] = Effect.fn("Studio.keep")(function* (file) {
@@ -371,8 +374,10 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         }
         const { name, ref, f } = yield* receive(o, c)
         const here = d.time, over = pieceAt(d.view, here), known = step.footage(name, ref), lies = step.set("bins", binsOf(d.view.doc).some((b) => b.files?.[name]) ? binsOf(d.view.doc) : putIn(binsOf(d.view.doc), [name], "master"))
-        const ok = f.kind === "sound" ? d.edit([d.view.music ? step.set(`${d.view.music.address}.src`, name) : step.add("audio", { id: "music", src: name, volume: 0.3, duck: true, fadeOut: 2 }), known, lies], { sel: { kind: "music" } })
-          : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: round(Math.min(d.view.seconds, here + 3)), at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade" }), known, lies])
+        // A track that's locked stays as it is: what would go there finds another one, and music that lies there isn't replaced.
+        const until = round(Math.min(d.view.seconds, here + 3)), on = (list: "layers" | "audio", from: number, to?: number) => { const track = d.cutter.freeTrack(list, from, to); return track ? { track } : {} }, had = d.view.music, song = had && !d.cutter.isShut("audio", (d.view.doc.audio ?? []).indexOf(had.json)) ? had : undefined, ids = new Set((d.view.doc.audio ?? []).map((a) => a.id)); let id = "music"; for (let i = 2; ids.has(id); i++) id = `music-${i}`
+        const ok = f.kind === "sound" ? d.edit([song ? step.set(`${song.address}.src`, name) : step.add("audio", { id, src: name, volume: 0.3, duck: true, fadeOut: 2, ...on("audio", 0) }), known, lies], { sel: { kind: "music", ...(had && !song ? { id } : {}) } })
+          : f.kind === "picture" ? d.edit([step.add("layers", { type: "image", src: name, start: round(here), end: until, at: "top-right", width: "36%", radius: 24, enter: "rise", exit: "fade", ...on("layers", here, until) }), known, lies])
           : d.edit([step.add("clips", { src: name }, over && over.clip.json.id ? { after: over.clip.id } : {}), known, lies])
         if (!ok) return yield* problem(`${cname} can't be added`, d.refused)
         if (f.kind === "picture") { const l = d.view.layers[d.view.layers.length - 1]; if (l) d.select({ kind: "layer", id: l.id }) }
@@ -453,7 +458,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         yield* (TEXTS.test(chosenName(c)) ? add([c]) : receive(o, c).pipe(Effect.flatMap(({ name, ref }) => Effect.suspend(() => {
           const d = o.desk, at = folderIn(binsOf(d.view.doc), folders, bin); tend(o)
           return d.edit([step.footage(name, ref), step.set("bins", putIn(at.bins, [name], at.id))], { together }) ? Effect.void : Effect.fail(problem(`${chosenName(c)} can't be added`, d.refused))
-        })))).pipe(Effect.catch((p) => Effect.sync(() => { bad.push({ name: chosenName(c), p }) })))
+        })))).pipe(Effect.catch((p) => Effect.sync(() => { if (p !== overtaken) bad.push({ name: chosenName(c), p }) })))
       }
       later(true); const [first] = bad; if (!first) return
       return yield* bad.length === 1 ? first.p : problem(`${bad.length} files can't be used`, `${bad.slice(0, 6).map((b) => b.name).join(", ")}${bad.length > 6 ? " and others" : ""}. ${first.p.title}. ${first.p.words}`)

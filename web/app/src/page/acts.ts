@@ -33,7 +33,8 @@ export const act = (d: Desk, a: Act) => {
     Hear: () => { if (!r) return; const w = v.words[r[0]]!, t = w.at?.start ?? v.words.slice(0, r[0]).reverse().find((x) => x.at)?.at?.end ?? d.time; d.seek(Math.max(0, t - (s?.kind === "cut" ? 1.2 : 0.05))); d.play() },
     Title: () => {
       const said = s?.kind === "words" && r ? v.words.slice(r[0], r[1] + 1).filter((w) => w.at) : [], text = said.map((w) => w.text).join(" ").replace(/[.,;]$/, "") || "Title", start = said[0]?.at?.start ?? d.time, end = Math.min(v.seconds, Math.max(start + 2.5, (said[said.length - 1]?.at?.end ?? 0) + 0.4))
-      if (d.edit([step.add("layers", { type: "text", text: text[0]!.toUpperCase() + text.slice(1), start: round(Math.min(start, v.seconds - 0.5)), end: round(end), at: captions?.at === "top" ? "bottom" : "top", ...FRESH })])) { const l = d.view.layers[d.view.layers.length - 1]; if (l) { d.select({ kind: "layer", id: l.id }); d.glide(Math.min(l.end - 0.1, l.start + 0.6)) } }
+      const from = round(Math.min(start, v.seconds - 0.5)), track = d.cutter.freeTrack("layers", from, end)
+      if (d.edit([step.add("layers", { type: "text", text: text[0]!.toUpperCase() + text.slice(1), start: from, end: round(end), ...(track ? { track } : {}), at: captions?.at === "top" ? "bottom" : "top", ...FRESH })])) { const l = d.view.layers[d.view.layers.length - 1]; if (l) { d.select({ kind: "layer", id: l.id }); d.glide(Math.min(l.end - 0.1, l.start + 0.6)) } }
       typed++
     },
     // What's typed in one go is taken back in one go.
@@ -46,7 +47,7 @@ export const act = (d: Desk, a: Act) => {
       const { of: said, src: from } = captions?.json ?? {}
       // The captions may be all that names the transcript. The text stays when they go.
       if (!on) { if (captions) d.edit([...(typeof said === "string" && typeof from === "string" && !v.doc.words?.[said] ? [step.set("words", { ...v.doc.words, [said]: from })] : []), step.remove(captions.address)]); return }
-      const [of, src] = Object.entries(v.doc.words ?? {})[0] ?? []; if (of && src) d.edit([step.add("layers", { id: "said", type: "captions", src, of, at: "bottom", ...STYLES[0] })])
+      const [of, src] = Object.entries(v.doc.words ?? {})[0] ?? []; const track = d.cutter.freeTrack("layers", 0); if (of && src) d.edit([step.add("layers", { id: "said", type: "captions", src, of, at: "bottom", ...STYLES[0], ...(track ? { track } : {}) })])
     },
     Look: ({ look }) => { if (!captions) return; const { color: _1, active: _2, plate: _3, outline: _4, shadow: _5, weight: _6, ...rest } = captions.json; d.edit([step.set(`layers[${captions.index}]`, { ...rest, ...STYLES[look] })]) },
     CaptionsAt: ({ at }) => { if (captions) d.edit([step.set(`${captions.address}.at`, at)]) },
