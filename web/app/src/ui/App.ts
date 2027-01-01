@@ -96,7 +96,7 @@ class RemoveVideo extends Command.Service<RemoveVideo>()("scar/RemoveVideo", { a
     const projects = yield* Projects, footage = yield* Footage, exports = yield* Export
     // What the last one used goes for good once the next one is deleted.
     const clear = Effect.gen(function* () { const p = gone?.project; gone = undefined; if (!p) return; if (exports.kept) yield* exports.kept.clear(p.id); const used = new Set((yield* projects.list).flatMap((x) => Object.values((x as Project).files ?? {}).map((u) => u.ref.sum))); for (const u of Object.values(p.files)) if (!used.has(u.ref.sum)) yield* footage.remove(u.ref) }).pipe(Effect.ignore)
-    return ({ id, name, back }) => (back ? Effect.gen(function* (): Effect.fn.Return<Message, Problem> { if (gone) yield* projects.back(gone); gone = undefined; return Message.Did() }) : Effect.gen(function* (): Effect.fn.Return<Message, Problem> { yield* clear; gone = yield* projects.remove(id); return Message.Removed({ name }) })).pipe(Effect.catch((p) => Effect.succeed(failed(p))))
+    return ({ id, name, back }) => (back ? Effect.gen(function* (): Effect.fn.Return<Message, Problem> { if (gone) yield* projects.back(gone); gone = undefined; return Message.ClosedVideo() }) : Effect.gen(function* (): Effect.fn.Return<Message, Problem> { yield* clear; gone = yield* projects.remove(id); return Message.Removed({ name }) })).pipe(Effect.catch((p) => Effect.succeed(failed(p))))
   }))
 }
 class AddFiles extends Command.Service<AddFiles>()("scar/AddFiles", { args: { kind: KINDS, files: Schema.NullOr(Files), found: Schema.Boolean }, success: Message }) {

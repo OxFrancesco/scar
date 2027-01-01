@@ -63,6 +63,8 @@ try {
     await no("nor inside of HTML", raw("/api/projects/film.json", { ...mine, "if-match": film.mark }, "PUT", JSON.stringify(w)), 422)
   }
   for (const name of ["../out", "a/b", ".out", "-out", "a\nb"]) await no(`${JSON.stringify(name)} is no name for an export`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", name })), 422)
+  for (const src of ["diary.txt", `${root}/secret.txt`, "../secret.txt"]) { const v = JSON.parse(film.text); v.layers[0].src = src; await no(`a timeline that's sent along can't name ${src.replace(root, "")}`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", text: JSON.stringify(v) })), 422) }
+  for (const text of ["not JSON", "[]"]) await no(`${text} is no timeline to export`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", text })), 422)
   for (const how of [{ codec: "copy" }, { profile: "x --audio /etc/passwd" }, { crf: "1 2" , bitrate: 1 }, { width: 1e9, height: 2 }, { kind: "sh" }]) await no(`${JSON.stringify(how)} is no way to export`, raw("/api/export", mine, "POST", JSON.stringify({ project: "film.json", ...how })), 422)
   ok("the timeline is as it was", readFileSync(`${dir}/film.json`, "utf8") === film.text)
   const odd = await new Promise<string>((done) => { const s = connect(port, "127.0.0.1", () => s.write(`GET / HTTP/1.1\r\nHost: ${host}\r\nHost: evil.example\r\n\r\n`)); let t = ""; s.on("data", (d) => { t += d }); s.on("close", () => done(t)) })
@@ -138,6 +140,9 @@ try {
   const said = JSON.parse(run([scar, "check", `${dir}/film.json`, "--json"]).out).seconds
   ok("as long as the timeline", Math.abs(long - said) < 0.05, `${long} s`)
   ok("a second one gets a name of its own", (await tab.evaluate(() => pc.export())).file === "film-2.mp4")
+  const disk = readFileSync(`${dir}/film.json`, "utf8"), older = await tab.evaluate(() => pc.older()), lasts = +run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", `${dir}/older.mp4`]).out
+  ok("an export is the timeline as it was ordered, and the one on the disk stays", older.state === "done" && Math.abs(lasts - 2) < 0.05 && readFileSync(`${dir}/film.json`, "utf8") === disk, `${lasts} s`)
+  ok("nothing of that is left beside it", !/\.scar-/.test(run(["ls", "-A", dir]).out))
   const stopped = await tab.evaluate(() => pc.stopped())
   // Whoever tidies up after a render needs a moment.
   for (let i = 0; i < 20 && /\.scar/.test(run(["ls", "-A", dir]).out); i++) await Bun.sleep(100)
