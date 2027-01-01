@@ -47,7 +47,7 @@ a, b = bend([[60, 1.5], [300, 1.5]]), bend([[60, 1.5], [300, 1.5], [300, 1.5]]);
 took = []
 for m in (2, 8):
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=f=300:d={m * 60}", "long.wav"], check=True); t = time.time(); r = run("render", film("pitch", [{"color": "#000000", "duration": m * 60}], audio=[{"src": "long.wav", "pitch": 3}]), "o.wav", seconds=110); took.append(time.time() - t if r.returncode == 0 else 999)
-ok("another pitch of 8 minutes takes no more than 7 times as long as of 2", took[1] < took[0] * 7, [round(x, 1) for x in took])
+ok("another pitch of 8 minutes takes no more than 7 times as long as of 2", took[1] < 999 and took[1] < took[0] * 7, [round(x, 1) for x in took])
 
 # The server: an export's name is taken from the start, a timeline doesn't inherit another's versions, and none comes in with files that nobody chose.
 os.mkdir("p"); shutil.copy("a.mp4", "p/a.mp4"); open("secret.png", "wb").write(open("photo.png", "rb").read())
@@ -64,12 +64,32 @@ try:
     s, j = ask("export", {"project": "film.json", "name": "film"}); ok("an export starts", s == 200, s if s == 200 else j)
     small = open("music.mp3", "rb").read(); s, r = put("film.mp4", small); ok("footage with the name of an export that's running gets another", s == 200 and r["name"] == "film-2.mp4", r if s != 200 else r["name"])
     outside = json.dumps({"size": [320, 180], "fps": 30, "clips": [{"src": f"{d}/secret.png", "duration": 1}]}).encode(); s, r = put("evil.json", outside); ok("a timeline with a file from elsewhere can't be put there", s == 422 and not os.path.exists("p/evil.json"), s)
-    s, r = put("evil.json", json.dumps({"layers": [{"type": "image", "src": f"{d}/secret.png"}]}).encode()); ok("nor half of one", s == 422, s); s, r = put("words.json", b'[{"text": "one", "startMs": 0, "endMs": 400}]'); ok("a transcript can", s == 200, s)
+    s, r = put("evil.json", json.dumps({"layers": [{"type": "image", "src": f"{d}/secret.png"}]}).encode()); ok("nor half of one", s == 422, s); s, r = put("evil.json", json.dumps({"words": {"x.mp4": f"{d}/secret.txt"}}).encode()); ok("nor one that only names a transcript", s == 422, s)
+    lottie = json.dumps({"v": "5.7.0", "fr": 30, "ip": 0, "op": 60, "w": 100, "h": 100, "layers": [{"ty": 4, "nm": "one", "ks": {}, "shapes": []}], "assets": [], "fonts": {"list": [{"fName": "Inter", "fFamily": "Inter", "fStyle": "Bold"}]}}).encode(); s, r = put("drawing.json", lottie); ok("a drawing with fonts can", s == 200, r)
+    s, r = put("words.json", b'[{"text": "one", "startMs": 0, "endMs": 400}]'); ok("a transcript can", s == 200, s)
     s2, j2 = ask("projects/b.json/name", {"to": "film.json"}); ok("a name that's there is refused", s2 == 409, s2)
     ask("projects/b.json/versions", [{"of": "b"}], "PUT"); os.remove("p/b.json"); s, r = ask("projects/c.json/name", {"to": "b.json"}); ok("a timeline gets another name", s == 200, r); ok("and has no versions of the one before it", ask("projects/b.json/versions")[1] == [], ask("projects/b.json/versions")[1])
+    table = "LUT_3D_SIZE 2\n" + "0 0 0\n" * 8; open("p/kept.cube", "w").write(table); json.dump({"size": [320, 180], "fps": 30, "clips": [{"src": "a.mp4", "in": 0, "out": 2, "grade": {"nodes": [], "version": 2, "versions": [{"nodes": [{"lut": "kept.cube"}]}, {}]}}]}, open("p/grades.json", "w"))
+    s, r = ask("find", {"name": "kept.cube", "project": "grades.json"}); ok("a look that only another version of a grade has is found", s == 200, s)
     for _ in range(300):
         if os.path.exists("p/film.mp4"): break
         time.sleep(0.2)
     ok("and the export leaves it alone", os.path.exists("p/film.mp4") and open("p/film-2.mp4", "rb").read() == small)
+    json.dump({"size": [1920, 1080], "fps": 30, "clips": [{**clip, "effects": [{"type": "blur", "radius": 31}]}]}, open("p/other.json", "w"))
+    for _ in range(50):
+        s, j = ask("export", {"project": "other.json", "name": "late"})
+        if s == 200: break
+        time.sleep(0.1)
+    j = j["job"]
+    for _ in range(200):
+        s, r = ask(f"jobs/{j}")
+        if r.get("state") != "running" or (r.get("part") or 0) > 0: break
+        time.sleep(0.05)
+    ok("nothing is in its place while it's made", not os.path.exists("p/late.mp4"), r); open("p/late.mp4", "wb").write(small)
+    for _ in range(300):
+        s, r = ask(f"jobs/{j}")
+        if s != 200 or r.get("state") in ("done", "failed"): break
+        time.sleep(0.2)
+    ok("a file that another program puts there stays", open("p/late.mp4", "rb").read() == small); ok("and the export is beside it", s == 200 and r.get("file") == "late-2.mp4" and os.path.exists("p/late-2.mp4"), r if s != 200 else r.get("file", r))
 finally: p.send_signal(2); p.wait(20)
 print(f"{bad} went wrong" if bad else "odd timelines hold"); shutil.rmtree(d); sys.exit(bad > 0)

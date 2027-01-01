@@ -379,7 +379,8 @@ fn Pc.unpack(mut p: Pc, a: Request, name: str, query: str) needs { Door, Probe, 
 }
 fn Pc.names_its_own(p: Pc, path: str) -> bool needs { Probe, std.sys.Host } {
     let v = std.json.Value.parse(std.sys.Fs.read_text(path) catch { _ => return false }) catch { _ => return true }
-    if !(has(v, "clips") || has(v, "layers") || has(v, "audio") || has(v, "files") || has(v, "bins")) { return true }
+    // A list is a transcript. Everything else could be opened as a timeline, where more than clips and layers can name files.
+    if !(v is .Object { .. }) { return true }
     let (d, _) = load(v, p.dir)
     d.pool(v)
     for x in d.named { if !p.may_name(x, []) { return false } }
@@ -646,7 +647,7 @@ fn Pc.over(mut p: Pc, t: Task, s: [i64; 4]) -> str needs { scar.Native, Door, Pr
     }
     if t.kind == "export" {
         let v = std.json.Value.parse(said) catch { _ => .Null }
-        if s[2] == 0 && flag(v, "ok") { return "{\"state\":\"done\",\"file\":${quote(leaf(t.out))},\"folder\":${quote(p.dir)},\"result\":${said.trim()}}" }
+        if s[2] == 0 && flag(v, "ok") { return "{\"state\":\"done\",\"file\":${quote(leaf(if text(v, "out") == "" { t.out.clone() } else { text(v, "out") }))},\"folder\":${quote(p.dir)},\"result\":${said.trim()}}" }
         if v.get_view("errors") is .Some(e) { return "{\"state\":\"failed\",\"errors\":${e.encode()}}" }
         return "{\"state\":\"failed\",\"errors\":[{\"path\":\"\",\"message\":${quote(if tail == "" { "the export ended with code ${s[2]}" } else { "$tail" })}}]}"
     }

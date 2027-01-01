@@ -17,7 +17,9 @@ def cut(name, parts, want, out="mp4", *more):
     r = subprocess.run([prog, "render", o, "--copy-footage", "--props", json.dumps(props), *more], capture_output=True, text=True)
     if r.returncode: print("BAD", name, r.stderr.strip()); bad.append(name); return
     said = next(json.loads(l) for l in r.stdout.splitlines() if l.startswith("{"))
-    e = subprocess.run(["ffmpeg", "-nostdin", "-v", "warning", "-i", o, "-map", "0:v", "-f", "null", "-"], capture_output=True, text=True).stderr.strip()
+    e = subprocess.run(["ffmpeg", "-nostdin", "-v", "warning", "-i", o, "-map", "0:v", "-f", "null", "-"], capture_output=True, text=True).stderr
+    # Newer ones say that a tag isn't carried over, which is nothing wrong.
+    e = "\n".join(l for l in e.splitlines() if "Discarding stream metadata" not in l).strip()
     got = pictures(o); src = {f: pictures(f) for f, _, _ in parts}; should = [src[f][min(a + i, len(src[f]) - 1)] for f, a, n in parts for i in range(n)]
     same = sum(x == y for x, y in zip(got, should))
     # The rest against the source itself, joined without loss.

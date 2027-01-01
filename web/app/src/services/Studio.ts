@@ -107,6 +107,8 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
     const load = (core: Core, text: string, give: Give, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, by); const done = new Set<string>()
+      // Tables that only another version of a grade names. Nothing asks for them until somebody chooses that version, and then they have to be here.
+      for (const [, n] of text.matchAll(/"([^"\\]+\.cube)"/gi)) if (!done.has(n!) && !a.wants.includes(n!)) { done.add(n!); await give(n!) }
       for (let i = 0; i < 8; i++) {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {

@@ -44,6 +44,15 @@ fn Desk.nodes(mut d: Desk, v: std.json.Value, path: str) -> Option<Nodes> needs 
     if flag(g, "off") || o.all.nodes.len() == 0 { .None } else { .Some(o) }
 }
 
+/// The tables that only the other versions of a grade name. Renders don't look at them, but whoever chooses between the versions needs them.
+fn tables_kept(v: std.json.Value) -> Vec<str> {
+    let o: Vec<str> = []
+    for list in ["clips", "layers"] { for i in 0..many(v, list) {
+        let .Some(g) = nth(v, list, i).get_view("grade") else { continue }
+        for k in 0..many(g, "versions") { let q = nth(g, "versions", k); for j in 0..many(q, "nodes") { let t = text(nth(q, "nodes", j), "lut"); if lower(t).ends_with(".cube") && !o.contains(t) { o.push(t) } } }
+    } }
+    o
+}
 /// Finds the files a grade names and gives its tables their name.
 fn Stage.graded_as(mut s: Stage, o: Option<Nodes>) -> Option<Nodes> needs { std.sys.Fs } fails { scar.Refused } {
     let .Some(q) = o else { return .None }
