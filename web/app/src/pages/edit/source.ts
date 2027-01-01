@@ -50,7 +50,7 @@ export const source: Fill = (room, node) => {
     const k = Math.min(1, 3840 / Math.max(f.width ?? 1, f.height ?? 1)), size = f.kind === "sound" ? [640, 360] : [EVEN((f.width ?? 1920) * k), EVEN((f.height ?? 1080) * k)], fps = f.kind === "video" ? Math.min(60, Math.max(1, Math.round(f.fps ?? 30))) : 30
     const doc = f.kind === "sound" ? { size, fps, clips: [{ id: "x", duration: held.part ? held.part[1] - held.part[0] : f.seconds, color: "#000000" }], audio: [{ src, ...(held.part ? { in: held.part[0] } : {}) }] } : { size, fps, clips: [{ id: "x", src, ...(f.kind === "picture" ? { duration: STILL } : held.part ? { in: held.part[0], out: held.part[1] } : {}) }] }
     core.facts(src, f); if (!core.load(JSON.stringify(doc)).ok) return void room.say(`${itemOf(film, src)?.name ?? src} can't be opened`, core.answer?.errors[0]?.message ?? "")
-    const desk = new Desk(core, pictures, ears); desk.heard = true; desk.facts.set(src, f); desk.refresh(); desk.now = Math.min(Math.max(0, at), desk.view.seconds); pictures.tell("timeline", { text: core.text() })
+    const desk = new Desk(core, pictures, ears); desk.heard = 1; desk.facts.set(src, f); desk.refresh(); desk.now = Math.min(Math.max(0, at), desk.view.seconds); pictures.tell("timeline", { text: core.text() })
     node.style.setProperty("--shape", String(size[0]! / size[1]!)); const off = picture(desk, pictures, face, () => {}); face.classList.toggle("heard", f.kind === "sound"); if (f.kind === "sound") face.append(wave)
     const told = desk.on(() => tell()); shown = { src, desk, close: () => { quiet(); told(); off(); wave.remove(); desk.close(); pictures.tell("drop", { name: src }); ears.tell("drop", { name: src }) } }; tell(); wake()
   }

@@ -32,6 +32,8 @@ How the browser editor's pages, slots, commands, draw pipeline, and tests fit to
 
 - Pages and components register handlers with `command(id, run)` and do not attach their own keydown listeners. The most recently registered handler runs first; returning `false` passes the command to the previous handler.
 - Entries with `on` apply only on the listed pages. Entries with `browser: true` are shortcuts browsers reserve in normal tabs, so they work in installed app windows or from menus and the shortcut list.
+- Every entry needs a handler on each page it applies to. The `pool` group of `try-timeline.mjs` fails when one has none.
+- While something is held, only playing, navigation, undo and redo run. Escape, `pointercancel`, undo and a page change put it back. Anything that can be held outside a timeline change adds its own way back to `desk.backs`.
 - `written(id)` formats a shortcut for tooltips using the host OS modifier labels.
 - `listen(page)` runs while a studio page is open and ignores keystrokes inside text inputs. `web/app/src/page/keys.ts` renders the searchable shortcut dialog opened with `Ctrl+Alt+K` (`Cmd+Option+K` on macOS).
 
@@ -48,7 +50,7 @@ Keep new Blood code in its own file under `edit/` and limit changes in `edit/sch
 | Effects | `web/app/src/pages/edit/parts/effects.ts`, `parts/key.ts`, `tabs/effects.ts`, `tabs/titles.ts`, `edit/effects.blood`, `web/draw/effects.ts` | `effects`, `key` | `30` (`FX`), `31` (`KEYED`), `32` (`AS_BELOW`) |
 | Timeline | `web/app/src/page/` (`cut.ts`, `cutter.ts`, `tracks.ts`, `keys.ts`, `asks.ts`, `timeline.ts`, `lanes.ts`, `desk.ts`, `acts.ts`), `web/app/src/pages/commands.ts` | `track`, `tracks` (`name`, `lock`, `hide`), `markers`, `off`, `link`, `freeze`, audio `speed` | none |
 | Sound | `web/app/src/pages/sound/`, `web/app/src/pages/edit/parts/sound.ts`, `edit/mixer.blood`, `scar/mixer.blood`, `web/app/src/stage/speaker.ts`, `web/app/src/stage/sounds.ts` | `tracks` (`volume`, `pan`, `mute`, `solo`, `eq`, `gate`, `deesser`, `compressor`, `limiter`), `pan`, `levels`, `pitch`, `denoise`, `fadeInCurve`, `fadeOutCurve` | none |
-| Media | `web/app/src/pages/edit/tabs/media.ts`, `web/app/src/pages/deliver/`, `web/app/src/services/Export.ts`, `web/app/src/services/Lighter.ts`, `web/app/src/services/Bundle.ts`, `web/media/src/deliver.ts`, `web/media/src/write.ts` | `bins` | none |
+| Media | `web/app/src/pages/edit/tabs/media.ts`, `web/app/src/pages/deliver/`, `web/app/src/services/Export.ts`, `web/app/src/services/Lighter.ts`, `web/app/src/services/Bundle.ts`, `web/media/src/deliver.ts`, `web/media/src/write.ts` | `bins` (`files` with `in`, `out`, `split`, `flags`, and `subclips`) | none |
 
 ## Building and testing
 

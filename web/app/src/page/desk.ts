@@ -94,8 +94,8 @@ export class Desk {
   get busy() { return this.hold !== "" }
   get moving() { return this.held || this.player.on || !!this.spring || !!this.vel }
   private held = false; private hushed = false; private primed = false
-  /** Dragging the playhead can be heard here, as in the studio. */
-  heard = false
+  /** How many parts of the page want to hear a playhead that's dragged, as the studio's pages do. */
+  heard = 0
   private picture() {
     const t = clamp(this.peek ?? this.now, 0, this.view.seconds), moving = this.moving || this.peek !== null
     if (this.asked && Math.abs(this.asked.t - t) < 1e-4 && this.asked.moving === moving) return

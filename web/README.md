@@ -41,6 +41,8 @@ desk.cutter.place({ src: name }, "append", { also: [step.footage(name, ref)] }) 
 
 - Supported modes are `insert`, `overwrite`, `replace`, `top`, `ripple`, `fill`, and `append`. `replace` requires `at`, the source viewer's current second.
 - `desk.facts` must know the file first. If an edit cannot run, `place` returns `false` and `desk.refused` explains why.
+- `parts: { video: [2, 4], audio: [1, 5] }` brings picture and sound in with different ends, as far apart as they are in the file. `in` and `out` are then the earliest start and the latest end.
+- `cutter.stretch("video")` and `cutter.stretch("audio")` return the marked frames of each, `cutter.parted` says whether they differ, and `cutter.span()` covers both.
 - For pointer drags, call `seen.tracks.aimed(x, y, files, insert)` on each pointer move. The timeline highlights the landing zone and returns `{ at, video, audio }` for `place`. Pass no files to clear the highlight, as `web/app/src/pages/edit/drag.ts` does for the media pool. For native browser drag and drop, set `desk.cutter.carried = [{ src, in, out }]` on drag start and `undefined` on drag end.
 
 ## web/core: the timeline

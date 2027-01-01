@@ -38,7 +38,7 @@ export const keysOf = (d: Desk, o: { readonly act: (a: Act) => void }): (() => v
     // Every change is saved by itself, so there's nothing left to do but to keep the browser from saving the page.
     "save": () => true, "keys": () => keyList(),
   })
-  d.heard = true; return () => { d.heard = false; for (const f of offs) f(); shut?.() }
+  d.heard++; return () => { d.heard--; for (const f of offs) f(); shut?.() }
 }
 
 let shut: (() => void) | undefined
