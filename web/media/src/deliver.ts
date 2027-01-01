@@ -114,7 +114,18 @@ const reel = async (film: Reel, from: number, takes: (avcc: Uint8Array) => boole
 type Tell = (part: number, bytes: number) => void
 const bytesOf = (d: AllowSharedBufferSource) => ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer)
 
+/** What was written by another encoder doesn't fit, as when the browser was updated between a stop and going on. */
+class Changed extends Error {}
+/** Goes on with what's there. When that came from another encoder, it starts over once, by itself. */
 const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: AbortSignal): Promise<Reeled> => {
+  try { return await mp4Of(film, data, log, tell, signal) } catch (e) { if (!(e instanceof Changed)) throw e }
+  try { return await mp4Of(film, data, log, tell, signal) } catch (e) {
+    if (!(e instanceof Changed)) throw e
+    try { data.close() } catch {} try { log.close() } catch {} throw fail("encoder", e.message)
+  }
+}
+const mp4Of = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: AbortSignal): Promise<Reeled> => {
+  let changed = false; const other = () => { changed = true; return new Changed("The encoder works differently now, so this export has to start again") }
   let mp4: Mp4 | undefined, sound: Awaited<ReturnType<typeof soundEncoder>> | undefined, finished = false
   const codec = film.codec as "avc" | "hevc" | "av1"
   try {
@@ -122,7 +133,7 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
     let own: Uint8Array | undefined = out.heads.own && Uint8Array.from(out.heads.own), copied = 0; const kinds: Uint8Array[] = (out.heads.kinds ?? []).map((k) => Uint8Array.from(k)), settle = () => out.describe({ ...(own ? { own: Array.from(own) } : {}), kinds: kinds.map((k) => Array.from(k)), picture: Array.from(codec === "avc" ? together(own, kinds) : own ?? []) })
     let fed = 0, ignore = 0, wanted = 0, broken: unknown
     if (film.sound) {
-      const { skip, description } = await delay(film.soundBits); if (!out.heads.sound) out.describe({ sound: { rate: RATE, each: EACH, skip, description } })
+      const { skip, description } = await delay(film.soundBits); const had = out.heads.sound; if (!had) out.describe({ sound: { rate: RATE, each: EACH, skip, description } }); else if (had.skip !== skip || had.description.join() !== description.join()) throw other()
       ignore = Math.min(out.sounds, RUN_IN); fed = (out.sounds - ignore) * EACH; wanted = Math.ceil((film.frames / film.fps * RATE + skip) / EACH) * EACH
       sound = await soundEncoder((p) => { if (ignore > 0) { ignore--; return } if (broken !== undefined || signal.aborted || out.sounds * EACH >= wanted) return; try { out.sound(p) } catch (e) { broken = e } }, film.soundBits)
     }
@@ -136,7 +147,7 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
         return
       }
       const d = about?.description && bytesOf(about.description)
-      if (d) { if (!own) { own = Uint8Array.from(d); settle() } else if (own.length !== d.length || own.some((x, i) => x !== d[i])) throw fail("encoder", "The encoder works differently now, so this export has to start again") }
+      if (d) { if (!own) { own = Uint8Array.from(d); settle() } else if (own.length !== d.length || own.some((x, i) => x !== d[i])) throw other() }
       for (const p of packets) { if (p.key && out.pictures > from) out.save(); out.picture(p.data, p.key, p.shown) }
       await feed(out.pictures / film.fps + 1)
     }, (n) => tell(n / film.frames, out.bytes), signal)
@@ -145,8 +156,10 @@ const toMp4 = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
     out.finish(); finished = true; return { bytes: out.bytes, copied, resumedAt: from }
   } finally {
     // What's complete stays on disk for the next time.
-    if (mp4 && !finished) { try { mp4.save() } catch { /* the disk is full; the last save still counts */ } }
-    if (!finished) { try { data.close() } catch {} try { log.close() } catch {} await Promise.race([sound?.stop().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]) }
+    if (mp4 && !finished && !changed) { try { mp4.save() } catch { /* the disk is full; the last save still counts */ } }
+    // Without its log a file is begun anew, now and also the next time.
+    if (changed) { log.truncate(0); log.flush() } else if (!finished) { try { data.close() } catch {} try { log.close() } catch {} }
+    if (!finished) { await Promise.race([sound?.stop().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]) }
   }
 }
 
