@@ -26,6 +26,8 @@ How the browser editor's pages, slots, commands, draw pipeline, and tests fit to
 - **Sound** (`web/app/src/pages/sound/index.ts`): `side` holds the loudness meter (`loud.ts`), and `below` holds the track lanes (`lanes.ts`), recording controls (`record.ts`), mixer strips (`strips.ts`), and floating EQ and dynamics window (`window.ts`).
 - **Deliver** (`web/app/src/pages/deliver/index.ts`): `left` holds presets and export settings (`settings.ts`), and `side` holds the render queue (`list.ts`).
 
+On phones and the unfolded Fold, `web/app/src/pages/hand/index.ts` renders the toolbar for the current selection and opens panels over the timeline. `panels.ts` lists the panels in `PANELS` and builds each from the same `Fill` functions as the wide pages, so you can reuse a new desktop part there. `hand.css` sets the sizes for touch. Run `tools/try-hand.mjs DIST SHOTS` to test every tool by touch.
+
 ## Commands and shortcuts
 
 `web/app/src/pages/commands.ts` defines every keyboard shortcut in `KEYS`, matching DaVinci Resolve's default bindings.

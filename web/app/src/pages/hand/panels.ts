@@ -38,7 +38,7 @@ const moves = (list: ReadonlyArray<Move>): Fill => ({ desk: d }, node) => {
 }
 const MOVE: ReadonlyArray<Move> = [
   { k: "scale", name: "Scale", min: 0.1, max: 4, step: 0.01, rest: 1, digits: 2 }, { k: "rotation", name: "Rotation", min: -180, max: 180, step: 1, rest: 0, digits: 0, unit: "°" },
-  { k: "x", name: "Left and right", min: -100, max: 100, step: 0.5, rest: 0, digits: 0, unit: "%", by: wide }, { k: "y", name: "Up and down", min: -100, max: 100, step: 0.5, rest: 0, digits: 0, unit: "%", by: tall },
+  { k: "x", name: "Position X", min: -100, max: 100, step: 0.5, rest: 0, digits: 0, unit: "%", by: wide }, { k: "y", name: "Position Y", min: -100, max: 100, step: 0.5, rest: 0, digits: 0, unit: "%", by: tall },
 ]
 const CROP: ReadonlyArray<Move> = ([["cropTop", "Top", tall], ["cropBottom", "Bottom", tall], ["cropLeft", "Left", wide], ["cropRight", "Right", wide]] as const).map(([k, name, by]) => ({ k, name, min: 0, max: 90, step: 0.5, rest: 0, digits: 0, unit: "%", by }))
 const blend: Fill = (room, node) => {
@@ -59,7 +59,7 @@ const mask: Fill = ({ desk: d }, node) => {
 // ---- colour
 const values = (ids: ReadonlyArray<string>) => graded((g, node) => {
   const own = VALUES.filter((v) => ids.includes(v.id)).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).map((v) => ({ id: v.id, c: slider(v.name === "Temp" ? "Temperature" : v.name, { min: v.id === "exposure" ? -3 : v.min, max: v.id === "exposure" ? 3 : v.id === "contrast" || v.id === "saturation" ? 2 : v.max, step: v.step, rest: REST[v.id], digits: v.step >= 1 ? 0 : 2 }, g.hand((n, x: number) => ({ ...n, [v.id]: x }))) }))
-  const none = nothing("Move the playhead onto a clip to grade it."), box = el("div", "", ...own.map((x) => x.c.el)); node.append(none, box)
+  const none = nothing("Move the playhead onto a clip to adjust it."), box = el("div", "", ...own.map((x) => x.c.el)); node.append(none, box)
   return g.on(() => { none.hidden = !!g.target; box.hidden = !g.target; for (const { id, c } of own) c.set(g.node[id] ?? REST[id]) })
 })
 /** The same grade on every clip. */
@@ -82,7 +82,7 @@ const speed: Fill = ({ desk: d }, node) => {
 /** Other footage in the same place, as far as the file has any. */
 const slip: Fill = ({ desk: d }, node) => {
   const now = () => { const c = d.chosen; if (!c?.src) return undefined; const long = d.facts.get(c.src)?.seconds, out = Number.isFinite(c.out) ? c.out : long; return long && out ? { c, room: long - (out - c.in), long: out - c.in } : undefined }, round = (x: number) => Math.round(x * 1000) / 1000
-  let box: HTMLElement | undefined, had = ""; const none = nothing("This clip already shows all of its file."); node.append(none); let show = (_: number) => {}
+  let box: HTMLElement | undefined, had = ""; const none = nothing("This clip already uses the full file."); node.append(none); let show = (_: number) => {}
   return follow(d, () => {
     const n = now(), key = n && n.room > 0.04 ? `${n.c.id} ${n.room.toFixed(2)}` : ""; none.hidden = !!key
     if (key !== had) { had = key; box?.remove(); box = undefined; if (n && key) { const s = slider("Starts at", { min: 0, max: round(n.room), step: 0.01, rest: 0, digits: 2, unit: " s" }, hand<number>(d, (v) => { const x = now(); return x ? [step.set(`${x.c.address}.in`, round(v)), step.set(`${x.c.address}.out`, round(v + x.long))] : [] })); node.append(box = s.el); show = s.set } }
@@ -94,7 +94,7 @@ const slip: Fill = ({ desk: d }, node) => {
 const SHAPES = [["9:16", 9, 16], ["4:5", 4, 5], ["1:1", 1, 1], ["16:9", 16, 9]] as const
 const shape: Fill = ({ desk: d }, node) => {
   const set: Hand<string> = { live: (v) => { const s = SHAPES.find(([n]) => n === v), a = d.core.answer; if (!s || !a) return; const short = Math.min(a.width, a.height), [, w, h] = s, k = short / Math.min(w, h), even = (x: number) => 2 * Math.round(x / 2); d.edit([step.set("size", [even(w * k), even(h * k)])]) }, done: () => {} }
-  const c = choose("Shape", SHAPES.map(([n]) => [n, n] as const), set); c.el.classList.add("shapes"); c.el.querySelectorAll("button").forEach((b, i) => { const f = el("i"); f.style.aspectRatio = `${SHAPES[i]![1]} / ${SHAPES[i]![2]}`; b.prepend(f) }); node.append(c.el)
+  const c = choose("Aspect ratio", SHAPES.map(([n]) => [n, n] as const), set); c.el.classList.add("shapes"); c.el.querySelectorAll("button").forEach((b, i) => { const f = el("i"); f.style.aspectRatio = `${SHAPES[i]![1]} / ${SHAPES[i]![2]}`; b.prepend(f) }); node.append(c.el)
   return follow(d, () => { const a = d.core.answer; if (a) c.set((SHAPES.find(([, w, h]) => Math.abs(a.width / a.height - w / h) < 0.01)?.[0] ?? "") as never) })
 }
 const STICKERS = [..."😀😂🥹😍🤩😎🥳😭😱🤯🙄😴👍👏🙌🙏💪👀🫶❤️🔥✨⭐💯🎉🎬📸🎧🎯💡✅❌❗❓➡️⬇️📍🚀🌍☀️🌙🌈🍕☕🍿🏆💰🛒".matchAll(/\p{Emoji}\ufe0f?/gu)].map(([x]) => x)
@@ -102,7 +102,7 @@ const stickers: Fill = (room, node) => {
   const d = room.desk, grid = el("div", "stickers", ...STICKERS.map((x) => { const b = el("button", "", x); b.type = "button"; b.onclick = () => void put(x); return b })); node.append(grid)
   const put = async (x: string) => {
     if (!await d.letters()) return room.say("Font failed to load", "Check the connection and try again."); const a = d.core.answer; if (!a) return; const s = Math.round(Math.min(a.width, a.height) * 0.28)
-    if (!d.cutter.put({ type: "html", html: `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:${Math.round(s * 0.78)}px;line-height:1">${x}</div>`, box: [Math.round((a.width - s) / 2), Math.round((a.height - s) / 2), s, s] }, d.time, 3)) room.say("The sticker can't be added", d.refused)
+    if (!d.cutter.put({ type: "html", html: `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:${Math.round(s * 0.78)}px;line-height:1">${x}</div>`, box: [Math.round((a.width - s) / 2), Math.round((a.height - s) / 2), s, s] }, d.time, 3)) room.say("Couldn't add the sticker", d.refused)
   }; return () => {}
 }
 /** The project's files. A tap puts one over the picture, or in place of the chosen clip. */
@@ -136,9 +136,9 @@ export const PANELS = {
   text: { name: "Text", tabs: [["Text", titles]] }, edit: { name: "Edit", tabs: [["Edit", all(words, letters)]], own: true }, inout: { name: "Animation", tabs: [["Animation", inOut]], own: true },
   adjust: { name: "Adjust", tabs: [["Light", all(values(["exposure", "contrast", "highlights", "shadows"]), everywhere)], ["Colour", all(values(["temperature", "tint", "saturation", "hue"]), everywhere)], ["Wheels", graded(wheels, "grading wheeling")], ["Curves", graded(curves, "grading curving")]] },
   filters: { name: "Filters", tabs: [["Filters", all(filters, everywhere)]] }, effects: { name: "Effects", tabs: [["Effects", effectsOf("effects")], ["On this clip", all(chosenEffects, (room, node) => { const n = nothing("Effects you add appear here."); node.append(n); return follow(room.desk, () => { const c = chosenOf(room.desk); n.hidden = !!(c?.json.effects as ReadonlyArray<unknown> | undefined)?.length }) })]] },
-  cross: { name: "Transitions", tabs: [["Transitions", effectsOf("transitions")], ["Settings", all(transition, (room, node) => { const n = nothing("Select a clip that comes in with a transition."); node.append(n); return follow(room.desk, () => { n.hidden = !!room.desk.chosen?.json.transition }) })]] }, speed: { name: "Speed", tabs: [["Speed", speed]], own: true }, volume: { name: "Volume", tabs: [["Volume", volume]], own: true }, slip: { name: "Slip", tabs: [["Slip", slip]], own: true },
+  cross: { name: "Transitions", tabs: [["Transitions", effectsOf("transitions")], ["Settings", all(transition, (room, node) => { const n = nothing("Select a clip with a transition."); node.append(n); return follow(room.desk, () => { n.hidden = !!room.desk.chosen?.json.transition }) })]] }, speed: { name: "Speed", tabs: [["Speed", speed]], own: true }, volume: { name: "Volume", tabs: [["Volume", volume]], own: true }, slip: { name: "Slip", tabs: [["Slip", slip]], own: true },
   move: { name: "Transform", tabs: [["Transform", moves(MOVE)]], own: true }, crop: { name: "Crop", tabs: [["Crop", moves(CROP)]], own: true }, blend: { name: "Opacity", tabs: [["Opacity", blend]], own: true }, mask: { name: "Mask", tabs: [["Mask", mask]], own: true }, screen: { name: "Green screen", tabs: [["Green screen", key]], own: true },
-  shape: { name: "Shape", tabs: [["Shape", shape]] }, stickers: { name: "Stickers", tabs: [["Stickers", stickers]] }, overlay: { name: "Overlay", tabs: [["Overlay", media("top")]] }, replace: { name: "Replace", tabs: [["Replace", media("replace")]], own: true }, voice: { name: "Voice", tabs: [["Voice", voice]] },
+  shape: { name: "Aspect ratio", tabs: [["Aspect ratio", shape]] }, stickers: { name: "Stickers", tabs: [["Stickers", stickers]] }, overlay: { name: "Overlay", tabs: [["Overlay", media("top")]] }, replace: { name: "Replace", tabs: [["Replace", media("replace")]], own: true }, voice: { name: "Voice", tabs: [["Voice", voice]] },
 } satisfies Record<string, Panel>
 export type PanelId = keyof typeof PANELS
 export type { Room }
