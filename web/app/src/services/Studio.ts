@@ -327,7 +327,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const same = w.files.filter((c) => chosenName(c).toLowerCase() === base(n).toLowerCase()), want = sums[n]?.sum; if (!want) { if (same[0]) by.set(n, same[0]); else missing.push(n); continue }
         for (const c of [...same, ...w.files.filter((c) => !same.includes(c))]) if ((yield* sum(c)) === want) { by.set(n, c); break } if (!by.has(n)) (same.length ? other : missing).push(n)
       }
-      if (other.length) return yield* problem(`This is another ${base(other[0]!)}`, `It has other contents than the one this video was made with. Look for ${other.map(base).join(", ")}, as it was.`)
+      if (other.length) { const all = other.map(base).join(", "); return yield* other.length === 1 ? problem(`${all} is a different file`, `This video uses a different clip with the same name. Find the original ${all}.`) : problem(`${other.length} files don't match this video`, `This video uses different clips with the same names. Find the originals: ${all}.`) }
       if (missing.length) return { gathering: { name: w.name, missing } } as Opened
       const used: Record<string, Used> = {}, texts: Record<string, Uint8Array> = {}, facts = new Map<string, FileFacts>()
       for (const n of need) { const c = by.get(n)!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const { ref } = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
@@ -473,7 +473,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const file = free_("", inRoot, `${fileName(titleOf(p))}.json`); sheets.push(entry(file, utf(neat(relabelled(p.timeline, names)))))
         told.push({ file, name: videoOf(p), seconds: p.seconds, versions: (yield* projects.versions(p.id).pipe(Effect.orElseSucceed(() => []))).map((v) => ({ ...v, text: relabelled(v.text, names) })) })
       }
-      if (shut.size) return yield* problem(`Allow access to ${shut.size === 1 ? [...lost][0] : `${shut.size} files`}`, "Export again and allow access when the browser asks.")
+      if (shut.size) return yield* problem(`Allow access to ${shut.size === 1 ? [...lost][0] : `${shut.size} files`}`, "Export again and confirm when the browser asks for permission.")
       if (lost.size) return yield* problem(lost.size === 1 ? `${[...lost][0]} is missing` : `${lost.size} files are missing`, "Find it first, or export the project without its clips.", "find")
       const about: About = { scar: 2, name: groupOf(videos[0]!).name, videos: told, files: Object.fromEntries([...media.values()].map((m) => [m.path, { ref: m.u.ref, facts: m.u.facts, here: !!m.body }])), texts: [...texts.values()].map((t) => t.path) }
       const list = [entry("project.json", utf(JSON.stringify(about))), ...sheets, ...[...texts.values()].map((t) => entry(t.path, t.body)), ...[...media.values()].flatMap((m) => m.body ? [{ name: m.path, body: m.body, size: m.body instanceof Blob ? m.body.size : m.u.ref.size }] : [])]

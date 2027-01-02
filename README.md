@@ -163,7 +163,9 @@ The editor at https://scar.buddytools.org/edit and `scar edit` use projects. A p
 
 "Export project" under the project name has two choices. "Project file" writes one `.scar` file with the project's videos and clips, or only the open video under `scar edit`. "Timeline" writes one video as JSON, the format every `scar` command reads.
 
-A `.scar` file is an uncompressed zip. `scar unpack` extracts it into a folder of the same name, with one timeline per video and clips in `media/`. Timeline JSON identifies clips by content, so `scar render` finds them in the same folder even if you rename them.
+A `.scar` file is an uncompressed zip. `scar unpack` extracts it into a folder of the same name, with one timeline per video and clips in `media/`. Timeline JSON identifies clips by content, so `scar render` finds them in the same folder even if you rename them. `scar unpack` extracts only timelines, `media/`, and `files/`, refuses anything else, and leaves nothing behind when it fails.
+
+Text without a font uses the Inter font that ships with Scar in both the browser and `scar render`, instead of whatever font the computer has. Titles look the same in both.
 
 ```sh
 scar unpack "Moon trip.scar"

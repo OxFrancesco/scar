@@ -44,6 +44,8 @@ static void face_set(Face *f, double size, double weight) {
   if (!FT_IS_SCALABLE(f->face) && FT_HAS_FIXED_SIZES(f->face)) FT_Select_Size(f->face, f->face->num_fixed_sizes - 1);
   if (FT_IS_SCALABLE(f->face)) FT_Set_Char_Size(f->face, 0, (FT_F26Dot6)lround(size * 64), 72, 72);
   FT_MM_Var *mm = NULL;
+  hb_variation_t set[16];
+  unsigned sets = 0;
   if ((weight > 0 || *axes || *f->had) && FT_HAS_MULTIPLE_MASTERS(f->face) && !FT_Get_MM_Var(f->face, &mm)) {
     FT_Fixed at[16];
     for (FT_UInt i = 0; i < mm->num_axis && i < 16; i++) {
@@ -56,11 +58,14 @@ static void face_set(Face *f, double size, double weight) {
       if (own) v = strtod(own + 5, NULL);
       FT_Fixed w = (FT_Fixed)(v * 65536);
       at[i] = w < x->minimum ? x->minimum : w > x->maximum ? x->maximum : w;
+      set[sets++] = (hb_variation_t){(hb_tag_t)x->tag, (float)(at[i] / 65536.0)};
     }
     FT_Set_Var_Design_Coordinates(f->face, mm->num_axis, at);
     FT_Done_MM_Var(ft, mm);
   }
   hb_ft_font_changed(f->hb);
+  // HarfBuzz 10 gets the space between letters of another weight out of what FreeType tells it. Newer ones don't, and a line would be wider in the browser.
+  if (sets) hb_font_set_variations(f->hb, set, sets);
   f->size = size; f->weight = weight; f->set = optical;
   snprintf(f->had, sizeof f->had, "%s", axes);
 }

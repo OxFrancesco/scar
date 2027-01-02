@@ -40,7 +40,7 @@ How the browser editor's pages, slots, commands, draw pipeline, and tests fit to
 ## Projects and empty states
 
 - `services/Projects.ts` stores one record per video. `in` names its project; a record without `in` is its own project, from before projects existed.
-- Opening a video pulls in clips from other videos in the same project. `had` lists clips it has had, so a clip removed from its media pool does not come back.
+- Opening a video adds to its pool any clips that other videos in the same project imported. `asAlways` in `web/app/src/services/Pool.ts` also writes those clips into the video's saved undo history as if they had always been there. Without that rewrite, undo refuses any saved step whose result no longer matches the timeline. `had` lists clips it has had, so a clip removed from its media pool does not come back.
 - An empty video is a timeline with one clip that has only a `duration`.
 - `ui/scenes.ts` holds empty-state drawings, `ui/scenes.css` their animations, and `ui/film.ts` the start page film. Call `empty(scene, words, ...actions)` to add an empty state.
 - `tools/try-projects.mjs DIST SHOTS` tests projects, both exports, and `scar unpack`.
