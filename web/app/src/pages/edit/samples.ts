@@ -54,6 +54,8 @@ export const tiles = (room: Room, node: HTMLElement, search: string, groups: Rea
     const rest = () => { on = false; cancelAnimationFrame(frame); if (still) paint(still, 0); if (strip && ++strips > 12) { strips = 0; strip.close(); strip = undefined } }
     b.onpointerenter = () => { if (!calm()) void move() }; b.onpointerleave = rest; b.onfocus = () => { if (b.matches(":focus-visible") && !calm()) void move() }; b.onblur = rest
     b.ondblclick = () => void t.use(); b.onkeydown = (e) => { if (e.key !== "Enter") return; e.preventDefault(); e.stopPropagation(); void t.use() }
+    // Under a thumb the list scrolls, and a tap is enough.
+    if (node.closest(".kit")) { b.onclick = () => { void t.use(); buzz(8) }; b.ondblclick = null; ends.push(() => { on = false; asking?.abort(); cancelAnimationFrame(frame); still?.close(); strip?.close() }); return { b, words: `${t.name} ${t.also ?? ""}`.toLowerCase() } }
     // Dragged: the sample follows the hand from where it was taken, and what it would go to is outlined.
     b.onpointerdown = (e) => {
       if (e.button) return; const x0 = e.clientX, y0 = e.clientY, r = c.getBoundingClientRect(); let ghost: HTMLElement | undefined, mark: HTMLElement | undefined, drop: Drop | undefined; b.setPointerCapture(e.pointerId)

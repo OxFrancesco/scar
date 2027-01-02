@@ -31,6 +31,8 @@ export const handles = (d: Desk, node: HTMLElement) => {
   const app = node.closest<HTMLElement>(".app"), stage = app?.querySelector<HTMLElement>(".stage"), canvas = () => app?.querySelector<HTMLElement>(".canvas")
   const root = svg("svg", "handles"), under = svg("polygon", "under"), line = svg("polygon", "line"), trail = svg("g", "trail"), guides = svg("g", "guides"), knobs = svg("g", "knobs"), other = svg("g", "ends")
   root.append(under, trail, other, line, guides, knobs); let host: HTMLElement | undefined, k = 1, hold: Hold | undefined, drawn = "", lines: ReadonlyArray<readonly ["x" | "y", number]> = []
+  /** Under a finger the corners are enough, and need more room. */
+  const thumb = !!app?.classList.contains("hand"), corners = (all: Knob[]) => thumb ? all.filter((_, i) => i % 2 === 0) : all
   const film = () => { const a = d.core.answer; return { w: a?.width ?? 1, h: a?.height ?? 1 } }, points = (all: ReadonlyArray<P>) => all.map(([x, y]) => `${(x * k).toFixed(2)},${(y * k).toFixed(2)}`).join(" ")
   const place = (e: PointerEvent): P => { const r = host!.getBoundingClientRect(); return [(e.clientX - r.left) / k, (e.clientY - r.top) / k] }
 
@@ -114,7 +116,7 @@ export const handles = (d: Desk, node: HTMLElement) => {
       const n = all[i]; (g as SVGElement).style.display = n ? "" : "none"; if (!n) return; const [stem, reach, round, box] = g.children as unknown as SVGElement[], x = n.at[0] * k, y = n.at[1] * k, r = n.kind === "small" ? 3 : 5
       g.setAttribute("aria-label", n.label); (g as SVGElement).style.cursor = n.cursor
       stem!.style.display = n.stem ? "" : "none"; if (n.stem) for (const [a, v] of [["x1", n.stem[0] * k], ["y1", n.stem[1] * k], ["x2", x], ["y2", y]] as const) stem!.setAttribute(a, v.toFixed(2))
-      for (const [a, v] of [["cx", x], ["cy", y]] as const) { reach!.setAttribute(a, v.toFixed(2)); round!.setAttribute(a, v.toFixed(2)) } reach!.setAttribute("r", n.kind === "small" ? "8" : "11"); round!.setAttribute("r", String(r)); round!.style.display = n.kind === "box" ? "none" : ""; box!.style.display = n.kind === "box" ? "" : "none"
+      for (const [a, v] of [["cx", x], ["cy", y]] as const) { reach!.setAttribute(a, v.toFixed(2)); round!.setAttribute(a, v.toFixed(2)) } reach!.setAttribute("r", n.kind === "small" ? "8" : thumb ? "20" : "11"); round!.setAttribute("r", String(r)); round!.style.display = n.kind === "box" ? "none" : ""; box!.style.display = n.kind === "box" ? "" : "none"
       for (const [a, v] of [["x", x - 4.5], ["y", y - 4.5], ["width", 9], ["height", 9], ["rx", 2]] as const) box!.setAttribute(a, String(v))
     })
   }
@@ -126,7 +128,7 @@ export const handles = (d: Desk, node: HTMLElement) => {
   const showMove = (c: Chosen) => {
     const m = c.pose.matrix, all = spots(c.pose.seen).map((p) => on(m, p)), v = c.pose.values, pivot = on(m, [c.pose.box[0] + c.pose.box[2] * v.anchorX, c.pose.box[1] + c.pose.box[3] * v.anchorY]), half = c.pose.seen[3] / 2 * Math.hypot(m[1], m[4]), top = above(m, pivot, half)
     outline([all[0]!, all[2]!, all[4]!, all[6]!]); press = (e) => begin(e, [0, 0], moving(c), tap(c))
-    knobbed([...SPOTS.map((s, i): Knob => ({ at: all[i]!, kind: "box", cursor: cursorAt(m, s), label: s[0] && s[1] ? "Resize" : s[0] ? "Width" : "Height", press: (e) => begin(e, all[i]!, sizing(c, s, all[i]!, all[(i + 4) % 8]!)) })),
+    knobbed([...corners(SPOTS.map((s, i): Knob => ({ at: all[i]!, kind: "box", cursor: cursorAt(m, s), label: s[0] && s[1] ? "Resize" : s[0] ? "Width" : "Height", press: (e) => begin(e, all[i]!, sizing(c, s, all[i]!, all[(i + 4) % 8]!)) }))),
       { at: top, kind: "round", cursor: "grab", label: "Rotate", stem: pivot, press: (e) => { touched.dial = "rotation"; begin(e, top, turning(pivot, v.rotation, top, (r) => set({ rotation: r }))) } }])
     showTrail(c)
   }

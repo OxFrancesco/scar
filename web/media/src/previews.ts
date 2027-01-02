@@ -68,7 +68,8 @@ export class Previews {
     const dir = await (await folder()).getDirectoryHandle(name, { create: true })
     const [pictures, index] = await Promise.all(["pictures", "index"].map(async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle()))
     const used = await (await dir.getFileHandle("used", { create: true })).createSyncAccessHandle()
-    used.truncate(0); used.write(new TextEncoder().encode(String(Date.now()))); used.close()
+    // On a full disk this fails first. The previews are kept in memory then, so it's no reason to have none.
+    try { used.truncate(0); used.write(new TextEncoder().encode(String(Date.now()))) } catch { /* It only says which ones can go first. */ } finally { used.close() }
     const p = new Previews(source, name, pictures!, index!)
     const count = Math.floor(index!.getSize() / RECORD), raw = new DataView(new ArrayBuffer(count * RECORD))
     index!.read(raw, { at: 0 })

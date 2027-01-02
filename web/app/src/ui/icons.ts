@@ -69,6 +69,23 @@ const ICONS = {
   wipe: {"body": [["rect", {"x": "3.75", "y": "5.75", "width": "16.5", "height": "12.5", "rx": "2.75"}]], "detail": [["path", {"d": "M12 3.5v17"}]]},
   pipette: {"body": [["path", {"d": "m12.75 7.75 3.5 3.5-7.9 7.9a1.9 1.9 0 0 1-1.35.55H4.5V17a1.9 1.9 0 0 1 .55-1.35Z"}]], "lines": [["path", {"d": "m11 6 7 7"}]], "detail": [["path", {"d": "m14.75 9.25 2.9-2.9a1.75 1.75 0 0 0-2.5-2.5"}]]},
   reset: {"lines": [["path", {"d": "M5 4.75v4.5h4.5"}]], "detail": [["path", {"d": "M5.5 9.25a7.25 7.25 0 1 1-.6 5"}]]},
+  speed: {"lines": [["path", {"d": "M5.6 17.5a8.25 8.25 0 1 1 12.8 0"}]], "detail": [["path", {"d": "m12 13.25 3.5-4"}]]},
+  volume: {"body": [["path", {"d": "M4 9.75h3l4.25-3.5v11.5L7 14.25H4Z"}]], "lines": [["path", {"d": "M17.75 6.5a7.75 7.75 0 0 1 0 11"}]], "detail": [["path", {"d": "M14.75 9.25a4 4 0 0 1 0 5.5"}]]},
+  adjust: {"lines": [["path", {"d": "M4 7h8M17 7h3M4 17h3M12 17h8"}]], "body": [["circle", {"cx": "14.5", "cy": "7", "r": "2.25"}]], "detail": [["circle", {"cx": "9.5", "cy": "17", "r": "2.25"}]]},
+  filters: {"body": [["circle", {"cx": "12", "cy": "8.75", "r": "4.75"}], ["circle", {"cx": "8.5", "cy": "14.75", "r": "4.75"}]], "detail": [["circle", {"cx": "15.5", "cy": "14.75", "r": "4.75"}]]},
+  effects: {"body": [["path", {"d": "M10 5.25 11.75 10l4.75 1.75-4.75 1.75L10 18.25 8.25 13.5 3.5 11.75 8.25 10Z"}]], "detail": [["path", {"d": "M18 4v4.5M15.75 6.25h4.5M18.5 16v3.5M16.75 17.75h3.5"}]]},
+  crop: {"lines": [["path", {"d": "M7.25 3.5v13.25H20.5"}]], "detail": [["path", {"d": "M3.5 7.25h13.25V20.5"}]]},
+  move: {"body": [["rect", {"x": "6.75", "y": "6.75", "width": "10.5", "height": "10.5", "rx": "2"}]], "detail": [["path", {"d": "M12 1.75v3M12 19.25v3M1.75 12h3M19.25 12h3"}]]},
+  blend: {"body": [["path", {"d": "M12 3.75s6.25 6.1 6.25 10.25a6.25 6.25 0 0 1-12.5 0C5.75 9.85 12 3.75 12 3.75Z"}]], "detail": [["path", {"d": "M12 17.25a3.25 3.25 0 0 0 3.25-3.25"}]]},
+  slip: {"body": [["rect", {"x": "7.75", "y": "5.5", "width": "8.5", "height": "13", "rx": "2"}]], "detail": [["path", {"d": "M5 9 2.25 12 5 15M19 9l2.75 3L19 15"}]]},
+  detach: {"lines": [["path", {"d": "M4 9v6M7.5 6.5v11M11 9v6"}]], "detail": [["path", {"d": "M14.5 12h6.25M17.75 9l3 3-3 3"}]]},
+  freeze: {"body": [["rect", {"x": "3.75", "y": "4.75", "width": "16.5", "height": "14.5", "rx": "2.75"}]], "detail": [["path", {"d": "M10 9.5v5M14 9.5v5"}]]},
+  screen: {"body": [["circle", {"cx": "12", "cy": "9.25", "r": "2.75"}], ["path", {"d": "M7 18.25a5 5 0 0 1 10 0Z"}]], "detail": [["path", {"d": "M3.75 8V6.25a2 2 0 0 1 2-2H7.5M16.5 4.25h1.75a2 2 0 0 1 2 2V8"}]]},
+  cross: {"body": [["path", {"d": "M4 6.25v11.5L12 12Z"}]], "detail": [["path", {"d": "M20 6.25v11.5L12 12Z"}]]},
+  voice: {"body": [["rect", {"x": "9", "y": "3.5", "width": "6", "height": "10.5", "rx": "3"}]], "lines": [["path", {"d": "M5.75 11.25a6.25 6.25 0 0 0 12.5 0"}]], "detail": [["path", {"d": "M12 17.5v3"}]]},
+  shape: {"body": [["rect", {"x": "7.5", "y": "3.75", "width": "9", "height": "16.5", "rx": "2"}]], "detail": [["path", {"d": "M4 9.5v5M20 9.5v5"}]]},
+  smile: {"body": [["circle", {"cx": "12", "cy": "12", "r": "8.25"}]], "lines": [["path", {"d": "M9.25 9.75v.5M14.75 9.75v.5"}]], "detail": [["path", {"d": "M8.5 14a4 4 0 0 0 7 0"}]]},
+  animate: {"body": [["circle", {"cx": "15.5", "cy": "12", "r": "4.75"}]], "detail": [["path", {"d": "M3.25 12h4.5M4.75 8h4M4.75 16h4"}]]},
 } satisfies Record<string, Layers>
 export type Icon = keyof typeof ICONS
 const SVG = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" as const }

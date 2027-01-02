@@ -10,7 +10,8 @@ import { SIZE, type Sample, type Tile, type Under, footageOf, held, tiles } from
 const FPS = 30, film = (clips: ReadonlyArray<Json>, layers: ReadonlyArray<Json> = []): Json => ({ size: [...SIZE], fps: FPS, clips, layers })
 const steps = (n: number, to: number) => Array.from({ length: n }, (_, i) => (i + 0.5) / n * to)
 
-export const effects: Fill = (room, node) => {
+/** All of them, or only what a small screen shows at once. */
+export const effectsOf = (which: "all" | "effects" | "transitions"): Fill => (room, node) => {
   const d = room.desk
   /** An effect that grows and goes again, one short clip for each step. Those that move by themselves just run. */
   const sampleOf = (e: Effect): Sample => {
@@ -44,5 +45,6 @@ export const effects: Fill = (room, node) => {
       const long = near ? Math.min(1, roomAt(v, near)) : 0, cut = near ? v.pieces[v.pieces.indexOf(near) - 1]?.end ?? near.start : 0; return near && long > 0 ? { box: u.box(cut - long, cut), put: () => { chose(w.type); return addTransition(d, near, w.type) } } : undefined
     },
   })
-  return tiles(room, node, "Search effects", [["Effects", [...EFFECTS.map(effect), screen, adjust]], ["Transitions", TRANSITIONS.map(transition)]], () => { const p = footageOf(room), c = cutNear(d, d.time); return `${p?.clip.src} ${p?.key} ${c?.key} ${d.facts.size}` })
+  return tiles(room, node, which === "transitions" ? "Search transitions" : "Search effects", [...(which === "transitions" ? [] : [["Effects", which === "all" ? [...EFFECTS.map(effect), screen, adjust] : EFFECTS.map(effect)] as const]), ...(which === "effects" ? [] : [["Transitions", TRANSITIONS.map(transition)] as const])], () => { const p = footageOf(room), c = cutNear(d, d.time); return `${p?.clip.src} ${p?.key} ${c?.key} ${d.facts.size}` })
 }
+export const effects = effectsOf("all")

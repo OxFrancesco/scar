@@ -1,4 +1,5 @@
 // The page: the videos on this device, and the editor with its panels. What changes many times a second is drawn by the mounts in page/.
+import { diamond, hand } from "../pages/hand/index.ts"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
@@ -174,23 +175,35 @@ const benches = new WeakMap<object, Map<string, Bench>>()
 /** The parts of one timeline share a bench, so that the overview knows what the track shows. */
 const benchOf = (now: NonNullable<ReturnType<Studio["Service"]["now"]>>, size: Size, speech: boolean, said: (open: boolean) => void) => { let m = benches.get(now.desk); if (!m) benches.set(now.desk, m = new Map()); const k = `${size} ${speech}`; let b = m.get(k); if (!b) m.set(k, b = new Bench(now.desk, now.smalls, size, speech, (o) => said(o))); return b }
 const MountPicture = Mount.makeStream("scar/Picture", { args: {} }, (node: HTMLElement) =>
-  Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) { const stage = yield* Stage, now = (yield* Studio).now(); if (now) yield* Effect.acquireRelease(Effect.sync(() => picture(now.desk, stage.pictures, node, (id) => Queue.offerUnsafe(queue, Message.OpenedPanel({ panel: now.desk.layer(id)?.kind === "captions" ? "captions" : "layer" })))), (off) => Effect.sync(off)); yield* Effect.never })))
+  Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) { const stage = yield* Stage, now = (yield* Studio).now(); if (now) yield* Effect.acquireRelease(Effect.sync(() => picture(now.desk, stage.pictures, node, (id) => node.closest(".app.hand") && now.desk.layer(id)?.kind !== "captions" ? void node.closest(".app")!.dispatchEvent(new Event("scar-edit")) : void Queue.offerUnsafe(queue, Message.OpenedPanel({ panel: now.desk.layer(id)?.kind === "captions" ? "captions" : "layer" })))), (off) => Effect.sync(off)); yield* Effect.never })))
 /** The studio's keys while a page is open, and those that go to another. */
 const MountKeys = Mount.makeStream("scar/Keys", { args: { page: PageIds } }, (_node: HTMLElement, { page }) =>
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
     const d = (yield* Studio).now()?.desk, go = (p: typeof page) => () => void Queue.offerUnsafe(queue, Message.PickedPage({ page: p }))
     yield* Effect.acquireRelease(Effect.sync(() => [listen(() => page, () => d?.busy ?? false), ...PAGES.map((p) => command(`page.${p.id}`, go(p.id))), command("page.media", () => { showTab("Media"); go("edit")() }), command("media.bin", inMedia("media.bin")), command("media.import", () => void Queue.offerUnsafe(queue, Message.PressedAdd({ kind: "video" }))), ...(d ? [keysOf(d, { act: (act) => void Queue.offerUnsafe(queue, Message.Acted({ act })) })] : [])]), (offs) => Effect.sync(() => { for (const off of offs) off() })); yield* Effect.never
   })))
+/** What pages and tools get to work with, while a video is open. */
+const roomOf = Effect.fnUntraced(function* (tell: (m: Message) => void) {
+  const stage = yield* Stage, studio = yield* Studio, now = studio.now(); if (!now) return undefined
+  const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft), table: () => Effect.runPromise(studio.table.pipe(Effect.catch((p: Problem) => Effect.sync(() => { tell(failed(p)); return undefined })))), keep: (file) => Effect.runPromise(studio.keep(file).pipe(Effect.catch((p) => Effect.sync(() => { tell(failed(p)); return undefined })))) }
+  return room
+})
 /** A slot of a page, which fills itself: `pages/room.ts` says how. */
 const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: Schema.Literals(["left", "source", "side", "below"]) } }, (node: HTMLElement, { page, slot }) =>
   Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
-    const stage = yield* Stage, studio = yield* Studio, now = studio.now(), fill = pageOf(page)[slot]; if (!now || !fill) return
-    const tell = (m: Message) => void Queue.offerUnsafe(queue, m)
-    const room: Room = { desk: now.desk, pictures: stage.pictures, ears: stage.ears, pool: studio.pool((p) => tell(failed(p))), smalls: now.smalls, queue: studio.queue()!, can: studio.can, add: (kind) => tell(kind === "any" ? Message.PressedAdd({ kind: "video" }) : Message.PressedAdd({ kind })), go: (page) => tell(Message.PickedPage({ page })), bring: studio.bring, say: (title, words) => tell(Message.Failed({ title, words, fix: "none" })), order: (height, draft) => studio.order(height, draft), table: () => Effect.runPromise(studio.table.pipe(Effect.catch((p: Problem) => Effect.sync(() => { tell(failed(p)); return undefined })))), keep: (file) => Effect.runPromise(studio.keep(file).pipe(Effect.catch((p) => Effect.sync(() => { tell(failed(p)); return undefined })))) }
+    const fill = pageOf(page)[slot], tell = (m: Message) => void Queue.offerUnsafe(queue, m), room = yield* roomOf(tell); if (!room || !fill) return
     // Looking at the picture without its grades works on every page, also before the Colour page was opened.
     graderOf(room); yield* Effect.acquireRelease(Effect.sync(() => fill(room, node)), // Nobody holds on to something on a page that's gone.
-      (off) => Effect.sync(() => { now.desk.putBack(); off(); node.replaceChildren() })); yield* Effect.never
+      (off) => Effect.sync(() => { room.desk.putBack(); off(); node.replaceChildren() })); yield* Effect.never
   })))
+/** The tools of a small screen. */
+const MountHand = Mount.makeStream("scar/Hand", { args: { captions: Schema.Boolean, words: Schema.Boolean, speech: Schema.Boolean, cuts: Schema.Boolean } }, (node: HTMLElement, { captions, words, speech, cuts }) =>
+  Stream.callback<Message, never, Stage | Studio>(Effect.fnUntraced(function* (queue) {
+    const tell = (m: Message) => void Queue.offerUnsafe(queue, m), room = yield* roomOf(tell); if (!room) return
+    yield* Effect.acquireRelease(Effect.sync(() => hand(room, node, { captions, words, cuts: speech ? cuts : undefined, open: (panel) => tell(Message.OpenedPanel({ panel })), act: (what) => tell(Message.Acted({ act: Act[what]() })), toggleCuts: () => tell(Message.ToggledCuts()) })), (off) => Effect.sync(off)); yield* Effect.never
+  })))
+const MountDiamond = Mount.makeStream("scar/Diamond", { args: {} }, (node: HTMLElement) =>
+  Stream.callback<Message, never, Studio>(Effect.fnUntraced(function* () { const now = (yield* Studio).now(); if (now) yield* Effect.acquireRelease(Effect.sync(() => diamond(now.desk, node)), (off) => Effect.sync(off)); yield* Effect.never })))
 /** A button with everything that can be done with a whole project. */
 /** The list under a project's name, or under a video's, and the dialog that exports them. */
 const MountProject = Mount.makeStream("scar/Project", { args: { what: Schema.Literals(["project", "video", "both", "card", "export"]), group: Schema.String, project: Schema.String, id: Schema.String, video: Schema.String, open: Schema.Boolean } }, (node: HTMLElement, { what, group, project, id, video, open }) =>
@@ -272,14 +285,8 @@ const toolsFor = (f: Facts, wide = false): ReadonlyArray<Tool> => {
 const DONE: Tool = { id: "done", icon: "done", label: "Done", keys: "Esc", press: says(Act.Done()) }
 const play = (h: H, f: Facts, hand: boolean) => Button(h, { label: f.playing ? "Pause" : "Play", icon: f.playing ? "pause" : "play", kind: "secondary", only: true, press: says(Act.Play()) }).class(hand ? "play act" : "play")
 
-/** Under the thumb: play stays in the middle, half of what can be done on each side of it. */
-const thumb = (h: H, f: Facts, m: Model) => {
-  const cuts: Tool = { id: "cuts", icon: "cut", label: "Cuts", on: m.all, press: Message.ToggledCuts() }, t = toolsFor(f), by = (id: string) => t.find((x) => x.id === id)!, folds = m.size === "phone" && f.speech
-  const idle = (): ReadonlyArray<Tool> => folds ? [by("add"), m.lanes ? by("split") : cuts, by("captions"), by("sound")] : f.speech ? [by("split"), by("add"), cuts, by("captions"), by("sound")] : [by("split"), by("add"), ...(f.canWrite ? [by("words")] : []), by("sound")], places = f.speech && !folds ? 6 : 4
-  const all: Array<Tool | undefined> = f.sel === "none" ? [...idle()] : [...t], last = f.sel === "none" ? undefined : DONE; while (all.length < places - (last ? 1 : 0)) all.push(undefined); if (last) all.push(last)
-  const cell = (x: Tool | undefined, i: number) => x ? h.div.key(x.id).children(Place(h, x)) : h.i.key(`none ${i}`), half = Math.ceil(all.length / 2)
-  return h.nav.class("bar").style({ "--places": String(all.length + 1) }).children(...all.slice(0, half).map(cell), h.div.key("play").children(play(h, f, true)), ...all.slice(half).map((x, i) => cell(x, i + half)))
-}
+/** Under the thumb: the tools for what's chosen, and their panels. */
+const thumb = (h: H, f: Facts, m: Model) => { const a = { captions: f.canCaption, words: f.canWrite, speech: f.speech && m.size === "phone", cuts: m.all }; return h.nav.key(`bar ${f.id} ${Object.values(a).join(" ")}`).class("bar").attr("aria-label", "Tools").onMount(MountHand(a)) }
 const toolRow = (h: H, f: Facts, m: Model) => h.div.class("tools").children(
   h.div(...(f.sel === "words" || f.sel === "cut" ? toolsFor({ ...f, sel: "none" }, true) : f.sel === "none" ? toolsFor(f, true) : [...toolsFor(f, true), DONE]).map((t) => h.span.key(t.id).attr("id", `tool-${t.id}`).children(Button(h, t)))), play(h, f, false),
   h.div(f.speech && Button(h, { label: "Show cut words", on: m.all, press: Message.ToggledCuts() }), time(h, f)))
@@ -334,7 +341,7 @@ const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) =>
     wide && slot("left"), wide && slot("source"), wide && slot("side"),
     (wide ? text : f.speech) && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`Transcribed to ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Continue", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f, true).map((t) => h.span.key(t.id).children(Button(h, t))))),
     h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.empty && h.div.key(`blank ${f.id}`).class("blank").onMount(MountBlank({ id: f.id })), f.missing.length > 0 && h.div.class("lost").children(h.div.class("art").onMount(MountScene({ name: "lost" })), h.b(f.asks ? `Allow access to ${some}` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Allow access" : "Locate file", kind: "secondary", press: Message.PressedFix() })))),
-    wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),
+    wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(h.div.class("pair").children(play(h, f, false), h.span.class("beat").onMount(MountDiamond({}))), time(h, f), history(h, f)),
     m.size === "phone" && f.speech && KitButton(h, { props: { disabled: false }, onPress: Message.Did() }).class("handle").key("handle").attrs({ "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
     wide && page.below ? slot("below") : part("track"), (wide || !f.speech || m.size === "fold") && part("all"), !wide && part("roller"), !wide && thumb(h, f, m), panels(h, f, m, out))
 }

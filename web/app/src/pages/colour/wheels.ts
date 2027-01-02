@@ -9,7 +9,7 @@ const ANGLES = [103, 223, 343].map((a) => a * Math.PI / 180)
 const WHEELS: ReadonlyArray<{ readonly id: Wheel; readonly name: string; readonly rim: number; readonly ring: number; readonly min: number; readonly max: number }> = [
   { id: "lift", name: "Lift", rim: 0.2, ring: 0.0015, min: -1, max: 1 }, { id: "gamma", name: "Gamma", rim: 0.4, ring: 0.003, min: -1, max: 1 }, { id: "gain", name: "Gain", rim: 0.5, ring: 0.004, min: 0, max: 8 }, { id: "offset", name: "Offset", rim: 0.2, ring: 0.0015, min: -1, max: 1 },
 ]
-const VALUES: ReadonlyArray<{ readonly id: Value; readonly name: string; readonly min: number; readonly max: number; readonly step: number }> = [
+export const VALUES: ReadonlyArray<{ readonly id: Value; readonly name: string; readonly min: number; readonly max: number; readonly step: number }> = [
   { id: "temperature", name: "Temp", min: -100, max: 100, step: 1 }, { id: "tint", name: "Tint", min: -100, max: 100, step: 1 }, { id: "exposure", name: "Exposure", min: -6, max: 6, step: 0.01 }, { id: "contrast", name: "Contrast", min: 0, max: 4, step: 0.01 }, { id: "pivot", name: "Pivot", min: 0, max: 1, step: 0.005 },
   { id: "saturation", name: "Saturation", min: 0, max: 4, step: 0.01 }, { id: "hue", name: "Hue", min: -180, max: 180, step: 1 }, { id: "highlights", name: "Highlights", min: -100, max: 100, step: 1 }, { id: "shadows", name: "Shadows", min: -100, max: 100, step: 1 },
 ]

@@ -10,7 +10,7 @@ import { type Row, dial, fold } from "./dial.ts"
 import { type Chosen, type Dial, type Ease, chosenOf, goKey, keyHere, keyed, mode, movesOf, resetting, touched, writes } from "./moving.ts"
 import { loop } from "../../../page/feel.ts"
 
-const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["add", "Add"], ["darken", "Darken"], ["lighten", "Lighten"], ["difference", "Difference"], ["color-dodge", "Colour dodge"], ["color-burn", "Colour burn"]] as const
+export const BLENDS = [["normal", "Normal"], ["multiply", "Multiply"], ["screen", "Screen"], ["overlay", "Overlay"], ["soft-light", "Soft light"], ["hard-light", "Hard light"], ["add", "Add"], ["darken", "Darken"], ["lighten", "Lighten"], ["difference", "Difference"], ["color-dodge", "Colour dodge"], ["color-burn", "Colour burn"]] as const
 const SHAPES = [["none", "None"], ["rectangle", "Rectangle"], ["ellipse", "Ellipse"], ["polygon", "Polygon"]] as const
 const PLACE: ReadonlyArray<Dial> = ["x", "y", "scale", "scaleX", "scaleY", "rotation", "anchorX", "anchorY"], CROP: ReadonlyArray<Dial> = ["cropLeft", "cropRight", "cropTop", "cropBottom", "cropSoft"]
 type Flip = "across" | "down" | "both"
