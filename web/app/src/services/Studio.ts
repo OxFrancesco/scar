@@ -3,7 +3,7 @@ import { Context, Effect, Fiber, Layer, PubSub, Schedule, Semaphore, Stream } fr
 import { type Answer, Core, sumOf, type Facts as FileFacts, type Happened, type Step, step } from "../../../core/core.ts"
 import { Desk, type Sel } from "../page/desk.ts"
 import { looking, seen } from "../page/looking.ts"
-import { type Json, type Spot, pieceAt } from "../page/view.ts"
+import { type Json, type Spot, isEmpty, pieceAt } from "../page/view.ts"
 import { Smalls } from "../page/smalls.ts"
 import type { ExportProgress } from "../stage/protocol.ts"
 import { type Can, type Order, Export, type Ready, storeOf } from "./Export.ts"
@@ -101,6 +101,11 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     let inter: Promise<Uint8Array> | undefined
     /** Text that names no font gets the Inter that comes with Scar, under the name the core looks for it. `scar render` takes the same file. */
     const INTER = "scar/Inter-Variable.ttf"
+    /** Where the command used to look for it. A timeline can name that file, and gets ours when the computer has none. */
+    const WAS = "/usr/share/fonts/inter/InterVariable.ttf"
+    /** The core also asks for what it would take without Inter, and for emoji, whose pictures it can't read: a whole layer would stay away for one. Only what the
+     *  timeline names itself is worth looking for. */
+    const spare = (w: string, text: string) => w.startsWith("/usr/share/fonts/") && !text.includes(JSON.stringify(w).slice(1, -1))
     type Give = (name: string) => boolean | Promise<boolean>
     const lettered = new WeakMap<Core, Promise<boolean>>()
     /** Brings that font, once for each core. False when it can't be had. */
@@ -109,7 +114,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const got = letters(core).then(() => true, () => { inter = undefined; return false })
       lettered.set(core, got); void got.then((ok) => { if (!ok) lettered.delete(core) }); return got
     }
-    const letters = async (core: Core) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(INTER, b); stage.pictures.tell("give", { name: INTER, bytes: b }) }
+    const letters = async (core: Core, name = INTER) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(name, b); stage.pictures.tell("give", { name, bytes: b }) }
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
     const load = (core: Core, text: string, give: Give, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, by); const done = new Set<string>()
@@ -119,8 +124,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          // The core also asks for what it would take without Inter. Only what the timeline names itself is worth looking for.
-          if (w === INTER ? await fonts(core) : (!w.startsWith("/usr/share/fonts/") || text.includes(JSON.stringify(w).slice(1, -1))) && await give(w)) any = true
+          if (w === INTER ? await fonts(core) : !spare(w, text) && (await give(w) || w === WAS && await letters(core, WAS).then(() => true, () => { inter = undefined; return false }))) any = true
         }
         if (!any) break; a = core.load(text, by)
       }
@@ -244,7 +248,6 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
 
     // ---- what the page hears
     const wordsOf = (o: Open): Pick<Facts, "canWrite" | "unwritten"> => { const talk = talkOf(o); if (!talk || o.desk.missing.has(talk)) return { canWrite: false, unwritten: null }; const name = textOf(o, talk), m = name ? madeOf(o.project.texts[name]) : null; return { canWrite: !name, unwritten: m && !m.done ? { model: m.by === MODELS[1]!.name ? "better" : "fast", until: m.until ?? 0 } : null } }
-    const isEmpty = (v: Desk["view"]) => !v.layers.length && !v.doc.audio?.length && v.doc.clips.every((c) => !c.src && !c.color)
     const tell = () => {
       const o = open; if (!o) return; const d = o.desk, v = d.view, s = d.sel, r = d.range(), l = s?.kind === "layer" ? d.layer(s.id) : undefined, c = v.layers.find((l) => l.kind === "captions"), a = d.core.answer!
       const f: Facts = {
@@ -461,19 +464,19 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const videos = yield* sisters(group); if (!videos.length) return yield* problem("This project isn't here", "It was deleted, or made in another browser.")
       const utf = (s: string) => new Blob([s]), free_ = (folder: string, had: Set<string>, n: string) => { const neat = fileName(base(n)); let m = neat; for (let i = 2; had.has(m.toLowerCase()); i++) m = `${stem(neat)}-${i}${/\.\w+$/.exec(neat)?.[0] ?? ""}`; had.add(m.toLowerCase()); return `${folder}${m}` }
       // A file that several videos have goes in once. It's known by what's in it, since each video can call it something else.
-      const media = new Map<string, { path: string; u: Used; body: Blob | MediaFile | undefined }>(), texts = new Map<string, { path: string; body: Blob }>(), inMedia = new Set<string>(), inTexts = new Set<string>(), inRoot = new Set(["project.json"]), lost = new Set<string>(), shut = new Set<string>(), told: Packed[] = [], sheets: Entry[] = [], entry = (name: string, body: Blob): Entry => ({ name, body, size: body.size })
+      const media = new Map<string, { path: string; u: Used; body: Blob | MediaFile | undefined }>(), texts = new Map<string, { path: string; body: Blob }>(), inMedia = new Set<string>(), inTexts = new Set<string>(), inRoot = new Set(["project.json"]), lost = new Set<string>(), shut = new Map<string, string>(), told: Packed[] = [], sheets: Entry[] = [], entry = (name: string, body: Blob): Entry => ({ name, body, size: body.size })
       for (const p of videos) {
         const names = new Map<string, string>(), need = usedIn(JSON.parse(p.timeline)), mine = open?.project.id === p.id ? open : undefined
         for (const [n, u] of Object.entries(p.files)) {
           const key = u.ref.sum || `${p.id} ${n}`; let m = media.get(key)
-          if (!m) { const at = !all ? undefined : mine && here.has(n) && !mine.gone.has(n) ? here.get(n) : yield* footage.find(u.ref).pipe(Effect.map((f) => { if (f.at === "asks") shut.add(key); return f.at === "here" ? f.file : undefined }), Effect.orElseSucceed(() => undefined)); media.set(key, m = { path: at ? free_("media/", inMedia, n) : n, u, body: at }) }
+          if (!m) { const at = !all ? undefined : mine && here.has(n) && !mine.gone.has(n) ? here.get(n) : yield* footage.find(u.ref).pipe(Effect.map((f) => { if (f.at === "asks") shut.set(key, n); return f.at === "here" ? f.file : undefined }), Effect.orElseSucceed(() => undefined)); media.set(key, m = { path: at ? free_("media/", inMedia, n) : n, u, body: at }) }
           names.set(n, m.path); if (all && !m.body && (need.has(n) || shut.has(key))) lost.add(n)
         }
         for (const [n, bytes] of smallsOf(p)) { const key = `${base(n)} ${bytes.length} ${yield* Effect.promise(async () => (await sumOf(new Blob([bytes as Uint8Array<ArrayBuffer>]), n)).sum)}`; let t = texts.get(key); if (!t) texts.set(key, t = { path: free_("files/", inTexts, n), body: new Blob([bytes as Uint8Array<ArrayBuffer>]) }); names.set(n, t.path) }
         const file = free_("", inRoot, `${fileName(titleOf(p))}.json`); sheets.push(entry(file, utf(neat(relabelled(p.timeline, names)))))
         told.push({ file, name: videoOf(p), seconds: p.seconds, versions: (yield* projects.versions(p.id).pipe(Effect.orElseSucceed(() => []))).map((v) => ({ ...v, text: relabelled(v.text, names) })) })
       }
-      if (shut.size) return yield* problem(`Allow access to ${shut.size === 1 ? [...lost][0] : `${shut.size} files`}`, "Export again and confirm when the browser asks for permission.")
+      if (shut.size) return yield* problem(`Allow access to ${shut.size === 1 ? [...shut.values()][0] : `${shut.size} files`}`, "Export again and confirm when the browser asks for permission.")
       if (lost.size) return yield* problem(lost.size === 1 ? `${[...lost][0]} is missing` : `${lost.size} files are missing`, "Find it first, or export the project without its clips.", "find")
       const about: About = { scar: 2, name: groupOf(videos[0]!).name, videos: told, files: Object.fromEntries([...media.values()].map((m) => [m.path, { ref: m.u.ref, facts: m.u.facts, here: !!m.body }])), texts: [...texts.values()].map((t) => t.path) }
       const list = [entry("project.json", utf(JSON.stringify(about))), ...sheets, ...[...texts.values()].map((t) => entry(t.path, t.body)), ...[...media.values()].flatMap((m) => m.body ? [{ name: m.path, body: m.body, size: m.body instanceof Blob ? m.body.size : m.u.ref.size }] : [])]

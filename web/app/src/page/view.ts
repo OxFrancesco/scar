@@ -40,6 +40,9 @@ const pageName = (html: string) => { const m = /data-name="[^"]*"[^>]*?(?:data-t
 const address = (list: string, i: number, item: Json) => str(item.id) || `${list}[${i}]`
 const KINDS: Record<string, Layer["kind"]> = { text: "title", image: "picture", captions: "captions" }
 
+/** Nothing is in it yet, other than the moment of black that stands in for a first clip. */
+export const isEmpty = (v: View) => !v.layers.length && !v.doc.audio?.length && v.doc.clips.every((c) => !c.src && !c.color)
+
 /** `before` is the view it takes the place of: what stays the same is taken over from it. */
 export const viewOf = (core: Core, seconds: (src: string) => number, before?: View): View => {
   const doc = JSON.parse(core.text()) as Document, places = core.places(), answer = core.answer!

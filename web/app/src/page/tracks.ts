@@ -1,5 +1,6 @@
 // The timeline of the Edit page on wide screens: tracks one above the other, as in DaVinci Resolve. This draws them and turns what the mouse does into cuts.
 // What a cut does is in cutter.ts. Things lie on one canvas, and what moves over them, such as the playhead, on another, so playing doesn't draw it all again.
+import { isEmpty } from "./view.ts"
 import { button, el, icon } from "../pages/kit.ts"
 import { type CommandId, KEYS, run, written } from "../pages/commands.ts"
 import { ask } from "./asks.ts"
@@ -36,9 +37,9 @@ export class Tracks {
   spent = 0
 
   constructor(private readonly d: Desk, private readonly smalls: Smalls, host: HTMLElement) {
-    this.k = d.cutter; this.k.on = true; this.bare = !d.view.seconds; seen.tracks = this; this.base.ariaLabel = "Timeline"; this.view.append(this.base, this.over, this.tip); this.heads.append(this.tools(), this.list); this.node.append(this.heads, this.view, this.higher()); host.append(this.node)
+    this.k = d.cutter; this.k.on = true; this.bare = isEmpty(d.view); seen.tracks = this; this.base.ariaLabel = "Timeline"; this.view.append(this.base, this.over, this.tip); this.heads.append(this.tools(), this.list); this.node.append(this.heads, this.view, this.higher()); host.append(this.node)
     const size = new ResizeObserver(() => { this.dirty = true; wake() }); size.observe(this.view); this.offs.push(() => size.disconnect())
-    this.offs.push(d.on((n) => { this.dirty = true; if (n === "open" || this.bare && d.view.seconds > 0) { this.pps = 0; this.before = undefined } this.bare = !d.view.seconds; if (n === "sel" || n === "edit" || n === "open") this.panel(); if (n === "time" || n === "edit" || n === "sel" && !d.player.on) this.reveal() }))
+    this.offs.push(d.on((n) => { this.dirty = true; if (n === "open" || this.bare && !isEmpty(d.view)) { this.pps = 0; this.before = undefined } this.bare = isEmpty(d.view); if (n === "sel" || n === "edit" || n === "open") this.panel(); if (n === "time" || n === "edit" || n === "sel" && !d.player.on) this.reveal() }))
     const held = (e: KeyboardEvent) => { if (e.key === "Control" || e.key === "Meta") this.ctrl = e.type === "keydown" }; addEventListener("keydown", held, true); addEventListener("keyup", held, true); const lost = () => { this.ctrl = false }; addEventListener("blur", lost); this.offs.push(() => { removeEventListener("keydown", held, true); removeEventListener("keyup", held, true); removeEventListener("blur", lost) })
     this.mouse(); this.offs.push(loop(() => { this.draw(); return false })); this.drawHeads(); this.panel()
   }
