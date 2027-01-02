@@ -6,7 +6,7 @@ await rm(dist, { recursive: true, force: true }); await mkdir(dist, { recursive:
 // web/media and web/draw have no packages of their own here: they use this folder's, so there is one copy of each.
 const ours = { name: "ours", setup(b: import("bun").PluginBuilder) { b.onResolve({ filter: /^(effect|mediabunny|@mediabunny|@huggingface)(\/|$)/ }, (a) => ({ path: a.path.startsWith("@huggingface") ? `${here}/node_modules/@huggingface/transformers/dist/transformers.web.js` : Bun.resolveSync(a.path, here) })) } }
 // The page, its workers and what plays the sound, in one go: what they share is written once, and the export's encoder and the like come only when they're needed.
-const built = await Bun.build({ entrypoints: ["main.ts", "stage/stage.ts", "stage/ears.ts", "stage/scribe.ts", "stage/speaker.ts", "stage/copier.ts"].map((f) => `${here}/src/${f}`), outdir: dist, naming: { entry: "[name].js", chunk: "part-[hash].js" }, splitting: true, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { DEV: String(dev), "process.env.NODE_ENV": '"production"' } }); if (!built.success) { console.error(...built.logs); process.exit(1) }
+const built = await Bun.build({ entrypoints: ["main.ts", "stage/stage.ts", "stage/ears.ts", "stage/scribe.ts", "stage/speaker.ts", "stage/copier.ts"].map((f) => `${here}/src/${f}`), outdir: dist, naming: { entry: "[name].js", chunk: "part-[hash].js" }, splitting: true, minify: !dev, sourcemap: dev ? "linked" : "none", target: "browser", plugins: [ours], define: { DEV: String(dev), __dirname: '"/"', "process.env.NODE_ENV": '"production"' } }); if (!built.success) { console.error(...built.logs); process.exit(1) }
 // What runs the speech model. It's fetched when somebody has words written down, and never before.
 const ort = `${here}/node_modules/onnxruntime-web/dist`; await mkdir(`${dist}/ort`); for (const f of await readdir(ort)) if (/^ort-wasm-simd-threaded(\.asyncify|\.jsep)?\.(wasm|mjs)$/.test(f)) await cp(`${ort}/${f}`, `${dist}/ort/${f}`)
 const tokens = await Bun.file(`${here}/src/ui/ttheme.tokens.css`).text(), paper = [...tokens.matchAll(/--background: ([^;]+);/g)].map((m) => m[1]!)
@@ -17,7 +17,7 @@ await Bun.write(`${dist}/index.html`, (await Bun.file(`${here}/index.html`).text
 for (const f of ["inter.woff2", "plex-mono.woff2"]) await cp(`${here}/fonts/${f}`, `${dist}/${f}`)
 await cp(`${here}/fonts/Inter-Variable.ttf`, `${dist}/inter.ttf`); await cp(`${here}/fonts/Inter-OFL.txt`, `${dist}/inter-license.txt`)
 // The licences of what goes out with the page, in one file.
-const LIBRARIES = ["effect", "mediabunny", "@mediabunny/aac-encoder", "@huggingface/transformers"]
+const LIBRARIES = ["effect", "mediabunny", "@mediabunny/aac-encoder", "@huggingface/transformers", "@huggingface/jinja", "@huggingface/tokenizers"]
 const terms = await Promise.all(LIBRARIES.map(async (l) => { const files = (await Promise.all(["LICENSE*", "licenses/**/*"].map((g) => Array.fromAsync(new Bun.Glob(g).scan(`${here}/node_modules/${l}`))))).flat(); if (!files.length) throw new Error(`${l} has no licence file`); return `${l}\n\n${(await Promise.all(files.map((f) => Bun.file(`${here}/node_modules/${l}/${f}`).text()))).join("\n\n")}` }))
 const beside = await Promise.all((await Array.fromAsync(new Bun.Glob("*.txt").scan(`${here}/licences`))).sort().map((f) => Bun.file(`${here}/licences/${f}`).text()))
 await Bun.write(`${dist}/licences.txt`, [await Bun.file(`${here}/../../LICENSE`).text(), ...terms, ...beside].join(`\n\n${"-".repeat(80)}\n\n`))

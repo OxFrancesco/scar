@@ -17,7 +17,7 @@ get freetype-2.13.3 https://download.savannah.gnu.org/releases/freetype/freetype
 get harfbuzz-10.2.0 https://github.com/harfbuzz/harfbuzz/releases/download/10.2.0/harfbuzz-10.2.0.tar.xz 620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227
 ft=$kit/freetype-2.13.3; hb=$kit/harfbuzz-10.2.0
 # FreeType jumps out of a letter with too many edges and tries again in smaller parts. That takes WebAssembly exceptions, in the form every browser knows.
-flags="--target=wasm32-wasip1 -O2 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=true -msimd128 -mbulk-memory -ffunction-sections -fdata-sections"; cc="$kit/$sdk/bin/clang $flags"
+flags="--target=wasm32-wasip1 -O2 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=true -msimd128 -mbulk-memory -ffunction-sections -fdata-sections -ffile-prefix-map=$kit/= -ffile-prefix-map=$root/="; cc="$kit/$sdk/bin/clang $flags"
 mkdir -p "$ob"
 if ! [ -s "$ob/type.a" ]; then
   mkdir -p "$ob/ft"

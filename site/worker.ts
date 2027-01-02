@@ -1,5 +1,6 @@
 // Two kinds of files come through here: the videos, and the speech engine of the editor.
 // Cloudflare's static files ignore Range requests, and Safari doesn't play a video without them.
+declare class IdentityTransformStream extends TransformStream<Uint8Array, Uint8Array> {}
 interface Env { ASSETS: { fetch(request: Request): Promise<Response> } }
 
 // The editor's speech engine is over Cloudflare's limit for one file, so build.sh cuts it in two.
@@ -10,7 +11,8 @@ async function whole(request: Request, env: Env): Promise<Response> {
   headers.set("Content-Type", "application/wasm"); headers.set("ETag", tag); headers.delete("Content-Length");
   if ((request.headers.get("If-None-Match") ?? "").includes(tag)) return new Response(null, { status: 304, headers });
   if (request.method === "HEAD") return new Response(null, { headers });
-  const { readable, writable } = new TransformStream();
+  // This kind passes the bytes on without running any code for them.
+  const { readable, writable } = new IdentityTransformStream();
   void (async () => { for (const h of halves) await h.body!.pipeTo(writable, { preventClose: true }); await writable.close(); })().catch((e) => writable.abort(e));
   return new Response(readable, { headers });
 }

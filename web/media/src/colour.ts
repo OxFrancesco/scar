@@ -7,7 +7,9 @@ const PRIMARIES: Readonly<Record<number, VideoColorPrimaries>> = { 1: "bt709", 5
 const TRANSFER: Readonly<Record<number, VideoTransferCharacteristics>> = { 1: "bt709", 6: "smpte170m", 13: "iec61966-2-1", 14: "bt709", 15: "bt709", 16: "pq" as VideoTransferCharacteristics, 18: "hlg" as VideoTransferCharacteristics }
 
 export const colours = (codec: string | null, config: VideoDecoderConfig, height: number): VideoColorSpaceInit | undefined => {
-  if (config.colorSpace?.matrix) return config.colorSpace
+  // Some files name the matrix of Rec. 709 and leave out the rest. An encoder would say nothing then, and something else of the pictures that are drawn.
+  const c = config.colorSpace; if (c?.matrix === "bt709") return { ...c, primaries: c.primaries ?? "bt709", transfer: c.transfer ?? "bt709", fullRange: c.fullRange ?? false }
+  if (c?.matrix) return c
   const d = config.description, bytes = d && (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d))
   if (codec === "avc") return coloursOf(bytes, height)
   if (codec !== "hevc") return config.colorSpace
