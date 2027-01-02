@@ -7,7 +7,7 @@ import type { How } from "./Queue.ts"
 import { type Added, type Chosen, Footage, type Found, type MediaFile, picked, type Ref, type Wanted } from "./Footage.ts"
 import { Nobody } from "./Later.ts"
 import { type Problem, problem } from "./Problem.ts"
-import { type Project, Projects, type Used, type Version } from "./Projects.ts"
+import { type Group, type Project, Projects, type Used, type Version } from "./Projects.ts"
 import { type Heard, type Model, type ModelId, Words } from "./Words.ts"
 
 const stem = (n: string) => n.replace(/^.*[\\/]/, "").replace(/\.\w+$/, "")
@@ -52,7 +52,8 @@ export const PcLayers = (pc: Pc) => {
   const marks = new Map<string, string>()
   const bySum = new Map<string, PcFile>()
   const bySrc = new Map<string, PcFile>()
-  let saving: Promise<void> = Promise.resolve()
+  let saving: Promise<void> = Promise.resolve(), folder: Promise<Group> | undefined
+  const home = () => folder ??= pc.projects().then((r) => ({ id: "folder", name: r.folder }))
 
   const mediaOf = (f: PcFile): MediaFile => ({ ...pc.source(f.id), size: f.size, name: f.name })
   const remember = (f: PcFile): MediaFile => {
@@ -60,7 +61,7 @@ export const PcLayers = (pc: Pc) => {
     bySrc.set(f.src, f)
     return mediaOf(f)
   }
-  const toProject = (p: PcProject): Project => {
+  const toProject = (p: PcProject, inside?: Group): Project => {
     marks.set(p.name, p.mark)
     const files: Record<string, Used> = {}, known = (() => { try { return (JSON.parse(p.text) as { files?: Record<string, Ref> }).files ?? {} } catch { return {} } })()
     for (const f of p.files) {
@@ -71,15 +72,16 @@ export const PcLayers = (pc: Pc) => {
         files[f.src] = { ref: known[f.src] ?? { sum: "", size: 0, name: f.src }, facts: guessed(p.text, f.src) }
       }
     }
-    return { id: p.name, name: stem(p.name), changed: Date.now(), seconds: 0, timeline: p.text, files, texts: {}, at: 0 }
+    return { id: p.name, name: stem(p.name), changed: Date.now(), seconds: 0, timeline: p.text, files, texts: {}, at: 0, in: inside }
   }
 
   const projects = Layer.succeed(Projects, Projects.of({
     canRemove: false,
     list: tryPc(() => pc.projects(), "Couldn't list the timelines").pipe(
-      Effect.map((r) => [...r.projects].sort((a, b) => b.changed - a.changed).map((p) => ({ id: p.name, name: stem(p.name), changed: p.changed, seconds: 0 }))),
+      Effect.map((r) => [...r.projects].sort((a, b) => b.changed - a.changed).map((p) => ({ id: p.name, name: stem(p.name), changed: p.changed, seconds: 0, in: { id: "folder", name: r.folder } }))),
     ),
-    open: (id) => tryPc(() => pc.open(id), `${stem(id)} can't be opened`).pipe(Effect.map(toProject)),
+    open: (id) => tryPc(async () => toProject(await pc.open(id), await home()), `${stem(id)} can't be opened`),
+    home: tryPc(home, "Couldn't read the folder"),
     save: (p) => Effect.tryPromise({
       try: async () => {
         let done!: () => void
@@ -135,7 +137,7 @@ export const PcLayers = (pc: Pc) => {
             do { mine = marks.get(id); p = await pc.open(id); await saving } while (marks.get(id) !== mine && !stop.signal.aborted)
             if (stop.signal.aborted) break
             if (p.mark === mine) continue
-            Queue.offerUnsafe(queue, toProject(p))
+            Queue.offerUnsafe(queue, toProject(p, await home()))
           }
         } catch {
           // Aborted or server closed; stop watching quietly.

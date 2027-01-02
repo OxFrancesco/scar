@@ -31,7 +31,7 @@ for (const theme of ["light", "dark"]) {
       ok(`${size}/${theme} home: all icon buttons named`, home.iconOnlyMissingName === 0)
       ok(`${size}/${theme} home: one 10px corner`, home.badRadius.length === 0, home.badRadius.join(", "))
 
-      await s.choose(() => tap(button("Open a video").first()), ["Ridge walk.mp4", "ridge.json"])
+      await s.choose(() => tap(button("Open project").first()), ["Ridge walk.mp4", "ridge.json"])
       await p.locator(".app .doc section").first().waitFor({ timeout: 20000 })
       await wait(1400)
       await shot(`ds-${size}-${theme}-editor`)

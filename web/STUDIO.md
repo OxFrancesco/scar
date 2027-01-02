@@ -37,6 +37,14 @@ How the browser editor's pages, slots, commands, draw pipeline, and tests fit to
 - `written(id)` formats a shortcut for tooltips using the host OS modifier labels.
 - `listen(page)` runs while a studio page is open and ignores keystrokes inside text inputs. `web/app/src/page/keys.ts` renders the searchable shortcut dialog opened with `Ctrl+Alt+K` (`Cmd+Option+K` on macOS).
 
+## Projects and empty states
+
+- `services/Projects.ts` stores one record per video. `in` names its project; a record without `in` is its own project, from before projects existed.
+- Opening a video pulls in clips from other videos in the same project. `had` lists clips it has had, so a clip removed from its media pool does not come back.
+- An empty video is a timeline with one clip that has only a `duration`.
+- `ui/scenes.ts` holds empty-state drawings, `ui/scenes.css` their animations, and `ui/film.ts` the start page film. Call `empty(scene, words, ...actions)` to add an empty state.
+- `tools/try-projects.mjs DIST SHOTS` tests projects, both exports, and `scar unpack`.
+
 ## Code layout and draw-list opcodes
 
 Keep new Blood code in its own file under `edit/` and limit changes in `edit/schema.blood`, `edit/timeline.blood`, `edit/draw.blood`, `web/core/core.blood`, `web/draw/draw.ts`, and `web/draw/shaders.ts`.

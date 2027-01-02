@@ -21,7 +21,7 @@ for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide
   }
   try {
     // ---- open
-    await s.choose(() => press("Open a video"), ["Ridge walk.mp4", "ridge.json"]); ok("a video and its transcript open", await until(() => p.locator(".app .doc section").count()))
+    await s.choose(() => press("Open project"), ["Ridge walk.mp4", "ridge.json"]); ok("a video and its transcript open", await until(() => p.locator(".app .doc section").count()))
     ok("as long as the file", near(await total(), 64, 1), await p.locator(".clock").innerText().then((t) => t.replace(/\s+/g, " ")))
     ok("the picture is drawn", await until(async () => (await state()).drawn > 0)); await wait(800); await s.shot(`${size}-open`)
     // ---- scrub

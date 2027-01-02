@@ -332,7 +332,7 @@ export function overview(d: Desk, host: HTMLElement, view: () => readonly [numbe
     const { g, w, h } = fitCanvas(cv), v = d.view, end = Math.max(0.1, v.seconds), k = w / end; if (!w || !h) return false;
     g.save(); box(g, 0, 0, w, h); g.clip(); for (const p of v.pieces) { g.fillStyle = ink(d.sel?.kind === "clip" && d.sel.id === p.clip.id ? "meta-foreground" : "input"); g.fillRect(p.start * k + 0.5, 0, Math.max(0.6, (p.end - p.start) * k - 1), h); } g.restore();
     for (const l of v.layers) if (l.kind !== "captions") { g.fillStyle = ink("muted-foreground"); box(g, l.start * k, 3, Math.max(4, (l.end - l.start) * k), 4, 2); g.fill(); }
-    const [a, b] = view(), p = clamp(a, 0, end) * k, n = (clamp(b, 0, end) - clamp(a, 0, end)) * k; g.strokeStyle = ink("foreground"); g.lineWidth = 2; box(g, p + 1, 1, Math.max(6, n - 2), h - 2); g.stroke(); g.fillStyle = ink("foreground"); g.fillRect(clamp(d.time * k, 1.5, w - 1.5) - 1.25, 0, 2.5, h); return false;
+    const [a, b] = view(), p = clamp(a, 0, end) * k, n = (clamp(b, 0, end) - clamp(a, 0, end)) * k; if (n < w - 1) { g.strokeStyle = ink("foreground"); g.lineWidth = 2; box(g, p + 1, 1, Math.max(6, n - 2), h - 2); g.stroke(); } g.fillStyle = ink("foreground"); g.fillRect(clamp(d.time * k, 1.5, w - 1.5) - 1.25, 0, 2.5, h); return false;
   });
   return () => { off(); cv.remove(); };
 }

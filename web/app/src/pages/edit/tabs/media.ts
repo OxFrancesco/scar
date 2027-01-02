@@ -1,5 +1,6 @@
 // The media pool: all footage of the project in bins. A small picture runs under the pointer, a double click opens a file in the source viewer, and dragging takes
 // it into the video.
+import { empty } from "../../../ui/scenes.ts"
 import { Effect } from "effect"
 import { step } from "../../../../../core/core.ts"
 import { loop, wake } from "../../../page/feel.ts"
@@ -108,7 +109,7 @@ export const media: Fill = (room, node) => {
       key = k; grid.classList.toggle("as-rows", left.rows); view.replaceChildren(icon(left.rows ? "grid" : "rows"))
       path.replaceChildren(...(trail.length > 1 ? trail.flatMap((b, i) => { const x = el("button", "", binName(b)); x.type = "button"; x.dataset.bin = b.id; x.onclick = () => go(b.id); if (i === trail.length - 1) x.ariaCurrent = "true"; return i ? [el("span", "", "/"), x] : [x] }) : []))
       const want = new Set(files.map((i) => i.src)); for (const [s, t] of tiles) if (!want.has(s)) { eye.unobserve(t.el); t.el.remove(); tiles.delete(s) }
-      grid.replaceChildren(...inner.sort((a, b) => NAMES.compare(binName(a), binName(b))).map((b) => folderOf(b.id, binName(b))), ...files.map((i) => { let t = tiles.get(i.src); if (!t) tiles.set(i.src, t = tile(i)); t.drawn = false; return t.el }), ...(!files.length && !inner.length ? [el("p", "nothing", query ? "No matching media." : "Empty bin")] : []))
+      grid.replaceChildren(...inner.sort((a, b) => NAMES.compare(binName(a), binName(b))).map((b) => folderOf(b.id, binName(b))), ...files.map((i) => { let t = tiles.get(i.src); if (!t) tiles.set(i.src, t = tile(i)); t.drawn = false; return t.el }), ...(!files.length && !inner.length ? [query ? empty("search", "No clips match.") : at === MASTER ? el("p", "nothing", "Imported clips appear here.") : empty("clips", "Drop clips into this bin.")] : []))
     }
     for (const i of files) { const t = tiles.get(i.src)!; tell(i, t); if (!t.drawn) wake() } detail()
   }

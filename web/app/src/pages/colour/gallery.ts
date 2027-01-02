@@ -1,4 +1,5 @@
 // Stills to compare with and to take a grade from, and looks: Scar's own and the .cube files of this video. Stills stay in this browser, with the video.
+import { empty } from "../../ui/scenes.ts"
 import { Effect } from "effect"
 import { button, el, nothing } from "../kit.ts"
 import { written } from "../commands.ts"
@@ -30,7 +31,7 @@ export class Gallery {
 }
 
 export const stills = (g: Grader, gallery: Gallery, node: HTMLElement) => {
-  const grid = el("div", "tiles"), none = nothing("No stills"), keep = button("Grab still", () => void gallery.keep(), { icon: "still", kind: "secondary" }); keep.title = `Grab still  ${written("grade.still")}`
+  const grid = el("div", "tiles"), none = empty("still", "Grab a still to compare shots."), keep = button("Grab still", () => void gallery.keep(), { icon: "still", kind: "secondary" }); keep.title = `Grab still  ${written("grade.still")}`
   const compare = button("Wipe", () => void gallery.compare(), { icon: "wipe" }), use = button("Apply grade", () => { const s = gallery.all[gallery.chosen], t = g.target; if (s && t) g.give(g.chosen.size ? g.items.filter((x) => g.chosen.has(x.id)) : [t], s.grade) }), drop = button("Delete still", () => gallery.remove(gallery.chosen), { icon: "bin", only: true }), acts = el("div", "bar-row", el("div", "pair", compare, use), drop); compare.title = `Image wipe  ${written("grade.wipe")}`
   node.append(el("div", "bar-row", keep), none, grid, acts); const urls = new Map<string, string>()
   const off = gallery.on(() => {

@@ -4,7 +4,7 @@ import { execSync } from "node:child_process"
 console.log(execSync("uptime").toString().trim())
 const mid = (l) => [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)], most = (l) => Math.max(...l), f = (x) => x.toFixed(1).padStart(6)
 for (const size of process.argv.slice(2).length ? process.argv.slice(2) : ["wide", "phone"]) for (const files of [["Ridge walk.mp4", "ridge.json"], ["Hour.mp4", "hour.json"]]) {
-  const s = await open(size), { p } = s, t0 = Date.now(); await s.choose(() => s.button("Open a video").click(), files); await p.locator(".app .doc section").first().waitFor({ timeout: 60000 }); console.log(`-- ${size}, ${files[0]}: open after ${Date.now() - t0} ms`); await wait(files[0] === "Hour.mp4" ? 25000 : 4000)
+  const s = await open(size), { p } = s, t0 = Date.now(); await s.choose(() => s.button("Open project").click(), files); await p.locator(".app .doc section").first().waitFor({ timeout: 60000 }); console.log(`-- ${size}, ${files[0]}: open after ${Date.now() - t0} ms`); await wait(files[0] === "Hour.mp4" ? 25000 : 4000)
   const go = (o) => p.evaluate((o) => window.scar(o), o), a = await go(); console.log(`   ${a.words} words, ${a.seconds.toFixed(0)} s`)
   // Three hundred cuts first, as somebody who has worked on it for a while has.
   if (files[0] === "Hour.mp4") { for (let i = 0; i < 300; i++) await go({ time: "cut", row: 5 + i * 24 }); console.log(`   ${(await go()).text.length} letters of timeline after 300 cuts`) }

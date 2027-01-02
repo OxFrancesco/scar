@@ -1,4 +1,5 @@
 // The inspector's picture settings, laid out like Resolve's Video tab: Transform, Cropping, Dynamic zoom, Composite, and a mask.
+import { empty } from "../../../ui/scenes.ts"
 import { step } from "../../../../../core/core.ts"
 import type { Desk } from "../../../page/desk.ts"
 import { command } from "../../commands.ts"
@@ -55,7 +56,7 @@ export const transform: Fill = (room, node) => {
   const swap = button("Swap", () => now((c) => { const z = zoomOf(c); if (z) d.edit(framed([{ ...z[1], t: z[0].t, ...(z[0].ease ? { ease: z[0].ease } : { ease: "linear" }) }, { ...z[0], t: z[1].t, ...(z[1].ease ? { ease: z[1].ease } : {}) }])) }), { kind: "secondary" })
   const zoom = fold("Dynamic zoom", false, undefined, zooming.el, ease.el, swap)
 
-  const none = nothing("No selection"), all = [move, crop, zoom, mix, mask], body = el("div", "", ...all.map((x) => x.el)); node.append(none, body)
+  const none = empty("pick", "Select a clip to adjust it."), all = [move, crop, zoom, mix, mask], body = el("div", "", ...all.map((x) => x.el)); node.append(none, body)
   // What a hand works on in the inspector is what the picture has handles for.
   for (const x of all) x.el.addEventListener("pointerdown", () => { mode.is = x === mask ? "mask" : x === zoom ? "zoom" : "move" }, true)
   let id = "", shown: Chosen | undefined

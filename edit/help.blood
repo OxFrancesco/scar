@@ -20,6 +20,7 @@ scar COMMAND ... : edits videos from one JSON timeline.
   restore TIMELINE WORDS...          brings them back, just as they were
   move TIMELINE WORDS --before WORD  puts a stretch of words somewhere else. Or --after
   files TIMELINE                     what its footage is and where it lies. --note remembers it by its content
+  unpack PROJECT.scar [FOLDER]       takes a project apart that was exported from the editor: its timelines and clips
   edit TIMELINE|FOLDER               opens the editor in the browser. Everything stays on this computer
   schema                             the timeline's format as JSON Schema
 
@@ -114,6 +115,13 @@ The footage of a timeline: each file's size, a sum over its content, and where i
 --note writes sums and sizes into the timeline. From then on a file that was moved or renamed is found in the timeline's folder,
 and the timeline can go to another device, where footage is found by its content.
   scar files edit.json --note
+""" } else if verb == "unpack" { """
+scar unpack PROJECT.scar [FOLDER] [--json]
+Takes a project apart that the editor exported. The folder, named after the project when none is given, gets a timeline for each
+video and the clips in `media/`. `render`, `check` and every other command work on those timelines, and give the same video as the
+editor. A folder that has files in it already is left alone.
+  scar unpack "Moon trip.scar"
+  scar render "Moon trip/Moon trip.json" moon.mp4
 """ } else if verb == "edit" { """
 scar edit [TIMELINE|FOLDER] [--no-open] [--port N] [--app FOLDER]
 Opens the editor for one timeline, or for all of a folder, the one you're in when none is named. It prints the address and runs
@@ -127,4 +135,4 @@ Prints the timeline's format as JSON Schema, with a line on every setting.
   scar schema > timeline.schema.json
 """ } else { "" }
 }
-const VERBS: [str; 19] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "words", "strike", "restore", "move", "files", "edit", "schema"]
+const VERBS: [str; 20] = ["probe", "silences", "new", "check", "sheet", "still", "render", "cut", "set", "add", "rm", "split", "words", "strike", "restore", "move", "files", "unpack", "edit", "schema"]

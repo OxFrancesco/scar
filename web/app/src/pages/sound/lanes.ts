@@ -1,5 +1,6 @@
 // The tracks of sound, one under another with tall waves. The playhead stands still and the video runs under it, as in the Edit page's timeline. The volume
 // line can be pulled, Alt and a press puts a key on it, and the corners of a sound pull its fades, whose middle bends them.
+import { empty } from "../../ui/scenes.ts"
 import { step, type Step } from "../../../../core/core.ts"
 import type { Desk } from "../../page/desk.ts"
 import { Glide, buzz, clamp, loop, wake } from "../../page/feel.ts"
@@ -19,7 +20,8 @@ export class Lanes {
   private readonly pps = new Glide(80); private W = 1; private hover: Grip = { k: "none", strip: -1 }; private said = ""; private readonly ends: Array<() => void> = []; private before = 0
   constructor(private readonly d: Desk, private readonly s: State, private readonly recorder: Recorder) {
     this.cv.className = "waves"; this.ruler.className = "ruler"; const press = button("Record", () => void recorder.toggle(), { icon: "record", only: true })
-    this.el.append(el("div", "corner", press), this.ruler, this.heads, this.cv)
+    const silent = empty("sound", "This video has no sound."); silent.classList.add("silent"); this.el.append(el("div", "corner", press), this.ruler, this.heads, this.cv, silent)
+    const hush = () => { const none = !itemsOf(d).length; if (silent.hidden === none) silent.hidden = !none }; hush(); this.ends.push(d.on((k) => { if (k !== "time") hush() }))
     const show = () => { const on = recorder.state !== "off"; press.ariaPressed = String(on); press.ariaLabel = press.title = on ? "Stop recording" : "Record"; press.replaceChildren(icon(on ? "stop" : "record")); press.classList.toggle("del", on) }
     this.ends.push(recorder.on(() => { show(); wake() }), s.on(() => this.head()), d.on((k) => { if (k !== "time") this.head() })); show(); this.head(); this.touch(); d.shows = () => [this.at(0), this.at(this.W)]
     const size = new ResizeObserver(() => wake()); size.observe(this.el); this.ends.push(() => size.disconnect())

@@ -157,6 +157,19 @@ Renders give way to your other programs. Several at once share the memory and th
 
 Limits: it writes no GIFs and reads no HEIC photos. Frame rates are whole numbers, so 29.97 becomes 30. Sound at another `speed` can be up to about 20 ms off the picture, and looped music can slip by up to a frame each round. HTML layers run no scripts.
 
+### Projects
+
+The editor at https://scar.buddytools.org/edit and `scar edit` use projects. A project holds clips and one or more videos that share them. With `scar edit FOLDER`, the folder is the project and each timeline file is a video.
+
+"Export project" under the project name has two choices. "Project file" writes one `.scar` file with the project's videos and clips, or only the open video under `scar edit`. "Timeline" writes one video as JSON, the format every `scar` command reads.
+
+A `.scar` file is an uncompressed zip. `scar unpack` extracts it into a folder of the same name, with one timeline per video and clips in `media/`. Timeline JSON identifies clips by content, so `scar render` finds them in the same folder even if you rename them.
+
+```sh
+scar unpack "Moon trip.scar"
+scar render "Moon trip/Moon trip.json" moon.mp4
+```
+
 ## How a video is written
 
 Prepare what doesn't change, ask for frames, and draw each one:

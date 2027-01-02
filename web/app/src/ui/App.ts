@@ -10,43 +10,51 @@ import { clock, picture, ticking } from "../page/picture.ts"
 import { TextPage } from "../page/text.ts"
 import { keysOf } from "../page/keys.ts"
 import { command, listen, written } from "../pages/commands.ts"
+import { button as kitButton } from "../pages/kit.ts"
 import { graderOf } from "../pages/colour/grader.ts"
 import { inMedia, showTab } from "../pages/edit/index.ts"
 import { PAGES, pageOf } from "../pages/index.ts"
-import { projectMenu } from "../pages/projects.ts"
+import { type Doing, exporting, projectMenu, videoMenu } from "../pages/projects.ts"
 import type { Room } from "../pages/room.ts"
 import { Export, ExportHere, type Ready } from "../services/Export.ts"
 import { type Chosen, Footage, FootageHere, type Kind } from "../services/Footage.ts"
 import { Nobody } from "../services/Later.ts"
 import { PcLayers } from "../services/Pc.ts"
 import { Fix, Problem, size as bytesOf } from "../services/Problem.ts"
-import { type Project, Projects, ProjectsHere, type Removed } from "../services/Projects.ts"
+import { groupOf, type Project, Projects, ProjectsHere, type Removed, videoOf } from "../services/Projects.ts"
+import { itemsOf } from "../services/Pool.ts"
 import { Stage } from "../services/Stage.ts"
 import { type Facts, Studio } from "../services/Studio.ts"
 import { Words, WordsHere } from "../services/Words.ts"
 import { type Icon, IconOf, iconText } from "./icons.ts"
+import { film } from "./film.ts"
+import { type SceneName, empty, sceneText } from "./scenes.ts"
 import { Action, Button, Field, Pick, Place, RadioCards, Slider, Switch } from "./kit.ts"
 
 /** Present when `scar edit` serves this page from the user's computer. Consumes `#key=` before `init` reads the hash. */
 const pc = Pc.connect()
+/** There the folder is the project, and what's listed are its videos. */
+const HOME = pc ? "Videos" : "Projects", NEW = pc ? "New video" : "New project"
 
 // ---- what the page knows
 
 const Spot = Schema.Literals(["top", "center", "bottom"])
 const Voice = Schema.Literals(["fast", "better"]), Fetching = Schema.NullOr(Schema.Struct({ bytes: Schema.Number, of: Schema.Number }))
 const FactsModel = Schema.Struct({
-  id: Schema.String, name: Schema.String, speech: Schema.Boolean, seconds: Schema.Number, sel: Schema.Literals(["none", "clip", "layer", "music", "audio", "words", "cut"]), word: Schema.String, single: Schema.Boolean, clips: Schema.Number, zoomed: Schema.Boolean,
+  id: Schema.String, name: Schema.String, video: Schema.String, project: Schema.String, group: Schema.String, empty: Schema.Boolean, speech: Schema.Boolean, seconds: Schema.Number, sel: Schema.Literals(["none", "clip", "layer", "music", "audio", "words", "cut"]), word: Schema.String, single: Schema.Boolean, clips: Schema.Number, zoomed: Schema.Boolean,
   playing: Schema.Boolean, canUndo: Schema.Boolean, canRedo: Schema.Boolean, layer: Schema.NullOr(Schema.Struct({ id: Schema.String, kind: Schema.Literals(["title", "picture", "captions", "other"]), text: Schema.String, at: Spot, seconds: Schema.Number })),
   voice: Schema.Number, music: Schema.Number, song: Schema.String, duck: Schema.Boolean, captions: Schema.Boolean, look: Schema.Number, place: Spot, canCaption: Schema.Boolean, missing: Schema.Array(Schema.String), asks: Schema.Boolean, width: Schema.Number, height: Schema.Number, fps: Schema.Number, refused: Schema.String, saved: Schema.Boolean, canWrite: Schema.Boolean, unwritten: Schema.NullOr(Schema.Struct({ model: Voice, until: Schema.Number })),
 })
-const Video = Schema.Struct({ id: Schema.String, name: Schema.String, when: Schema.String, seconds: Schema.Number, poster: Schema.String })
+const Video = Schema.Struct({ id: Schema.String, name: Schema.String, seconds: Schema.Number, poster: Schema.String })
+/** A card of the start page: a project with its videos, the newest first. */
+const Card = Schema.Struct({ id: Schema.String, name: Schema.String, when: Schema.String, videos: Schema.Array(Video) })
 const Notice = Schema.Struct({ title: Schema.String, words: Schema.String, fix: Fix, undo: Schema.Boolean })
 const Panel = Schema.Literals(["add", "sound", "captions", "words", "layer", "export"])
 type Panel = typeof Panel.Type
 const PageIds = Schema.Literals(["edit", "colour", "sound", "deliver"])
 const Making = UiSchema.TaggedEnum({ Choosing: {}, Running: { part: Schema.Number, speed: Schema.Number }, Finished: { bytes: Schema.Number, name: Schema.String, folder: Schema.String } })
 const Model = Schema.Struct({
-  screen: Schema.Literals(["videos", "opening", "gathering", "editor"]), videos: Schema.NullOr(Schema.Array(Video)), facts: Schema.NullOr(FactsModel), size: Schema.Literals(["phone", "fold", "wide"]), /** The page of the studio that's open. Only wide screens have more than Edit. */ page: PageIds,
+  screen: Schema.Literals(["videos", "opening", "gathering", "editor"]), videos: Schema.NullOr(Schema.Array(Card)), /** The video that somebody pressed and that's on its way. */ coming: Schema.String, facts: Schema.NullOr(FactsModel), size: Schema.Literals(["phone", "fold", "wide"]), /** The page of the studio that's open. Only wide screens have more than Edit. */ page: PageIds,
   panel: Schema.NullOr(Panel), /** The panel that was open last. It keeps its contents while it goes. */ last: Panel, all: Schema.Boolean, lanes: Schema.Boolean, float: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })), notice: Schema.NullOr(Notice), gathering: Schema.NullOr(Schema.Struct({ name: Schema.String, missing: Schema.Array(Schema.String) })),
   /** A title was just made: its panel opens as soon as it's chosen. */
   naming: Schema.Boolean, height: Schema.Number, draft: Schema.Boolean, making: Making, models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean, note: Schema.String })), voice: Voice, /** What's said is being written down. */ writing: Schema.NullOr(Schema.Struct({ loading: Fetching, part: Schema.Number })), sliding: Schema.NullOr(Schema.Struct({ of: Schema.Literals(["voice", "music"]), at: Schema.Number })), over: Schema.Boolean,
@@ -55,8 +63,8 @@ type Model = typeof Model.Type
 
 const Files = Schema.Array(Schema.Any as Schema.Codec<Chosen>)
 const Message = UiSchema.TaggedEnum({
-  LoadedVideos: { videos: Schema.Array(Video) }, ChangedFacts: { facts: FactsModel }, ChangedSize: { size: Model.fields.size }, PressedOpen: {}, PressedVideo: { id: Schema.String }, PressedRemove: { id: Schema.String, name: Schema.String }, PressedBack: {}, DroppedFiles: { files: Files }, DraggedOver: { over: Schema.Boolean },
-  Opened: { id: Schema.String }, NeedsFiles: { name: Schema.String, missing: Schema.Array(Schema.String) }, ChoseNothing: {}, Failed: { title: Schema.String, words: Schema.String, fix: Fix }, FailedOpen: { title: Schema.String, words: Schema.String, fix: Fix }, Removed: { name: Schema.String },
+  LoadedVideos: { videos: Schema.Array(Card) }, PressedNew: { beside: Schema.NullOr(Schema.String) }, ChangedFacts: { facts: FactsModel }, ChangedSize: { size: Model.fields.size }, PressedOpen: {}, PressedVideo: { id: Schema.String }, PressedRemove: { ids: Schema.Array(Schema.String), name: Schema.String }, PressedBack: {}, DroppedFiles: { files: Files }, DraggedOver: { over: Schema.Boolean },
+  Opened: { id: Schema.String }, NeedsFiles: { name: Schema.String, missing: Schema.Array(Schema.String) }, ChoseNothing: {}, Failed: { title: Schema.String, words: Schema.String, fix: Fix }, FailedOpen: { title: Schema.String, words: Schema.String, fix: Fix }, Removed: { name: Schema.String, /** What's open instead, when it was the open one. */ next: Schema.NullOr(Schema.String) },
   Acted: { act: Act }, PickedPage: { page: PageIds }, OpenedPanel: { panel: Panel }, ClosedPanel: {}, PressedAdd: { kind: Schema.Literals(["video", "music", "picture", "transcript"]) }, ToggledCuts: {}, ToggledLanes: { open: Schema.Boolean }, Floated: { at: Model.fields.float },
   Slid: { of: Schema.Literals(["voice", "music"]), at: Schema.Number, done: Schema.Boolean }, PickedHeight: { height: Schema.Number }, PickedDraft: { draft: Schema.Boolean }, PressedExport: {}, Progressed: { part: Schema.Number, speed: Schema.Number }, Exported: { bytes: Schema.Number, name: Schema.String, folder: Schema.String }, PressedStop: {}, PressedSave: {}, PressedShare: {},
   LoadedModels: { models: Schema.Array(Schema.Struct({ id: Voice, bytes: Schema.Number, here: Schema.Boolean, note: Schema.String })) }, PickedVoice: { voice: Voice }, PressedWrite: { voice: Voice }, HeardMore: { loading: Fetching, part: Schema.Number }, HeardAll: {}, PressedQuiet: {},
@@ -72,32 +80,48 @@ const whenOf = (t: number) => { const days = Math.round((new Date(new Date().toD
 const opened = (o: { readonly open: string } | { readonly gathering: { readonly name: string; readonly missing: ReadonlyArray<string> } }) => "open" in o ? Message.Opened({ id: o.open }) : o.gathering.missing.length ? Message.NeedsFiles(o.gathering) : Message.ChoseNothing()
 const KINDS = Schema.Literals(["video", "music", "picture", "transcript", "any"])
 
+/** Lets the browser lead from one screen to the next: the poster that was pressed grows into the viewer, and shrinks back into its card. */
+const arrive = (m: Message): Effect.Effect<Message> => !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden || (m._tag !== "Opened" && m._tag !== "LoadedVideos") ? Effect.succeed(m) : Effect.callback<Message>((resume) => {
+  const there = m._tag === "Opened" ? `.app[data-video="${m.id}"] .stage` : ".videos .card, .videos .film", was = document.querySelector(there); if (was) return resume(Effect.succeed(m))
+  const v = document.startViewTransition(async () => { resume(Effect.succeed(m)); for (let i = 0; i < 60 && !document.querySelector(there); i++) await new Promise((r) => setTimeout(r, 5)) }); void v.finished.catch(() => {}); v.ready.catch(() => {})
+})
+
 const posters = new Map<string, string>()
 class LoadVideos extends Command.Service<LoadVideos>()("scar/LoadVideos", { success: Message }) {
   static readonly layer = this.toLayer(Effect.gen(function* () {
     const projects = yield* Projects
-    return () => projects.list.pipe(Effect.match({ onFailure: failed, onSuccess: (all) => { for (const u of posters.values()) URL.revokeObjectURL(u); posters.clear(); return Message.LoadedVideos({ videos: all.map((p) => { const u = p.poster ? URL.createObjectURL(p.poster) : ""; if (u) posters.set(p.id, u); return { id: p.id, name: p.name, when: whenOf(p.changed), seconds: p.seconds, poster: u } }) }) } }))
+    return () => projects.list.pipe(Effect.match({ onFailure: failed, onSuccess: (all) => { for (const u of posters.values()) URL.revokeObjectURL(u); posters.clear();
+      const cards = new Map<string, { id: string; name: string; when: string; videos: Array<typeof Video.Type> }>()
+      // In a folder every timeline has a card. Elsewhere the videos of a project share one.
+      for (const p of all) { const u = p.poster ? URL.createObjectURL(p.poster) : "", g = pc ? { id: p.id, name: p.name } : groupOf(p); if (u) posters.set(p.id, u); let k = cards.get(g.id); if (!k) cards.set(g.id, k = { ...g, when: whenOf(p.changed), videos: [] }); k.videos.push({ id: p.id, name: pc ? p.name : videoOf(p), seconds: p.seconds, poster: u }) }
+      return Message.LoadedVideos({ videos: [...cards.values()] }) } }))
   }))
 }
 class OpenFiles extends Command.Service<OpenFiles>()("scar/OpenFiles", { args: { files: Schema.NullOr(Files), more: Schema.Boolean }, success: Message }) {
   static readonly layer = this.toLayer(Effect.gen(function* () {
     const studio = yield* Studio, footage = yield* Footage
-    return ({ files, more }) => (files ? Effect.succeed(files) : footage.choose(more ? "any" : "video", true)).pipe(Effect.flatMap((f) => !f.length ? Effect.succeed(Message.ChoseNothing()) : (more ? studio.gather(f) : studio.start(f)).pipe(Effect.map(opened))), Effect.catch((p) => Effect.succeed(failedOpen(p))))
+    return ({ files, more }) => (files ? Effect.succeed(files) : footage.choose(more ? "any" : "video", true)).pipe(Effect.flatMap((f) => !f.length ? Effect.succeed(Message.ChoseNothing()) : (more ? studio.gather(f) : studio.start(f)).pipe(Effect.map(opened))), Effect.catch((p) => Effect.succeed(failedOpen(p))), Effect.flatMap(arrive))
   }))
 }
 class OpenVideo extends Command.Service<OpenVideo>()("scar/OpenVideo", { args: { id: Schema.String }, success: Message }) {
-  static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return ({ id }) => studio.open(id).pipe(Effect.match({ onSuccess: opened, onFailure: failedOpen })) }))
+  static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return ({ id }) => studio.open(id).pipe(Effect.match({ onSuccess: opened, onFailure: failedOpen }), Effect.flatMap(arrive)) }))
+}
+class NewVideo extends Command.Service<NewVideo>()("scar/NewVideo", { args: { beside: Schema.NullOr(Schema.String) }, success: Message }) {
+  static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return ({ beside }) => studio.fresh(beside).pipe(Effect.match({ onSuccess: opened, onFailure: failedOpen }), Effect.flatMap(arrive)) }))
 }
 class CloseVideo extends Command.Service<CloseVideo>()("scar/CloseVideo", { success: Message }) {
   static readonly layer = this.toLayer(Effect.gen(function* () { const studio = yield* Studio; return () => studio.close.pipe(Effect.as(Message.ClosedVideo())) }))
 }
-let gone: Removed | undefined
-class RemoveVideo extends Command.Service<RemoveVideo>()("scar/RemoveVideo", { args: { id: Schema.String, name: Schema.String, back: Schema.Boolean }, success: Message }) {
+let gone: ReadonlyArray<Removed> = []
+class RemoveVideo extends Command.Service<RemoveVideo>()("scar/RemoveVideo", { args: { ids: Schema.Array(Schema.String), name: Schema.String, back: Schema.Boolean }, success: Message }) {
   static readonly layer = this.toLayer(Effect.gen(function* () {
-    const projects = yield* Projects, footage = yield* Footage, exports = yield* Export
+    const projects = yield* Projects, footage = yield* Footage, exports = yield* Export, studio = yield* Studio
     // What the last one used goes for good once the next one is deleted.
-    const clear = Effect.gen(function* () { const p = gone?.project; gone = undefined; if (!p) return; if (exports.kept) yield* exports.kept.clear(p.id); const used = new Set((yield* projects.list).flatMap((x) => Object.values((x as Project).files ?? {}).map((u) => u.ref.sum))); for (const u of Object.values(p.files)) if (!used.has(u.ref.sum)) yield* footage.remove(u.ref) }).pipe(Effect.ignore)
-    return ({ id, name, back }) => (back ? Effect.gen(function* (): Effect.fn.Return<Message, Problem> { if (gone) yield* projects.back(gone); gone = undefined; return Message.ClosedVideo() }) : Effect.gen(function* (): Effect.fn.Return<Message, Problem> { yield* clear; gone = yield* projects.remove(id); return Message.Removed({ name }) })).pipe(Effect.catch((p) => Effect.succeed(failed(p))))
+    const clear = Effect.gen(function* () { const all = gone.map((g) => g.project); gone = []; if (!all.length) return; if (exports.kept) for (const p of all) yield* exports.kept.clear(p.id); const used = new Set((yield* projects.list).flatMap((x) => Object.values((x as Project).files ?? {}).map((u) => u.ref.sum))); for (const u of all.flatMap((p) => Object.values(p.files))) if (!used.has(u.ref.sum)) { used.add(u.ref.sum); yield* footage.remove(u.ref) } }).pipe(Effect.ignore)
+    return ({ ids, name, back }) => (back ? Effect.gen(function* (): Effect.fn.Return<Message, Problem> { for (const g of gone) yield* projects.back(g); gone = []; return Message.ClosedVideo() }) : Effect.gen(function* (): Effect.fn.Return<Message, Problem> { yield* clear; const went: Removed[] = []
+      // The one that's open makes room for another of its project first.
+      const all = yield* projects.list, on = studio.opened(), mine = all.find((p) => p.id === on), other = on && ids.includes(on) ? all.find((p) => !ids.includes(p.id) && mine && groupOf(p).id === groupOf(mine).id) : undefined; if (other) yield* studio.open(other.id)
+       for (const id of ids) { const r = yield* projects.remove(id).pipe(Effect.tapError(() => Effect.forEach(went, projects.back))); if (r) went.push(r) } gone = went; return Message.Removed({ name, next: other?.id ?? null }) })).pipe(Effect.catch((p) => Effect.succeed(failed(p))))
   }))
 }
 class AddFiles extends Command.Service<AddFiles>()("scar/AddFiles", { args: { kind: KINDS, files: Schema.NullOr(Files), found: Schema.Boolean }, success: Message }) {
@@ -166,13 +190,32 @@ const MountSlot = Mount.makeStream("scar/Slot", { args: { page: PageIds, slot: S
       (off) => Effect.sync(() => { now.desk.putBack(); off(); node.replaceChildren() })); yield* Effect.never
   })))
 /** A button with everything that can be done with a whole project. */
-const MountProject = Mount.makeStream("scar/Project", { args: { id: Schema.String, name: Schema.String, open: Schema.Boolean } }, (node: HTMLElement, { id, name, open }) =>
-  Stream.callback<Message, never, Studio>(Effect.fnUntraced(function* (queue) {
-    const studio = yield* Studio, say = (p: Problem) => void Queue.offerUnsafe(queue, failed(p)), run = <A,>(e: Effect.Effect<A, Problem>) => Effect.runPromise(e.pipe(Effect.catch((p) => Effect.sync(() => { say(p); return undefined })))), finished = (e: Effect.Effect<void, Problem>) => Effect.runPromise(e.pipe(Effect.as(true), Effect.catch((p) => Effect.sync(() => { say(p); return false }))))
+/** The list under a project's name, or under a video's, and the dialog that exports them. */
+const MountProject = Mount.makeStream("scar/Project", { args: { what: Schema.Literals(["project", "video", "both", "card", "export"]), group: Schema.String, project: Schema.String, id: Schema.String, video: Schema.String, open: Schema.Boolean } }, (node: HTMLElement, { what, group, project, id, video, open }) =>
+  Stream.callback<Message, never, Studio | Projects>(Effect.fnUntraced(function* (queue) {
+    const studio = yield* Studio, projects = yield* Projects, say = (p: Problem) => void Queue.offerUnsafe(queue, failed(p)), run = <A,>(e: Effect.Effect<A, Problem>) => Effect.runPromise(e.pipe(Effect.catch((p) => Effect.sync(() => { say(p); return undefined })))), finished = (e: Effect.Effect<void, Problem>) => Effect.runPromise(e.pipe(Effect.as(true), Effect.catch((p) => Effect.sync(() => { say(p); return false }))))
     // The one that `scar edit` was opened with goes by its new name in the address too.
     const changed = (to: string) => { const at = new URLSearchParams(location.search); if (at.get("project") === id && to !== id) { at.set("project", to); window.history.replaceState(null, "", `${location.pathname}?${at}${location.hash}`) } Queue.offerUnsafe(queue, open ? to === id ? Message.Did() : Message.PressedVideo({ id: to }) : Message.ClosedVideo()) }
-    const press = () => projectMenu(node, id, name, open, { run, finished, say, changed, rename: studio.rename, duplicate: Pc.asked() ? undefined : studio.duplicate, versions: studio.versions, keepVersion: studio.keepVersion, restore: studio.restore, pack: studio.pack })
+    const one = !!Pc.asked(), x: Doing = {
+      run, finished, say, changed, here: !!pc, videos: projects.list.pipe(Effect.map((all) => all.filter((p) => groupOf(p).id === group).map((p) => ({ id: p.id, name: videoOf(p) })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })))), go: (to) => Queue.offerUnsafe(queue, Message.PressedVideo({ id: to })), fresh: one ? undefined : () => Queue.offerUnsafe(queue, Message.PressedNew({ beside: id })),
+      remove: projects.canRemove ? (ids, name) => Queue.offerUnsafe(queue, Message.PressedRemove({ ids, name })) : undefined, rename: studio.rename, renameProject: projects.join ? studio.renameProject : undefined, duplicate: one ? undefined : studio.duplicate, versions: studio.versions, keepVersion: studio.keepVersion, restore: studio.restore, pack: studio.pack, sheet: studio.sheet,
+    }, press = () => { if (what === "export") return void exporting(x, group, project, id); if (what === "video") return void videoMenu(node, { id, name: video, open, group, project }, x); void projectMenu(node, { id, video, group, project, open, both: what === "both" }, x) }
     yield* Effect.acquireRelease(Effect.sync(() => { node.addEventListener("click", press) }), () => Effect.sync(() => { node.removeEventListener("click", press) })); yield* Effect.never
+  })))
+/** The film of the start page. It goes on while a project opens. */
+const MountFilm = Mount.makeStream("scar/Film", { args: { over: Schema.Boolean } }, (node: HTMLElement, { over }, changes) =>
+  Stream.callback<Message>(Effect.fnUntraced(function* () { const f = yield* Effect.acquireRelease(Effect.sync(() => film(node)), (f) => Effect.sync(() => f.stop())); f.over(over); yield* Stream.runForEach(changes, ({ over }) => Effect.sync(() => f.over(over))) })))
+/** A drawing with a few words in a place that has nothing yet. */
+const MountScene = Mount.make("scar/Scene", { args: { name: Schema.String } }, (node: HTMLElement, { name }) => Effect.sync((): Message => { node.innerHTML = sceneText(name as SceneName); return Message.Did() }))
+/** What the viewer shows while the timeline is empty: where clips come from, or how those in the pool get into the video. */
+const MountBlank = Mount.makeStream("scar/Blank", { args: { id: Schema.String } }, (node: HTMLElement) =>
+  Stream.callback<Message, never, Studio | Footage>(Effect.fnUntraced(function* (queue) {
+    const studio = yield* Studio, footage = yield* Footage, now = studio.now(); if (!now) return; const say = (p: Problem) => void Queue.offerUnsafe(queue, failed(p)), pool = studio.pool(say); let had: boolean | undefined
+    const draw = () => {
+      const all = itemsOf(now.desk.view.doc).filter((i) => !i.sub), any = all.length > 0; if (any === had) return; had = any
+      node.replaceChildren(any ? empty("lay", "Drag clips to the timeline", kitButton("Add all clips", () => { const t = itemsOf(now.desk.view.doc).filter((i) => !i.sub && !now.desk.missing.has(i.src)), seen = t.filter((i) => now.desk.facts.get(i.src)?.kind !== "sound"); now.desk.cutter.place((seen.length ? seen : t).map((i) => ({ src: i.src })), "append"); now.desk.seek(0) }, { kind: "default" })) : empty("clips", "Drop clips anywhere", kitButton("Import clips", () => pool.choose("master"), { kind: "default" })))
+    }
+    draw(); yield* Effect.acquireRelease(Effect.sync(() => now.desk.on((k) => { if (k === "edit" || k === "open" || k === "files") draw() })), (off) => Effect.sync(off)); yield* Effect.never
   })))
 /** Lets somebody choose a project that was saved as one file. The computer's own dialog only knows footage. */
 const MountOpenPack = Mount.makeStream("scar/OpenPack", { args: {} }, (node: HTMLElement) =>
@@ -238,7 +281,7 @@ const thumb = (h: H, f: Facts, m: Model) => {
 const toolRow = (h: H, f: Facts, m: Model) => h.div.class("tools").children(
   h.div(...(f.sel === "words" || f.sel === "cut" ? toolsFor({ ...f, sel: "none" }, true) : f.sel === "none" ? toolsFor(f, true) : [...toolsFor(f, true), DONE]).map((t) => h.span.key(t.id).attr("id", `tool-${t.id}`).children(Button(h, t)))), play(h, f, false),
   h.div(f.speech && Button(h, { label: "Show cut words", on: m.all, press: Message.ToggledCuts() }), time(h, f)))
-const time = (h: H, f: Facts) => h.div.class("clock").children(h.b.onMount(MountClock({})), h.span(clock(f.seconds, false)))
+const time = (h: H, f: Facts) => h.div.class("clock").children(h.b.onMount(MountClock({})), h.span(clock(f.empty ? 0 : f.seconds, false)))
 const history = (h: H, f: Facts) => h.div.class("pair").children(Button(h, { label: "Undo", icon: "undo", only: true, off: !f.canUndo, press: says(Act.Undo()) }), Button(h, { label: "Redo", icon: "redo", only: true, off: !f.canRedo, press: says(Act.Redo()) }))
 
 const SPOTS = [["top", "Top"], ["center", "Centre"], ["bottom", "Bottom"]] as const, LOOKS = ["Plain", "Outline", "Word"]
@@ -283,22 +326,34 @@ const notice = (h: H, m: Model) => m.notice && h.div.class("notice").attr("role"
 
 const editor = (h: H, f: Facts, m: Model, out: Parameters<typeof panelOf>[3]) => {
   const wide = m.size === "wide", page = pageOf(wide ? m.page : "edit"), slot = (s: "left" | "source" | "side" | "below") => page[s] && h.div.class(`slot ${s}`).key(`${page.id} ${s}`).onMount(MountSlot({ page: page.id, slot: s })), text = f.speech && page.id === "edit", args = { size: m.size, speech: f.speech }, part = (p: Part) => h.div.class(p).key(`${p} ${m.size} ${f.speech}`).onMount(MountPart({ part: p, ...args })), some = f.missing.length === 1 ? f.missing[0]! : `${f.missing.length} files`
-  return h.div.key(`editor ${f.id}`).class(`app ${wide ? "wide" : "hand"} ${m.size} ${text || !wide && f.speech ? "speech" : "mute"} ${f.height > f.width ? "upright" : ""} ${wide ? `${page.left ? "has-left" : ""} ${page.side ? "has-side" : ""} ${page.below ? "has-below" : ""}` : ""}`).style({ "--shape": String(f.width / f.height) }).children(
-    h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.button.key(`name ${f.id} ${f.name}`).class("name btn ghost").attr("type", "button").onMount(MountProject({ id: f.id, name: f.name, open: true })).children(h.span(f.name))), wide && h.nav.class("pages").key(`pages ${page.id}`).attr("aria-label", "Pages").onMount(MountKeys({ page: page.id })).children(...PAGES.map((p) => h.button.key(p.id).attrs({ type: "button", title: `${p.name}  ${written(`page.${p.id}`)}`, ...(p.id === page.id ? { "aria-current": "page" as const } : {}) }).on("click", Message.PickedPage({ page: p.id })).children(p.name))), h.div(wide && history(h, f), page.id !== "deliver" && h.span.attr("id", "go-export").children(Button(h, { label: "Export", kind: "default", press: opens("export") })))),
+  const name = (what: "project" | "video", label: string) => h.button.key(`${what} ${f.id} ${label} ${f.project}`).class("name btn ghost").attr("type", "button").onMount(MountProject({ what: what === "project" && !wide ? "both" : what, group: f.group, project: f.project, id: f.id, video: f.video, open: true })).children(h.span(label), IconOf(h, "chevron"))
+  return h.div.key(`editor ${f.id}`).attrs({ "data-video": f.id, ...(f.empty ? { "data-blank": "" } : {}) }).class(`app ${wide ? "wide" : "hand"} ${m.size} ${text || !wide && f.speech ? "speech" : "mute"} ${f.height > f.width && !f.empty ? "upright" : ""} ${wide ? `${page.left ? "has-left" : ""} ${page.side ? "has-side" : ""} ${page.below ? "has-below" : ""}` : ""}`).style({ "--shape": String(f.empty ? 16 / 9 : f.width / f.height) }).children(
+    h.header.class("top").children(h.div(Button(h, { label: HOME, icon: "back", only: true, press: Message.PressedBack() }), name("project", f.project), wide && h.span.class("slash").attr("aria-hidden", "true").children("/"), wide && name("video", f.video)), wide && h.nav.class("pages").key(`pages ${page.id}`).attr("aria-label", "Pages").onMount(MountKeys({ page: page.id })).children(...PAGES.map((p) => h.button.key(p.id).attrs({ type: "button", title: `${p.name}  ${written(`page.${p.id}`)}`, ...(p.id === page.id ? { "aria-current": "page" as const } : {}) }).on("click", Message.PickedPage({ page: p.id })).children(p.name))), h.div(wide && history(h, f), page.id !== "deliver" && h.span.attr("id", "go-export").children(Button(h, { label: "Export", kind: f.empty ? "secondary" : "default", off: f.empty, small: false, press: opens("export") })))),
     wide && slot("left"), wide && slot("source"), wide && slot("side"),
     (wide ? text : f.speech) && h.div.class("text").key("text").children(h.div.class("host").onMount(MountText({ all: m.all })), (m.writing || f.unwritten) && h.div.class("writing").key("writing").children(m.writing ? progress(h, m.writing) : h.span(`Transcribed to ${clock(f.unwritten!.until, false)}`), m.writing ? Button(h, { label: "Stop", press: Message.PressedQuiet() }) : Button(h, { label: "Continue", kind: "secondary", press: Message.PressedWrite({ voice: f.unwritten!.model }) })), wide && m.float && h.div.class("float").style({ left: `${m.float.x}px`, top: `${m.float.y}px` }).children(...toolsFor(f, true).map((t) => h.span.key(t.id).children(Button(h, t))))),
-    h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.missing.length > 0 && h.div.class("lost").children(h.b(f.asks ? `Allow access to ${some}` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Allow access" : "Locate file", kind: "secondary", press: Message.PressedFix() })))),
+    h.div.class("stage").key("stage").children(h.div.class("picture").children(h.div.class("canvas").onMount(MountPicture({})), f.empty && h.div.key(`blank ${f.id}`).class("blank").onMount(MountBlank({ id: f.id })), f.missing.length > 0 && h.div.class("lost").children(h.div.class("art").onMount(MountScene({ name: "lost" })), h.b(f.asks ? `Allow access to ${some}` : `${some} isn't where it was`), h.p(f.asks ? "Your cuts are all here." : "It was moved, renamed or deleted. Your cuts are all here."), Button(h, { label: f.asks ? "Allow access" : "Locate file", kind: "secondary", press: Message.PressedFix() })))),
     wide ? toolRow(h, f, m) : h.div.class("under").key("under").children(time(h, f), history(h, f)),
     m.size === "phone" && f.speech && KitButton(h, { props: { disabled: false }, onPress: Message.Did() }).class("handle").key("handle").attrs({ "aria-label": "Timeline", "aria-expanded": m.lanes ? "true" : "false" }).onMount(MountPart({ part: "handle", ...args })),
     wide && page.below ? slot("below") : part("track"), (wide || !f.speech || m.size === "fold") && part("all"), !wide && part("roller"), !wide && thumb(h, f, m), panels(h, f, m, out))
 }
-const videos = (h: H, m: Model) => h.main.key("videos").class("videos").children(
-  h.header.class("top").children(h.div.class("mark").children(h.img.attrs({ src: "icon.svg", alt: "", width: "28", height: "28" }), h.span.class("name").children("Scar"))),
-  h.div.class("begin").children(Button(h, { label: "Open a video", kind: "default", press: Message.PressedOpen() }), pc && h.button.class("btn ghost sm").attr("type", "button").onMount(MountOpenPack({})).children(h.span("Open project"))),
-  h.ul(...(m.videos ?? []).map((v) => h.li.key(v.id).children(Action(h, { className: "video", press: Message.PressedVideo({ id: v.id }), children: [h.span.class("poster").children(v.poster ? h.img.attrs({ src: v.poster, alt: "" }) : null), h.b(v.name), h.small(v.seconds > 0 ? `${v.when}, ` : v.when, v.seconds > 0 ? h.span.class("num").children(clock(v.seconds, false)) : null)] }), h.button.key(`more ${v.name}`).class("btn ghost icon more").attrs({ type: "button", "aria-label": `More for ${v.name}`, title: "More" }).onMount(MountProject({ id: v.id, name: v.name, open: false })).children(IconOf(h, "more")), !pc && Button(h, { label: `Delete ${v.name}`, icon: "bin", only: true, press: Message.PressedRemove({ id: v.id, name: v.name }) })))))
+const start = (h: H, m: Model) => {
+  const all = m.videos ?? [], opening = m.screen === "opening", first = opening ? !all.some((c) => c.videos.some((v) => v.id === m.coming)) : !!m.videos && !all.length
+  // "Open" takes whatever there is: clips, a timeline with its clips, or a project that was exported.
+  const open = pc ? h.button.class("btn ghost").attr("type", "button").onMount(MountOpenPack({})).children(h.span("Open project")) : Button(h, { label: "Open project", small: false, press: Message.PressedOpen() }), fresh = Button(h, { label: NEW, kind: "default", press: Message.PressedNew({ beside: null }) })
+  return h.main.key("start").class(`videos${first ? " first" : ""}`).attrs(opening ? { "aria-busy": "true" } : {}).children(
+    h.header.class("top").children(h.div.class("mark").children(h.img.attrs({ src: "icon.svg", alt: "", width: "28", height: "28" }), h.span.class("name").children("Scar")), !first && m.videos && h.div(open)),
+    first ? h.div.key("hero").class("hero").children(h.div.class("film").onMount(MountFilm({ over: m.over })), h.div.class("begin").children(opening ? h.p.key("on its way").attr("role", "status").children("Opening") : m.over ? h.p.key("let go").children("Drop to start a project") : h.div.key("ways").children(fresh, open)))
+    : h.ul.key("cards").children(h.li.key("fresh").class("fresh").style({ "--i": "0" }).children(Action(h, { className: "make", press: Message.PressedNew({ beside: null }), children: [h.span.class("poster").children(h.span.class("art").onMount(MountScene({ name: "clips" }))), h.b(NEW)] })), ...all.map((c, i) => {
+      const [v] = c.videos as [typeof Video.Type], poster = (src: string, art: boolean) => h.span.class("poster").children(src ? h.img.attrs({ src, alt: "" }) : art ? h.span.class("art").onMount(MountScene({ name: "lay" })) : null), long = c.videos.length === 1 && v.seconds > 0
+      return h.li.key(c.id).class("card").style({ "--i": String(Math.min(i + 1, 11)) }).children(
+        Action(h, { className: `video${v.id === m.coming ? " coming" : ""}`, press: Message.PressedVideo({ id: v.id }), children: [poster(v.poster, true), h.b(c.name), h.small(long ? `${c.when}, ` : c.when, long ? h.span.class("num").children(clock(v.seconds, false)) : null)] }),
+        h.button.key(`more ${c.name}`).class("btn ghost icon more").attrs({ type: "button", "aria-label": `More for ${c.name}`, title: "More" }).onMount(MountProject({ what: pc ? "video" : "card", group: pc ? "folder" : c.id, project: c.name, id: v.id, video: v.name, open: false })).children(IconOf(h, "more")),
+        c.videos.length > 1 && h.div.class("takes").children(...[...c.videos].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((t) => Action(h, { className: `take${t.id === m.coming ? " coming" : ""}`, press: Message.PressedVideo({ id: t.id }), children: [poster(t.poster, false), h.span(t.name)] }))))
+    })))
+}
 const gathering = (h: H, m: Model) => h.main.key("gathering").class("gather").children(
-  h.header.class("top").children(h.div(Button(h, { label: "Videos", icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(m.gathering!.name))),
-  h.div.class("begin").children(h.p("Missing files:"), h.ul(...m.gathering!.missing.map((n) => h.li.key(n).children(n))), Button(h, { label: "Locate files", kind: "default", press: Message.PressedOpen() })))
+  h.header.class("top").children(h.div(Button(h, { label: HOME, icon: "back", only: true, press: Message.PressedBack() }), h.span.class("name").children(m.gathering!.name))),
+  h.div.class("begin").children(h.div.class("art").onMount(MountScene({ name: "lost" })), h.p("This timeline needs these clips. Choose them or drop them here."), h.ul(...m.gathering!.missing.map((n) => h.li.key(n).children(n))), Button(h, { label: "Choose clips", kind: "default", press: Message.PressedOpen() })))
 
 const keep = (id: string | null) => { try { window.history.replaceState(null, "", id ? `#${id}` : location.pathname + location.search) } catch { /* a page opened from a file has no history */ } }
 const Address = Command.make("scar/Address", { args: { id: Schema.NullOr(Schema.String) } }, ({ id }) => Effect.sync(() => { keep(id); return Message.Did() }))
@@ -306,7 +361,7 @@ const outOf = (f: Facts, m: Model) => { const height = heightFor(m, f), width = 
 
 const AppParts = Html.component({ name: "App", model: Model, message: Message }).make({
   init: ($) => {
-    const id = (pc ? Pc.asked() : undefined) ?? decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, facts: null, size: sizeNow(), page: "edit", panel: null, last: "add", all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, draft: false, making: Making.Choosing(), models: [], voice: "fast", writing: null, sliding: null, over: false }
+    const id = (pc ? Pc.asked() : undefined) ?? decodeURIComponent(location.hash.slice(1)), m: Model = { screen: id ? "opening" : "videos", videos: null, coming: id ?? "", facts: null, size: sizeNow(), page: "edit", panel: null, last: "add", all: false, lanes: isOpen(), float: null, notice: null, gathering: null, naming: false, height: 0, draft: false, making: Making.Choosing(), models: [], voice: "fast", writing: null, sliding: null, over: false }
     return $.set(m).run(LoadVideos.make()).run(...(id ? [OpenVideo.make({ id })] : []))
   },
   update: {
@@ -316,13 +371,13 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     DroppedFiles: ($, { files }) => $.model.screen === "editor" ? $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files, found: ($.model.facts?.missing.length ?? 0) > 0 })) : $.evolve({ notice: null, ...($.model.screen === "videos" ? { screen: "opening" as const } : {}) }).run(OpenFiles.make({ files, more: $.model.screen === "gathering" })),
     LoadedModels: ($, { models }) => $.evolve({ models, voice: models.find((x) => x.here)?.id ?? $.model.voice }), PickedVoice: ($, { voice }) => $.evolve({ voice }), PressedWrite: ($, { voice }) => $.evolve({ writing: { loading: null, part: 0 }, notice: null }).run(RunWrite.make({ voice })),
     HeardMore: ($, h) => $.model.writing ? $.evolve({ writing: h, ...(h.part && $.model.panel === "words" ? { panel: null } : {}) }) : $.model, HeardAll: ($) => $.evolve({ writing: null, panel: $.model.panel === "words" ? null : $.model.panel }), PressedQuiet: ($) => $.evolve({ writing: null, panel: $.model.panel === "words" ? null : $.model.panel }).run(Command.interrupt(RunWrite)),
-    PressedVideo: ($, { id }) => $.evolve({ screen: "opening", notice: null }).run(OpenVideo.make({ id })),
-    Opened: ($, { id }) => $.evolve({ screen: "editor", gathering: null, panel: null, all: false, making: Making.Choosing(), height: 0 }).run(Address.make({ id })),
+    PressedVideo: ($, { id }) => $.evolve({ ...($.model.screen === "editor" ? {} : { screen: "opening" as const }), coming: id, notice: null }).run(OpenVideo.make({ id })), PressedNew: ($, { beside }) => $.evolve({ notice: null, coming: "" }).run(NewVideo.make({ beside })),
+    Opened: ($, { id }) => $.evolve({ screen: "editor", coming: "", gathering: null, panel: null, all: false, making: Making.Choosing(), height: 0 }).run(Address.make({ id })),
     NeedsFiles: ($, g) => $.evolve({ screen: "gathering", gathering: { name: g.name, missing: g.missing } }), ChoseNothing: ($) => $.evolve({ screen: $.model.screen === "opening" ? "videos" : $.model.screen }),
     Failed: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, making: Making.Choosing(), writing: null, panel: $.model.panel === "export" ? null : $.model.panel }),
-    FailedOpen: ($, { title, words, fix }) => $.evolve({ notice: { title, words, fix, undo: false }, screen: $.model.screen === "gathering" ? "gathering" : "videos" }).run(Address.make({ id: null }), LoadVideos.make()),
+    FailedOpen: ($, { title, words, fix }) => $.evolve({ coming: "", notice: { title, words, fix, undo: false }, screen: $.model.screen === "gathering" ? "gathering" : "videos" }).run(Address.make({ id: null }), LoadVideos.make()),
     PressedBack: ($) => $.evolve({ screen: "videos", gathering: null, panel: null, notice: null, writing: null }).run(Command.interrupt(RunWrite), CloseVideo.make(), Address.make({ id: null })),
-    PressedRemove: ($, { id, name }) => $.run(RemoveVideo.make({ id, name, back: false })), Removed: ($, { name }) => $.evolve({ notice: { title: `${name} deleted`, words: "The file itself stays where it is.", fix: "none", undo: true } }).run(LoadVideos.make()),
+    PressedRemove: ($, { ids, name }) => $.run(RemoveVideo.make({ ids, name, back: false })), Removed: ($, { name, next }) => $.evolve({ notice: { title: `${name} deleted`, words: "Your clips stay where they are.", fix: "none", undo: true } }).run(LoadVideos.make(), ...(next ? [Address.make({ id: next })] : [])),
     Acted: ($, { act }) => $.evolve({ naming: act._tag === "Title", panel: act._tag === "Title" || act._tag === "Erase" || act._tag === "Done" ? null : $.model.panel }).run(DoAct.make({ act })),
     PickedPage: ($, { page }) => $.evolve({ page, panel: null }),
     OpenedPanel: ($, { panel }) => { const n = $.evolve({ panel: $.model.panel === panel ? null : panel, last: panel }); return panel === "words" ? n.run(LoadModels.make()) : n }, ClosedPanel: ($) => $.evolve({ panel: null, ...($.model.making._tag === "Finished" ? { making: Making.Choosing() } : {}) }),
@@ -332,11 +387,11 @@ const AppParts = Html.component({ name: "App", model: Model, message: Message })
     PickedHeight: ($, { height }) => $.evolve({ height }), PickedDraft: ($, { draft }) => $.evolve({ draft }), PressedExport: ($) => $.model.facts ? $.evolve({ making: Making.Running({ part: 0, speed: 0 }), notice: null }).run(RunExport.make({ height: heightFor($.model, $.model.facts), draft: $.model.draft })) : $.model,
     Progressed: ($, p) => $.model.making._tag === "Running" ? $.evolve({ making: Making.Running(p) }) : $.model, Exported: ($, r) => $.evolve({ making: Making.Finished(r), panel: "export", last: "export" }), PressedStop: ($) => $.evolve({ making: Making.Choosing() }).run(Command.interrupt(RunExport)),
     PressedSave: ($) => $.run(HandOver.make({ share: false })), PressedShare: ($) => $.run(HandOver.make({ share: true })), ClosedNotice: ($) => $.evolve({ notice: null }),
-    PressedFix: ($) => { const n = $.model.notice, f = $.model.facts; if (n?.undo) return $.evolve({ notice: null }).run(RemoveVideo.make({ id: "", name: "", back: true })); if (n?.fix === "export") return $.evolve({ notice: null, panel: "export", last: "export" }); if (f?.asks && !n) return $.run(AllowFiles.make()); return $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files: null, found: true })) },
+    PressedFix: ($) => { const n = $.model.notice, f = $.model.facts; if (n?.undo) return $.evolve({ notice: null }).run(RemoveVideo.make({ ids: [], name: "", back: true })); if (n?.fix === "export") return $.evolve({ notice: null, panel: "export", last: "export" }); if (f?.asks && !n) return $.run(AllowFiles.make()); return $.evolve({ notice: null }).run(AddFiles.make({ kind: "any", files: null, found: true })) },
   },
   view: (h, m) => h.div.class("root").onMount(WatchDrops({})).children(
-    m.screen === "editor" && m.facts ? editor(h, m.facts, m, outOf(m.facts, m)) : m.screen === "gathering" && m.gathering ? gathering(h, m) : m.screen === "opening" ? h.main.key("opening").class("opening").attrs({ "aria-busy": "true" }).children(h.p("Opening")) : videos(h, m),
-    notice(h, m), m.over && h.div.class("drop").children(h.p(m.screen === "editor" ? "Drop to add" : "Drop to open"))),
+    m.screen === "editor" && m.facts ? editor(h, m.facts, m, outOf(m.facts, m)) : m.screen === "gathering" && m.gathering ? gathering(h, m) : start(h, m),
+    notice(h, m), m.over && !(m.screen === "videos" && m.videos && !m.videos.length) && h.div.class("drop").children(h.div.class("art").onMount(MountScene({ name: m.screen === "editor" ? "lay" : "clips" })), h.p(m.screen === "editor" ? "Drop to add" : "Drop to start a project"))),
   subscriptions: ({ model }) => [
     Subscription.make("facts", Stream.unwrap(Effect.map(Studio, (s) => s.facts)).pipe(Stream.map((facts) => Message.ChangedFacts({ facts })))),
     HtmlSubscription.onWindow("resize", () => Message.ChangedSize({ size: sizeNow() })),
@@ -355,4 +410,4 @@ const Here = Layer.mergeAll(ProjectsHere, FootageHere, WordsHere, Nobody)
 const Machine = pc
   ? Studio.layer.pipe(Layer.provideMerge(PcLayers(pc)), Layer.provideMerge(Stage.layer))
   : Studio.layer.pipe(Layer.provideMerge(ExportHere), Layer.provideMerge(Stage.layer), Layer.provideMerge(Here))
-export const App = AppParts.pipe(Component.provide(Layer.mergeAll(LoadVideos.layer, OpenFiles.layer, OpenVideo.layer, CloseVideo.layer, RemoveVideo.layer, AddFiles.layer, AllowFiles.layer, DoAct.layer, RunExport.layer, HandOver.layer, LoadModels.layer, RunWrite.layer).pipe(Layer.provideMerge(Machine))))
+export const App = AppParts.pipe(Component.provide(Layer.mergeAll(LoadVideos.layer, OpenFiles.layer, OpenVideo.layer, NewVideo.layer, CloseVideo.layer, RemoveVideo.layer, AddFiles.layer, AllowFiles.layer, DoAct.layer, RunExport.layer, HandOver.layer, LoadModels.layer, RunWrite.layer).pipe(Layer.provideMerge(Machine))))

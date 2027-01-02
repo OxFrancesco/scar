@@ -1,4 +1,5 @@
 // The exports, one after the other: how far the one that runs is, and what to do with those that are done or went wrong.
+import { empty } from "../../ui/scenes.ts"
 import { size as bytesOf } from "../../services/Problem.ts"
 import type { Job } from "../../services/Queue.ts"
 import { button, el, nothing } from "../kit.ts"
@@ -19,7 +20,7 @@ export const list: Fill = (room, node) => {
     const jobs = room.queue.jobs(); let moved = false
     for (const id of rows.keys()) if (!jobs.some((j) => j.id === id)) { rows.delete(id); moved = true }
     for (const j of jobs) { let r = rows.get(j.id); if (r?.state !== j.state) { r = row(j); rows.set(j.id, r); moved = true } if (j.state === "running") { r!.bar.style.transform = `scaleX(${j.part.toFixed(4)})`; r!.bar.parentElement!.ariaValueNow = String(Math.floor(j.part * 100)); r!.far.textContent = `${Math.floor(j.part * 100)}%`; r!.left.textContent = j.left === undefined ? "" : `${time(j.left)} left` } }
-    if (moved || !all.childElementCount) all.replaceChildren(...(jobs.length ? jobs.map((j) => rows.get(j.id)!.el) : [nothing("No exports queued")]))
+    if (moved || !all.childElementCount) all.replaceChildren(...(jobs.length ? jobs.map((j) => rows.get(j.id)!.el) : [empty("queue", "Exports appear here.")]))
   }
   draw(); return room.queue.on(draw)
 }

@@ -1,0 +1,119 @@
+namespace edit
+
+// `unpack`: takes a project apart that the editor exported. It's a zip with nothing pressed, so its files lie in it as they are. Anybody can make such a file,
+// so every number in it is held against its size, and nothing is written outside of the new folder.
+
+const PIECE: u64 = 8388608
+struct Inside { name: str, from: u64, size: u64, sum: u64 }
+
+/// A number of `n` bytes, the lowest first.
+fn zip_number(b: Vec<u8>, at: u64, n: u64) -> u64 fails { Stop } {
+    if at + n > b.len() { fail torn() }
+    let v: u64 = 0
+    for i in 0..n { v = v * 256 + b[at + n - 1 - i].to_u64() }
+    v
+}
+fn torn() -> Stop { stop("that isn't a project from Scar, or the file is damaged") }
+fn bit_of(fd: std.os.Fd, at: u64, n: u64, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { Stop } {
+    if at > size || n > size - at { fail torn() }
+    let b = std.bytes.Bytes.new()
+    let got = std.sys.Fs.read_at(fd, at, n, mut b) catch { _ => 0u64 }
+    if got != n { fail torn() }
+    b.view_of().to_vec()
+}
+/// Whether a name in the zip stays inside of the folder.
+fn stays(name: str) -> bool {
+    if name == "" || name.starts_with("/") || name.contains("\\") || name.contains("\0") || name.contains(":") { return false }
+    for p in name.split("/") { if p == "" || p == "." || p == ".." { return false } }
+    true
+}
+/// What's in it, out of the list at its end.
+fn inside(fd: std.os.Fd, size: u64) -> Vec<Inside> needs { std.sys.Fs } fails { Stop } {
+    if size < 22 { fail torn() }
+    let long = std.num.min(size, 65600u64)
+    let t = bit_of(fd, size - long, long, size)?
+    let e = long - 22
+    while e > 0 && zip_number(t, e, 4)? != 0x06054b50 { e -= 1 }
+    if zip_number(t, e, 4)? != 0x06054b50 { fail torn() }
+    let (count, bytes_, at) = (zip_number(t, e + 10, 2)?, zip_number(t, e + 12, 4)?, zip_number(t, e + 16, 4)?)
+    if e >= 20 && zip_number(t, e - 20, 4)? == 0x07064b50 {
+        let w = bit_of(fd, zip_number(t, e - 12, 8)?, 56, size)?
+        if zip_number(w, 0, 4)? != 0x06064b50 { fail torn() }
+        count = zip_number(w, 32, 8)?; bytes_ = zip_number(w, 40, 8)?; at = zip_number(w, 48, 8)?
+    }
+    if bytes_ > 67108864 || count > 20000 { fail torn() }
+    let l = bit_of(fd, at, bytes_, size)?
+    let all: Vec<Inside> = []
+    let (k, sum): (u64, u64) = (0, 0)
+    for _ in 0..count {
+        if zip_number(l, k, 4)? != 0x02014b50 { fail torn() }
+        let (how, n, x, c) = (zip_number(l, k + 10, 2)?, zip_number(l, k + 28, 2)?, zip_number(l, k + 30, 2)?, zip_number(l, k + 32, 2)?)
+        let (long_, from) = (zip_number(l, k + 24, 4)?, zip_number(l, k + 42, 4)?)
+        if k + 46 + n + x > l.len() { fail torn() }
+        let name = std.text.from_utf8_slice(l.view_of()[k + 46..k + 46 + n]) catch { _ => fail torn() }
+        let pressed = zip_number(l, k + 20, 4)?
+        let q = k + 46 + n
+        while q + 4 <= k + 46 + n + x {
+            let (id, m) = (zip_number(l, q, 2)?, zip_number(l, q + 2, 2)?)
+            if id == 1 {
+                let r = q + 4
+                if long_ == 0xffffffff { long_ = zip_number(l, r, 8)?; r += 8 }
+                if pressed == 0xffffffff { pressed = zip_number(l, r, 8)?; r += 8 }
+                if from == 0xffffffff { from = zip_number(l, r, 8)? }
+            }
+            q += 4 + m
+        }
+        let crc = zip_number(l, k + 16, 4)?
+        k += 46 + n + x + c
+        if name.ends_with("/") { continue }
+        if how != 0 || long_ != pressed { fail stop("another program packed this again. Take it apart with an unzip program") }
+        if !stays(name) { fail stop("$name in it would land outside of the folder") }
+        let head = bit_of(fd, from, 30, size)?
+        if zip_number(head, 0, 4)? != 0x04034b50 { fail torn() }
+        let begins = from + 30 + zip_number(head, 26, 2)? + zip_number(head, 28, 2)?
+        // Files that lie on top of each other could be far more than there is.
+        if begins > size || long_ > size - begins || sum > size - long_ { fail torn() }
+        sum += long_
+        for o in all { if lower(o.name) == lower(name) { fail torn() } }
+        all.push(Inside { name, from: begins, size: long_, sum: crc })
+    }
+    all
+}
+
+fn do_unpack(mut a: Vec<str>) -> Reply needs { std.sys.Host } fails { Stop } {
+    plain(a, "unpack", 1, 2, ["--json"])?
+    let fd = std.sys.Fs.open(a[0], .Read) catch { _ => fail stop("there's no file at ${a[0]} that can be read") }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => fail torn() }
+    let all = inside(fd, size)?
+    let about = false
+    for i in all { if i.name == "project.json" { about = true } }
+    if !about { fail torn() }
+    let to = if a.len() > 1 { a[1].clone() } else { stem_of(a[0]) }
+    // A folder that has something in it is somebody's work.
+    if (std.sys.Fs.exists(to) catch { _ => false }) && (std.sys.Fs.list(to) catch { _ => fail stop("$to is there already, and isn't a folder") }).len() > 0 { fail stop("$to has files in it already. Name another folder after the project") }
+    let (videos, clips) = ("", 0u64)
+    for i in all {
+        let path = "$to/${i.name}"
+        std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => to.clone() }) catch { _ => fail stop("$to can't be made") }
+        let w = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { _ => fail stop("$path can't be written") }
+        let (done, crc): (u64, u32) = (0, 0)
+        let b = std.bytes.Bytes.new()
+        while done < i.size {
+            b.clear()
+            let n = std.num.min(PIECE, i.size - done)
+            let got = std.sys.Fs.read_at(fd, i.from + done, n, mut b) catch { _ => 0u64 }
+            let put = if got == n { std.sys.Fs.write_at(w, done, b.view_of()) catch { _ => 0u64 } } else { 0u64 }
+            if put != n { std.sys.Fs.close_quiet(move w); fail stop(if got == n { "there's no room for $path" } else { "${a[0]} can't be read" }) }
+            crc = std.hash.crc32_from(crc, b.view_of())
+            done += n
+        }
+        std.sys.Fs.close_quiet(move w)
+        if crc.to_u64() != i.sum { fail stop("$path came out different from what was saved") }
+        if i.name.starts_with("media/") { clips += 1 }
+        if i.name.ends_with(".json") && !i.name.contains("/") && i.name != "project.json" { if videos != "" { videos.push("\n") }; videos.push(path) }
+    }
+    let (list, say) = ("", "")
+    for v in videos.split("\n") { if v == "" { continue }; if list != "" { list.push(",") }; list.push(quote(v)); say.push("  $v\n") }
+    Reply { say: "$to has $clips clips and these videos:\n$say\nscar edit ${quote(to)} opens them, and scar render makes one.", json: "\"folder\":${quote(to)},\"videos\":[$list],\"clips\":$clips", warnings: [] }
+}

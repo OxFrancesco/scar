@@ -1,26 +1,28 @@
 // A project as one file: a zip that any computer can open, with nothing pressed, so footage lies in it as it is and can be read in place. Inside are
-// `timeline.json`, which `scar render` takes once it's unpacked, the footage in `media/`, small files such as transcripts in `files/`, and `project.json`, which
-// says what's what.
+// a timeline for each video, which `scar render` takes once it's unpacked, the footage in `media/`, small files such as transcripts in `files/`, and
+// `project.json`, which says what's what. `scar unpack` takes it apart.
 import { Schema } from "effect"
 import type { Facts } from "../../../core/core.ts"
 import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import type { Ref } from "./Footage.ts"
 import type { Version } from "./Projects.ts"
 
-export interface About { readonly scar: 1; readonly name: string; readonly files: Readonly<Record<string, { readonly ref: Ref; readonly facts: Facts; /** Whether the footage came along. */ readonly here: boolean }>>; readonly texts: ReadonlyArray<string>; readonly versions: ReadonlyArray<Version> }
+/** One video of the project: the name of its timeline in the zip, and its own name. */
+export interface Packed { readonly file: string; readonly name: string; readonly seconds: number; readonly versions: ReadonlyArray<Version> }
+export interface About { readonly scar: 2; readonly name: string; readonly videos: ReadonlyArray<Packed>; readonly files: Readonly<Record<string, { readonly ref: Ref; readonly facts: Facts; /** Whether the footage came along. */ readonly here: boolean }>>; readonly texts: ReadonlyArray<string> }
 export interface Entry { readonly name: string; readonly body: Blob | MediaFile; readonly size: number }
 
 const Amount = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2 ** 53 })), Size = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 65536 })), Text = Schema.String, { optionalKey } = Schema
 const Said = Schema.Struct({
-  scar: Schema.Literal(1), name: Text, texts: Schema.Array(Text),
+  scar: Schema.Literal(2), name: Text, texts: Schema.Array(Text),
   files: Schema.Record(Text, Schema.Struct({
     here: Schema.Boolean, ref: Schema.Struct({ sum: Text.check(Schema.isPattern(/^([0-9a-f]{32})?$/)), size: Amount, name: Text }),
     facts: Schema.Struct({ kind: Schema.Literals(["video", "picture", "sound"]), width: optionalKey(Size), height: optionalKey(Size), rotation: optionalKey(Schema.Finite), codec: optionalKey(Text), alpha: optionalKey(Schema.Boolean), hdr: optionalKey(Schema.Boolean), seconds: optionalKey(Amount), fps: optionalKey(Size), offset: optionalKey(Schema.Finite), sound: optionalKey(Schema.NullOr(Schema.Struct({ codec: Text, channels: Size, rate: Amount, seconds: Amount }))) }),
   })),
-  versions: Schema.Array(Schema.Struct({ at: Amount, name: Text, text: Text, seconds: Amount })),
+  videos: Schema.NonEmptyArray(Schema.Struct({ file: Text, name: Text, seconds: Amount, versions: Schema.Array(Schema.Struct({ at: Amount, name: Text, text: Text, seconds: Amount })) })),
 })
-/** What `project.json` says, when it's what one of ours would. Anybody can write such a file. */
-export const aboutOf = (said: unknown): About | undefined => { try { return Schema.decodeUnknownSync(Said)({ versions: [], ...said as object }) as About } catch { return undefined } }
+/** What `project.json` says, when it's what one of ours would. Anybody can write such a file. The first ones had a single video. */
+export const aboutOf = (said: unknown): About | undefined => { try { const s = said as { scar?: unknown; name?: unknown; versions?: unknown }; return Schema.decodeUnknownSync(Said)(s.scar === 1 ? { ...s, scar: 2, videos: [{ file: "timeline.json", name: s.name, seconds: 0, versions: s.versions ?? [] }] } : said) as About } catch { return undefined } }
 
 const TABLE = (() => { const all = Array.from({ length: 8 }, () => new Uint32Array(256)); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ c >>> 1 : c >>> 1; all[0]![i] = c } for (let i = 0; i < 256; i++) for (let k = 1; k < 8; k++) all[k]![i] = all[0]![all[k - 1]![i]! & 255]! ^ all[k - 1]![i]! >>> 8; return all })()
 /** The sum that a zip has for each file, eight bytes at a time. */

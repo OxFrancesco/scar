@@ -1,5 +1,6 @@
 // The tiles of the Effects and Titles tabs: a small sample each, made from the person's own footage once it comes into view. It moves while the pointer is on
 // it, and it's dragged onto the timeline or put in with a double click.
+import { empty } from "../../ui/scenes.ts"
 import { Effect } from "effect"
 import { buzz, calm } from "../../page/feel.ts"
 import { seen } from "../../page/looking.ts"
@@ -36,7 +37,7 @@ export interface Tile {
 /** The tiles of a tab in groups under a search. `about` changes when the samples should show other footage. */
 export const tiles = (room: Room, node: HTMLElement, search: string, groups: ReadonlyArray<readonly [string, ReadonlyArray<Tile>]>, about: () => string) => {
   const d = room.desk, field = el("input", "find"); field.type = "search"; field.placeholder = search; field.ariaLabel = search; field.autocomplete = "off"; field.onkeydown = (e) => { if (e.key !== "Escape") e.stopPropagation(); else { field.value = ""; sift(); field.blur() } }
-  const none = el("p", "nothing", "No matches"), ends: Array<() => void> = []; none.hidden = true
+  const none = empty("search", "Nothing matches."), ends: Array<() => void> = []; none.hidden = true
   const inView = new IntersectionObserver((all) => { for (const e of all) { const t = by.get(e.target); if (t) { t.near = e.isIntersecting; if (t.near) t.fresh() } } }, { root: node.closest(".slot"), rootMargin: "120px" }), by = new Map<Element, { near: boolean; readonly fresh: () => void }>()
   const make = (t: Tile) => {
     const c = el("canvas"), b = el("button", "tile", c, el("span", "", t.name)); b.type = "button"; b.title = t.name; c.width = WIDTH; c.height = Math.round(WIDTH * SIZE[1] / SIZE[0] / 2) * 2

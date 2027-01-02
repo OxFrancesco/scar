@@ -73,7 +73,8 @@ export const settings: Fill = (room, node) => {
   const ends = () => {
     const [from, to] = range(d), h = howOf(d, w), long = w.marked ? to - from : d.view.seconds; a.t.textContent = clock(from); b.t.textContent = clock(to)
     const about = isStill(h.kind) || h.kind === "wav" || h.kind === "flac" || h.codec === "prores" ? 0 : ((isSound(h.kind) ? 0 : bitsOf(h)) + (h.sound ? h.soundBits : 0)) / 8 * long
-    foot.replaceChildren(el("span", "num", isStill(h.kind) ? clock(d.time) : clock(long, false), about ? el("br") : null, about ? `about ${bytesOf(about)}` : null), button("Add to render queue", () => room.queue.add(w.name.trim().replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.-]+/, "").slice(0, 120) || nameOf(room, w), howOf(d, w)), { icon: "append", kind: "default" }))
+    const none = !d.view.layers.length && !d.view.doc.audio?.length && d.view.doc.clips.every((c) => !c.src && !c.color), add_ = button("Add to render queue", () => room.queue.add(w.name.trim().replace(/[\\/\x00-\x1f\x7f]/g, "-").replace(/^[.-]+/, "").slice(0, 120) || nameOf(room, w), howOf(d, w)), { icon: "append", kind: "default" }); if (none) { add_.disabled = true; add_.title = "Add a clip to the timeline first" }
+    foot.replaceChildren(el("span", "num", none ? "" : isStill(h.kind) ? clock(d.time) : clock(long, false), about && !none ? el("br") : null, about && !none ? `about ${bytesOf(about)}` : null), add_)
   }
   offs = [onMarks(d, () => { if (!w.marked && (marks(d).in !== undefined || marks(d).out !== undefined)) set({ marked: true, preset: w.preset }); else ends() }), d.on((k) => { if (k === "edit" || k === "open") { asked = ""; void ask() } else if (k === "time" && isStill(w.kind)) ends() })]
   void ask(); return () => { over = true; for (const f of offs) f() }
