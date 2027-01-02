@@ -16,6 +16,11 @@ await Bun.write(`${dist}/style.css`, tokens + (await Promise.all(["ui/style.css"
 await Bun.write(`${dist}/index.html`, (await Bun.file(`${here}/index.html`).text()).replace("LIGHT", paper[0]!).replace("DARK", paper[1]!))
 for (const f of ["inter.woff2", "plex-mono.woff2"]) await cp(`${here}/fonts/${f}`, `${dist}/${f}`)
 await cp(`${here}/fonts/Inter-Variable.ttf`, `${dist}/inter.ttf`); await cp(`${here}/fonts/Inter-OFL.txt`, `${dist}/inter-license.txt`)
+// Emoji, for videos that have any. It's large, so it isn't kept here but fetched once, and it has to be the one this was made with.
+const EMOJI = { url: "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2026-09-24-unicode18_0/2D/fonts/NotoColorEmoji.ttf", sum: "15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44", at: `${process.env.SCAR_WASM ?? `${process.env.HOME}/.cache/scar-wasm`}/NotoColorEmoji-2026-09-24.ttf` }
+if (!await Bun.file(EMOJI.at).exists()) { console.error("fetching the emoji font"); const r = await fetch(EMOJI.url); if (!r.ok) throw new Error(`the emoji font can't be fetched: ${r.status}`); await Bun.write(EMOJI.at, await r.arrayBuffer()) }
+if (new Bun.CryptoHasher("sha256").update(await Bun.file(EMOJI.at).bytes()).digest("hex") !== EMOJI.sum) throw new Error(`${EMOJI.at} isn't the emoji font this was made with. Delete it and build again`)
+await cp(EMOJI.at, `${dist}/emoji.ttf`)
 // The licences of what goes out with the page, in one file.
 const LIBRARIES = ["effect", "mediabunny", "@mediabunny/aac-encoder", "@huggingface/transformers", "@huggingface/jinja", "@huggingface/tokenizers"]
 const terms = await Promise.all(LIBRARIES.map(async (l) => { const files = (await Promise.all(["LICENSE*", "licenses/**/*"].map((g) => Array.fromAsync(new Bun.Glob(g).scan(`${here}/node_modules/${l}`))))).flat(); if (!files.length) throw new Error(`${l} has no licence file`); return `${l}\n\n${(await Promise.all(files.map((f) => Bun.file(`${here}/node_modules/${l}/${f}`).text()))).join("\n\n")}` }))

@@ -12,6 +12,7 @@
 #include FT_MULTIPLE_MASTERS_H
 #include <hb-ft.h>
 #include <hb.h>
+#include <hb-ot.h>
 
 // From native.c, or from web/core/shelf.c in a browser: why the last call failed, and the path to open for a font, or null when it may not be opened.
 void scar_say(const char *format, ...) __attribute__((format(printf, 1, 2)));
@@ -24,6 +25,13 @@ char *scar_checked_font(const uint8_t *path, size_t n);
 static FT_Library ft;
 typedef struct { FT_Face face; hb_font_t *hb; double size, weight, optical, slant, bold; double set; char tune[256], had[128]; hb_feature_t tags[24]; unsigned count; int back; } Face;
 
+// The browser's FreeType can't read the PNGs in a font of pictures, nor say how large they are. There HarfBuzz does, out of the same table.
+#ifdef __wasm__
+#define PNGLESS(f) (!FT_IS_SCALABLE((f)->face) && FT_HAS_FIXED_SIZES((f)->face))
+#else
+#define PNGLESS(f) 0
+#endif
+
 int64_t scar_font_open(const uint8_t *path, size_t n) {
   if (!ft && FT_Init_FreeType(&ft)) FAIL("FreeType would not start");
   char *p = scar_checked_font(path, n); if (!p) return -1;
@@ -32,6 +40,7 @@ int64_t scar_font_open(const uint8_t *path, size_t n) {
   free(p);
   f->hb = hb_ft_font_create_referenced(f->face);
   hb_ft_font_set_load_flags(f->hb, FT_IS_SCALABLE(f->face) ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP : FT_LOAD_COLOR);
+  if (PNGLESS(f)) hb_ot_font_set_funcs(f->hb);
   return H(f);
 }
 
@@ -64,6 +73,7 @@ static void face_set(Face *f, double size, double weight) {
     FT_Done_MM_Var(ft, mm);
   }
   hb_ft_font_changed(f->hb);
+  if (PNGLESS(f)) { int k = f->face->size->metrics.y_ppem * 64; hb_font_set_scale(f->hb, k, k); }
   // HarfBuzz 10 gets the space between letters of another weight out of what FreeType tells it. Newer ones don't, and a line would be wider in the browser.
   if (sets) hb_font_set_variations(f->hb, set, sets);
   f->size = size; f->weight = weight; f->set = optical;
@@ -160,7 +170,7 @@ static int64_t shape_new(int64_t h, double size, double weight, double tracking,
     out[i * 4 + 1] = x + p[i].x_offset * z;
     out[i * 4 + 2] = -p[i].y_offset * z;
     out[i * 4 + 3] = g[i].cluster;
-    x += p[i].x_advance * z;
+    x += (PNGLESS(f) ? round(p[i].x_advance / 64.0) * 64 : p[i].x_advance) * z;
     if (i + 1 == k || g[i + 1].cluster != g[i].cluster) x += tracking;
   }
   out[cap - 1] = x;
@@ -256,13 +266,36 @@ int64_t scar_outline(int64_t h, double size, double weight, uint32_t glyph, doub
   return p.n / 7;
 }
 
-// A colour glyph, such as an emoji, as straight RGBA at the size the font holds. Writes width, height, left and top into `dim`.
+// The picture of a colour glyph as the font has it, a PNG, and its place.
+static int64_t emoji_file(Face *f, uint32_t glyph, uint8_t *out, size_t cap, int32_t *dim) {
+  int k = f->face->size->metrics.y_ppem * 64;
+  hb_font_t *o = hb_font_create(hb_font_get_face(f->hb));
+  hb_ot_font_set_funcs(o); hb_font_set_scale(o, k, k);
+  hb_glyph_extents_t e = {0};
+  hb_blob_t *b = hb_ot_color_glyph_reference_png(o, glyph);
+  unsigned n = 0;
+  const char *s = hb_blob_get_data(b, &n);
+  if (n > cap || !hb_font_get_glyph_extents(o, glyph, &e)) n = 0;
+  if (n) memcpy(out, s, n);
+  hb_blob_destroy(b); hb_font_destroy(o);
+  if (!n) return -1;
+  dim[0] = lround(e.width / 64.0); dim[1] = lround(-e.height / 64.0); dim[2] = lround(e.x_bearing / 64.0); dim[3] = lround(e.y_bearing / 64.0); dim[4] = k / 64; dim[5] = 1;
+  return n;
+}
+
+// A colour glyph, such as an emoji, as straight RGBA at the size the font holds. Writes width, height, left and top into `dim`, the size, and then 1 when
+// what's in `out` is a PNG instead.
 int64_t scar_emoji(int64_t h, uint32_t glyph, uint8_t *out, size_t cap, int32_t *dim, size_t dn) {
   Face *f = P(h);
-  if (dn < 5) return -1;
+  if (dn < 6) return -1;
+  dim[5] = 0;
   if (FT_HAS_FIXED_SIZES(f->face)) FT_Select_Size(f->face, f->face->num_fixed_sizes - 1); else FT_Set_Pixel_Sizes(f->face, 0, 128);
   f->size = -1;
-  if (FT_Load_Glyph(f->face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER)) FAIL("the font can't draw this emoji");
+  if (PNGLESS(f) || FT_Load_Glyph(f->face, glyph, FT_LOAD_COLOR | FT_LOAD_RENDER)) {
+    int64_t n = emoji_file(f, glyph, out, cap, dim);
+    if (n < 0) FAIL("the font can't draw this emoji");
+    return n;
+  }
   FT_GlyphSlot g = f->face->glyph;
   if (g->bitmap.pixel_mode != FT_PIXEL_MODE_BGRA) FAIL("this font has no colour");
   size_t w = g->bitmap.width, r = g->bitmap.rows;

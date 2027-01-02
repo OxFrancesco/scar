@@ -98,23 +98,29 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     // ---- the core
     const wasm = new Map<boolean, Promise<WebAssembly.Module>>()
     const coreFor = (text: string) => Effect.tryPromise({ try: async () => { const full = /"type"\s*:\s*"html"/.test(text); let m = wasm.get(full); if (!m) wasm.set(full, m = WebAssembly.compileStreaming(fetch(full ? "core.wasm" : "core-small.wasm"))); return new Core(await WebAssembly.instantiate(await m, {})) }, catch: (e) => explain(e, "start") })
-    let inter: Promise<Uint8Array> | undefined
     /** Text that names no font gets the Inter that comes with Scar, under the name the core looks for it. `scar render` takes the same file. */
     const INTER = "scar/Inter-Variable.ttf"
     /** Where the command used to look for it. A timeline can name that file, and gets ours when the computer has none. */
     const WAS = "/usr/share/fonts/inter/InterVariable.ttf"
-    /** The core also asks for what it would take without Inter, and for emoji, whose pictures it can't read: a whole layer would stay away for one. Only what the
-     *  timeline names itself is worth looking for. */
+    /** Where the core looks for emoji. With a computer it gets that one's, as `scar render` does, and otherwise ours, which is large and only comes for a page that has any. */
+    const EMOJI = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"] as const
+    const smiles = (text: string) => /"type"\s*:\s*"html"/.test(text) && /\p{Emoji_Presentation}|\p{Regional_Indicator}|\ufe0f|\u20e3|\\ud83|&#|"src"\s*:\s*"[^"]+\.html?"/iu.test(text)
+    const emoji = async (core: Core, give: Give) => await give(EMOJI[0]) || await give(EMOJI[1]) || !footage.want && await letters(core, EMOJI[0], "emoji.ttf").then(() => true, () => false)
+    /** The core also asks for what it would take without Inter. Only what the timeline names itself is worth looking for. */
     const spare = (w: string, text: string) => w.startsWith("/usr/share/fonts/") && !text.includes(JSON.stringify(w).slice(1, -1))
     type Give = (name: string) => boolean | Promise<boolean>
     const lettered = new WeakMap<Core, Promise<boolean>>()
     /** Brings that font, once for each core. False when it can't be had. */
     const fonts = (core: Core): Promise<boolean> => {
       const had = lettered.get(core); if (had) return had
-      const got = letters(core).then(() => true, () => { inter = undefined; return false })
+      const got = letters(core).then(() => true, () => false)
       lettered.set(core, got); void got.then((ok) => { if (!ok) lettered.delete(core) }); return got
     }
-    const letters = async (core: Core, name = INTER) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(name, b); stage.pictures.tell("give", { name, bytes: b }) }
+    const own = new Map<string, Promise<Uint8Array>>()
+    const letters = async (core: Core, name: string = INTER, file = "inter.ttf") => {
+      let f = own.get(file); if (!f) { own.set(file, f = fetch(file).then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); f.catch(() => own.delete(file)) }
+      const bytes = await f; core.file(name, bytes); stage.pictures.tell("give", { name, bytes })
+    }
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
     const load = (core: Core, text: string, give: Give, by: { readonly who?: string | undefined; readonly past?: ReadonlyArray<Happened> | undefined } = {}) => Effect.promise(async (): Promise<Answer> => {
       let a = core.load(text, by); const done = new Set<string>()
@@ -124,7 +130,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          if (w === INTER ? await fonts(core) : !spare(w, text) && (await give(w) || w === WAS && await letters(core, WAS).then(() => true, () => { inter = undefined; return false }))) any = true
+          if (w === INTER ? await fonts(core) : w === EMOJI[0] && smiles(text) ? await emoji(core, give) : !spare(w, text) && (await give(w) || w === WAS && await letters(core, WAS).then(() => true, () => false))) any = true
         }
         if (!any) break; a = core.load(text, by)
       }
@@ -220,12 +226,19 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       yield* projects.keepPast(o.project.id, delta, all).pipe(Effect.ignore)
       kept = all.at(-1)?.n ?? kept; saved = true; tell()
     })
+    /** The first emoji of a video brings the font for them, and then it's drawn again. */
+    const smiling = new WeakSet<Core>()
+    const smile = async (o: Open) => {
+      const core = o.desk.core; if (smiling.has(core) || !smiles(core.text())) return; smiling.add(core)
+      if (!await emoji(core, giver(o.project.id, core, o.desk.facts, o.project.texts))) { smiling.delete(core); return } if (open?.desk !== o.desk) return
+      const text = core.text(); if (!core.load(text, { who: "me" }).ok) return; o.desk.refresh(); o.desk.again(); stage.pictures.tell("timeline", { text }); o.desk.tell("sel")
+    }
     const begin = Effect.fnUntraced(function* (project: Project, core: Core, facts: ReadonlyMap<string, FileFacts>, missing: ReadonlyArray<string>, asks: ReadonlyArray<Ref>, initialSave = true) {
       yield* closeNow; const jobs = exporter.kept ? yield* exporter.kept.of(project.id) : []; strays.clear()
       const desk = new Desk(core, stage.pictures, stage.ears), smalls = new Smalls(stage.pictures), over = new AbortController(), o: Open = { desk, smalls, project, asks, over, gone: new Set(missing), queue: makeQueue(rendering, jobs), heard: new Set(), lit: new Set(), release: () => {} }
       for (const [n, f] of facts) { desk.facts.set(n, f); if (missing.includes(n)) stage.pictures.tell("facts", { name: n, facts: f }) }
       desk.refresh(); desk.count(); desk.now = Math.min(project.at, desk.view.seconds); stage.pictures.tell("timeline", { text: core.text() })
-      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" && open) byItself(open); if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); quiet(); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
+      const off = desk.on((k) => { if (k !== "time" && k !== "live" && k !== "sel" && open) tend(open); if (k === "edit" && open) { byItself(open); void smile(open) } if (k === "edit" || (k === "time" && !projects.watch)) later(k === "edit"); quiet(); if (k !== "time") tell() }), hide = () => { if (document.visibilityState === "hidden" && !saved) void Effect.runPromise(save.pipe(Effect.ignore)) }; document.addEventListener("visibilitychange", hide); addEventListener("pagehide", hide)
       let watcher: Fiber.Fiber<void, never> | undefined
       seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close(); o.queue.close() } }
       const mine = open; tend(mine); opening = core.text(); keptAt = Date.now()

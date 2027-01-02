@@ -30,14 +30,14 @@ const look = async (name, font, edit) => {
     if (!good) bad++; console.log(`${good ? "ok  " : "BAD "} ${name}: ${a.join(" to ")} in the page, ${b.join(" to ")} in the export${edit ? `, ${clips} clips` : ""}`)
   } catch (e) { bad++; console.log(`BAD  ${name}: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 200)} ${String(e.message).split("\n")[0]}`) } finally { await page.close(); p.kill("SIGINT") }
 }
-/** An emoji in a layer. The core draws a box for it, as it can't read the pictures in an emoji font yet. The rest of the picture has to be there. */
+/** How far the page and the engine are apart where emoji are, out of 255. */
 const emoji = async () => {
-  const dir = `${work}/emoji`, film = `${dir}/film.json`; mkdirSync(dir); writeFileSync(film, JSON.stringify({ size: [1920, 1080], fps: 30, clips: [{ id: "a", duration: 4, color: "#102030" }], layers: [{ id: "h", type: "html", html: "<div style='font-size:300px;color:#fff'>Go 🚀</div>", end: 4 }] }))
+  const dir = `${work}/emoji`, film = `${dir}/film.json`; mkdirSync(dir); writeFileSync(film, JSON.stringify({ size: [1920, 1080], fps: 30, clips: [{ id: "a", duration: 4, color: "#102030" }], layers: [{ id: "h", type: "html", html: "<div style='font-size:220px;color:#fff'>Go 🚀 👩🏽‍🚀 🇮🇹</div>", end: 4 }] }))
   const p = spawn(scar, ["edit", film, "--no-open", "--app", `${root}/web/app/dist`], { stdio: ["ignore", "pipe", "ignore"] }), url = await new Promise((done) => p.stdout.once("data", (d) => done(String(d).trim()))), page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   try {
     await page.goto(url); await page.getByRole("button", { name: /^split$/i }).waitFor({ timeout: 15000 }); await page.waitForTimeout(2500); await page.locator(".stage .picture").screenshot({ path: `${shots}/emoji.png` }); execFileSync(scar, ["still", film, "1", `${dir}/native.png`])
     const px = (f) => execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", f, "-vf", "scale=192:108,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"]), a = px(`${shots}/emoji.png`), b = px(`${dir}/native.png`); let d = 0, red = 0; for (let i = 0; i < a.length; i++) { d += Math.abs(a[i] - b[i]); if (i % 3 === 0 && b[i] > b[i + 2] + 60) red++ }
-    const far = d / a.length, good = far < 30 && red > 20; if (!good) bad++; console.log(`${good ? "ok  " : "BAD "} emoji: ${far.toFixed(1)} of 255 apart, ${red} coloured pixels in the export`)
+    const far = d / a.length, good = far < 3 && red > 20; if (!good) bad++; console.log(`${good ? "ok  " : "BAD "} emoji: ${far.toFixed(1)} of 255 apart, ${red} coloured pixels in the export`)
   } finally { await page.close(); p.kill("SIGINT") }
 }
 try { await emoji(); await look("no-name", "", false); await look("no-name-edited", "", true); for (const f of here) await look(f.split("/").at(-1).replace(/\W/g, "-"), f, false) } finally { await browser.close(); rmSync(work, { recursive: true, force: true }) }

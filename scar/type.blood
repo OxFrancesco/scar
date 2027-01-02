@@ -203,8 +203,13 @@ pub fn Setter.emoji(t: Setter, s: str, slot: u64) -> Pic needs { Native } fails 
 /// A colour glyph, with its left and top from the pen and the size it's drawn for.
 fn Setter.color_glyph(t: Setter, glyph: u32, slot: u64) -> (Pic, f64, f64, f64) needs { Native } fails { Refused } {
     let b: Vec<u8> = Vec.filled<u8>(1048576, 0u8)
-    let d: [i32; 5] = [0, 0, 0, 0, 0]
+    let d: [i32; 6] = [0, 0, 0, 0, 0, 0]
     let n = Native.emoji(t.faces[slot], glyph, mut b.items.slice_mut(0, 1048576), mut d)
     if n < 0 { fail refused() }
-    (Pic.of_rgba(d[0].to_u64(), d[1].to_u64(), b.view_of()[0..n.to_u64()]), d[2].to_f64(), d[3].to_f64(), d[4].to_f64())
+    let place = (d[2].to_f64(), d[3].to_f64(), d[4].to_f64())
+    if d[5] == 1 {
+        let i = image.decode(b.view_of()[0..n.to_u64()], image.Caps.default()) catch { _ => fail Refused { why: "the font can't draw this emoji" } }
+        return (Pic.of_rgba(i.w.to_u64(), i.h.to_u64(), i.pixels.view_of()), place.0, place.1, place.2)
+    }
+    (Pic.of_rgba(d[0].to_u64(), d[1].to_u64(), b.view_of()[0..n.to_u64()]), place.0, place.1, place.2)
 }
