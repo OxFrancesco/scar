@@ -30,7 +30,7 @@ export const strip = (g: Grader, node: HTMLElement) => {
     const all = g.items, now = g.target?.who, names = new Set(all.map((t) => t.id)); for (const k of tiles.keys()) if (!names.has(k)) tiles.delete(k)
     const order = all.map((t) => {
       let s = tiles.get(t.id); if (!s) { const sheet = el("canvas"), b = el("button", "shot", sheet, el("span", "", "")); sheet.width = 160; sheet.height = 90; b.type = "button"; b.role = "option"; tiles.set(t.id, s = { el: b, sheet, key: "" }) }
-      const name = String(t.json.id ?? (t.json.src ?? (t.layer ? "Adjustment" : "Card"))).replace(/^.*[\\/]/, ""); s.el.lastElementChild!.textContent = name; s.el.title = name; s.el.onclick = (e) => go(t, e); s.el.onmousedown = (e) => { if (e.button === 1) e.preventDefault() }; s.el.onauxclick = (e) => { if (e.button === 1 && g.target) { e.preventDefault(); g.give([g.target], g.gradeOf(t)) } }
+      const name = String(t.json.src ?? (t.layer ? "Adjustment" : "Card")).replace(/^.*[\\/]/, "").replace(/\.\w+$/, ""); s.el.lastElementChild!.textContent = name; s.el.title = name; s.el.onclick = (e) => go(t, e); s.el.onmousedown = (e) => { if (e.button === 1) e.preventDefault() }; s.el.onauxclick = (e) => { if (e.button === 1 && g.target) { e.preventDefault(); g.give([g.target], g.gradeOf(t)) } }
       s.el.ariaCurrent = t.who === now ? "true" : null; s.el.ariaSelected = String(g.chosen.has(t.id)); return s.el
     })
     if (order.length !== row.childElementCount || order.some((e, i) => row.children[i] !== e)) row.replaceChildren(...order)
