@@ -457,7 +457,7 @@ const { tell } = answer<StageCalls>({
     if (!playing) again()
     return true
   },
-  give: ({ name, bytes }) => { whole.set(name, bytes); core?.file(name, bytes) },
+  give: ({ name, bytes }) => { whole.set(name, bytes); core?.file(name, bytes); if (/\.(ttf|otf)$/i.test(name)) draw?.afresh() },
   facts: ({ name, facts: f }) => { facts.set(name, f); core?.facts(name, f) },
   timeline: (a) => { text = a.text; if (!due) { due = true; soon.port2.postMessage(0) } },
   show: ({ t, moving }) => show(t, moving),

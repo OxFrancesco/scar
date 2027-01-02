@@ -162,6 +162,8 @@ export class Draw {
   }
   /** Sends a picture to the graphics chip before it's needed, so drawing it later costs next to nothing. It has room for a few of each file. */
   ahead(file: number, p: Picture) { if (!this.gl.isContextLost()) this.picture(file, p).used = this.turn + 1 }
+  /** Draws letters and pages again, as when a font came that they were waiting for. Pictures of files stay. */
+  afresh() { for (const [k, p] of this.paints) { if (p.kind === 2 || p.kind === 3) continue; for (const t of p.textures) this.gl.deleteTexture(t); this.paints.delete(k) } }
   private forget() {
     let waiting = 0
     for (const p of this.paints.values()) if (p.used < this.turn) waiting += p.bytes

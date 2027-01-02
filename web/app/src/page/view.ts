@@ -36,7 +36,7 @@ export const gain = (v: unknown, other: number) => typeof v === "number" ? v : t
 const num = (v: unknown, other: number) => typeof v === "number" ? v : other
 const str = (v: unknown, other = "") => typeof v === "string" ? v : other
 /** What a title says first, for its name on the timeline. */
-const pageName = (html: string) => { const m = /data-name="[^"]*"[^>]*?(?:data-text="([^"]*)"[^>]*)?>([^<]*)/.exec(html); return (m?.[1] || m?.[2] || "Title").replace(/&amp;/g, "&").replace(/&(lt|gt|quot);/g, (_, x: string) => ({ lt: "<", gt: ">", quot: '"' })[x]!) }
+const pageName = (html: string) => { const m = /data-name="[^"]*"[^>]*?(?:data-text="([^"]*)"[^>]*)?>([^<]*)/.exec(html); return (m?.[1] || m?.[2] || html.replace(/<style[\s\S]*?<\/style>|<[^>]*>/gi, " ").trim().split(/\s+/).join(" ").slice(0, 60) || "Title").replace(/&amp;/g, "&").replace(/&(lt|gt|quot);/g, (_, x: string) => ({ lt: "<", gt: ">", quot: '"' })[x]!) }
 const address = (list: string, i: number, item: Json) => str(item.id) || `${list}[${i}]`
 const KINDS: Record<string, Layer["kind"]> = { text: "title", image: "picture", captions: "captions" }
 
