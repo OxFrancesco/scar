@@ -16,6 +16,11 @@ await Bun.write(`${dist}/style.css`, tokens + (await Promise.all(["ui/style.css"
 await Bun.write(`${dist}/index.html`, (await Bun.file(`${here}/index.html`).text()).replace("LIGHT", paper[0]!).replace("DARK", paper[1]!))
 for (const f of ["inter.woff2", "plex-mono.woff2"]) await cp(`${here}/fonts/${f}`, `${dist}/${f}`)
 await cp(`${here}/fonts/Inter-Variable.ttf`, `${dist}/inter.ttf`); await cp(`${here}/fonts/Inter-OFL.txt`, `${dist}/inter-license.txt`)
+// The licences of what goes out with the page, in one file.
+const LIBRARIES = ["effect", "mediabunny", "@mediabunny/aac-encoder", "@huggingface/transformers"]
+const terms = await Promise.all(LIBRARIES.map(async (l) => { const files = (await Promise.all(["LICENSE*", "licenses/**/*"].map((g) => Array.fromAsync(new Bun.Glob(g).scan(`${here}/node_modules/${l}`))))).flat(); if (!files.length) throw new Error(`${l} has no licence file`); return `${l}\n\n${(await Promise.all(files.map((f) => Bun.file(`${here}/node_modules/${l}/${f}`).text()))).join("\n\n")}` }))
+const beside = await Promise.all((await Array.fromAsync(new Bun.Glob("*.txt").scan(`${here}/licences`))).sort().map((f) => Bun.file(`${here}/licences/${f}`).text()))
+await Bun.write(`${dist}/licences.txt`, [await Bun.file(`${here}/../../LICENSE`).text(), ...terms, ...beside].join(`\n\n${"-".repeat(80)}\n\n`))
 // Scar's icon, as it is, for the tab, the home screen and the start page. Phones cut their own corners out of the full one.
 await cp(`${here}/../../docs/icon.svg`, `${dist}/icon.svg`); await cp(`${here}/icons`, dist, { recursive: true })
 await Bun.write(`${dist}/scar.webmanifest`, JSON.stringify({ name: "Scar", short_name: "Scar", start_url: "./", scope: "./", display: "standalone", background_color: paper[0], theme_color: paper[0], icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml" }, { src: "icon-192.png", sizes: "192x192", type: "image/png" }, { src: "icon-512.png", sizes: "512x512", type: "image/png" }, { src: "icon-full-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }] }))

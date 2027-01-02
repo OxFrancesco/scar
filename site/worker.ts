@@ -1,8 +1,23 @@
-// Cloudflare's static files ignore Range requests, and Safari doesn't play a video without them. Only /videos/ comes through here.
+// Two kinds of files come through here: the videos, and the speech engine of the editor.
+// Cloudflare's static files ignore Range requests, and Safari doesn't play a video without them.
 interface Env { ASSETS: { fetch(request: Request): Promise<Response> } }
+
+// The editor's speech engine is over Cloudflare's limit for one file, so build.sh cuts it in two.
+async function whole(request: Request, env: Env): Promise<Response> {
+  const halves = await Promise.all([1, 2].map((n) => env.ASSETS.fetch(new Request(`${request.url.split("?")[0]}.${n}`, { method: request.method }))));
+  if (halves.some((h) => h.status !== 200)) return halves.find((h) => h.status !== 200)!;
+  const headers = new Headers(halves[0]!.headers), tag = `"${halves.map((h) => (h.headers.get("ETag") ?? "").replace(/^W\/|"/g, "")).join("-")}"`;
+  headers.set("Content-Type", "application/wasm"); headers.set("ETag", tag); headers.delete("Content-Length");
+  if ((request.headers.get("If-None-Match") ?? "").includes(tag)) return new Response(null, { status: 304, headers });
+  if (request.method === "HEAD") return new Response(null, { headers });
+  const { readable, writable } = new TransformStream();
+  void (async () => { for (const h of halves) await h.body!.pipeTo(writable, { preventClose: true }); await writable.close(); })().catch((e) => writable.abort(e));
+  return new Response(readable, { headers });
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (/^\/edit\/ort\/[^/]+\.wasm$/.test(new URL(request.url).pathname) && /^(GET|HEAD)$/.test(request.method)) return whole(request, env);
     const file = await env.ASSETS.fetch(request);
     if (file.status !== 200 || !/^(GET|HEAD)$/.test(request.method)) return file;
     const headers = new Headers(file.headers);

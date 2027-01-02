@@ -9,6 +9,18 @@ import { type Piece, together } from "./copy.ts"
 import { adopt, drop, type Reader } from "./reader.ts"
 import type { Source } from "./source.ts"
 
+/** What an encoder says of its pictures holds their colours too. One that gets a picture of the footage and then a drawn one says it again with another curve for
+ *  the brightness, Rec. 709 as 1 and then sRGB as 13, and nothing else differs. Both go into one file, which is Rec. 709. This gives back the settings that say so,
+ *  or nothing when it's really another encoder. */
+export const sameEncoder = (a: Uint8Array, b: Uint8Array): Uint8Array | undefined => {
+  if (a.length !== b.length) return undefined
+  const at = a.findIndex((x, i) => x !== b[i]); if (at < 0) return a
+  // The number has 8 bits that can begin anywhere, so it's looked for in the four bytes around the first one that differs.
+  const near = (x: Uint8Array) => ((x[at - 1] ?? 0) << 24 | x[at]! << 16 | (x[at + 1] ?? 0) << 8 | (x[at + 2] ?? 0)) >>> 0, apart = (near(a) ^ near(b)) >>> 0, low = 31 - Math.clz32(apart & -apart) - 2
+  if (low < 0 || apart !== 12 * 2 ** low || a.some((x, i) => i > at + 2 && x !== b[i])) return undefined
+  const curve = (x: Uint8Array) => near(x) >>> low & 255, [p, q] = [curve(a), curve(b)]; return p === 1 && q === 13 ? a : p === 13 && q === 1 ? b : undefined
+}
+
 export interface Film {
   /** Names the edit and its settings. Only the same one is carried on. */
   readonly print: string
@@ -187,8 +199,9 @@ const run = async (film: Film, data: Disk, log: Disk, options: Options, signal: 
           if (d) said = meta?.decoderConfig?.colorSpace
           if (d) {
             const now = Array.from(ArrayBuffer.isView(d) ? new Uint8Array(d.buffer as ArrayBuffer, d.byteOffset, d.byteLength) : new Uint8Array(d as ArrayBuffer))
-            if (!out.heads.own) { own = Uint8Array.from(now); settle() }
-            else if (out.heads.own.join() !== now.join()) throw fail("encoder", "The encoder works differently now, so this export has to start again")
+            const had = out.heads.own && Uint8Array.from(out.heads.own), fits = had ? sameEncoder(had, Uint8Array.from(now)) : Uint8Array.from(now)
+            if (!fits) throw fail("encoder", "The encoder works differently now, so this export has to start again")
+            if (fits !== had) { own = Uint8Array.from(fits); settle() }
           }
           const key = chunk.type === "key"
           if (key && out.pictures > from) out.save()

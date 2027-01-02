@@ -9,7 +9,7 @@ import { fail, type MediaError, told } from "./errors.ts"
 import { type Disk, Mp4, put } from "./mp4.ts"
 import { drop } from "./reader.ts"
 import type { Source } from "./source.ts"
-import { type Codec, delay, EACH, KINDS, PIECE, RATE, readyForAac, RUN_IN, soundEncoder, WAITING } from "./write.ts"
+import { type Codec, delay, EACH, KINDS, PIECE, RATE, readyForAac, RUN_IN, sameEncoder, soundEncoder, WAITING } from "./write.ts"
 
 /** What a browser throws here comes from its encoders and decoders. Anything else is a mistake of ours. */
 const known = (e: unknown) => told(e, e instanceof DOMException ? "encoder" : "broken")
@@ -147,7 +147,7 @@ const mp4Of = async (film: Reel, data: Disk, log: Disk, tell: Tell, signal: Abor
         return
       }
       const d = about?.description && bytesOf(about.description)
-      if (d) { if (!own) { own = Uint8Array.from(d); settle() } else if (own.length !== d.length || own.some((x, i) => x !== d[i])) throw other() }
+      if (d) { const fits = own ? sameEncoder(own, d) : Uint8Array.from(d); if (!fits) throw other(); if (fits !== own) { own = Uint8Array.from(fits); settle() } }
       for (const p of packets) { if (p.key && out.pictures > from) out.save(); out.picture(p.data, p.key, p.shown) }
       await feed(out.pictures / film.fps + 1)
     }, (n) => tell(n / film.frames, out.bytes), signal)
