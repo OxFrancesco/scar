@@ -21,11 +21,14 @@ fn bit_of(fd: std.os.Fd, at: u64, n: u64, size: u64) -> Vec<u8> needs { std.sys.
     if got != n { fail torn() }
     b.view_of().to_vec()
 }
-/// Whether a name in the zip stays inside of the folder.
-fn stays(name: str) -> bool {
-    if name == "" || name.starts_with("/") || name.contains("\\") || name.contains("\0") || name.contains(":") { return false }
-    for p in name.split("/") { if p == "" || p == "." || p == ".." { return false } }
-    true
+/// Whether a name is one that a project has: its notes, its timelines, and the files in `media` and `files`. Anything else, such as a folder for git with
+/// settings that run programs, was put there by somebody.
+fn belongs(name: str) -> bool {
+    for x in std.bytes.of_str(name) { if x < 32 || x == 127 || x == 92 { return false } }
+    let p = name.split("/")
+    if p.len() > 2 || p[0] == "" || p[0].starts_with(".") { return false }
+    if p.len() == 1 { return name.ends_with(".json") }
+    (p[0] == "media" || p[0] == "files") && p[1] != "" && !p[1].starts_with(".")
 }
 /// What's in it, out of the list at its end.
 fn inside(fd: std.os.Fd, size: u64) -> Vec<Inside> needs { std.sys.Fs } fails { Stop } {
@@ -67,7 +70,7 @@ fn inside(fd: std.os.Fd, size: u64) -> Vec<Inside> needs { std.sys.Fs } fails { 
         k += 46 + n + x + c
         if name.ends_with("/") { continue }
         if how != 0 || long_ != pressed { fail stop("another program packed this again. Take it apart with an unzip program") }
-        if !stays(name) { fail stop("$name in it would land outside of the folder") }
+        if !belongs(name) { fail stop("${quote(name)} in it isn't part of a project, so nothing was unpacked") }
         let head = bit_of(fd, from, 30, size)?
         if zip_number(head, 0, 4)? != 0x04034b50 { fail torn() }
         let begins = from + 30 + zip_number(head, 26, 2)? + zip_number(head, 28, 2)?
@@ -80,6 +83,31 @@ fn inside(fd: std.os.Fd, size: u64) -> Vec<Inside> needs { std.sys.Fs } fails { 
     all
 }
 
+/// A name as a terminal takes it, whatever is in it.
+fn shelled(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+/// Writes everything in it into the folder `at`, and holds every file against its sum.
+fn laid(fd: std.os.Fd, all: Vec<Inside>, at: str, from: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.make_dir_all(at) catch { _ => fail stop("$at can't be made") }
+    for i in all {
+        let path = "$at/${i.name}"
+        std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => at.clone() }) catch { _ => fail stop("$at can't be made") }
+        let w = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { _ => fail stop("${i.name} can't be written") }
+        let (done, crc): (u64, u32) = (0, 0)
+        let b = std.bytes.Bytes.new()
+        while done < i.size {
+            b.clear()
+            let n = std.num.min(PIECE, i.size - done)
+            let got = std.sys.Fs.read_at(fd, i.from + done, n, mut b) catch { _ => 0u64 }
+            let put = if got == n { std.sys.Fs.write_at(w, done, b.view_of()) catch { _ => 0u64 } } else { 0u64 }
+            if put != n { std.sys.Fs.close_quiet(move w); fail stop(if got == n { "there's no room for ${i.name}" } else { "$from can't be read" }) }
+            crc = std.hash.crc32_from(crc, b.view_of())
+            done += n
+        }
+        std.sys.Fs.close_quiet(move w)
+        if crc.to_u64() != i.sum { fail stop("${i.name} in it is damaged, so nothing was unpacked") }
+    }
+}
+
 fn do_unpack(mut a: Vec<str>) -> Reply needs { std.sys.Host } fails { Stop } {
     plain(a, "unpack", 1, 2, ["--json"])?
     let fd = std.sys.Fs.open(a[0], .Read) catch { _ => fail stop("there's no file at ${a[0]} that can be read") }
@@ -90,30 +118,21 @@ fn do_unpack(mut a: Vec<str>) -> Reply needs { std.sys.Host } fails { Stop } {
     for i in all { if i.name == "project.json" { about = true } }
     if !about { fail torn() }
     let to = if a.len() > 1 { a[1].clone() } else { stem_of(a[0]) }
+    if to == "" || (a.len() == 1 && (to == "." || to == "..")) { fail stop("name the folder after the project: scar unpack ${shelled(a[0])} FOLDER") }
+    while to.len() > 1 && to.ends_with("/") { to = "${to[0..to.len() - 1]}" }
     // A folder that has something in it is somebody's work.
-    if (std.sys.Fs.exists(to) catch { _ => false }) && (std.sys.Fs.list(to) catch { _ => fail stop("$to is there already, and isn't a folder") }).len() > 0 { fail stop("$to has files in it already. Name another folder after the project") }
+    let there = std.sys.Fs.exists(to) catch { _ => false }
+    if there && (std.sys.Fs.list(to) catch { _ => fail stop("$to is there already, and isn't a folder") }).len() > 0 { fail stop("$to has files in it already. Name another folder after the project") }
+    // All of it or nothing: it goes into a folder beside the new one, which gets its name once everything is right. One that's there already is filled as it is.
+    let at = if there { to.clone() } else { "$to.part-${std.sys.Process.pid()}" }
+    laid(fd, all, at, a[0]) catch { e => { if there { for i in all { std.sys.Fs.remove("$at/${i.name}") catch { _ => () } }; for d in ["media", "files"] { std.sys.Fs.remove_tree("$at/$d") catch { _ => () } } } else { std.sys.Fs.remove_tree(at) catch { _ => () } }; fail e } }
+    if !there { std.sys.Fs.rename(at, to) catch { _ => { std.sys.Fs.remove_tree(at) catch { _ => () }; fail stop("$to can't be made") } } }
     let (videos, clips) = ("", 0u64)
     for i in all {
-        let path = "$to/${i.name}"
-        std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => to.clone() }) catch { _ => fail stop("$to can't be made") }
-        let w = std.sys.Fs.open(path, .ReadWriteCreateNew) catch { _ => fail stop("$path can't be written") }
-        let (done, crc): (u64, u32) = (0, 0)
-        let b = std.bytes.Bytes.new()
-        while done < i.size {
-            b.clear()
-            let n = std.num.min(PIECE, i.size - done)
-            let got = std.sys.Fs.read_at(fd, i.from + done, n, mut b) catch { _ => 0u64 }
-            let put = if got == n { std.sys.Fs.write_at(w, done, b.view_of()) catch { _ => 0u64 } } else { 0u64 }
-            if put != n { std.sys.Fs.close_quiet(move w); fail stop(if got == n { "there's no room for $path" } else { "${a[0]} can't be read" }) }
-            crc = std.hash.crc32_from(crc, b.view_of())
-            done += n
-        }
-        std.sys.Fs.close_quiet(move w)
-        if crc.to_u64() != i.sum { fail stop("$path came out different from what was saved") }
         if i.name.starts_with("media/") { clips += 1 }
-        if i.name.ends_with(".json") && !i.name.contains("/") && i.name != "project.json" { if videos != "" { videos.push("\n") }; videos.push(path) }
+        if i.name.ends_with(".json") && !i.name.contains("/") && i.name != "project.json" { if videos != "" { videos.push("\n") }; videos.push("$to/${i.name}") }
     }
     let (list, say) = ("", "")
     for v in videos.split("\n") { if v == "" { continue }; if list != "" { list.push(",") }; list.push(quote(v)); say.push("  $v\n") }
-    Reply { say: "$to has $clips clips and these videos:\n$say\nscar edit ${quote(to)} opens them, and scar render makes one.", json: "\"folder\":${quote(to)},\"videos\":[$list],\"clips\":$clips", warnings: [] }
+    Reply { say: "$to has $clips clips and these videos:\n$say\nscar edit ${shelled(to)} opens them, and scar render makes one.", json: "\"folder\":${quote(to)},\"videos\":[$list],\"clips\":$clips", warnings: [] }
 }

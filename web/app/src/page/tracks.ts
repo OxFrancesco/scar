@@ -29,16 +29,16 @@ const nameOf = (t: Thing) => { const j = t.json, own = j.type === "captions" ? "
 
 export class Tracks {
   readonly node = el("div", "cutting"); private readonly heads = el("div", "heads"); private readonly list = el("div", "head-list"); private readonly view = el("div", "lanes"); private readonly base = el("canvas", "timeline"); private readonly over = el("canvas", "timeline over"); private readonly tip = el("div", "tip num")
-  private readonly k: Cutter; private pps = 0; private left = 0; private top = 0; private W = 1; private H = 1; private before: { pps: number; left: number } | undefined
+  private readonly k: Cutter; private pps = 0; private left = 0; private top = 0; private W = 1; private H = 1; private before: { pps: number; left: number } | undefined; private bare = false
   private rows: ReadonlyArray<Row> = []; private tall = 0; private heights = kept(); private dirty = true; private look = ""; private line: number | undefined; private rubber: { x: number; y: number; w: number; h: number } | undefined; private ghost: { track: string; start: number; len: number; insert: boolean } | undefined; private aim: Hit | undefined; private at = { x: -1, y: -1 }
   private readonly offs: Array<() => void> = []; private menu: (() => void) | undefined; private askOff: (() => void) | undefined; private asked = ""; private anchor = ""; private smallTurn = -1; private byTrack = new Map<string, Thing[]>(); private from: ReadonlyArray<Thing> | undefined; private headsKey = ""; private seenAt = -1
   /** How long the last full drawing took, for the tests. */
   spent = 0
 
   constructor(private readonly d: Desk, private readonly smalls: Smalls, host: HTMLElement) {
-    this.k = d.cutter; this.k.on = true; seen.tracks = this; this.base.ariaLabel = "Timeline"; this.view.append(this.base, this.over, this.tip); this.heads.append(this.tools(), this.list); this.node.append(this.heads, this.view, this.higher()); host.append(this.node)
+    this.k = d.cutter; this.k.on = true; this.bare = !d.view.seconds; seen.tracks = this; this.base.ariaLabel = "Timeline"; this.view.append(this.base, this.over, this.tip); this.heads.append(this.tools(), this.list); this.node.append(this.heads, this.view, this.higher()); host.append(this.node)
     const size = new ResizeObserver(() => { this.dirty = true; wake() }); size.observe(this.view); this.offs.push(() => size.disconnect())
-    this.offs.push(d.on((n) => { this.dirty = true; if (n === "open") this.pps = 0; if (n === "sel" || n === "edit" || n === "open") this.panel(); if (n === "time" || n === "edit" || n === "sel" && !d.player.on) this.reveal() }))
+    this.offs.push(d.on((n) => { this.dirty = true; if (n === "open" || this.bare && d.view.seconds > 0) { this.pps = 0; this.before = undefined } this.bare = !d.view.seconds; if (n === "sel" || n === "edit" || n === "open") this.panel(); if (n === "time" || n === "edit" || n === "sel" && !d.player.on) this.reveal() }))
     const held = (e: KeyboardEvent) => { if (e.key === "Control" || e.key === "Meta") this.ctrl = e.type === "keydown" }; addEventListener("keydown", held, true); addEventListener("keyup", held, true); const lost = () => { this.ctrl = false }; addEventListener("blur", lost); this.offs.push(() => { removeEventListener("keydown", held, true); removeEventListener("keyup", held, true); removeEventListener("blur", lost) })
     this.mouse(); this.offs.push(loop(() => { this.draw(); return false })); this.drawHeads(); this.panel()
   }

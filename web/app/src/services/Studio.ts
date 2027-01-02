@@ -9,9 +9,9 @@ import type { ExportProgress } from "../stage/protocol.ts"
 import { type Can, type Order, Export, type Ready, storeOf } from "./Export.ts"
 import { makeQueue, type Queue, type Rendering } from "./Queue.ts"
 import { type Chosen, chosenMedia, chosenName, Footage, type MediaFile, type Ref } from "./Footage.ts"
-import { about, type Brought, type Pool, binsOf, folder as folderIn, gathered, itemsOf, put as putIn, relabelled, renamed, subOf, usedIn } from "./Pool.ts"
+import { about, asAlways, type Brought, type Pool, binsOf, folder as folderIn, gathered, itemsOf, put as putIn, relabelled, renamed, subOf, usedIn } from "./Pool.ts"
 import { type Problem, explain, problem, unplayable } from "./Problem.ts"
-import { type About, aboutOf, type Entry, pack, type Packed, unpack } from "./Bundle.ts"
+import { type About, aboutOf, type Entry, fileName, pack, type Packed, unpack } from "./Bundle.ts"
 import { type Group, groupOf, type Project, Projects, titleOf, type Used, type Version, videoOf } from "./Projects.ts"
 import type { Added } from "./Footage.ts"
 import { type Heard, type ModelId, Words } from "./Words.ts"
@@ -77,6 +77,10 @@ interface Shape {
   /** A video as `scar` reads it, and the small files it names. */
   readonly sheet: (id: string) => Effect.Effect<{ readonly name: string; readonly text: string; readonly smalls: ReadonlyArray<readonly [string, Uint8Array]> }, Problem>
   /** Writes a whole project as one file, with its clips or without. */
+  /** Clips of a project that need another yes from the person before they can be read, and the asking, which has to come from a press. */
+  readonly asking: (group: string) => Effect.Effect<ReadonlyArray<Ref>, Problem>; readonly admit: (refs: ReadonlyArray<Ref>) => Effect.Effect<void, Problem>
+  /** The video that's open. */
+  readonly working: () => string | undefined
   readonly pack: (group: string, footage: boolean, write: (b: Uint8Array<ArrayBuffer>) => Promise<void>, on: (part: number) => void) => Effect.Effect<void, Problem>
   /** The media pool of the open video. `say` hears what went wrong. */
   readonly pool: (say: (p: Problem) => void) => Pool
@@ -95,20 +99,15 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     const wasm = new Map<boolean, Promise<WebAssembly.Module>>()
     const coreFor = (text: string) => Effect.tryPromise({ try: async () => { const full = /"type"\s*:\s*"html"/.test(text); let m = wasm.get(full); if (!m) wasm.set(full, m = WebAssembly.compileStreaming(fetch(full ? "core.wasm" : "core-small.wasm"))); return new Core(await WebAssembly.instantiate(await m, {})) }, catch: (e) => explain(e, "start") })
     let inter: Promise<Uint8Array> | undefined
-    /** Text that names no font gets the first of these that the computer has, as in edit/files.blood. The native engine takes that one too, and otherwise the
-     *  export would look different. Without a computer, or when it has none of them, it's Inter, under the name the core looks for it. */
-    const INTER = "/usr/share/fonts/inter/InterVariable.ttf"
-    const FONTS = ["opentype/inter/Inter-Bold.otf", "truetype/inter/Inter-Bold.ttf", "inter/InterVariable.ttf", "inter/Inter.ttc", "noto/NotoSans-Bold.ttf", "truetype/noto/NotoSans-Bold.ttf", "liberation/LiberationSans-Bold.ttf", "truetype/dejavu/DejaVuSans-Bold.ttf", "TTF/DejaVuSans-Bold.ttf"].map((x) => `/usr/share/fonts/${x}`)
+    /** Text that names no font gets the Inter that comes with Scar, under the name the core looks for it. `scar render` takes the same file. */
+    const INTER = "scar/Inter-Variable.ttf"
     type Give = (name: string) => boolean | Promise<boolean>
     const lettered = new WeakMap<Core, Promise<boolean>>()
-    /** Brings that font with its thinner cuts, once for each core. False when there's none to be had. */
-    const fonts = (core: Core, give: Give): Promise<boolean> => {
+    /** Brings that font, once for each core. False when it can't be had. */
+    const fonts = (core: Core): Promise<boolean> => {
       const had = lettered.get(core); if (had) return had
-      const got = (async () => {
-        for (const f of FONTS) if (await give(f)) { if (f.includes("-Bold.")) for (const w of f.includes("DejaVu") ? ["Sans."] : ["-Regular.", "-Medium."]) await give(f.replace(f.includes("DejaVu") ? "Sans-Bold." : "-Bold.", w)); return true }
-        return letters(core).then(() => true, () => { inter = undefined; return false })
-      })()
-      lettered.set(core, got); void got.then((ok) => { if (!ok) lettered.delete(core) }, () => lettered.delete(core)); return got
+      const got = letters(core).then(() => true, () => { inter = undefined; return false })
+      lettered.set(core, got); void got.then((ok) => { if (!ok) lettered.delete(core) }); return got
     }
     const letters = async (core: Core) => { const b = await (inter ??= fetch("inter.ttf").then(async (r) => { if (!r.ok) throw new Error("no font"); return new Uint8Array(await r.arrayBuffer()) })); core.file(INTER, b); stage.pictures.tell("give", { name: INTER, bytes: b }) }
     /** Loads a timeline, bringing what it names: fonts the app has, and small files that came along. */
@@ -120,8 +119,8 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const fresh = a.wants.filter((w) => !done.has(w)); if (!fresh.length) break; let any = false
         for (const w of fresh) {
           done.add(w)
-          // A timeline can also name one of the usual fonts itself, and then it's that file it needs.
-          const own = await give(w), usual = FONTS.includes(w) && await fonts(core, give); if (own || usual) any = true
+          // The core also asks for what it would take without Inter. Only what the timeline names itself is worth looking for.
+          if (w === INTER ? await fonts(core) : (!w.startsWith("/usr/share/fonts/") || text.includes(JSON.stringify(w).slice(1, -1))) && await give(w)) any = true
         }
         if (!any) break; a = core.load(text, by)
       }
@@ -227,7 +226,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       seen.desk = desk; open = { ...o, release: () => { over.abort(); if (watcher) void Effect.runPromise(Fiber.interrupt(watcher)); off(); document.removeEventListener("visibilitychange", hide); removeEventListener("pagehide", hide); smalls.close(); desk.close(); o.queue.close() } }
       const mine = open; tend(mine); opening = core.text(); keptAt = Date.now()
       if (projects.watch) watcher = yield* Effect.forkDetach(projects.watch(project.id).pipe(Stream.runForEach((next) => applyExternal(mine, next)), Effect.ignore))
-      const give = giver(project.id, core, facts, project.texts); desk.letters = () => fonts(core, give); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
+      const give = giver(project.id, core, facts, project.texts); desk.letters = () => fonts(core); void desk.letters(); told = ""; kept = core.log().at(-1)?.n ?? 0; saved = !initialSave; tell(); if (initialSave) later(true); return { open: project.id } as Opened
     })
 
     // ---- saving, by itself
@@ -321,13 +320,17 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     /** Which files a timeline names, as it writes them. */
     const named = (text: string) => { const j = JSON.parse(text) as { clips: Json[]; layers?: Json[]; audio?: Json[]; words?: Record<string, string> }, all = new Set<string>(); for (const x of [...j.clips, ...j.layers ?? [], ...j.audio ?? []]) for (const k of ["src", "sound", "of"]) if (typeof x[k] === "string") all.add(x[k]); for (const [a, b] of Object.entries(j.words ?? {})) { all.add(a); all.add(b) } for (const [, n] of text.matchAll(/"([^"\\]+\.cube)"/gi)) all.add(n!); return [...all] }
     const tryGather: Effect.Effect<Opened, Problem> = Effect.gen(function* () {
-      const w = waiting!, need = named(w.text), by = new Map(w.files.map((c) => [chosenName(c).toLowerCase(), c])), missing = need.filter((n) => !by.has(base(n).toLowerCase()))
-      // One that has another name now is known by what's in it.
-      const sums = (JSON.parse(w.text) as { files?: Record<string, Ref> }).files ?? {}, spare = missing.length ? w.files.filter((c) => !need.some((n) => base(n).toLowerCase() === chosenName(c).toLowerCase())) : []
-      for (const c of spare) { const sum = "pc" in c ? c.pc.sum : (yield* Effect.promise(() => sumOf(c.file, c.file.name))).sum, n = missing.find((n) => sums[n]?.sum === sum); if (n) { by.set(base(n).toLowerCase(), c); missing.splice(missing.indexOf(n), 1) } }
+      const w = waiting!, need = named(w.text), by = new Map<string, Chosen>(), missing: string[] = [], other: string[] = [], known = new Map<Chosen, string>()
+      // Cameras give many files the same name, and people rename them. So what's in a file counts, wherever the timeline says what that was.
+      const sums = (JSON.parse(w.text) as { files?: Record<string, Ref> }).files ?? {}, sum = (c: Chosen) => Effect.promise(async () => { let s = known.get(c); if (s === undefined) known.set(c, s = "pc" in c ? c.pc.sum : (await sumOf(c.file, c.file.name)).sum); return s })
+      for (const n of need) {
+        const same = w.files.filter((c) => chosenName(c).toLowerCase() === base(n).toLowerCase()), want = sums[n]?.sum; if (!want) { if (same[0]) by.set(n, same[0]); else missing.push(n); continue }
+        for (const c of [...same, ...w.files.filter((c) => !same.includes(c))]) if ((yield* sum(c)) === want) { by.set(n, c); break } if (!by.has(n)) (same.length ? other : missing).push(n)
+      }
+      if (other.length) return yield* problem(`This is another ${base(other[0]!)}`, `It has other contents than the one this video was made with. Look for ${other.map(base).join(", ")}, as it was.`)
       if (missing.length) return { gathering: { name: w.name, missing } } as Opened
       const used: Record<string, Used> = {}, texts: Record<string, Uint8Array> = {}, facts = new Map<string, FileFacts>()
-      for (const n of need) { const c = by.get(base(n).toLowerCase())!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const { ref } = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
+      for (const n of need) { const c = by.get(n)!; if (TEXTS.test(n) || TABLE.test(n)) texts[n] = yield* transcript(c); else { const { ref } = yield* footage.add(c), found = yield* footage.find(ref), f = yield* bring(n, found.at === "here" ? found.file : chosenMedia(c), ref); used[n] = { ref, facts: f }; facts.set(n, f) } }
       waiting = undefined; return yield* put(w.name, w.text, used, texts, facts)
     })
     const locked = (id: string) => Effect.callback<boolean>((resume) => { if (!navigator.locks) return resume(Effect.succeed(true)); void navigator.locks.request(`scar ${id}`, { ifAvailable: true }, (l) => { resume(Effect.succeed(!!l)); return l ? new Promise<void>((done) => { unlock?.(); unlock = done; holds = id }) : undefined }) })
@@ -341,17 +344,20 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       yield* closeNow; return yield* opening_(id, p).pipe(Effect.tapError(() => Effect.sync(letGo)))
     }, enter)
     /** Brings what other videos of the project have in their pools. A file that was taken out of this one's stays out. */
-    const shared = (p: Project, others: ReadonlyArray<Project>): Project => {
-      const had = new Set([...p.had ?? [], ...Object.values(p.files).map((u) => u.ref.sum)]), more: Record<string, Used> = {}; let doc = JSON.parse(p.timeline) as { bins?: unknown; files?: Record<string, Ref> }, bins = binsOf(doc)
-      for (const s of others) for (const i of itemsOf(JSON.parse(s.timeline))) { const u = s.files[i.src]; if (!u?.ref.sum || had.has(u.ref.sum)) continue; had.add(u.ref.sum); const n = free(i.src, (x) => x in p.files || x in more); more[n] = u; bins = putIn(bins, [n], "master"); if (i.name !== base(i.src)) bins = about(bins, n, { name: i.name }) }
-      if (!Object.keys(more).length) return p; doc = { ...doc, bins, files: { ...doc.files, ...Object.fromEntries(Object.entries(more).map(([n, u]) => [n, u.ref])) } }; return { ...p, files: { ...p.files, ...more }, timeline: JSON.stringify(doc), had: [...had] }
+    const shared = (p: Project, others: ReadonlyArray<Project>, past: ReadonlyArray<Happened>): readonly [Project, ReadonlyArray<Happened>] => {
+      const had = new Set([...p.had ?? [], ...Object.values(p.files).map((u) => u.ref.sum)]), more: Record<string, Used> = {}, names = new Map<string, string>(), doc = JSON.parse(p.timeline) as { bins?: unknown; files?: Record<string, Ref> }
+      for (const s of others) for (const i of itemsOf(JSON.parse(s.timeline))) { const u = s.files[i.src]; if (!u?.ref.sum || had.has(u.ref.sum)) continue; had.add(u.ref.sum); const n = free(i.src, (x) => x in p.files || x in more); more[n] = u; names.set(n, i.name !== base(i.src) ? i.name : "") }
+      if (!names.size) return [p, past]; const refs = Object.fromEntries(Object.entries(more).map(([n, u]) => [n, u.ref]))
+      const into = (was: ReturnType<typeof binsOf>) => { let bins = was; for (const [n, name] of names) { if (bins.some((b) => b.files?.[n])) continue; bins = putIn(bins, [n], "master"); if (name) bins = about(bins, n, { name }) } return bins }
+      return [{ ...p, files: { ...p.files, ...more }, timeline: JSON.stringify({ ...doc, bins: into(binsOf(doc)), files: { ...doc.files, ...refs } }), had: [...had] }, asAlways(past, refs, into)]
     }
     const opening_ = Effect.fnUntraced(function* (id: string, was: Project) {
-      const others = projects.home ? [] : ((yield* projects.list.pipe(Effect.orElseSucceed(() => []))) as ReadonlyArray<Project>).filter((x) => x.id !== id && groupOf(x).id === groupOf(was).id), p = others.length ? shared(was, others) : was
+      const others = projects.home ? [] : ((yield* projects.list.pipe(Effect.orElseSucceed(() => []))) as ReadonlyArray<Project>).filter((x) => x.id !== id && groupOf(x).id === groupOf(was).id), before = yield* projects.past(id).pipe(Effect.orElseSucceed(() => [])), [p, past] = others.length ? shared({ ...was, timeline: gathered(was.timeline) }, others, before) : [was, before]
       const core = yield* coreFor(p.timeline), facts = new Map(Object.entries(p.files).map(([n, u]) => [n, u.facts])), missing: string[] = [], asks: Ref[] = [], need = usedIn(JSON.parse(p.timeline)), later: string[] = []
       for (const [n, u] of Object.entries(p.files)) { if (!need.has(n)) { later.push(n); continue } const f = yield* footage.find(u.ref); if (f.at === "here") yield* bring(n, f.file, u.ref).pipe(Effect.tap((known) => Effect.sync(() => { facts.set(n, known) })), Effect.catch(() => Effect.sync(() => { missing.push(n) }))); else { missing.push(n); if (f.at === "asks") asks.push(u.ref) } }
-      const a = yield* load(core, gathered(p.timeline), giver(id, core, facts, p.texts), { past: yield* projects.past(id).pipe(Effect.orElseSucceed(() => [])) }); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
+      const a = yield* load(core, gathered(p.timeline), giver(id, core, facts, p.texts), { past }); if (!a.ok) return yield* problem(`${p.name} can't be opened`, a.errors[0]?.message ?? "Scar can't read it.")
       const files = Object.fromEntries(Object.entries(p.files).map(([n, u]) => [n, { ...u, facts: facts.get(n) ?? u.facts }]))
+      if (past !== before) yield* projects.keepPast(id, past, past)
       const done = yield* begin({ ...p, files, seconds: a.seconds }, core, facts, missing, asks, !projects.watch); if (open) yield* Effect.forkDetach(follow(open, later)); return done
     })
     /** What only lies in the media pool comes after the video is on the screen, one file after the other. */
@@ -441,7 +447,6 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })
     /** By itself: how it was before the first change of a sitting, and then every ten minutes of work. */
     const byItself = (o: Open) => { if (opening) { const text = opening; opening = ""; Effect.runFork(remember(o, "", text).pipe(Effect.ignore)) } else if (Date.now() - keptAt > EVERY) Effect.runFork(remember(o, "", o.desk.core.text()).pipe(Effect.ignore)) }
-    const inZip = (names: Iterable<string>, folder: string) => { const by = new Map<string, string>(), had = new Set<string>(); for (const n of names) { let m = base(n); for (let i = 2; had.has(m.toLowerCase()); i++) m = `${stem(n)}-${i}${/\.\w+$/.exec(n)?.[0] ?? ""}`; had.add(m.toLowerCase()); by.set(n, `${folder}/${m}`) } return by }
     /** The videos of a project as they are now, the one that's open as it is on the screen. */
     const sisters = Effect.fnUntraced(function* (group: string) {
       const o = open; if (o) yield* save; const all = (yield* projects.list) as ReadonlyArray<Project>, mine = all.filter((p) => groupOf(p).id === group).sort((a, b) => titleOf(a).localeCompare(titleOf(b), undefined, { numeric: true }))
@@ -451,28 +456,31 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
     })
     /** Every small file a video names, as it's needed to draw it. */
     const smallsOf = (p: Project) => Object.entries(open?.project.id === p.id ? { ...Object.fromEntries(small), ...p.texts } : p.texts)
-    const neat = (text: string) => JSON.stringify(JSON.parse(text), null, 2), fileName = (n: string) => n.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "-").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 120) || "video"
+    const neat = (text: string) => JSON.stringify(JSON.parse(text), null, 2)
     const packing = Effect.fnUntraced(function* (group: string, all: boolean, write: (b: Uint8Array<ArrayBuffer>) => Promise<void>, on: (part: number) => void) {
       const videos = yield* sisters(group); if (!videos.length) return yield* problem("This project isn't here", "It was deleted, or made in another browser.")
-      const utf = (s: string) => new Blob([s]), free_ = (folder: string, had: Set<string>, n: string) => { let m = base(n); for (let i = 2; had.has(m.toLowerCase()); i++) m = `${stem(n)}-${i}${/\.\w+$/.exec(n)?.[0] ?? ""}`; had.add(m.toLowerCase()); return `${folder}${m}` }
+      const utf = (s: string) => new Blob([s]), free_ = (folder: string, had: Set<string>, n: string) => { const neat = fileName(base(n)); let m = neat; for (let i = 2; had.has(m.toLowerCase()); i++) m = `${stem(neat)}-${i}${/\.\w+$/.exec(neat)?.[0] ?? ""}`; had.add(m.toLowerCase()); return `${folder}${m}` }
       // A file that several videos have goes in once. It's known by what's in it, since each video can call it something else.
-      const media = new Map<string, { path: string; u: Used; body: Blob | MediaFile | undefined }>(), texts = new Map<string, { path: string; body: Blob }>(), inMedia = new Set<string>(), inTexts = new Set<string>(), inRoot = new Set(["project.json"]), lost = new Set<string>(), told: Packed[] = [], sheets: Entry[] = [], entry = (name: string, body: Blob): Entry => ({ name, body, size: body.size })
+      const media = new Map<string, { path: string; u: Used; body: Blob | MediaFile | undefined }>(), texts = new Map<string, { path: string; body: Blob }>(), inMedia = new Set<string>(), inTexts = new Set<string>(), inRoot = new Set(["project.json"]), lost = new Set<string>(), shut = new Set<string>(), told: Packed[] = [], sheets: Entry[] = [], entry = (name: string, body: Blob): Entry => ({ name, body, size: body.size })
       for (const p of videos) {
         const names = new Map<string, string>(), need = usedIn(JSON.parse(p.timeline)), mine = open?.project.id === p.id ? open : undefined
         for (const [n, u] of Object.entries(p.files)) {
           const key = u.ref.sum || `${p.id} ${n}`; let m = media.get(key)
-          if (!m) { const at = !all ? undefined : mine && here.has(n) && !mine.gone.has(n) ? here.get(n) : yield* footage.find(u.ref).pipe(Effect.map((f) => f.at === "here" ? f.file : undefined), Effect.orElseSucceed(() => undefined)); media.set(key, m = { path: at ? free_("media/", inMedia, n) : n, u, body: at }) }
-          names.set(n, m.path); if (all && !m.body && need.has(n)) lost.add(n)
+          if (!m) { const at = !all ? undefined : mine && here.has(n) && !mine.gone.has(n) ? here.get(n) : yield* footage.find(u.ref).pipe(Effect.map((f) => { if (f.at === "asks") shut.add(key); return f.at === "here" ? f.file : undefined }), Effect.orElseSucceed(() => undefined)); media.set(key, m = { path: at ? free_("media/", inMedia, n) : n, u, body: at }) }
+          names.set(n, m.path); if (all && !m.body && (need.has(n) || shut.has(key))) lost.add(n)
         }
         for (const [n, bytes] of smallsOf(p)) { const key = `${base(n)} ${bytes.length} ${yield* Effect.promise(async () => (await sumOf(new Blob([bytes as Uint8Array<ArrayBuffer>]), n)).sum)}`; let t = texts.get(key); if (!t) texts.set(key, t = { path: free_("files/", inTexts, n), body: new Blob([bytes as Uint8Array<ArrayBuffer>]) }); names.set(n, t.path) }
         const file = free_("", inRoot, `${fileName(titleOf(p))}.json`); sheets.push(entry(file, utf(neat(relabelled(p.timeline, names)))))
         told.push({ file, name: videoOf(p), seconds: p.seconds, versions: (yield* projects.versions(p.id).pipe(Effect.orElseSucceed(() => []))).map((v) => ({ ...v, text: relabelled(v.text, names) })) })
       }
+      if (shut.size) return yield* problem(`Allow access to ${shut.size === 1 ? [...lost][0] : `${shut.size} files`}`, "Export again and allow access when the browser asks.")
       if (lost.size) return yield* problem(lost.size === 1 ? `${[...lost][0]} is missing` : `${lost.size} files are missing`, "Find it first, or export the project without its clips.", "find")
       const about: About = { scar: 2, name: groupOf(videos[0]!).name, videos: told, files: Object.fromEntries([...media.values()].map((m) => [m.path, { ref: m.u.ref, facts: m.u.facts, here: !!m.body }])), texts: [...texts.values()].map((t) => t.path) }
       const list = [entry("project.json", utf(JSON.stringify(about))), ...sheets, ...[...texts.values()].map((t) => entry(t.path, t.body)), ...[...media.values()].flatMap((m) => m.body ? [{ name: m.path, body: m.body, size: m.body instanceof Blob ? m.body.size : m.u.ref.size }] : [])]
       yield* Effect.tryPromise({ try: (signal) => pack(list, write, on, signal), catch: (e) => explain(e, "export the project") })
     })
+    /** Clips of a project that the browser only reads after another yes, which takes a press. */
+    const asking = Effect.fnUntraced(function* (group: string) { const all = new Map<string, Ref>(); for (const p of yield* sisters(group)) for (const u of Object.values(p.files)) if (!all.has(u.ref.sum) && (yield* footage.find(u.ref).pipe(Effect.orElseSucceed(() => ({ at: "gone" as const })))).at === "asks") all.set(u.ref.sum, u.ref); return [...all.values()] })
     /** One video as `scar` reads it, beside its clips: the timeline, and the small files it names. */
     const sheet = Effect.fnUntraced(function* (id: string) {
       if (open?.project.id === id) yield* save; const p = open?.project.id === id ? open.project : yield* projects.open(id); if (!p) return yield* problem("This video isn't here", "It was deleted, or made in another browser.")
@@ -486,6 +494,9 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
       const number = (said as { scar?: unknown }).scar; if (number !== 1 && number !== 2) return yield* problem(`${file.name} can't be opened`, "It was saved by a newer version of Scar.")
       const about = aboutOf(said); if (!about || about.videos.length > 500) return yield* bad
       const docs: string[] = []; for (const v of about.videos) { const doc = yield* body(v.file); if (typeof doc !== "object" || doc === null || !Array.isArray((doc as { clips?: unknown }).clips)) return yield* bad; docs.push(JSON.stringify(doc)) }
+      // Every video has to be one this version reads, before anything of it is kept.
+      const brought: Record<string, Uint8Array> = {}; for (const n of about.texts) { const b = all.get(n); if (b && b.size > 60e6) return yield* bad; if (b) brought[n] = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())) }
+      for (const [i, doc] of docs.entries()) { const core = yield* coreFor(doc), a = yield* load(core, doc, giver("", core, new Map(Object.entries(about.files).map(([n, f]) => [n, f.facts])), brought)); if (!a.ok) return yield* problem(`${file.name} can't be opened`, `${about.videos[i]!.name || "Video"}: ${a.errors[0]?.message ?? "Scar can't read it."}`) }
       // The first video opens. What only the others have is kept for them, and isn't handed to the page.
       const mine = new Set([...usedIn(JSON.parse(docs[0]!)), ...binsOf(JSON.parse(docs[0]!)).flatMap((b) => Object.keys(b.files ?? {}))]), used: Record<string, Used> = {}, facts = new Map<string, FileFacts>(), texts: Record<string, Uint8Array> = {}, missing: string[] = [], names = new Map<string, string>()
       for (const [n, f] of Object.entries(about.files)) {
@@ -497,12 +508,15 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const name = footage.srcOf?.(f.ref) ?? plain; names.set(n, name); used[name] = { ref: f.ref, facts: f.facts }; if (!mine.has(n)) continue
         if (at.at === "here") { const k = yield* bring(name, at.file, f.ref); used[name] = { ref: f.ref, facts: k }; facts.set(name, k) } else { missing.push(name); facts.set(name, f.facts) }
       }
-      for (const n of about.texts) { const b = all.get(n); if (!b) continue; if (b.size > 60e6) return yield* bad; const bytes = new Uint8Array(yield* Effect.promise(() => b.arrayBuffer())); let name = base(n); if (footage.unpack) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.unpack(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
+      for (const n of about.texts) { const b = all.get(n), bytes = brought[n]; if (!b || !bytes) continue; let name = base(n); if (footage.unpack) { const ref = yield* Effect.promise(() => sumOf(b, name)); yield* footage.unpack(b, name, ref); name = footage.srcOf?.(ref) ?? name } names.set(n, name); texts[name] = bytes }
       const group = projects.home ? undefined : { id: crypto.randomUUID(), name: about.name || stem(file.name) }, versionsOf = (v: Packed) => v.versions.slice(0, MANY).map((x) => ({ ...x, text: relabelled(x.text, names) })), keepAll = (id: string, v: Packed) => v.versions.length ? projects.keepVersions(id, versionsOf(v)).pipe(Effect.ignore) : Effect.void
       const own = (doc: string) => { const d = JSON.parse(doc) as Parameters<typeof usedIn>[0], has = new Set([...usedIn(d), ...binsOf(d).flatMap((b) => Object.keys(b.files ?? {}))]); return { files: Object.fromEntries(Object.entries(used).filter(([n]) => has.has(n))), texts: Object.fromEntries(Object.entries(texts).filter(([n]) => doc.includes(JSON.stringify(n)))) } }
-      const title = (v: Packed) => projects.home ? v.file.replace(/\.json$/i, "") : v.name || "Video 1"
-      for (const [i, v] of about.videos.entries()) { if (!i) continue; const timeline = gathered(relabelled(docs[i]!, names)), id = projects.newId ? yield* projects.newId(title(v)) : crypto.randomUUID(); yield* projects.save({ id, name: title(v), in: group, changed: Date.now() - i, seconds: v.seconds, timeline, ...own(timeline), at: 0 }); yield* keepAll(id, v) }
-      const first = about.videos[0]!, doc = relabelled(docs[0]!, names), done = yield* put(projects.home ? title(first) : about.name || stem(file.name), doc, own(gathered(doc)).files, texts, facts, missing, title(first), group); if ("open" in done) yield* keepAll(done.open, first); return done
+      // The first ones called every timeline the same.
+      const title = (v: Packed) => projects.home ? number === 1 ? fileName(v.name || stem(file.name)) : v.file.replace(/\.json$/i, "") : v.name || "Video 1"
+      const first = about.videos[0]!, doc = relabelled(docs[0]!, names), done = yield* put(projects.home ? title(first) : about.name || stem(file.name), doc, own(gathered(doc)).files, texts, facts, missing, title(first), group); if (!("open" in done)) return done; yield* keepAll(done.open, first)
+      const kept_: string[] = []
+      yield* Effect.gen(function* () { for (const [i, v] of about.videos.entries()) { if (!i) continue; const timeline = gathered(relabelled(docs[i]!, names)), id = projects.newId ? yield* projects.newId(title(v)) : crypto.randomUUID(); yield* projects.save({ id, name: title(v), in: group, changed: Date.now() - i, seconds: v.seconds, timeline, ...own(timeline), at: 0 }); kept_.push(id); yield* keepAll(id, v) } }).pipe(Effect.tapError(() => Effect.gen(function* () { yield* closeNow; for (const id of [...kept_, done.open]) yield* projects.remove(id).pipe(Effect.ignore) })))
+      return done
     }, (e, file) => e.pipe(Effect.catchDefect((x) => { console.error(x); return Effect.fail(problem(`${file.name} can't be opened`, "Not a valid Scar project file, or the file is damaged.")) })))
     const collect = Effect.fnUntraced(function* (o: Open, files: ReadonlyArray<Brought>, bin: string) {
       const together = `pool ${++groups}`, bad: Array<{ name: string; p: Problem }> = []
@@ -592,7 +606,7 @@ export class Studio extends Context.Service<Studio, Shape>()("scar/Studio") {
         const a = yield* load(o.desk.core, v.text, giver(o.project.id, o.desk.core, o.desk.facts, o.project.texts), { who: "me" }); if (!a.ok) return yield* problem("This version can't be opened", a.errors[0]?.message ?? "Scar can't read it.")
         o.desk.refresh(); o.desk.count(); o.desk.select(null); o.desk.now = Math.min(o.desk.time, o.desk.view.seconds); o.desk.again(); o.desk.tell("open"); o.desk.tell("edit")
       }),
-      pack: packing,
+      pack: packing, asking, admit: (refs) => footage.allow(refs).pipe(Effect.andThen(Effect.suspend(() => open?.asks.length ? allowed(open) : Effect.void))), working: () => open?.project.id,
       export: Effect.fn("Studio.export")(function* (height, on, draft) { const o = order(height, draft); if (!o || !open) return yield* problem("There's nothing to export", "Open a video first."); const lost = lacking(open, o.text); if (lost.length) return yield* isLacking(lost); open.desk.halt(); yield* save; return yield* inOrder(o, on) }),
     })
   }))

@@ -258,8 +258,16 @@ const BOLD_FONTS: [str; 9] = ["/usr/share/fonts/opentype/inter/Inter-Bold.otf", 
 const EMOJI_FONTS: [str; 2] = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]
 
 fn first_there(all: [str]) -> str needs { std.sys.Fs } { for p in all { if std.sys.Fs.exists(p) catch { _ => false } { return p.clone() } }; "" }
-/// The font used when none is named: the first of a few good ones that this computer has.
+/// The Inter that comes with Scar, from where this program is. The editor's page has the same file, and hands it over under the second name.
+fn own_font() -> str needs { std.sys.Fs } {
+    let me = std.sys.Fs.resolve("/proc/self/exe") catch { _ => "" }
+    if me.ends_with("/out/bin/edit.main") { "${me[0..me.len() - 18]}/web/app/fonts/Inter-Variable.ttf" } else { "scar/Inter-Variable.ttf" }
+}
+/// The font used when none is named. It's the same one on every computer and in the browser, so that a video looks the same wherever it's made. Without it,
+/// it's the first of a few good ones that this computer has.
 fn usual_font(weight: f64) -> str needs { std.sys.Fs } {
+    let own = own_font()
+    if std.sys.Fs.exists(own) catch { _ => false } { return own }
     let bold = first_there(BOLD_FONTS)
     if weight >= 600.0 || bold == "" { return bold }
     let thin = bold.replace("-Bold.", if weight >= 500.0 { "-Medium." } else { "-Regular." }).replace("DejaVuSans-Regular", "DejaVuSans").replace("DejaVuSans-Medium", "DejaVuSans")

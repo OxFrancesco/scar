@@ -1,0 +1,5 @@
+namespace edit
+
+// Takes the place of `edit/unpack.blood`: a page takes projects apart by itself.
+
+fn do_unpack(mut a: Vec<str>) -> Reply needs { std.sys.Host } fails { Stop } { let _ = a.len(); fail stop("this runs without files") }

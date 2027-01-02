@@ -7,6 +7,11 @@ import type { Footage as MediaFile } from "../../../media/src/bytes.ts"
 import type { Ref } from "./Footage.ts"
 import type { Version } from "./Projects.ts"
 
+/** A name for a file that every computer takes, at most `room` bytes long, with its ending kept. */
+export const fileName = (n: string, room = 180) => {
+  const neat = n.toWellFormed().replace(/[\\/:*?"<>|\x00-\x1f\x7f\ufffd]/g, "-").replace(/^[.\s]+|[.\s]+$/g, "") || "video", end = /\.\w{1,12}$/.exec(neat)?.[0] ?? "", long = new TextEncoder(); let head = neat.slice(0, neat.length - end.length)
+  if (long.encode(head).length > room) { let m = "", k = 0; for (const c of head) { k += long.encode(c).length; if (k > room) break; m += c } head = m.trimEnd() } return head + end
+}
 /** One video of the project: the name of its timeline in the zip, and its own name. */
 export interface Packed { readonly file: string; readonly name: string; readonly seconds: number; readonly versions: ReadonlyArray<Version> }
 export interface About { readonly scar: 2; readonly name: string; readonly videos: ReadonlyArray<Packed>; readonly files: Readonly<Record<string, { readonly ref: Ref; readonly facts: Facts; /** Whether the footage came along. */ readonly here: boolean }>>; readonly texts: ReadonlyArray<string> }

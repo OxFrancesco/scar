@@ -21,6 +21,7 @@ fn handed(path: str) -> Vec<u8> needs { Shelf } fails { std.sys.IoError } {
 layer Handed: std.sys.Fs needs { std.sys.Fs, Shelf } {
     fn exists(path: str) -> bool fails { std.sys.IoError } { Shelf.has(path) != 0 }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { handed(path)? }
+    fn resolve(path: str) -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.NotFound, path) }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { let b = handed(path)?; std.text.from_utf8(b)? }
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
         let b: Vec<u8> = Vec.filled<u8>(65536, 0u8)

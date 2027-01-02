@@ -13,7 +13,7 @@ for (const file of process.argv.slice(2)) {
   let a = core.load(doc)
   for (let i = 0; i < 8 && a.wants.length; i++) {
     for (const w of a.wants) {
-      const p = w.startsWith("/") ? w : `${dir}/${w}`
+      const p = w === "scar/Inter-Variable.ttf" ? new URL("../app/fonts/Inter-Variable.ttf", import.meta.url).pathname : w.startsWith("/") ? w : `${dir}/${w}`
       if (done.has(w)) continue
       done.add(w)
       if (w.startsWith("fc-match ")) { const r = Bun.spawnSync(["fc-match", "-f", "%{family}\n%{file}", w.slice(9)]).stdout.toString().split("\n"); core.font(w, r[0]!, r[1]!); continue }

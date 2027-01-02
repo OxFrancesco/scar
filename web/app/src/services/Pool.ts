@@ -1,6 +1,6 @@
 // The media pool: every file of a project, also what the video doesn't show yet, in bins. The timeline's `bins` keeps it, so it's saved, undone and shared like
 // everything else. The functions here only work out the next `bins`. `Pool` is what the page can ask of the files themselves.
-import { type Facts, type Step, step } from "../../../core/core.ts"
+import { type Facts, type Happened, type Step, step } from "../../../core/core.ts"
 import type { Json, View } from "../page/view.ts"
 import type { Chosen, MediaFile, Ref } from "./Footage.ts"
 
@@ -101,6 +101,11 @@ export const folder = (bins: ReadonlyArray<Bin>, names: ReadonlyArray<string>, b
 /** The timeline with everything it uses in a bin, so that a file stays in the pool once nothing shows it any more. */
 export const gathered = (text: string): string => {
   try { const doc = JSON.parse(text) as Parameters<typeof usedIn>[0], bins = binsOf(doc), had = new Set(bins.flatMap((b) => Object.keys(b.files ?? {}))), more = [...usedIn(doc)].filter((n) => !had.has(n)); return more.length ? JSON.stringify({ ...doc, bins: put(bins, more, MASTER) }) : text } catch { return text }
+}
+/** A video's history as if files that came from another video of its project had always been in its pool. What's undone then fits the timeline that has them. */
+export const asAlways = (past: ReadonlyArray<Happened>, refs: Readonly<Record<string, unknown>>, into: (bins: ReadonlyArray<Bin>) => ReadonlyArray<Bin>): ReadonlyArray<Happened> => {
+  const was: Record<string, (v: unknown) => unknown> = { files: (v) => ({ ...v as object | undefined, ...refs }), bins: (v) => into(binsOf(v ? { bins: v } : {})) }
+  return past.map((x) => "hunks" in x ? { ...x, hunks: x.hunks.map((h) => { const f = was[h.key]; return f ? { ...h, old: [f(h.old[0])], new: [f(h.new[0])] } : h }) } : x)
 }
 /** A bin with other names for its files, and for what its subclips are parts of. */
 const binAs = (b: Bin, to: (n: string) => string): Bin => { const all = <A>(r: Readonly<Record<string, A>>, k: (n: string) => string, f: (v: A) => A = (v) => v) => Object.fromEntries(Object.entries(r).map(([n, v]) => [k(n), f(v)])); return { ...b, ...(b.files ? { files: all(b.files, to) } : {}), ...(b.subclips ? { subclips: all(b.subclips, (n) => n, (s) => ({ ...s, of: to(s.of) })) } : {}) } }
